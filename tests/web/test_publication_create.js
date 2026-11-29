@@ -352,7 +352,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
       expectedActualRevision: project.activeRevisionId, status: "pending_authorization",
       rowVersion: "1", createdAt: "2026-10-12T00:00:00Z", updatedAt: "2026-10-12T00:00:00Z"};
     context.legacyTaskSeed = originalTask;
-    vm.runInContext("state.engineering.flow = emptyEngineering().flow; state.engineering.publication = legacyTaskSeed; renderEngineering()", context);
+    vm.runInContext("state.engineering.flow = emptyEngineering().flow; state.engineering.publicationInspection = {task:legacyTaskSeed, message:''}; renderEngineering()", context);
     dispatchFault = fault;
     const attempts = dispatchRequests.length;
     element("#publication-dispatch-button").trigger("click");

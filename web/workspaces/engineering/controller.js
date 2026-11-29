@@ -36,7 +36,7 @@ function emptyEngineering() {
     view: "overview", browsingPublished: true, editingRequested: false, pendingEdits: false, pendingSources: {}, draftPanelRevision: null, sealedRevisionId: "", setupGeneration: null,
     resumeBuildDraft:'',buildEquipmentTab:'config',
     loadingProjects: false, projectLoadDone: null, message: "",
-    publication: null, publicationMessage: "", loadingPublication: false,
+    publicationInspection: null, loadingPublication: false,
     dispatchingPublication: false, creatingPublication: false,
     publicationCreateMessage: "",
     publicationSource: null, loadingPublicationSource: false,
@@ -135,7 +135,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     onError:flowFailure, onSessionExpired:expireSession,
     onTask:(task, flow) => {
       const data = engineering;
-      data.publication = flow.task;
+      data.publicationInspection = null;
       if (!flow.task) {
         data.showOriginalPublication = false; data.showCompletedPublication = false;
         data.editingMessage = flow.message; data.view = 'setup';
@@ -460,9 +460,10 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     moreProjects.textContent = "重新读取工程状态";
 
     dom.querySelector("#publication-task-button").disabled =
-      !data.selectedProjectId || data.loadingPublication;
+      !data.selectedProjectId || data.loadingPublication || data.dispatchingPublication;
     const selectedProject = data.projects.find(item =>
       item.projectId === data.selectedProjectId);
+    const {task: displayedTask, message: taskMessage} = publicationDetail(data);
     const canEditProject = selectedProject && ["active", "pending_activation"].includes(selectedProject.status);
     const flowLocked = simpleFlowLocked(data);
     const canCreate = canEditProject && !data.pendingEdits && !flowLocked && !data.discoveringDrafts;
@@ -471,7 +472,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     dom.querySelector("#draft-create-note").disabled = data.pendingEdits || data.creatingDraft;
     const versions = publicationVersions({draftRevisionId:data.sealedRevisionId ? '' : data.channelRevisionId,
       activeRevisionId:selectedProject?.activeRevisionId, hasDrafts:data.draftCandidates.some(draft=>draft.revisionId!==selectedProject?.activeRevisionId&&draft.revisionId!==data.sealedRevisionId),
-      task:data.flow.task || (data.publication?.revisionId===selectedProject?.activeRevisionId ? data.publication : null), batch:data.flow.partitionProgress?.batch});
+      task:data.flow.task || (displayedTask?.revisionId===selectedProject?.activeRevisionId ? displayedTask : null), batch:data.flow.partitionProgress?.batch});
     dom.querySelector("#engineering-active-revision").textContent = versions.published;
     dom.querySelector("#engineering-draft-revision").textContent = versions.draft;
     dom.querySelector("#engineering-node-status").textContent = versions.applied;
@@ -736,27 +737,23 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
           : selectedProject ? "先检查草稿工件以读取当前版本。" : "请先选择工程";
     dom.querySelector("#publication-create-message").textContent =
       data.publicationCreateMessage;
-    dom.querySelector("#publication-task-message").textContent =
-      data.publicationMessage;
+    dom.querySelector("#publication-task-message").textContent = taskMessage;
     const detail = dom.querySelector("#publication-task-detail");
-    detail.hidden = !data.publication;
+    detail.hidden = !displayedTask;
     const dispatchButton = dom.querySelector("#publication-dispatch-button");
-    dispatchButton.hidden = !data.publication
-      || !["pending_authorization", "actual_unknown"].includes(data.publication.status);
-    dispatchButton.disabled = data.flow.publishDenied || data.dispatchingPublication || data.loadingPublication;
-    dispatchButton.disabled ||= data.pendingEdits || simpleFlowLocked(data) || data.creatingDraft || data.discoveringDrafts
-      || Boolean(data.flow.task && data.flow.task.publicationId === data.publication?.publicationId);
+    dispatchButton.hidden = !isManualPublicationAction(displayedTask);
+    dispatchButton.disabled = data.dispatchingPublication || !canDispatchPublication(data, displayedTask);
     dispatchButton.textContent = data.dispatchingPublication ? "正在受理…"
-      : data.publication?.status === "actual_unknown" ? "核查节点实际配置" : "确认派发此任务";
-    if (data.publication) {
+      : displayedTask?.status === "actual_unknown" ? "核查节点实际配置" : "确认派发此任务";
+    if (displayedTask) {
       dom.querySelector("#publication-task-status").textContent =
-        publicationStatusNames[data.publication.status] || data.publication.status;
+        publicationStatusNames[displayedTask.status] || displayedTask.status;
       dom.querySelector("#publication-task-revision").textContent =
-        data.publication.revisionId;
+        displayedTask.revisionId;
       dom.querySelector("#publication-task-node").textContent =
-        data.publication.nodeId;
+        displayedTask.nodeId;
       dom.querySelector("#publication-task-updated").textContent =
-        data.publication.updatedAt;
+        displayedTask.updatedAt;
     }
     renderSimpleEngineering();
     // Directory reads and legacy task checks can finish after the publication
@@ -820,8 +817,6 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if (!projects.some(item => item.projectId === data.selectedProjectId) && !data.openReference?.projectId) {
         resetSimpleScope();
         data.selectedProjectId = projects.length ? projects[0].projectId : "";
-        data.publication = null;
-        data.publicationMessage = "";
         data.publicationCreateMessage = "";
         data.publicationLookupSerial++;
         data.loadingPublication = false;
@@ -889,30 +884,29 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     const original = flow.dispatchAttempted && simpleFlowLocked(data) ? flow.task : null;
     const publicationId = original?.publicationId || dom.querySelector("#publication-task-id").value.trim();
     const projectId = data.selectedProjectId;
-    if (!projectId || data.loadingPublication) return;
+    if (!projectId || data.loadingPublication || data.dispatchingPublication) return;
     if (original && (original.projectId !== projectId || flow.querying)) return;
     if (original) dom.querySelector("#publication-task-id").value = publicationId;
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(publicationId)) {
-      data.publication = null;
-      data.publicationMessage = "请输入有效的任务 ID";
+      data.publicationInspection = {task:null, message:"请输入有效的任务 ID"};
       renderEngineering();
       return;
     }
     const epoch = host.epoch;
     const serial = ++data.publicationLookupSerial;
     data.loadingPublication = true;
-    data.publication = null;
-    data.publicationMessage = "正在读取发布任务…";
+    data.publicationInspection = {task:null, message:"正在读取发布任务…"};
     renderEngineering();
     try {
       const payload = await lookupPublication(publicationId);
       if (!payload || epoch !== host.epoch || serial !== data.publicationLookupSerial || projectId !== data.selectedProjectId) return;
-      data.publication = payload;
-      data.publicationMessage = payload.status === "actual_unknown"
+      const message = payload.status === "actual_unknown"
         ? "节点实际版本待核对，可执行只读核查；核查不会重新激活配置。"
         : payload.status === "completed"
           ? "发布已完成。"
           : "已读取任务的持久状态";
+      data.publicationInspection = flow.task?.publicationId === payload.publicationId
+        ? null : {task:payload, message};
       if (payload.status === "completed") {
         if (payload.revisionId === data.channelRevisionId) {
           data.sealedRevisionId = payload.revisionId;
@@ -924,8 +918,9 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     } catch (error) {
       if (epoch === host.epoch && serial === data.publicationLookupSerial) {
         if (error.status === 401) {expireSession(); return;}
-        data.publicationMessage = error.status === 403 ? '没有查询此工程发布任务的权限'
+        const message = error.status === 403 ? '没有查询此工程发布任务的权限'
           : error.status === 404 ? '此工程中没有该发布任务' : error.message || '无法连接发布任务服务，请重试';
+        data.publicationInspection = {task:null, message};
       }
     } finally {
       if (epoch === host.epoch && serial === data.publicationLookupSerial) {
@@ -1386,7 +1381,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
           || payload.revisionId !== revisionId || payload.nodeId !== nodeId
           || payload.status !== "pending_authorization")
         throw new Error("invalid publication creation response");
-      data.publication = payload;
+      data.publicationInspection = data.flow.task?.publicationId === payload.publicationId
+        ? null : {task:payload, message:''};
       data.publicationSource = null;
       data.publicationCreateMessage = source.activationRequired
         ? "激活任务已保存，尚未向节点派发。请核对任务状态后显式派发。"
@@ -1411,33 +1407,55 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
   }
 
+  function publicationDetail(data) {
+    const {flow, publicationInspection} = data;
+    // A different task can be inspected without replacing the tracked task.
+    if (publicationInspection && (!publicationInspection.task
+        || publicationInspection.task.publicationId !== flow.task?.publicationId)) return publicationInspection;
+    return {task:flow.task, message:flow.task ? flow.message : ''};
+  }
+
+  function isManualPublicationAction(task) {
+    return ['pending_authorization','actual_unknown'].includes(task?.status);
+  }
+
+  function canDispatchPublication(data, task) {
+    return !!host.session?.user?.userId && isManualPublicationAction(task)
+      && task.projectId === data.selectedProjectId && !data.flow.publishDenied
+      && !publicationEditingLocked(data.flow) && data.flow.task?.publicationId !== task.publicationId
+      && !data.pendingEdits && !data.creatingDraft && !data.discoveringDrafts
+      && !data.loadingPublication && !data.creatingPublication;
+  }
+
   async function dispatchPublicationTask() {
-    const data = engineering, task = data.publication, epoch = host.epoch;
-    const current = () => !disposed && epoch === host.epoch && data === engineering && task?.projectId === data.selectedProjectId;
-    const eligible = () => current() && data.publication === task && !data.pendingEdits && !simpleFlowLocked(data)
-      && !data.creatingDraft && !data.discoveringDrafts && !data.flow.publishDenied
-      && data.flow.task?.publicationId !== task?.publicationId && !data.loadingPublication;
-    if (!host.session?.user?.userId || !eligible() || data.dispatchingPublication
-        || !['pending_authorization','actual_unknown'].includes(task?.status)) return;
+    const data = engineering, flow = data.flow, {task} = publicationDetail(data), epoch = host.epoch;
+    const current = () => !disposed && epoch === host.epoch && data === engineering
+      && flow === data.flow && host.path === '/engineering' && task?.projectId === data.selectedProjectId;
+    const eligible = () => current() && publicationDetail(data).task === task && canDispatchPublication(data, task);
+    if (data.dispatchingPublication || !eligible()) return;
     const reconcile = task.status === 'actual_unknown';
     data.dispatchingPublication = true;
-    data.publicationMessage = reconcile ? '正在受理只读核查…' : '正在受理派发…';
+    data.publicationInspection = {task, message:reconcile ? '正在受理只读核查…' : '正在受理派发…'};
     renderEngineering();
     try {
       await submitPublication({task, reconcile, manual:true, eligible});
-      if (current() && data.flow.task) data.publicationMessage = data.flow.message;
+      if (current() && flow.task?.publicationId === task.publicationId)
+        data.publicationInspection = null;
     } finally {
-      if (current()) {data.dispatchingPublication = false; renderEngineering();}
+      if (data === engineering && flow === data.flow) {
+        data.dispatchingPublication = false;
+        if (current()) renderEngineering();
+      }
     }
   }
 
   function simpleFlowLocked(data = engineering) {
-    return publicationEditingLocked(data.flow);
+    return data.dispatchingPublication || publicationEditingLocked(data.flow);
   }
 
   function legacyPublicationBusy(data = engineering) {
     return data.loadingPublication || data.loadingDraftArtifact || data.savingDraftArtifact
-      || data.loadingPublicationSource || data.creatingPublication || data.dispatchingPublication;
+      || data.loadingPublicationSource || data.creatingPublication;
   }
 
   function simpleClient(onProgress = () => {}, generation) {
@@ -1581,6 +1599,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     stopSimplePolling();
     const generation = data.flow.generation + 1;
     data.flow = createPublicationState(generation);
+    data.publicationInspection = null;
+    data.dispatchingPublication = false;
     data.selectionSerial++;
     data.draftDiscoverySerial++;
     data.discoveringDrafts = false; data.draftsLoaded = false;
@@ -1628,6 +1648,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         expectedActiveRevisionId:project.activeRevisionId ?? null, reviewForwarding:includeMappingReview&&host.context?.business === 'forward'});
       if (data !== engineering || generation !== flow.generation) return;
       flow.review = review; flow.task = review.task; flow.phase = 'review'; flow.message = '配置检查通过。';
+      data.publicationInspection = null;
       flow.nodeId = task.nodeId; flow.nodes = [task.nodeId]; renderEngineering();
     } catch (error) {
       if (data !== engineering || generation !== flow.generation || !flowFailure(error, '原任务核对失败。')) return;
@@ -1636,7 +1657,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if (recovery.error?.status === 401) {expireSession(); return;}
       flow.review = null;
       if (recovery.kind === 'editable') {
-        flow.task = recovery.task; data.publication = recovery.task; flow.phase = 'review_error';
+        flow.task = recovery.task; data.publicationInspection = null; flow.phase = 'review_error';
         flow.nodeOffline = error.code === 'PUBLICATION_NODE_OFFLINE';
         if (flow.nodeOffline) flow.phase = 'pending';
         flow.message = flow.nodeOffline ? error.message : `${error.message} 原任务已核实尚未下发，可直接修改草稿，修正后重新检查；不会自动创建或下发任务。`;
@@ -1654,7 +1675,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   async function prepareSimplePublication({includeMappingReview=true}={}) {
     const data = engineering;
     const flow = data.flow;
-    if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts
+    if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || data.dispatchingPublication
         || legacyPublicationBusy(data)
         || ["preparing", "submitting", "publishing"].includes(flow.phase)) return;
     if (flow.publishDenied) return;
@@ -1711,7 +1732,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         expectedActiveRevisionId: project.activeRevisionId ?? null, runtimeModelBase64, reviewForwarding: includeMappingReview&&host.context?.business === 'forward'});
       if (flow.generation !== generation) return;
       flow.review = review; flow.task = review.task; flow.phase = "review";
-      data.publication = review.task;
+      data.publicationInspection = null;
       dom.querySelector("#publication-task-id").value = review.task.publicationId;
       dom.querySelector("#publication-create-id").value = review.task.publicationId;
       dom.querySelector("#publication-create-source-version").value = review.revisionRowVersion;
@@ -1785,7 +1806,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     const data = engineering, flow = data.flow;
     const revisionId = requestedRevision || (flow.phase==='pending' ? flow.task?.revisionId : data.channelRevisionId);
     const originalPending = ()=>flow.phase==='pending' && flow.task?.revisionId===revisionId;
-    if (['restoring','restore_error','preparing','submitting','publishing','waiting','unknown'].includes(flow.phase)
+    if (data.dispatchingPublication || ['restoring','restore_error','preparing','submitting','publishing','waiting','unknown'].includes(flow.phase)
         || (flow.dispatchAttempted && flow.task && !['failed','rejected','expired'].includes(flow.task.status))) return;
     if (flow.publishClick || !revisionId || (revisionId !== data.channelRevisionId && !originalPending()) || data.pendingEdits) return;
     flow.publishClick = true;flow.inline=true;flow.openMonitor=openMonitor&&host.context?.business==='auxiliary';flow.startedAt=Date.now();data.view='setup';
@@ -2076,8 +2097,6 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     const published = !!engineering.projects.find(project => project.projectId === event.currentTarget.value)?.activeRevisionId;
     if (engineering.view !== 'backup') engineering.view = published ? 'overview' : 'setup';
     engineering.browsingPublished = published;
-    engineering.publication = null;
-    engineering.publicationMessage = "";
     engineering.publicationCreateMessage = "";
     engineering.publicationLookupSerial++;
     engineering.loadingPublication = false;
