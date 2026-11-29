@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Verify product archives and control existing services."""
+"""Verify product archives and maintain existing deployments."""
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import fcntl
 import grp
@@ -410,13 +411,16 @@ def _stage_installation(package: Path, plan: dict, *, check_runtime: bool = True
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, epilog="New installations use install/bin/install.py --business.")
-    parser.add_argument("action", choices=["verify", "start", "stop", "status"])
+    parser.add_argument("action", choices=["verify", "start", "stop", "status", "update"])
     parser.add_argument("--package", type=Path)
     parser.add_argument("--scenario", choices=["forward", "auxiliary", "central", "unconfigured"])
     parser.add_argument("--role", choices=["combined", "center", "node"])
     parser.add_argument("--mode", choices=["user", "systemd"])
+    parser.add_argument("--expected-package-id", help="Require this installed package before updating")
     parser.add_argument("--prefix", type=Path, default=Path("/opt/powercomm"))
     args = parser.parse_args()
+    if args.expected_package_id is not None and args.action != "update":
+        parser.error("--expected-package-id applies only to update")
     if args.action == "verify":
         if args.package is None:
             parser.error("verify requires --package")
@@ -426,12 +430,22 @@ def main() -> int:
         result = {"verified": manifest["packageId"], "components": manifest["components"],
                   "releaseEligible": manifest.get("releaseEligible", False)}
     else:
-        record, release, _ = runtime.load_deployment(args.prefix / "deployment.json")
-        if ((args.scenario and args.scenario != record["scenario"])
-                or (args.role and args.role != record["role"]) or (args.mode and args.mode != record["mode"])):
-            raise ValueError("Installed scenario, role and service-control mode cannot be changed")
-        result = {"start": lambda: runtime.start(record, release), "stop": lambda: runtime.stop(record),
-                  "status": lambda: runtime.status(record)}[args.action]()
+        expected = {"scenario": args.scenario, "role": args.role, "mode": args.mode}
+        if args.action == "update":
+            from release_update import UpdateError, update
+            try:
+                result = update(args.prefix, args.package, expected | {"packageId": args.expected_package_id})
+            except UpdateError as error:
+                print(str(error), file=sys.stderr)
+                return 1
+        else:
+            lock = runtime.deployment_lock(args.prefix) if args.action in {"start", "stop"} else nullcontext()
+            with lock:
+                record, release, _ = runtime.load_deployment(args.prefix / "deployment.json")
+                if any(record[key] != value for key, value in expected.items() if value is not None):
+                    raise ValueError("Installed scenario, role and service-control mode cannot be changed")
+                result = {"start": lambda: runtime.start(record, release), "stop": lambda: runtime.stop(record),
+                          "status": lambda: runtime.status(record)}[args.action]()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
@@ -440,5 +454,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
-        print("Deployment operation failed; no automatic overwrite, upgrade or database recovery is performed", file=sys.stderr)
+        print("Deployment operation failed; inspect the package, installation record or protected service logs", file=sys.stderr)
         sys.exit(1)

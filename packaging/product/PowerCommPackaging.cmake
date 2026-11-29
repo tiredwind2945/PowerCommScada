@@ -11,6 +11,7 @@ foreach(_component IN ITEMS Forward Scada)
     install(PROGRAMS "${CMAKE_CURRENT_LIST_DIR}/deploy.py"
         DESTINATION share/powercomm/product COMPONENT ${_component})
     install(FILES "${CMAKE_CURRENT_LIST_DIR}/package.py" "${CMAKE_CURRENT_LIST_DIR}/runtime.py"
+        "${CMAKE_CURRENT_LIST_DIR}/release_update.py"
         "${CMAKE_CURRENT_LIST_DIR}/instance_backup.py" "${CMAKE_CURRENT_LIST_DIR}/instance_storage.py"
         "${CMAKE_CURRENT_LIST_DIR}/instance_tasks.py"
         "${CMAKE_CURRENT_LIST_DIR}/instance_host.py" "${CMAKE_CURRENT_LIST_DIR}/instance_maintenance.py"

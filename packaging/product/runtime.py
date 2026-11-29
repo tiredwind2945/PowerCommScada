@@ -17,6 +17,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
@@ -28,11 +29,12 @@ from package import load_json_object, runtime_environment, verify_package
 _children: dict[int, subprocess.Popen] = {}
 
 
-def atomic_json(path: Path, value: dict) -> None:
+def atomic_json(path: Path, value: dict, *, mode: int = 0o600) -> None:
     temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex)
     try:
         descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            os.fchmod(stream.fileno(), mode)
             json.dump(value, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
             stream.flush()
@@ -45,6 +47,40 @@ def atomic_json(path: Path, value: dict) -> None:
             os.close(descriptor)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def user_service_name(root: Path) -> str:
+    return 'powercommscada-' + hashlib.sha256(os.fsencode(root)).hexdigest()[:16] + '.service'
+
+
+@contextlib.contextmanager
+def instance_install_lock(root: Path):
+    name = f'powercomm-install-{os.geteuid()}-{hashlib.sha256(os.fsencode(root)).hexdigest()}.lock'
+    path = Path(tempfile.gettempdir()) / name
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(descriptor, 'r+') as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError("Invalid instance installation lock")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+@contextlib.contextmanager
+def deployment_lock(prefix: Path, *, updating: bool = False):
+    record = load_json_object(private_file(prefix / 'deployment.json'))
+    with contextlib.ExitStack() as locks:
+        if record.get('schemaVersion') == 5:
+            locks.enter_context(instance_install_lock(prefix.parent))
+        descriptor = os.open(prefix / '.install.lock', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, 'r') as lock:
+            if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+                raise ValueError("Invalid deployment lock")
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            pending = prefix / 'pending-update.json'
+            if not updating and (pending.exists() or pending.is_symlink()):
+                raise ValueError("Interrupted program update requires reconciliation")
+            yield
 
 
 def private_file(path: Path, *, secret: bool = False) -> Path:
@@ -508,8 +544,8 @@ def stop_process(item: dict, package_id: str, timeout: float = 15) -> None:
         child.wait(timeout=2)
 
 
-def start_user(record: dict, release: Path, timeout: float = 25) -> dict:
-    with runtime_lock(record) as directory:
+def start_user(record: dict, release: Path, timeout: float = 25, *, locked_directory=None) -> dict:
+    with (runtime_lock(record) if locked_directory is None else contextlib.nullcontext(locked_directory)) as directory:
         assert_maintenance_released(record)
         from instance_generation import resolve
         selected = record if record.get('schemaVersion') in {4, 5} else resolve(record)
@@ -597,9 +633,9 @@ def systemd_action(record: dict, action: str) -> None:
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
-def start(record: dict, release: Path, timeout: float = 25) -> dict:
+def start(record: dict, release: Path, timeout: float = 25, *, locked_directory=None) -> dict:
     if record["mode"] == "user":
-        return start_user(record, release, timeout)
+        return start_user(record, release, timeout, locked_directory=locked_directory)
     assert_maintenance_released(record)
     from instance_generation import resolve
     resolve(record)  # systemd generation selection is deliberately unsupported.
@@ -617,11 +653,11 @@ def assert_maintenance_released(record: dict) -> None:
         raise ValueError("Maintenance requires reconciliation before startup")
 
 
-def stop(record: dict) -> dict:
+def stop(record: dict, *, locked_directory=None) -> dict:
     if record["mode"] == "systemd":
         systemd_action(record, "stop")
         return status(record)
-    with runtime_lock(record) as directory:
+    with (runtime_lock(record) if locked_directory is None else contextlib.nullcontext(locked_directory)) as directory:
         state = load_state(directory)
         failures = []
         for component in ("Forward", "Scada"):
@@ -680,6 +716,12 @@ def main() -> int:
     parser.add_argument("--deployment", type=Path, required=True)
     parser.add_argument("--component", choices=["Forward", "Scada"])
     args = parser.parse_args()
+    if args.action in {"start", "stop"}:
+        with deployment_lock(args.deployment.parent):
+            record, release, _ = load_deployment(args.deployment)
+            result = start(record, release) if args.action == "start" else stop(record)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
     record, release, _ = load_deployment(args.deployment)
     if args.action == "ready":
         if args.component != "Scada" or "Scada" not in record["components"]:
@@ -704,9 +746,7 @@ def main() -> int:
             if name in os.environ:
                 env[name] = os.environ[name]
         os.execve(command[0], command, env)
-    result = {"start": lambda: start(record, release), "stop": lambda: stop(record),
-              "status": lambda: status(record)}[args.action]()
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(status(record), ensure_ascii=False, indent=2))
     return 0
 
 

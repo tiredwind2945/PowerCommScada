@@ -41,6 +41,16 @@ Ubuntu 启用 AppArmor 非特权用户命名空间限制时，安装器通过管
 
 `installation.json` 记录安装业务、服务方式和阶段。`install/deployment.json` 为 v5 固定业务记录；程序、配置和数据分别位于 `install/`、`config/`、`data/`。用户服务名为 `powercommscada-<实例目录摘要>.service`。
 
+程序原地更新使用现有运维入口。已有实例继续使用原业务、服务方式、工程、数据库、账号、凭据和配置。
+
+```sh
+python3 /absolute/instance/install/current/share/powercomm/product/deploy.py update \
+  --prefix /absolute/instance/install \
+  --package /absolute/path/powercommscada.tar.gz
+```
+
+`--prefix` 指包含 `deployment.json` 的程序目录。第一次引入此命令时可使用新版源码中的 `packaging/product/deploy.py`。更新先暂存完整包中的原安装组件，随后切换程序版本。原来运行的服务按原方式重启，启动失败时自动切回原版本并尝试恢复服务。原来停止的服务保持停止。若更新被中断或回退未完成，执行同一个 `update` 命令并省略 `--package` 恢复原版本。业务存储的迁移和实例恢复各走自己的维护流程。
+
 临时进程模式可使用包内控制器：
 
 ```sh

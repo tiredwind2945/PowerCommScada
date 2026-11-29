@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -70,8 +68,7 @@ def user_systemctl(*arguments: str, check=True) -> subprocess.CompletedProcess:
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
 
 
-def service_name(root: Path) -> str:
-    return 'powercommscada-' + hashlib.sha256(str(root).encode()).hexdigest()[:16] + '.service'
+service_name = runtime.user_service_name
 
 
 def stop_instance(root: Path) -> None:
@@ -231,11 +228,7 @@ def install(package: Path, root: Path, business: str, port: int, service: str = 
             user_systemctl('show-environment')
             if prepared_pdf is not None:
                 pdf_runtime.check_user_service_environment(source, prepared_pdf)
-        lock_path = Path(tempfile.gettempdir()) / ('powercomm-install-' + str(os.geteuid()) + '-'
-                    + hashlib.sha256(str(root).encode()).hexdigest() + '.lock')
-        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, 'w') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with runtime.instance_install_lock(root):
             print(f'即将全新安装{BUSINESSES[business]}：{root}\n该目录内原程序、工程、数据库、账号和凭据将全部删除，不备份、不迁移。', flush=True)
             erase_instance(root, port=port)
             root.mkdir(mode=0o700, parents=True)

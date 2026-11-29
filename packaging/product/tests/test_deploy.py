@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from fixtures import deploy, install_fixture, make_package, package
+import release_update
 import runtime
 
 
@@ -74,6 +75,56 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(set(manifest['requiredFiles']),{'Scada'})
         self.assertEqual(set(record['configRefs']),{'scada','scadaSecrets'})
         self.assertTrue(manifest['sourceManifestSha256'])
+
+    def test_program_update_preserves_existing_paths_and_component_selection(self):
+        previous, old_release = install_fixture(self.directory)
+        prefix = Path(previous['prefix'])
+        source = self.directory / 'candidate'
+        manifest = make_package(source)
+        manifest['packageId'] = 'fixture-2'
+        (source / 'manifest.json').write_text(json.dumps(manifest))
+        config = Path(previous['configRefs']['scada'])
+        original_config = config.read_bytes()
+        project = Path(previous['dataDir']) / 'scada' / 'existing-project'
+        project.write_text('preserved')
+
+        with patch.object(release_update, 'service_running', return_value=False), \
+                patch.object(release_update, 'stop_release'), patch.object(release_update, 'start_release') as start:
+            result = release_update.update(prefix, source, {})
+
+        updated, release, _ = runtime.load_deployment(prefix / 'deployment.json')
+        self.assertEqual(result['status'], 'updated')
+        self.assertEqual(updated, dict(previous, packageId='fixture-2',
+                                       sourceManifestSha256=updated['sourceManifestSha256']))
+        self.assertFalse((release / 'bin/powercomm-forwarderd').exists())
+        self.assertTrue(old_release.is_dir())
+        self.assertFalse((prefix / 'pending-update.json').exists())
+        self.assertEqual(config.read_bytes(), original_config)
+        self.assertEqual(project.read_text(), 'preserved')
+        start.assert_not_called()
+
+    def test_program_update_restores_previous_release_if_start_fails(self):
+        previous, old_release = install_fixture(self.directory)
+        prefix = Path(previous['prefix'])
+        source = self.directory / 'candidate'
+        manifest = make_package(source)
+        manifest['packageId'] = 'fixture-broken'
+        (source / 'manifest.json').write_text(json.dumps(manifest))
+
+        with patch.object(release_update, 'service_running', return_value=True), \
+                patch.object(release_update, 'stop_release') as stop, \
+                patch.object(release_update, 'start_release', side_effect=[RuntimeError('startup failed'), None]) as start:
+            with self.assertRaisesRegex(release_update.UpdateError, 'previous release was restored'):
+                release_update.update(prefix, source, {})
+
+        restored, release, _ = runtime.load_deployment(prefix / 'deployment.json')
+        self.assertEqual(restored, previous)
+        self.assertEqual(release, old_release)
+        self.assertEqual([call.args[0]['packageId'] for call in stop.call_args_list],
+                         ['fixture-1', 'fixture-broken'])
+        self.assertEqual([call.args[0]['packageId'] for call in start.call_args_list],
+                         ['fixture-broken', 'fixture-1'])
+        self.assertFalse((prefix / 'pending-update.json').exists())
 
     def test_forward_combined_install_has_one_entry_and_scoped_local_node(self):
         record,release=install_fixture(self.directory,'forward','combined')

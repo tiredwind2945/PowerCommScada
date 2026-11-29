@@ -2,11 +2,13 @@
 
 日期：2026-11-25。普通入口 `install/bin/install.py`，固定 Linux 用户模式 combined。软件归档仍使用 manifest v2，不拆分业务内核。该入口不升级、迁移或兼容旧实例，替代 v4 的网页首次选择和空白重选。
 
-2026-11-29 起，v5 是产品唯一的新安装方式。单文件安装器调用同一流程。`deploy.py` 提供包核验与既有实例启停、状态查询。
+2026-11-29 起，v5 是产品唯一的新安装方式。单文件安装器调用同一流程。`deploy.py update` 读取部署记录和安装回执，以现有服务方式替换程序，保留原业务、数据、账号、凭据和配置。
 
 安装参数 `--package`、`--directory`、`--business forward|auxiliary|central`、`--port`、`--service user|process`。业务可以在交互安装终端选择；非交互必须明确传入。每次安装先提示全部删除，再正常停止指定目录所属服务、进程及数据库，删除整棵目录，初始化全新实例。旧库及凭据不作为新安装输入。启用 MySQL AppArmor 的主机在清理前核验精确数据目录授权；缺少时由 sudo 安装步骤仅追加 owner 目录规则并重载原 profile，不关闭限制、不更改共享数据库。包校验失败、系统目录授权失败、目录范围不安全、进程无法停止或端口仍被占用时拒绝清理，不影响其他实例或共享 MySQL。
 
 `<root>/install/deployment.json` 字段沿用 v2 的 packageId/productVersion/prefix/configDir/dataDir/configRefs/services/sourceManifestSha256/installedAt，`schemaVersion:5`，`scenario` 是确定业务，`role:combined`、`mode:user`、`components:[Forward,Scada]`，新增整数 `entryPort`。三个目录固定 `<root>/install`、`<root>/config`、`<root>/data`。不得手改记录转换业务。
+
+程序更新使用完整 manifest v2 包并沿用原安装组件。切换仅更新发布指针、部署记录的包身份和安装回执的包 ID。更新前运行的实例须通过原启动就绪检查，失败回到原包身份并启动原服务。原来停止的实例保持停止。中断更新保留私有 `pending-update.json`，由 `deploy.py update --prefix <程序目录>` 恢复原发布。部署记录仍为 v5。
 
 原生创建参数必须包含 `--instance --business <已安装业务> --initialize-instance --initialize-only`；记录业务为固定值，版本 1，实例 ID 和安装回执全新生成。正常启动核对部署业务与 SQLite，拒绝 version0、旧控制 schema、其他业务或重选版本，不迁移。实例控制 SQLite、Forward 配置/队列 SQLite 和平台 MySQL 仍各有自己的仓储及事务边界。
 

@@ -39,10 +39,11 @@ python3 packaging/product/deploy.py verify --package /absolute/path/to/package.t
 
 新实例统一使用完整包内的 `install/bin/install.py` 或同一安装器的单文件交付。安装时确定采集转发、辅控或集控。采集转发使用本机 SQLite，辅控和集控使用实例专属 MySQL。默认注册同机用户服务，隔离环境可用进程模式启动同一类实例。 [安装操作](ONE-CLICK.md) · [部署 v5](../../contracts/deployment/v5/README.md)
 
-`deploy.py` 用于核验软件归档以及启停、查询既有部署。历史中心、节点和同机记录继续按原配置和角色读取。
+`deploy.py` 用于核验软件归档，以及按原记录启停、查询和原地更新既有部署。历史中心、节点和同机记录继续按原配置和角色读取。更新入口只切换程序版本，原来运行的服务启动失败时回退。既有旧版实例的恢复代次绑定须完成单独的恢复维护后再更新。
 
 ```sh
 python3 packaging/product/deploy.py verify --package /absolute/path/to/package.tar.gz
+python3 packaging/product/deploy.py update --prefix /absolute/instance/install --package /absolute/path/to/package.tar.gz
 python3 packaging/product/runtime.py status --deployment /absolute/instance/install/deployment.json
 ```
 
@@ -62,7 +63,7 @@ glibc 方案只能限制部分保留；真实大工程 JSON 必须另验回收�
 
 默认 `--mode user`，可使用具有相应权限的私有用户目录或临时测试目录。systemd 模式保留 `ProtectHome` / `PrivateTmp` 隔离，因此安装、配置和数据目录均禁止位于 `/home`、`/root`、`/tmp`、`/var/tmp` 或 `/run/user` 下；不通过放松单元隔离绕过路径限制。`--mode systemd` 的安装需要显式 `--provision-system` 才能创建/复用服务账号与注册单元，安装不启动服务；实际主机注册、账号权限、启停与重启本轮仍单列待验证，不因单元文件生成而宣称通过。Windows 仅同步统一预设和角色规则，构建/运行库/安装与服务管理实际待验证。
 
-当前不提供升级、回滚、自动数据库准备、远程证书签发、自动续期、场景转换、旧配置归属接管或自动工程激活。已有 Forward 的归属维护沿[原流程](../../docs/forward/configuration-authority.md)，新部署入口不自动迁移它。实际结果、失败及未覆盖范围见[验证记录](../../docs/verification/统一构建与场景部署验证记录-2026-10-23.md)。
+程序更新的适用范围见[运行维护](ONE-CLICK.md#运行维护)。已有 Forward 的归属维护沿[原流程](../../docs/forward/configuration-authority.md)。历史部署的验证边界见[验证记录](../../docs/verification/统一构建与场景部署验证记录-2026-10-23.md)。
 
 ## 辅控开发包联合验收
 
