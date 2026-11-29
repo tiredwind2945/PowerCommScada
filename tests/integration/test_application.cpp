@@ -277,6 +277,23 @@ void TestApplication::admitsOnlyRegisteredForwardAndRevokesPreviousSession()
     QVERIFY2(application.start(&error), qPrintable(error));
     QVERIFY(application.forwardListeningPort() != 0);
 
+    application.stop();
+    QVERIFY2(application.start(&error), qPrintable(error));
+    QVERIFY(application.forwardListeningPort() != 0);
+    QNetworkAccessManager healthClient;
+    int healthStatus = 0;
+    const auto health = requestJson(&healthClient, "GET",
+        QUrl(QStringLiteral("http://127.0.0.1:%1/api/v1/health").arg(application.listeningPort())),
+        &healthStatus);
+    QCOMPARE(healthStatus, 200);
+    const auto checks = health.value("checks").toArray();
+    for (const auto &name : {QStringLiteral("input-binding-projections"), QStringLiteral("protocol-events")}) {
+        int count = 0;
+        for (const auto &check : checks)
+            if (check.toObject().value("name") == name) ++count;
+        QCOMPARE(count, 1);
+    }
+
     QFile helloFile(QStringLiteral(FORWARD_CONTRACT_DIR "/examples/forward-hello-transport-v2.json"));
     QVERIFY(helloFile.open(QIODevice::ReadOnly));
     const QByteArray hello = helloFile.readAll();

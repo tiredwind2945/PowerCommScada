@@ -63,6 +63,7 @@ class AuditJournal;
 class HttpPerformanceMonitor;
 struct RecoveryRuntimeState;
 class PointCheckpointService;
+struct PartitionHistoryMetrics;
 class PublicationDispatchService;
 class PublicationBatchService;
 class PublicationBatchHttpApi;
@@ -184,6 +185,7 @@ private:
     std::unique_ptr<ForwardIngress> m_forwardIngress;
     std::unique_ptr<PointCheckpointService> m_pointCheckpointService;
     std::unique_ptr<history::HistoryBatchQueue> m_historyBatchQueue;
+    std::shared_ptr<PartitionHistoryMetrics> m_partitionHistoryMetrics;
     QMetaObject::Connection m_historyBatchConnection;
     std::unique_ptr<PublicationDispatchService> m_publicationDispatch;
     std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> m_partitionBudget;

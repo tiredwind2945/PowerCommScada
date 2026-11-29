@@ -356,12 +356,6 @@ bool Application::start(QString *error)
             [this](const alarm::AlarmRule &rule){return m_forwardIngress?m_forwardIngress->channelState(rule.nodeId,rule.projectId,rule.configRevision,rule.channelId):ForwardChannelStateMonitor::unknown();});
     }
     if (m_config.forwardIngress.enabled && m_businessProfile.selected()) {
-        m_health.addCheck(QStringLiteral("input-binding-projections"), [] {
-            const auto stats=integration::forward_::FrameworkAppRuntimeModelValidator::inputBindingCacheMetrics();
-            return HealthCheckResult{QStringLiteral("ok"),
-                QStringLiteral("entries=%1; chargedBytes=%2; hits=%3; misses=%4; evictions=%5")
-                    .arg(stats.entries).arg(stats.chargedBytes).arg(stats.hits).arg(stats.misses).arg(stats.evictions)};
-        });
         if (!m_forwardIngress)
             m_forwardIngress = std::make_unique<ForwardIngress>();
         if (m_config.forwardIngress.nodeTrustMode=="database_v1") {
@@ -379,8 +373,9 @@ bool Application::start(QString *error)
         }
         if(m_config.forwardIngress.partitionedPublication){
             const auto factory=createMySqlPublicationTaskRepositoryFactory(m_config.identity,m_secrets);
-            auto historyMetrics=std::make_shared<PartitionHistoryMetrics>();
-            auto historyFactory=createMySqlPartitionHistoryFactory(m_config.identity,m_secrets,historyMetrics);
+            m_partitionHistoryMetrics = std::make_shared<PartitionHistoryMetrics>();
+            auto historyFactory = createMySqlPartitionHistoryFactory(
+                m_config.identity, m_secrets, m_partitionHistoryMetrics);
             auto *alarms=m_alarmPipeline.get();
             if (!m_forwardIngress->setPartitionHistoryFactory([historyFactory,alarms](const auto &plan)
                 -> std::optional<integration::forward_::PartitionFrameReceiver::DeltaConsumer> {
@@ -407,11 +402,6 @@ bool Application::start(QString *error)
                 if(!alarms)return false;
                 auto result=alarms->partitionBoundary(snapshot);result.waitForFinished();return result.result();
             });
-            m_health.addCheck(QStringLiteral("partition-history"),[historyMetrics] {
-                return HealthCheckResult{historyMetrics->failures.load()==0?QStringLiteral("ok"):QStringLiteral("degraded"),
-                    QStringLiteral("分区历史：批次 %1，样本 %2，失败尝试 %3")
-                        .arg(historyMetrics->batches.load()).arg(historyMetrics->samples.load()).arg(historyMetrics->failures.load())};
-            });
             if(!m_scopeRuntime||!m_forwardIngress->configurePartitionRuntime(
                 [factory]{QString error;return factory(&error);},m_partitionBudget,
                 [scope=m_scopeRuntime](QStringView project,QStringView,QStringView revision){return scope->guardCommittedRevision(project,revision);},
@@ -426,11 +416,6 @@ bool Application::start(QString *error)
             [this](const QString &project,const QString &revision,bool ready){if(m_scopeRuntime&&ready)m_scopeRuntime->reload(project,true,revision);});
         if (m_config.identity.enabled && !m_connectionJournal)
             m_connectionJournal=createForwardConnectionJournal(m_config.identity,m_secrets,m_config.auditJournal);
-        m_health.addCheck("protocol-events",[this]{
-            if(!m_forwardIngress)return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("协议事件入口未运行")};
-            const auto s=m_forwardIngress->protocolEventStats();
-            return HealthCheckResult{s["failed"].toString()=="0"&&s["capacityRejected"].toString()=="0"?QStringLiteral("ok"):QStringLiteral("degraded"),QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact))};
-        });
         if(m_config.identity.enabled&&!m_networkJournal){
             m_networkJournal=createForwardNetworkJournal(m_config.identity,m_secrets,m_config.auditJournal);
             m_networkObservations=std::make_unique<ForwardNetworkObservations>([this](identity::audit::AuditEvent e){return m_networkJournal&&m_networkJournal->append(std::move(e));},std::function<qint64()>{},m_networkJournal->generation());
@@ -948,6 +933,7 @@ void Application::stopServices()
         m_publicationDispatch->stop();
     }
     if (m_forwardIngress) m_forwardIngress->stop();
+    m_partitionHistoryMetrics.reset();
     stopNetworkJournal();
     if (m_connectionJournal) {
         m_connectionJournal->stop();const auto s=m_connectionJournal->stats();
@@ -1086,6 +1072,31 @@ quint16 Application::forwardListeningPort() const
 
 void Application::registerRoutes()
 {
+    if (m_config.forwardIngress.enabled && m_businessProfile.selected()) {
+        m_health.addCheck(QStringLiteral("input-binding-projections"), [] {
+            const auto stats=integration::forward_::FrameworkAppRuntimeModelValidator::inputBindingCacheMetrics();
+            return HealthCheckResult{QStringLiteral("ok"),
+                QStringLiteral("entries=%1; chargedBytes=%2; hits=%3; misses=%4; evictions=%5")
+                    .arg(stats.entries).arg(stats.chargedBytes).arg(stats.hits).arg(stats.misses).arg(stats.evictions)};
+        });
+        if (m_config.forwardIngress.partitionedPublication) {
+            m_health.addCheck(QStringLiteral("partition-history"), [this] {
+                const auto *metrics = m_partitionHistoryMetrics.get();
+                if (!metrics)
+                    return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("分区历史未装配")};
+                const auto failures = metrics->failures.load();
+                return HealthCheckResult{failures == 0 ? QStringLiteral("ok") : QStringLiteral("degraded"),
+                    QStringLiteral("分区历史：批次 %1，样本 %2，失败尝试 %3")
+                        .arg(metrics->batches.load()).arg(metrics->samples.load()).arg(failures)};
+            });
+        }
+        m_health.addCheck("protocol-events",[this]{
+            if(!m_forwardIngress)return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("协议事件入口未运行")};
+            const auto s=m_forwardIngress->protocolEventStats();
+            return HealthCheckResult{s["failed"].toString()=="0"&&s["capacityRejected"].toString()=="0"?QStringLiteral("ok"):QStringLiteral("degraded"),QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact))};
+        });
+    }
+
     if (!m_webShellHttpApi) m_webShellHttpApi = std::make_unique<WebShellHttpApi>();
     QSet<QString> documentPaths;
     for (const QString &path : m_webShellHttpApi->documentRoutes()) {
