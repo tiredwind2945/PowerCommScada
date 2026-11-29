@@ -13,7 +13,7 @@ python3 web/dev/prototypes/aux-control-review-v2/preview.py --port 8012 --bind 1
 ```
 
 - v2 首页：<http://127.0.0.1:8012/#overview>
-- 原版对照：<http://127.0.0.1:8012/prototypes/aux-control-review/#overview>
+- 旧版的设计记录与示例数据见 [原型档案](../aux-control-review/README.md)。
 - 原版已有预览地址（8000）不变；本脚本同时提供共用设备卡片和前端纯模块依赖。
 
 ## 本轮变化

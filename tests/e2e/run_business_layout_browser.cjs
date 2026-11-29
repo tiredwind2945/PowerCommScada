@@ -34,6 +34,16 @@ const {chromium} = require(require.resolve('playwright', {paths: [path.resolve(_
           assert.ok(report.passed, name + ': ' + report.text);
         } else if (mode === 'editor') {
           await page.locator('.pc-equipment-layout').waitFor({state: 'visible', timeout: 20000});
+        } else if (mode === 'runtime') {
+          const surface = page.locator('.aux-prototype-host');
+          await surface.locator('.bottom-navigation').waitFor({state: 'visible'});
+          if (name === 'monitoring-links-view') {
+            const drawer = surface.getByRole('dialog');
+            await drawer.getByRole('button', {name: '关闭设备详情'}).click();
+          }
+          await surface.locator('.bottom-navigation [data-view="fire"]').click();
+          await surface.locator('[data-mode="cards"]').click();
+          await surface.locator('.aux-device-list tbody tr[data-dom-key]').first().waitFor({state: 'visible'});
         } else {
           await page.waitForFunction(() => document.body.innerText.length > 300);
         }
@@ -45,14 +55,17 @@ const {chromium} = require(require.resolve('playwright', {paths: [path.resolve(_
       }
     }
     for (const name of ['auxiliary-refresh', 'auxiliary-navigation', 'auxiliary-environment-overview',
-      'auxiliary-professional-overview', 'auxiliary-topology']) {
+      'auxiliary-professional-overview', 'auxiliary-topology', 'auxiliary-overview-v2', 'monitoring-links']) {
       await check(name, `/tests/${name}.html`, 'checks');
     }
     for (const name of ['auxiliary-monitoring', 'monitoring-checks', 'monitoring-import']) {
       await check(name, `/tests/${name}.html`, 'editor');
     }
-    for (const name of ['aux-control-review', 'aux-device-cards-review']) {
-      await check(name, `/prototypes/${name}/`, 'preview');
+    for (const name of ['auxiliary-topology-view', 'monitoring-links-view']) {
+      await check(name, `/tests/${name}.html`, 'runtime');
+    }
+    for (const name of ['aux-control-review-v2', 'aux-device-cards-review']) {
+      await check(name, `/dev/prototypes/${name}/index.html`, 'preview');
     }
     console.log(JSON.stringify({passed: true, purpose: 'business-layout-isolated', results}, null, 2));
   } finally {

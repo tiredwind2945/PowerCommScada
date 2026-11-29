@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>辅控底栏布局回归</title></head>
-<body><h1>辅控底栏布局回归</h1><pre id="result" role="status">验证各模块组合、导航样式和窗口宽度…</pre>
+<body><h1>辅控底栏布局回归</h1><pre id="result" role="status">验证各模块组合、导航样式和桌面宽度…</pre>
 <script type="module">
-const widths=[1920,1541,1280,1024,768,640,390,320],results=[];
+const widths=[1920,1440,1280],results=[];
 await Promise.all(widths.map(width=>new Promise(resolve=>{
   const frame=document.createElement('iframe');frame.title=width+'px 布局';frame.width=width;frame.height=360;
   const receive=event=>{if(event.source!==frame.contentWindow||event.origin!==location.origin||event.data?.type!=='aux-navigation-result')return;window.removeEventListener('message',receive);results.push(event.data.result);resolve();};

@@ -1,7 +1,7 @@
 // In-memory API fixture: no request reaches a running engineering service.
 import {createStation,createEquipment} from '../features/equipment/model.mjs';
 import '../hosts/scada/scada.css';
-import '../features/auxiliary/native-surface.css';
+import '../features/auxiliary/v2/live-surface.css';
 import '../app/management-theme.css';
 import '../app/central-unified.css';
 import React,{useState} from 'react';

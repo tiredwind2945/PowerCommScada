@@ -10,6 +10,7 @@ const build = JSON.parse(await fs.readFile(path.join(buildRoot, 'web-build.json'
 const productionAssets = new Map(build.assets.map(item => [item.url,item]));
 const port = Number(process.env.POWERCOMM_HOME_PREVIEW_PORT || 18110);
 const projectSetupReview = process.env.POWERCOMM_HOME_PREVIEW_FLOW === 'project-setup';
+const auxiliaryPrototype = path.join(root, 'web/dev/prototypes/aux-control-review-v2');
 const entries = [
   {id:'ops',name:'运行监控',entryPath:'/ops'},
   {id:'engineering',name:'工程配置',entryPath:'/engineering'},
@@ -56,17 +57,21 @@ const server = http.createServer(async(req,res)=>{
       if(!modes[mode]?.some(entry=>entry.id==='ops')) { send(res,403,'text/plain; charset=utf-8','Preview workspace unavailable'); return; }
       const relative=url.pathname.slice('/review/auxiliary/'.length);
       if(!relative) {
-        let html=await fs.readFile(path.join(root,'web/dev/prototypes/aux-control-review/index.html'),'utf8');
+        let html=await fs.readFile(path.join(auxiliaryPrototype,'index.html'),'utf8');
         html=html.replace('<html lang="zh-CN"','<html class="review-gated" lang="zh-CN"');
         html=html.replace('</head>','<link rel="stylesheet" href="/assets/project-setup-runtime.css"><script type="module" src="/assets/project-setup-runtime.js"></script></head>');
         send(res,200,'text/html; charset=utf-8',html,{'Content-Security-Policy':csp.replace("style-src 'self'","style-src 'self' 'unsafe-inline'"),'X-Frame-Options':'DENY'});return;
       }
-      if(!/^(?:[a-z0-9-]+\.(?:css|js)|assets\/[a-zA-Z0-9._-]+\.(?:svg|png|jpg|webp))$/.test(relative)) {
+      if(!/^(?:[a-z0-9-]+\.(?:css|m?js)|assets\/[a-zA-Z0-9._-]+\.(?:svg|png|jpg|webp))$/.test(relative)) {
         send(res,404,'text/plain; charset=utf-8','Preview asset unavailable');return;
       }
       const extension=path.extname(relative);
-      const types={'.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp'};
-      send(res,200,types[extension],await fs.readFile(path.join(root,'web/dev/prototypes/aux-control-review',relative)));return;
+      const types={'.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp'};
+      send(res,200,types[extension],await fs.readFile(path.join(auxiliaryPrototype,relative)));return;
+    }
+    if(req.method==='GET' && projectSetupReview && modes[mode]?.some(entry=>entry.id==='ops')
+      && /^\/features\/auxiliary\/(?:device-cards\/(?:card-renderer|device-visuals)|point-budget|environment-overview(?:-render)?|navigation)\.mjs$/.test(url.pathname)) {
+      send(res,200,'text/javascript; charset=utf-8',await fs.readFile(path.join(root,'web',url.pathname.slice(1))));return;
     }
     if(req.method==='GET' && pages.has(url.pathname)) {
       if(url.pathname==='/engineering') {

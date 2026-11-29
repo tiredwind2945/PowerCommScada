@@ -1,10 +1,11 @@
+import {auxiliaryAsset} from '../features/auxiliary/native-assets.mjs';
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {EquipmentWorkspace} from '../workspaces/engineering/EquipmentWorkspace.jsx';
 import {createMonitoring} from '../features/auxiliary/monitoring.mjs';
 import {validateDirectory} from '../features/equipment/model.mjs';
 import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
-import {mountAuxiliarySurface} from '../features/auxiliary/native/runtime.mjs';
+import {mountAuxiliarySurface} from '../features/auxiliary/v2/runtime.mjs';
 
 let revision=1,directoryVersion=1,deny=false,savedCount=0,value=false,current=true;
 let directory={schemaVersion:1,projectId:'p',stations:[{stationId:'s',name:'隔离测试站',code:'TEST',description:''}],areas:[{areaId:'zone',stationId:'s',parentAreaId:'',type:'general',name:'防火一区 / 安防一区',code:'',description:'',sortOrder:0}],equipment:[]};
@@ -22,7 +23,7 @@ function snapshot(){
   return projectAuxiliarySnapshot({directory:published,revisionId:'r',projectName:'隔离测试工程',points,readings,alarms:[]});
 }
 const host=document.getElementById('surface');
-const runtime=mountAuxiliarySurface(host,{snapshot:snapshot(),asset:()=> 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E',onVisiblePoints:()=>{}});
+const runtime=mountAuxiliarySurface(host,{snapshot:snapshot(),asset:auxiliaryAsset,onVisiblePoints:()=>{}});
 function status(){document.getElementById('fixture-status').textContent=`已模拟保存 ${savedCount} 次 · 草稿版本 ${revision} · 目录版本 ${directoryVersion} · 已发布消防回路 ${published.equipment[1].auxiliaryMonitoring.circuit} · 布尔原值 ${value} · ${current?'当前有效':'陈旧'}`;}
 function repaint(){runtime.update(snapshot());status();}
 globalThis.fetch=async(input,options={})=>{

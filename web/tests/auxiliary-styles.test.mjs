@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import postcss from 'postcss';
 import fs from 'node:fs';
 import {scopeAuxiliaryStyles} from '../features/auxiliary/scope-native-css.mjs';
-const prototype='/web/features/auxiliary/native/styles.css';
+const prototype='/web/features/auxiliary/v2/styles.css';
 test('prototype selectors are contained without corrupting component names or keyframes',async()=>{
   const css=':root{--ink:blue}html[data-theme="dark"] .station-view-body,.panel>h2{color:red}body .main{margin:0}@media(min-width:800px){.bottom-navigation{height:64px}}@keyframes fade{0%{opacity:0}to{opacity:1}}';
   const result=await postcss([scopeAuxiliaryStyles()]).process(css,{from:prototype});

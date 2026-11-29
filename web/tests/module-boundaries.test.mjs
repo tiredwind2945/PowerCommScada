@@ -16,8 +16,8 @@ test('both production hosts reject review sources, fixtures and preview assets',
     }
   }
   assert.doesNotThrow(() => assertProductionModules('scada', [
-    'features/auxiliary/native/runtime.mjs', 'workspaces/engineering/EquipmentWorkspace.jsx']));
-  for (const source of ['features/auxiliary/native/runtime.mjs',
+    'features/auxiliary/v2/runtime.mjs', 'workspaces/engineering/EquipmentWorkspace.jsx']));
+  for (const source of ['features/auxiliary/v2/runtime.mjs',
     'features/central/Overview.jsx', 'features/ems/Overview.jsx', 'workspaces/ops/MonitorWorkspace.jsx']) {
     assert.throws(() => assertProductionModules('forward', [source]), /SCADA module/);
   }

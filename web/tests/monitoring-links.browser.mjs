@@ -1,20 +1,21 @@
+import {auxiliaryAsset} from '../features/auxiliary/native-assets.mjs';
 import {monitoringLinksFixture} from './monitoring-links-fixture.mjs';
 import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
 import {createMonitoringLinkIndex,monitoringLinkContext,monitoringLinkPointIds} from '../features/auxiliary/monitoring-links.mjs';
-import {mountAuxiliarySurface} from '../features/auxiliary/native/runtime.mjs';
+import {mountAuxiliarySurface} from '../features/auxiliary/v2/runtime.mjs';
 const {directory,points,readings}=monitoringLinksFixture(),host=document.querySelector('#surface'),result=document.querySelector('#result'),checks=[];
 const check=(name,pass)=>{checks.push({name,pass:!!pass});if(!pass)throw Error(name);};
-let ids=[],context,snapshot=projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:[]});
-const page=mountAuxiliarySurface(host,{snapshot,linkedMonitoring:true,asset:name=>'/features/auxiliary/assets/'+name,onVisiblePoints(next){ids=next;},onRendered(root,next){context=next;}});
+let ids=[],context,alarmOpens=0,snapshot=projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:[]});
+const page=mountAuxiliarySurface(host,{snapshot,linkedMonitoring:true,asset:auxiliaryAsset,onOpenAlarms(){alarmOpens++;},onVisiblePoints(next){ids=next;},onRendered(root,next){context=next;}});
 const scope=(id='fire1')=>monitoringLinkContext(createMonitoringLinkIndex(snapshot.devices),id,{stationId:'s',enabledModules:snapshot.sites.s.modules});
 const reference=(id='fire1',number=0)=>({projectId:'p',revisionId:'r',equipmentId:id,request:context.drawerLinkedRequest,scopeKey:scope(id).key,page:number,pointIds:monitoringLinkPointIds(scope(id),number,{open:true})});
 try{
  host.querySelector('[data-view="fire"]').click();host.querySelector('[data-mode="cards"]').click();page.openDevice('fire1');
  check('默认设备详情只订阅自身角色',ids.join(',')==='fire1-fire');
  page.setLinkedPoints({...reference(),pointIds:['fire2-fire']});check('关联回调不能订阅无关设备点',ids.join(',')==='fire1-fire');page.setLinkedPoints({...reference(),pointIds:['patrol-online']});check('关联回调不能预读当前页之外的设备',ids.join(',')==='fire1-fire');
- snapshot={...snapshot,alarms:[{id:'fixture-alarm',device:'fire1',title:'模拟火警',time:'记录',severity:'danger',state:'active',ack:true}]};page.update(snapshot);host.querySelector('[data-action="alarms-detail"]').click();
- check('告警中心提供关联监视入口',!!host.querySelector('[data-linked-monitoring="fire1"]'));host.querySelector('[data-linked-monitoring="fire1"]').click();check('告警入口显式展开来源设备关联监视',context.drawerEquipmentId==='fire1'&&context.drawerLinkedOpen);
- host.querySelector('[data-action="close"]').click();host.querySelector('[data-view="fire"]').click();page.openDevice('fire1');
+ host.querySelector('[data-action="alarms-detail"]').click();
+ check('设备详情通过现有工作区入口进入告警中心',alarmOpens===1&&!host.querySelector('.drawer'));
+ host.querySelector('.bottom-navigation [data-view="fire"]').click();page.openDevice('fire1');
  page.setLinkedPoints(reference());check('关联第一页4台与源设备点并集，未读第5台',ids.length===5&&ids.includes('camera3-online')&&!ids.includes('patrol-online'));
  const oldReference=reference();page.openRelatedDevice('camera0',1);check('关联跳转只读目标本身并携返回来源',ids.join(',')==='camera0-online'&&context.drawerReturnEquipmentId==='fire1');
  page.setLinkedPoints(oldReference);check('旧设备迟到关联点回调不能扩大目标订阅',ids.join(',')==='camera0-online');
@@ -30,5 +31,7 @@ try{
  page.returnFromRelated();check('反向返回恢复视频设备的引用监视',context.drawerEquipmentId==='camera0'&&context.drawerLinkedOpen);
  page.openDevice('fire1');page.openRelatedDevice('not-related');check('任意未关联设备不能借关联入口进入',context.drawerEquipmentId==='fire1');
  const preview={...snapshot,preview:true};snapshot=preview;page.update(preview);page.setLinkedPoints(reference());check('预览拒绝非空关联点集',ids.join(',')==='fire1-fire');
+ page.destroy();
  result.textContent=JSON.stringify({checks,passed:checks.every(item=>item.pass)},null,2);
-}catch(error){result.textContent='失败：'+error.message+'\n'+JSON.stringify(checks,null,2);throw error;}
+ result.dataset.outcome='passed';
+}catch(error){result.textContent='失败：'+error.message+'\n'+JSON.stringify(checks,null,2);result.dataset.outcome='failed';}
