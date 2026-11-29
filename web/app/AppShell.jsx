@@ -4,7 +4,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Broadcast, Database, Fan, Thermometer, WarningCircle, Buildings, ChartLineUp, Desktop, Bell, Lightbulb, List, User, LockKey} from '@phosphor-icons/react';
 import {createContextRevalidator, createHostClient, createRequestScope, minimumPasswordCharacters} from './host-client.mjs';
 import {createNativeRouter, resolveRoute, workspaceForPath} from './router.mjs';
-import {businessNames, businessModules, businessForLogin, quickSetupWorkspace} from './business-context.mjs';
+import {businessNames, businessModules, quickSetupWorkspace} from './business-context.mjs';
 import {defaultWorkspace} from './default-entry.mjs';
 import {WorkspaceNavigation} from './WorkspaceNavigation.jsx';
 import {LocalForwardOperationOverlay} from '../features/project/LocalForwardOperationOverlay.jsx';
@@ -308,7 +308,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     const generation = scope.advance(); setState(current => ({...current, busy: true, message: ''}));
     let session;
     try {
-      let setting = await client.businessSetting();
+      const setting = await client.businessSetting();
       if (!scope.current(generation)) return;
       setBusinessSetting(setting);
       if (setting.state !== 'fixed') throw Error('实例尚未完成安装，请执行安装器。');
@@ -316,7 +316,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       if (!scope.current(generation)) return;
       const context = await client.context(session);
       if (!scope.current(generation)) return;
-      const selected = registry.hostKind === 'scada' ? businessForLogin(setting) : null;
+      const selected = registry.hostKind === 'scada' ? setting.business : null;
       const target = await defaultWorkspace(registry, context, selected, transport, {localForward});
       if (!scope.current(generation)) return;
       setSelectedWorkspaceId(target?.id || null); setLastWorkspace(null);

@@ -184,8 +184,8 @@ EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::Identi
         auto connected=persistence::mysql::MySqlEngineeringSetupRepository::connect(config,password);return connected?connected.takeValue():nullptr;
     };
 }
-EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes,integration::cad::DwgConverter dwgConverter,integration::cad::PdfReader pdfReader,QString fixedBusiness,std::function<QString()> businessSelection,identity::audit::AuditEventRecorder auditRecorder)
-    :m_auth(auth),m_policy(std::move(policy)),m_auditRecorder(std::move(auditRecorder)),m_backend(std::move(backend)),m_nodes(std::move(nodes)),m_dwgConverter(std::move(dwgConverter)),m_pdfReader(std::move(pdfReader)),m_fixedBusiness(std::move(fixedBusiness)),m_businessSelection(std::move(businessSelection)) {
+EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes,integration::cad::DwgConverter dwgConverter,integration::cad::PdfReader pdfReader,QString fixedBusiness,identity::audit::AuditEventRecorder auditRecorder)
+    :m_auth(auth),m_policy(std::move(policy)),m_auditRecorder(std::move(auditRecorder)),m_backend(std::move(backend)),m_nodes(std::move(nodes)),m_dwgConverter(std::move(dwgConverter)),m_pdfReader(std::move(pdfReader)),m_fixedBusiness(std::move(fixedBusiness)) {
     m_pool.setMaxThreadCount(2);for(int i=0;i<8;++i){const auto random=QRandomGenerator::system()->generate();for(int j=0;j<4;++j)m_planKey.append(char((random>>(j*8))&255));}
 }
 EngineeringHttpApi::~EngineeringHttpApi(){stop();wipe(m_planKey);}
@@ -296,7 +296,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             auto submitted=m_auth.submit(identity::CurrentSessionRequest{token,{},false});if(!submitted.accepted())return identity::CurrentSessionResult{};
             while(!submitted.result.isFinished()&&!deadline.hasExpired())QThread::msleep(2);
             return submitted.result.isFinished()?submitted.result.result():identity::CurrentSessionResult{};};
-        const auto fixedBusiness=m_businessSelection?m_businessSelection():m_fixedBusiness;
+        const auto fixedBusiness = m_fixedBusiness;
         const auto allowed=[&](const identity::CurrentSessionResult &session,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false) {
             return allowedEngineering(session,projectId,change,download,published,forwardRead,forwardWrite,fixedBusiness.isEmpty()||fixedBusiness=="central",fixedBusiness=="auxiliary");
         };

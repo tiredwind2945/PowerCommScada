@@ -10,7 +10,6 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/AuditArchiveHttpApi.h
     src/http/AuditArchiveHttpApi.cpp
     include/powercommscada/app/AppConfig.h
-    include/powercommscada/app/DeploymentBusinessGrant.h
     include/powercommscada/app/AuthenticationComposition.h
     include/powercommscada/app/EventInputComposition.h
     include/powercommscada/app/ForwardEventInputService.h
@@ -45,7 +44,6 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/WebShellHttpApi.h
     src/composition/AppConfig.cpp
     src/composition/RecoveryReview.cpp
-    src/runtime/DeploymentBusinessGrant.cpp
     src/composition/AuthenticationComposition.cpp
     src/runtime/EventHistoryConsumer.cpp
     src/composition/HistoryEventComposition.cpp
@@ -224,7 +222,6 @@ target_sources(powercommscada_app PRIVATE src/runtime/RcdInspectionWorker.cpp in
 
 target_sources(powercommscada_app PRIVATE src/composition/CalculationComposition.cpp)
 
-target_sources(powercommscada_app PRIVATE src/http/BusinessSelectionHttpApi.cpp include/powercommscada/app/BusinessSelectionHttpApi.h)
 
 target_sources(powercommscada_app PRIVATE src/http/ReportHttpApi.cpp)
 target_link_libraries(powercommscada_app PUBLIC powercommscada_report)

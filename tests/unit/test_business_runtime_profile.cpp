@@ -1,5 +1,4 @@
 #include "powercommscada/app/BusinessRuntimeProfile.h"
-#include "powercommscada/app/DeploymentBusinessStore.h"
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
@@ -42,10 +41,17 @@ private slots:
         QVERIFY(write("state.json",R"({"schemaVersion":1,"instanceId":"instance-1","business":"","version":"0","operations":[]})"));
         AppConfig config;config.businessSelection={dir.path(),"instance-1"};QString error;
         auto profile=loadBusinessRuntimeProfile(config,&error);QVERIFY(profile);QVERIFY(!profile->selected());
-        DeploymentBusinessStore store(dir.path(),"instance-1");DeploymentBusinessStore::Operation op;
-        op.operationId="op-1";op.business="forward";op.actorId="actor-1";op.grantId="grant-1";op.sessionId="session-1";op.requestId="request-1";op.authzVersion="1";op.timeUtc="2026-11-15T00:00:00.000Z";
-        QCOMPARE(store.write(op,[]{return true;}).status,DeploymentBusinessStore::Status::Ok);
-        profile=loadBusinessRuntimeProfile(config,&error);QVERIFY(profile);QCOMPARE(profile->business,QString("forward"));
+        QVERIFY(write("state.json", R"({
+            "schemaVersion":1,"instanceId":"instance-1","business":"auxiliary","version":"2",
+            "operations":[
+                {"operationId":"op-1","business":"forward","actorId":"actor-1","grantId":"grant-1",
+                 "sessionId":"session-1","requestId":"request-1","authzVersion":"1",
+                 "timeUtc":"2026-11-15T00:00:00.000Z","expectedVersion":"0","resultVersion":"1"},
+                {"operationId":"op-2","business":"auxiliary","actorId":"actor-1","grantId":"grant-1",
+                 "sessionId":"session-1","requestId":"request-2","authzVersion":"1",
+                 "timeUtc":"2026-11-19T00:00:00.000Z","expectedVersion":"1","resultVersion":"2"}
+            ]})"));
+        profile=loadBusinessRuntimeProfile(config,&error);QVERIFY(profile);QCOMPARE(profile->business,QString("auxiliary"));
         config.businessSelection.instanceId="other-instance";QVERIFY(!loadBusinessRuntimeProfile(config,&error));
         config.businessSelection.instanceId="instance-1";QVERIFY(write("state.json","{"));QVERIFY(!loadBusinessRuntimeProfile(config,&error));
         config.businessPresentation="central";profile=loadBusinessRuntimeProfile(config,&error);QVERIFY(profile);QVERIFY(profile->fullScada());

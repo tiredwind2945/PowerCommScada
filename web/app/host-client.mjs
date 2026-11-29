@@ -28,16 +28,13 @@ export function validateHost(payload, registry) {
 }
 
 export function validateBusinessSetting(payload) {
-  if (!payload || payload.schemaVersion !== '1' || typeof payload.writable !== 'boolean'
-      || (payload.state === 'fixed' && payload.writable !== false)
+  if (!payload || payload.schemaVersion !== '1' || payload.writable !== false
       || !['fixed', 'unconfigured'].includes(payload.state)
       || (payload.state === 'fixed' && !['forward', 'auxiliary', 'central'].includes(payload.business))
       || (payload.state === 'unconfigured' && payload.business !== null)
-      || (payload.reselectable !== undefined && typeof payload.reselectable !== 'boolean')
       || (payload.instanceManaged !== undefined && typeof payload.instanceManaged !== 'boolean')
       || (payload.instanceManaged === true && (typeof payload.version !== 'string' || !/^[1-9][0-9]{0,18}$/.test(payload.version) || BigInt(payload.version) > 9223372036854775807n
         || !['pending','completed','failed'].includes(payload.operationStatus)))
-      || (payload.reselectable === true && (typeof payload.version !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(payload.version) || BigInt(payload.version) > 18446744073709551615n))
       || (payload.runtimeReady !== undefined && typeof payload.runtimeReady !== 'boolean')
       || (payload.state === 'unconfigured' && payload.runtimeReady === true))
     throw new HostError('服务返回的业务设置无法核验。', {code: 'invalid_business_setting'});
@@ -131,10 +128,10 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
       try {
         const current = validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
         if (current.state !== 'fixed' || current.business !== setting.business || (setting.version !== undefined && current.version !== setting.version))
-          throw new HostError('已提交业务与服务运行配置不一致，请重新登录核验。', {code:'business_runtime_mismatch'});
+          throw new HostError('安装业务与服务运行配置不一致，请重新登录核验。', {code:'business_runtime_mismatch'});
         if (current.runtimeReady !== false) return current;
       } catch (error) {
-        if (error.name === 'AbortError' || error.status && error.status < 500 || ['business_runtime_mismatch','business_switch_failed'].includes(error.code)) throw error;
+        if (error.name === 'AbortError' || error.status && error.status < 500 || error.code === 'business_runtime_mismatch') throw error;
       }
     }
     throw new HostError('服务暂未就绪，请检查实例运行状态。', {code:'business_runtime_unavailable'});

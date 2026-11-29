@@ -28,7 +28,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-dir', type=Path, default=Path('.build/linux'))
     parser.add_argument('--evidence', type=Path)
-    parser.add_argument('--reselect-only', action='store_true')
     args = parser.parse_args()
     build = args.build_dir.resolve()
     root = Path(tempfile.mkdtemp(prefix='pc-business-runtime-'))
@@ -115,9 +114,28 @@ def main():
         disabled=['/api/v1/alarms/states','/api/v1/alarms/anchors','/api/v1/alarms/observation-recovery/boundaries','/api/v1/calculations/published','/api/v1/screens/published','/api/v1/equipment/published','/api/v2/equipment/catalog','/api/v1/reports','/api/v1/control/targets']
         excluded={'raw-observation-transport','alarm-anchor-ingress','alarm-pipeline','alarm-event-recovery','calculations','calculation-history','calculated-alarms','derived-outputs','screen-tasks','equipment-tasks','control-tasks','control-feedback','automatic-scenes'}
         forbidden={'alarmRecoveryAnchorV1','recoveryObservationsV1','recoveryObservationsV2','recoveryObservationBoundariesV1','derivedPointInputV1'}
-        for business in (('unconfigured',) if args.reselect_only else ('forward','auxiliary','central','unconfigured')):
+        for profile in ('forward','auxiliary','central','legacy-auxiliary','unconfigured'):
+            business = 'auxiliary' if profile == 'legacy-auxiliary' else profile
+            if profile == 'legacy-auxiliary':
+                operations = [
+                    {'operationId':f'legacy-{version}', 'business':choice, 'actorId':'legacy-admin',
+                     'grantId':'legacy-grant', 'sessionId':'legacy-session', 'requestId':f'request-{version}',
+                     'authzVersion':'1', 'timeUtc':'2026-11-19T00:00:00.000Z',
+                     'expectedVersion':str(version-1), 'resultVersion':str(version)}
+                    for version, choice in enumerate(('forward','auxiliary'), start=1)
+                ]
+                (selection/'state.json').write_text(json.dumps({
+                    'schemaVersion':1, 'instanceId':'business-runtime-trial',
+                    'business':business, 'version':'2', 'operations':operations
+                }))
+            elif profile == 'unconfigured':
+                (selection/'state.json').write_text(json.dumps({
+                    'schemaVersion':1, 'instanceId':'business-runtime-trial', 'business':'',
+                    'version':'0', 'operations':[]
+                }))
+            original_selection = (selection/'state.json').read_bytes()
             config={**base}
-            if business=='unconfigured': config['businessSelection']={'directory':str(selection),'instanceId':'business-runtime-trial'}
+            if profile in ('legacy-auxiliary','unconfigured'): config['businessSelection']={'directory':str(selection),'instanceId':'business-runtime-trial'}
             else: config['businessPresentation']=business
             (root/'server.json').write_text(json.dumps(config))
             with (root/'server.log').open('ab') as log:
@@ -130,15 +148,18 @@ def main():
             status,context=http('/api/v1/web/context',opener);assert status==200
             modules=set(context['modules'])
             statuses={path:http(path,opener)[0] for path in disabled}
-            case={'business':business,'initialHealthStatus':report['status'],'healthChecks':sorted(names),'modules':sorted(modules),'routes':statuses}
+            case={'profile':profile,'business':business,'initialHealthStatus':report['status'],'healthChecks':sorted(names),'modules':sorted(modules),'routes':statuses}
             if business in ('forward','unconfigured'):
                 assert not names&excluded,names&excluded
                 assert not modules&{'alarms','equipment','screens','control','history'},modules
                 assert set(statuses.values())=={404},statuses
             else:
-                assert {'alarm-pipeline','calculations','screen-tasks','equipment-tasks','control-tasks'}<=names
-                assert {'alarms','equipment','screens','control'}<=modules
-                assert all(status!=404 for status in statuses.values()),statuses
+                screen_check = 'screen-tasks' if business == 'central' else 'auxiliary-location-tasks'
+                assert {'alarm-pipeline','calculations',screen_check,'equipment-tasks','control-tasks'}<=names
+                assert {'alarms','equipment','control'}<=modules
+                assert ('screens' in modules)==(business=='central')
+                assert {path for path,status in statuses.items() if status==404} == (
+                    set() if business=='central' else {'/api/v1/screens/published'}),statuses
             if business!='unconfigured':
                 caps=capabilities();case['capabilities']=sorted(caps)
                 assert 'ev8000PointOutputV1' in caps,caps
@@ -147,71 +168,25 @@ def main():
             else:
                 assert modules=={'identity'},modules
                 assert http('/api/v1/runtime/catalog/projects',opener)[0]==404
-                operation='business-first-selection'
-                status,setting=http('/api/v1/web/business',opener,{'schemaVersion':'1','business':'forward','expectedVersion':'0','operationId':operation},login['csrfToken'])
-                assert status==200 and setting['runtimeReady'] is False,(status,setting)
-                initial_pid=server.pid
-                for _ in range(120):
-                    try:
-                        status,setting=http('/api/v1/web/business',opener)
-                        if status==200 and setting.get('runtimeReady'): break
-                    except OSError: pass
-                    time.sleep(.25)
-                else: raise RuntimeError('First selection did not activate its backend')
-                assert server.pid==initial_pid and server.poll() is None
-                assert setting['business']=='forward'
-                status,context=http('/api/v1/web/context',opener);assert status==200 and 'points' in context['modules'] and 'alarms' not in context['modules']
-                status,original=http('/api/v1/web/business/operation?operationId='+operation,opener);assert status==200 and original['runtimeReady']
-                assert len(json.loads((selection/'state.json').read_text())['operations'])==1
-                case['firstSelection']={'runtimeReady':True,'originalSessionPreserved':True,'sameProcess':True,'operations':1}
-                changes=[]
-                for version,target in enumerate(('auxiliary','central','forward'),start=1):
-                    op='business-reselect-'+str(version)
-                    status,changed=http('/api/v1/web/business/reselect',opener,{'schemaVersion':'1','business':target,'expectedVersion':str(version),'operationId':op},login['csrfToken'])
-                    assert status==200 and changed['runtimeReady'] is False,(status,changed)
-                    for _ in range(120):
-                        try:
-                            status,setting=http('/api/v1/web/business',opener)
-                            if status==200 and setting.get('runtimeReady'): break
-                        except OSError: pass
-                        time.sleep(.25)
-                    else: raise RuntimeError('Reselected business did not activate')
-                    assert setting['business']==target and setting['version']==str(version+1),setting
-                    assert server.pid==initial_pid and server.poll() is None
-                    status,context=http('/api/v1/web/context',opener);assert status==200,(status,context)
-                    assert ('alarms' in context['modules'])==(target!='forward'),context
-                    report=wait_ready();assert report['business']==target,report
-                    status,receipt=http('/api/v1/web/business/operation?operationId='+op,opener)
-                    assert status==200 and receipt['operationVersion']==str(version+1) and receipt['operationBusiness']==target
-                    changes.append({'business':target,'version':str(version+1),'runtimeReady':True,'sameProcess':True,'originalSessionPreserved':True})
-                case['reselections']=changes
-                before=(selection/'state.json').read_bytes()
-                # A concurrent project writer must prevent the check/commit
-                # window; the production guard times out instead of changing.
-                lock_client=subprocess.Popen(client+['powercommscada','--unbuffered'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-                lock_client.stdin.write("START TRANSACTION; SELECT project_id FROM projects ORDER BY project_id FOR UPDATE; SELECT 'locked'; SELECT SLEEP(5); ROLLBACK;\n")
-                lock_client.stdin.close()
-                for line in lock_client.stdout:
-                    if line.strip()=='locked':break
-                status,locked=http('/api/v1/web/business/reselect',opener,{'schemaVersion':'1','business':'auxiliary','expectedVersion':'4','operationId':'while-project-locked'},login['csrfToken'])
-                assert status==503,(status,locked)
-                lock_client.wait(timeout=10);assert lock_client.returncode==0
-                assert (selection/'state.json').read_bytes()==before
-                status,projects=http('/api/v1/projects?limit=2',opener);assert status==200
-                project=projects['projects'][0]
-                status,draft=http('/api/v1/draft-revisions',opener,{'schemaVersion':'1','projectId':project['projectId'],'revisionId':'business-guard-draft','expectedActiveRevisionId':None,'expectedProjectRowVersion':project['rowVersion'],'changeNote':'Disposable business guard trial'},login['csrfToken'])
-                assert status in (200,201),(status,draft)
-                status,refused=http('/api/v1/web/business/reselect',opener,{'schemaVersion':'1','business':'auxiliary','expectedVersion':'4','operationId':'configured-refused'},login['csrfToken'])
-                assert status==409 and refused['code']=='WEB_BUSINESS_CONFIGURED',(status,refused)
-                assert (selection/'state.json').read_bytes()==before
-                status,session=http('/api/v1/auth/me',opener);assert status==200
-                case['configuredRefused']=True;case['concurrentProjectLockRefused']=True;case['selectionBytesPreservedOnRefusal']=True
+            has_business = business != 'unconfigured'
+            status, setting = http('/api/v1/web/business')
+            assert status == 200 and setting == {
+                'schemaVersion':'1', 'state':'fixed' if has_business else 'unconfigured',
+                'business':business if has_business else None,
+                'writable':False, 'runtimeReady':has_business,
+            }, (status, setting)
+            attempted = {'schemaVersion':'1','business':'forward','expectedVersion':'0','operationId':'retired-write'}
+            assert http('/api/v1/web/business',opener,attempted,login['csrfToken'])[0] == 405
+            assert http('/api/v1/web/business/reselect',opener,attempted,login['csrfToken'])[0] == 404
+            assert http('/api/v1/web/business/operation?operationId=legacy-1',opener)[0] == 404
+            assert (selection/'state.json').read_bytes() == original_selection
+            case['readOnlyBusiness'] = setting
             evidence['cases'].append(case)
             server.terminate();server.wait(timeout=30);server=None
         evidence['passed']=True
         if args.evidence:
             args.evidence.parent.mkdir(parents=True,exist_ok=True);args.evidence.write_text(json.dumps(evidence,ensure_ascii=False,indent=2)+'\n')
-        print(json.dumps({'passed':True,'profiles':len(evidence['cases']),'disabledRoutes':len(disabled),'firstSelection':'same process, original session and one durable operation'}))
+        print(json.dumps({'passed':True,'profiles':len(evidence['cases']),'disabledRoutes':len(disabled)}))
     finally:
         if server and server.poll() is None: server.terminate();server.wait(timeout=30)
         if mysql and mysql.poll() is None:

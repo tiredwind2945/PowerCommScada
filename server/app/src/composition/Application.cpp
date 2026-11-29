@@ -1,6 +1,5 @@
 #include "HistoryRepositoryConnection.h"
 
-#include "powercommscada/app/BusinessSelectionHttpApi.h"
 #include "powercommscada/app/InstanceRequestFence.h"
 #include "powercommscada/app/SystemInfoService.h"
 #include "powercommscada/app/SystemInfoHttpApi.h"
@@ -329,7 +328,7 @@ bool Application::start(QString *error)
         });
         if (!m_scopeRuntime->start(error))
             return false;
-        m_authentication->setAuthorizationMutationFence([scopes=m_scopeRuntime,gate=m_businessCommitGate]() -> std::shared_ptr<void> {
+        m_authentication->setAuthorizationMutationFence([scopes=m_scopeRuntime,gate=m_authorizationMutationGate]() -> std::shared_ptr<void> {
             struct Fence { std::unique_lock<std::mutex> lock;std::shared_ptr<void> scope;explicit Fence(std::mutex &m):lock(m,std::try_to_lock){} };
             auto fence=std::make_shared<Fence>(*gate);if(!fence->lock.owns_lock())return {};
             fence->scope=scopes->authorizationMutation();return fence->scope?fence:std::shared_ptr<void>{};
@@ -949,7 +948,6 @@ void Application::stopServices()
     if (m_screenHttpApi) m_screenHttpApi->stop();
     if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
     if (m_engineeringHttpApi) m_engineeringHttpApi->stop();
-    if (m_businessSelectionHttpApi) m_businessSelectionHttpApi->stop();
     if (m_controlFeedback) m_controlFeedback->stop();
     if (m_automaticScenes) m_automaticScenes->stop();
     if (m_controlHttpApi) m_controlHttpApi->stop();
@@ -1117,7 +1115,7 @@ void Application::registerRoutes()
 
     m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/business"),
         [this](const transport::HttpRequest &request) {
-            return QtFuture::makeReadyValueFuture(AuthenticationHttpApi::webBusiness(request, m_config.businessPresentation));
+            return QtFuture::makeReadyValueFuture(AuthenticationHttpApi::webBusiness(request, m_businessProfile.business));
         });
 
     m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/context"),
@@ -1464,8 +1462,8 @@ void Application::registerRoutes()
                     if (registration.projectIds.contains(projectId.toString())) nodes.append(registration.nodeId);
                 nodes.removeDuplicates();nodes.sort();return nodes;
             },m_config.cadConversion.enabled?integration::cad::createOdaDwgConverter({m_config.cadConversion.converterPath,m_config.cadConversion.xvfbRunPath,m_config.cadConversion.bubblewrapPath}):integration::cad::DwgConverter{},
-            m_config.pdfImport.enabled?integration::cad::createPdfReader({m_config.pdfImport.pythonEnvironmentPath,m_config.pdfImport.workerPath,m_config.pdfImport.bubblewrapPath}):integration::cad::PdfReader{},m_config.businessPresentation,
-            [this]{return m_businessSelectionHttpApi?m_businessSelectionHttpApi->fixedBusiness():m_config.businessPresentation;},runtimeAudit);
+            m_config.pdfImport.enabled?integration::cad::createPdfReader({m_config.pdfImport.pythonEnvironmentPath,m_config.pdfImport.workerPath,m_config.pdfImport.bubblewrapPath}):integration::cad::PdfReader{},
+            m_businessProfile.business, runtimeAudit);
         m_transport->addAsyncRoute("POST","/api/v1/engineering/scl-upload",[this](const auto &r){return m_engineeringHttpApi->uploadScl(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/scl-catalog",[this](const auto &r){return m_engineeringHttpApi->inspectScl(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/pdf-upload",[this](const auto &r){return m_engineeringHttpApi->uploadPdf(r);});

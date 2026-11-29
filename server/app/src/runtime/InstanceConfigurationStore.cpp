@@ -13,7 +13,6 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/file.h>
-#include <limits>
 #include <unistd.h>
 #endif
 
@@ -134,21 +133,6 @@ bool InstanceConfigurationStore::phase(const QString &phase,const QString &code,
     return q.exec()&&q.numRowsAffected()==1;
 }
 
-namespace {
-using BusinessStore=DeploymentBusinessStore;
-BusinessStore::Result controlResult(QSqlDatabase &db,const QString &operationId={}){
-    const auto current=state(db);if(current.isEmpty())return {};
-    BusinessStore::Result result;result.status=BusinessStore::Status::Ok;result.business=current.value("business").toString();result.version=current.value("version").toString().toULongLong();
-    if(operationId.isEmpty())return result;
-    QSqlQuery q(db);q.prepare("SELECT business,version,evidence,status,code FROM operations WHERE operation_id=?");q.addBindValue(operationId);
-    if(!q.exec())return {};if(!q.next()){result.status=BusinessStore::Status::NotFound;return result;}
-    const auto e=QJsonDocument::fromJson(q.value(2).toByteArray()).object();BusinessStore::Operation op;
-    op.operationId=operationId;op.business=q.value(0).toString();op.resultVersion=q.value(1).toULongLong();
-    op.status=q.value(3).toString();op.code=q.value(4).toString();
-    op.expectedVersion=e.value("expectedVersion").toString().toULongLong();op.actorId=e.value("actorId").toString();op.sessionId=e.value("sessionId").toString();
-    op.grantId=e.value("grantId").toString();op.authzVersion=e.value("authzVersion").toString();op.requestId=e.value("requestId").toString();op.timeUtc=e.value("timeUtc").toString();result.operation=op;return result;
-}
-}
 std::shared_ptr<void> InstanceConfigurationStore::configurationLock(bool exclusive) const {
 #ifdef Q_OS_UNIX
     if(!privateDirectory(m_directory))return {};
@@ -163,34 +147,6 @@ std::shared_ptr<void> InstanceConfigurationStore::configurationLock(bool exclusi
 bool InstanceConfigurationStore::runtimeMatches(const QString &instanceId,const QString &business,const QString &version) const {
     const auto s=read();return !s.isEmpty()&&s.value("instanceId")==instanceId&&s.value("business")==business&&s.value("version")==version&&s.value("operationStatus")!="pending";
 }
-BusinessStore::Result InstanceConfigurationStore::lookup(const QString &operationId) const {
-    const auto file=QDir(m_directory).filePath("instance.sqlite");if(!privateDirectory(m_directory)||!privateFile(file))return {};
-    Connection c;if(!c.open(file))return {};return controlResult(c.db,operationId);
-}
-BusinessStore::Result InstanceConfigurationStore::reselect(const BusinessStore::Operation &op,const std::function<bool()> &authorize) const {
-    const auto file=QDir(m_directory).filePath("instance.sqlite");if(!privateDirectory(m_directory)||!privateFile(file))return {};
-    Connection c;if(!c.open(file))return {};QSqlQuery q(c.db);if(!q.exec("BEGIN IMMEDIATE"))return {};
-    auto result=controlResult(c.db,op.operationId);
-    if(result.status==BusinessStore::Status::Ok){
-        const auto &old=*result.operation;
-        if(old.business!=op.business||old.expectedVersion!=op.expectedVersion||old.actorId!=op.actorId)result.status=BusinessStore::Status::DuplicateMismatch;
-        else if(!authorize())result.status=BusinessStore::Status::Denied;
-        return result;
-    }
-    if(result.status!=BusinessStore::Status::NotFound)return {};
-    const auto s=state(c.db);
-    if(result.version!=op.expectedVersion||!result.version||result.version>=quint64(std::numeric_limits<qint64>::max()-2)||result.business==op.business||s.value("operationStatus")=="pending")return {BusinessStore::Status::Conflict};
-    if(!q.exec("SELECT count(*) FROM operations")||!q.next()||q.value(0).toInt()>=512)return {BusinessStore::Status::Full};q.finish();
-    if(!authorize())return {BusinessStore::Status::Denied};
-    const QJsonObject evidence{{"expectedVersion",QString::number(op.expectedVersion)},{"actorId",op.actorId},{"sessionId",op.sessionId},{"grantId",op.grantId},{"authzVersion",op.authzVersion},{"requestId",op.requestId},{"timeUtc",op.timeUtc}};
-    q.prepare("INSERT INTO operations(operation_id,business,version,time_utc,evidence,status,previous_business) VALUES(?,?,?,?,?,'pending',?)");
-    q.addBindValue(op.operationId);q.addBindValue(op.business);q.addBindValue(qulonglong(op.expectedVersion+1));q.addBindValue(op.timeUtc);q.addBindValue(QJsonDocument(evidence).toJson(QJsonDocument::Compact));q.addBindValue(result.business);if(!q.exec())return {};
-    q.prepare("INSERT INTO audit(operation_id,action,time_utc) VALUES(?,'reselect-business',?)");q.addBindValue(op.operationId);q.addBindValue(op.timeUtc);if(!q.exec())return {};
-    q.prepare("UPDATE instance SET business=?,version=?,phase='selected',operation_id=?,code='' WHERE id=1 AND version=?");q.addBindValue(op.business);q.addBindValue(qulonglong(op.expectedVersion+1));q.addBindValue(op.operationId);q.addBindValue(qulonglong(op.expectedVersion));
-    if(!q.exec()||q.numRowsAffected()!=1||!authorize())return {BusinessStore::Status::Denied};
-    if(!c.db.commit())return {};
-    result=controlResult(c.db,op.operationId);if(!authorize())result.status=BusinessStore::Status::Unknown;return result;
-}
 bool InstanceConfigurationStore::complete(const QString &version) const {
     const auto file=QDir(m_directory).filePath("instance.sqlite");if(!privateDirectory(m_directory)||!privateFile(file))return false;
     Connection c;if(!c.open(file))return false;QSqlQuery q(c.db);if(!q.exec("BEGIN IMMEDIATE"))return false;
@@ -198,15 +154,5 @@ bool InstanceConfigurationStore::complete(const QString &version) const {
     q.prepare("UPDATE operations SET status='completed' WHERE operation_id=? AND status='pending'");q.addBindValue(s.value("operationId").toString());
     if(!q.exec())return false;
     q.prepare("UPDATE instance SET phase='running',code='' WHERE id=1 AND version=?");q.addBindValue(version);return q.exec()&&q.numRowsAffected()==1&&c.db.commit();
-}
-bool InstanceConfigurationStore::rollback(const QString &version,const QString &code) const {
-    const auto file=QDir(m_directory).filePath("instance.sqlite");if(!privateDirectory(m_directory)||!privateFile(file))return false;
-    Connection c;if(!c.open(file))return false;QSqlQuery q(c.db);if(!q.exec("BEGIN IMMEDIATE"))return false;
-    const auto s=state(c.db);if(s.isEmpty()||s.value("version")!=version||s.value("operationStatus")!="pending")return false;
-    q.prepare("SELECT previous_business FROM operations WHERE operation_id=? AND status='pending'");q.addBindValue(s.value("operationId").toString());
-    if(!q.exec()||!q.next())return false;const auto previous=q.value(0).toString();q.finish();if(!QSet<QString>{"forward","auxiliary","central"}.contains(previous))return false;
-    q.prepare("UPDATE operations SET status='failed',code=? WHERE operation_id=? AND status='pending'");q.addBindValue(code);q.addBindValue(s.value("operationId").toString());if(!q.exec()||q.numRowsAffected()!=1)return false;
-    q.prepare("UPDATE instance SET business=?,version=version+1,phase='selected',code=? WHERE id=1 AND version=?");q.addBindValue(previous);q.addBindValue(code);q.addBindValue(version);if(!q.exec()||q.numRowsAffected()!=1)return false;
-    q.prepare("INSERT INTO audit(operation_id,action,time_utc) VALUES(?,'reselect-rollback',?)");q.addBindValue(s.value("operationId").toString());q.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));return q.exec()&&c.db.commit();
 }
 }

@@ -17,7 +17,6 @@ namespace powercommscada::app { int rcdInspectorMain(); }
 #include <QJsonObject>
 
 #include <csignal>
-#include <functional>
 #include <utility>
 
 #include <atomic>
@@ -119,31 +118,12 @@ int main(int argc, char *argv[])
     std::unique_ptr<powercommscada::app::Application> application;
     powercomm::maintenance::ProcessMaintenance maintenance(QStringLiteral("Scada"));
     if (!maintenance.initialize()) return 4;
-    bool reloadingBusiness = false;
-    bool maintenanceInProgress = false;
-    std::function<bool()> startApplication;
-    startApplication = [&] {
-        application = std::make_unique<powercommscada::app::Application>(loadResult.config);
-        QObject::connect(application.get(), &powercommscada::app::Application::businessRuntimeRestartRequested,
-            &app, [&] {
-                if (reloadingBusiness) return;
-                reloadingBusiness = true;
-                // Let the committed selection response leave the old transport.
-                // The Web waits for runtimeReady before requesting business data.
-                QTimer::singleShot(250, &app, [&] {
-                    if (maintenanceInProgress || g_maintenanceRequested || g_shutdownRequested.load()) return;
-                    application->stop();
-                    application.reset();
-                    if (!startApplication()) { app.exit(3); return; }
-                    reloadingBusiness = false;
-                });
-            });
-        QString startError;
-        if (application->start(&startError)) return true;
+    application = std::make_unique<powercommscada::app::Application>(loadResult.config);
+    QString startError;
+    if (!application->start(&startError)) {
         qCritical().noquote() << QStringLiteral("启动失败：") << startError;
-        return false;
-    };
-    if (!startApplication()) return 3;
+        return 3;
+    }
 
     std::signal(SIGINT, handleShutdownSignal);
     std::signal(SIGTERM, handleShutdownSignal);
@@ -153,11 +133,10 @@ int main(int argc, char *argv[])
 
     QTimer shutdownPoll;
     shutdownPoll.setInterval(kShutdownPollIntervalMs);
-    QObject::connect(&shutdownPoll, &QTimer::timeout, &app, [&application, &app, &maintenance, &shutdownPoll, &maintenanceInProgress]() {
+    QObject::connect(&shutdownPoll, &QTimer::timeout, &app, [&application, &app, &maintenance, &shutdownPoll]() {
         if (g_maintenanceRequested) {
             g_maintenanceRequested = 0;
             if (!maintenance.acceptRequest()) return;
-            maintenanceInProgress = true;
             shutdownPoll.stop();
             QString error;
             const bool drained = bool(application->stopForRecovery(QDeadlineTimer(120000), &error));

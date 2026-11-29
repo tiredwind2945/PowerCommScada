@@ -1,7 +1,5 @@
 #include "powercommscada/app/LocalForwardMain.h"
-#include "powercommscada/app/BusinessSelectionHttpApi.h"
 #include "powercommscada/app/InstanceRequestFence.h"
-#include "../../../forward/infrastructure/repositories/LocalForwardConfigStore.h"
 #include <QFileInfo>
 #include <QCryptographicHash>
 #include "powercommscada/app/LocalForwardHttpApi.h"

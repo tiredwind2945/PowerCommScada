@@ -1,6 +1,6 @@
 # Web 宿主契约 v1
 
-2026-11-15：固定业务现同时约束服务端能力装配、节点协商和 Web modules；未选择时只运行公共维护服务。首次选择持久化后重建装配，Web 等待 `runtimeReady`，不重复提交。下文早期“仅呈现”的说明由[业务运行契约](business-runtime.md)取代；权限与安装组件范围保持。
+安装时确定业务，服务端据此装配能力、协商节点扩展并裁剪 Web 模块。旧安装记录沿用只读兼容。详见[业务运行契约](business-runtime.md)。
 
 统一外壳的宿主由服务端组合根决定，不接收查询参数、请求头或浏览器存储选择宿主。契约主版本是字符串 `1`，与部署包、工程包、Forward 内部协议版本分开。
 
@@ -10,7 +10,9 @@
 
 ## GET /api/v1/web/business（SCADA）
 
-公开、只读、no-store，无查询参数或正文。服务启动配置可由部署人员显式指定 `businessPresentation` 为 `forward`、`auxiliary` 或 `central`；响应为 `{"schemaVersion":"1","state":"fixed","business":"auxiliary","writable":false}`（业务值为配置值）。未指定时返回 `{"schemaVersion":"1","state":"unconfigured","business":null,"writable":false}`。配置类型或值不合法时启动失败，不静默回退；固定值限制工程快捷初始化、保存、检查和生成的业务类型，不改变安装场景、组件或授权。2026-11-02 增加可选 `businessSelection: {instanceId,directory}`，在部署方预置私有存储及有效实例 grant 后，首次登录可通过 `POST /api/v1/web/business` 固定业务；查询增加 version，未选择时 writable 为 true，固定后 false。操作结果未知只查询原 operationId。显式 businessPresentation 始终优先，默认未启用存储的服务仍只读。正文、授权与存储边界见 [首次选择契约](business-selection.md)。Forward 本地宿主仅支持采集转发，不提供本接口。
+公开、只读、no-store，无查询参数或正文。业务值为 `forward`、`auxiliary` 或 `central`。业务运行时返回 `{"schemaVersion":"1","state":"fixed","business":"auxiliary","writable":false,"runtimeReady":true}`。显式 `businessPresentation` 优先，旧配置中的 `businessSelection` 只读取已保存业务。旧记录缺少固定业务时返回 `state:"unconfigured"`、`business:null`、`writable:false`、`runtimeReady:false`。配置或已指定的旧记录无法核验时拒绝启动。
+
+实例引导阶段由只读状态入口报告固定业务和就绪进度。网页登录提交账号和口令，业务设置由安装器负责。旧记录的读取约束见[旧安装记录兼容](business-selection.md)，启动与故障响应见[实例引导](instance-setup.md)。
 
 ## GET /api/v1/web/context
 

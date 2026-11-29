@@ -1,4 +1,3 @@
-#include "powercommscada/app/BusinessSelectionHttpApi.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/ProjectHttpApi.h"
 #include "powercommscada/app/RealtimePointHttpApi.h"
@@ -683,8 +682,6 @@ class TestAuthenticationHttpApi : public QObject
     Q_OBJECT
 
 private slots:
-    void businessSelectionIsAuthorizedDurableAndOneTime();
-    void builtinAdministratorInitializesWithoutBootstrapFile();
     void webHostContextUsesCurrentScopedWorkspaces();
     void webBuildManifestRestrictsExactRoutesAndVerifiedAssets();
     void rejectsUntrustedOriginAndMalformedLogin();
@@ -705,113 +702,6 @@ private slots:
     void historyTrendsAuthorizeEntirePointSetBeforeReading();
     void realtimeWebSocketChecksOriginAndRevokesSubscription();
 };
-
-void TestAuthenticationHttpApi::builtinAdministratorInitializesWithoutBootstrapFile()
-{
-#ifndef Q_OS_UNIX
-    QSKIP("Unix-only deployment storage");
-#else
-    QTemporaryDir dir("/tmp/admin-business-http-XXXXXX"); QVERIFY(dir.isValid());
-    auto file=[&](const QString &name,const QByteArray &data){QFile f(dir.path()+"/"+name);return f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)&&f.write(data)==data.size();};
-    QVERIFY(file("state.lock",{}));
-    QVERIFY(file("state.json",R"({"schemaVersion":1,"instanceId":"instance-1","business":"","version":"0","operations":[]})"));
-    auto backend=state(); backend->user.userId="builtin-admin"; backend->loggedIn=true;
-    identity::RoleBinding binding; binding.subjectId="builtin-admin"; binding.roleId="builtin-administrator";
-    binding.projectId="default-project"; binding.scopeId="default-project"; binding.permissions={"deployment.manage"};
-    backend->authorization.bindings={binding};
-    const auto issued=identity::SessionTokenService{}.issue(backend->user,QDateTime::currentDateTimeUtc()); QVERIFY(issued); backend->issued=*issued;
-    identity::BoundedAuthenticationWorker worker([backend](QString*){return std::make_unique<FakeIdentityBackend>(backend);}); QVERIFY(worker.start());
-    app::BusinessSelectionHttpApi api(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",std::make_shared<std::mutex>());
-    auto post=request("POST","/api/v1/web/business"); post.headers["content-type"]="application/json";
-    post.body=R"({"schemaVersion":"1","business":"forward","expectedVersion":"0","operationId":"admin-op"})";
-    post.headers["cookie"]=QString::fromLatin1(app::AuthenticationHttpApi::sessionCookieName())+"="+issued->rawToken;
-    QCOMPARE(waitFor(api.initialize(post)).status,403);
-    post.headers["x-csrf-token"]=QString::fromLatin1(app::session_http::csrfToken(issued->rawToken.toLatin1()));
-    QCOMPARE(waitFor(api.initialize(post)).status,200);
-    QVERIFY(!QFile::exists(dir.path()+"/grants.json"));
-    auto other=post; other.body.replace("forward","central"); QCOMPARE(waitFor(api.initialize(other)).status,409);
-    backend->authorization.bindings.clear(); QCOMPARE(waitFor(api.initialize(post)).status,403);
-    api.stop(); QVERIFY(worker.stop());
-#endif
-}
-
-void TestAuthenticationHttpApi::businessSelectionIsAuthorizedDurableAndOneTime()
-{
-#ifndef Q_OS_UNIX
-    QSKIP("Unix-only deployment storage");
-#else
-    QTemporaryDir dir("/tmp/business-http-XXXXXX");QVERIFY(dir.isValid());
-    auto file=[&](const QString &name,const QByteArray &data){QFile f(dir.path()+"/"+name);return f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)&&f.write(data)==data.size();};
-    QVERIFY(file("state.lock",{}));QVERIFY(file("state.json",R"({"schemaVersion":1,"instanceId":"instance-1","business":"","version":"0","operations":[]})"));
-    auto backend=state();backend->loggedIn=true;const auto issued=identity::SessionTokenService{}.issue(backend->user,QDateTime::currentDateTimeUtc());QVERIFY(issued);backend->issued=*issued;
-    identity::BoundedAuthenticationWorker worker([backend](QString*){return std::make_unique<FakeIdentityBackend>(backend);});QVERIFY(worker.start());
-    const auto gate=std::make_shared<std::mutex>();
-    std::atomic<int> activationRequests{0};
-    app::BusinessSelectionHttpApi api(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",gate,{},
-        [&](const QString &business){if(business==u"forward")++activationRequests;});
-    auto get=request("GET","/api/v1/web/business");
-    QCOMPARE(QJsonDocument::fromJson(waitFor(api.read(get)).body).object().value("writable"),true);
-    auto post=request("POST","/api/v1/web/business");post.headers["content-type"]="application/json";
-    post.body=R"({"schemaVersion":"1","business":"forward","expectedVersion":"0","operationId":"op-1"})";
-    QCOMPARE(waitFor(api.initialize(post)).status,401);
-    post.headers["cookie"]=QString::fromLatin1(app::AuthenticationHttpApi::sessionCookieName())+"="+issued->rawToken;
-    QCOMPARE(waitFor(api.initialize(post)).status,403);
-    post.headers["x-csrf-token"]=QString::fromLatin1(app::session_http::csrfToken(issued->rawToken.toLatin1()));
-    QCOMPARE(waitFor(api.initialize(post)).status,403); // Project administrator is not an instance grant.
-    auto grant=QJsonObject{{"grantId","grant-1"},{"instanceId","instance-1"},{"subjectId",backend->user.userId},{"permission","deployment.manage"},{"authzVersion","7"},{"validFrom",QDateTime::currentDateTimeUtc().addSecs(-60).toString(Qt::ISODateWithMs)},{"validUntil",QDateTime::currentDateTimeUtc().addSecs(3600).toString(Qt::ISODateWithMs)},{"enabled",true}};
-    auto grants=[&]{return QJsonDocument(QJsonObject{{"schemaVersion",1},{"instanceId","instance-1"},{"grants",QJsonArray{grant}}}).toJson();};
-    QVERIFY(file("grants.json",grants()));
-    auto bad=post;bad.headers["origin"]="https://attacker.example";QCOMPARE(waitFor(api.initialize(bad)).status,403);
-    bad=post;bad.body.replace("\"0\"","\"1\"");QCOMPARE(waitFor(api.initialize(bad)).status,400);
-    {std::lock_guard<std::mutex> held(*gate);QCOMPARE(waitFor(api.initialize(post)).status,503);}
-    const auto selected=waitFor(api.initialize(post));QCOMPARE(selected.status,200);QCOMPARE(QJsonDocument::fromJson(selected.body).object().value("state"),"fixed");
-    QVERIFY(!selected.body.contains("grant-1"));QVERIFY(!selected.body.contains(issued->rawToken.toLatin1()));
-    QCOMPARE(QJsonDocument::fromJson(selected.body).object().value("runtimeReady"),false);
-    QVERIFY(activationRequests.load()>0);
-    QCOMPARE(waitFor(api.initialize(post)).status,200); // Idempotent original request only.
-    bad=post;bad.body.replace("forward","auxiliary");QCOMPARE(waitFor(api.initialize(bad)).status,409);
-    bad=post;bad.body.replace("op-1","op-2");QCOMPARE(waitFor(api.initialize(bad)).status,409);
-    bool configured=false,guardUnavailable=false;
-    app::BusinessSelectionHttpApi restarted(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",gate,"forward",{},
-        [&](const std::function<void()> &action)->persistence::DbResult<bool>{
-            if(guardUnavailable)return persistence::DbResult<bool>::failure({persistence::DbErrorCode::Unavailable,"unavailable","TEST",true});
-            if(configured)return persistence::DbResult<bool>::success(false);
-            action();return persistence::DbResult<bool>::success(true);
-        });
-    QCOMPARE(restarted.fixedBusiness(),QString("forward"));
-    const auto restored=QJsonDocument::fromJson(waitFor(restarted.read(get)).body).object();QCOMPARE(restored.value("business"),"forward");QCOMPARE(restored.value("writable"),false);QCOMPARE(restored.value("runtimeReady"),true);
-    auto lookup=post;lookup.method="GET";lookup.path+="/operation";lookup.query="operationId=op-1";lookup.body.clear();QCOMPARE(waitFor(api.operation(lookup)).status,200);
-    auto change=post;change.path+="/reselect";
-    change.body=R"({"schemaVersion":"1","business":"auxiliary","expectedVersion":"1","operationId":"op-2"})";
-    auto invalid=change;invalid.headers.remove("cookie");QCOMPARE(waitFor(restarted.reselect(invalid)).status,401);
-    invalid=change;invalid.headers.remove("x-csrf-token");QCOMPARE(waitFor(restarted.reselect(invalid)).status,403);
-    invalid=change;invalid.headers["origin"]="https://attacker.example";QCOMPARE(waitFor(restarted.reselect(invalid)).status,403);
-    for(const auto &version:QList<QByteArray>{"0","01","-1","18446744073709551615","18446744073709551616"}){
-        invalid=change;invalid.body.replace("\"expectedVersion\":\"1\"","\"expectedVersion\":\""+version+"\"");
-        QCOMPARE(waitFor(restarted.reselect(invalid)).status,400);
-    }
-    configured=true;const auto denied=waitFor(restarted.reselect(change));QCOMPARE(denied.status,409);QVERIFY(denied.body.contains("WEB_BUSINESS_CONFIGURED"));
-    QCOMPARE(restarted.fixedBusiness(),QString("forward"));
-    configured=false;guardUnavailable=true;QCOMPARE(waitFor(restarted.reselect(change)).status,503);
-    guardUnavailable=false;
-    grant["enabled"]=false;QVERIFY(file("grants.json",grants()));QCOMPARE(waitFor(restarted.reselect(change)).status,403);
-    grant["enabled"]=true;QVERIFY(file("grants.json",grants()));
-    const auto changed=waitFor(restarted.reselect(change));QCOMPARE(changed.status,200);
-    const auto receipt=QJsonDocument::fromJson(changed.body).object();
-    QCOMPARE(receipt.value("business"),"auxiliary");QCOMPARE(receipt.value("version"),"2");
-    QCOMPARE(receipt.value("operationBusiness"),"auxiliary");QCOMPARE(receipt.value("operationVersion"),"2");
-    QCOMPARE(receipt.value("runtimeReady"),false);
-    QCOMPARE(waitFor(restarted.reselect(change)).status,200); // Original retry does not create a second operation.
-    invalid=change;invalid.body.replace("op-2","op-3");QCOMPARE(waitFor(restarted.reselect(invalid)).status,409);
-    invalid.body.replace("\"expectedVersion\":\"1\"","\"expectedVersion\":\"2\"");
-    const auto switching=waitFor(restarted.reselect(invalid));QCOMPARE(switching.status,409);QVERIFY(switching.body.contains("WEB_BUSINESS_SWITCHING"));
-    const auto oldReceipt=QJsonDocument::fromJson(waitFor(restarted.operation(lookup)).body).object();
-    QCOMPARE(oldReceipt.value("business"),"auxiliary");QCOMPARE(oldReceipt.value("operationBusiness"),"forward");QCOMPARE(oldReceipt.value("operationVersion"),"1");
-    grant["enabled"]=false;QVERIFY(file("grants.json",grants()));QCOMPARE(waitFor(api.operation(lookup)).status,403);QCOMPARE(waitFor(api.initialize(post)).status,403);
-    QVERIFY(file("state.json","{"));QCOMPARE(waitFor(api.read(get)).status,503);QCOMPARE(api.fixedBusiness(),QString("unavailable"));
-    api.stop();restarted.stop();QVERIFY(worker.stop());
-#endif
-}
 
 void TestAuthenticationHttpApi::unboundPointCreationUsesRealHttpAndPreservesAuthorizationAndCas()
 {

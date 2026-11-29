@@ -1,6 +1,6 @@
 # Web 宿主与能力接口
 
-2026-11-02 首次业务选择接口：部署方启用 `businessSelection` 并预置实例授权后，首次登录调用 `POST /api/v1/web/business`，只接受 expectedVersion=0；固定后不提供切换或修改接口。`GET /api/v1/web/business/operation` 查询原操作，未知不重发。新字段、错误及安全存储详见[契约](../../contracts/web-host/v1/business-selection.md)。此实现覆盖下方历史“未提供写接口”说明，不改变工程权限与发布权威。当前评审实例保留其已选 forward 的启动固定值，未新增部署授权。
+业务由安装器固定，网页使用只读状态查询。既有部署继续读取旧安装记录。详见[旧安装记录兼容](../../contracts/web-host/v1/business-selection.md)。
 
 2026-10-31 最新决定：按 [ADR-0009](../architecture/ADR-0009-统一管理入口与纳管采集部署.md)，正式入口仅保留平台账号登录与工程权威，Forward 本地 JSX、令牌登录和静态宿主产物移除；下方两宿主适配记录属于历史。业务/权限契约不变，浏览器只请求平台同源接口。构建检查拒绝依赖本地 Forward 页面和产生第二份 Web。
 
@@ -24,10 +24,8 @@ SCADA 使用原账号会话与 CSRF，Forward 使用内存管理令牌。宿主�
 
 工程初始化与已发布概况现接收共同外壳已有的内存业务上下文；选择采集转发时不再提供其他业务初始化、CAD 或画面入口。已有工程类型不匹配时提示，不根据页面选择改写服务端工程类型。无新增线上字段，详见[评审修复](../verification/业务入口与公共采集页面整合-2026-10-28.md)。
 
-## 2026-10-29 业务呈现只读配置
+## 业务呈现只读配置
 
-SCADA 启动配置可由部署人员显式填写 `businessPresentation`（`forward`、`auxiliary` 或 `central`）。公开 `GET /api/v1/web/business` 返回 `schemaVersion: "1"`、`state: "fixed"`、对应的 `business` 以及 `writable: false`；未配置时为 `state: "unconfigured"`、`business: null`。请求不接受正文或查询参数，响应不缓存；非法配置使启动失败。固定值同时约束工程快捷初始化、保存、检查与生成；不授予访问权限、不改变安装组件。当前修改仍需部署人员更新配置并重启，首次创建工程自动固定尚未接入。Forward 独立宿主只提供采集转发，不提供此接口。
+公开 `GET /api/v1/web/business` 报告当前固定业务和就绪状态。SCADA 优先使用显式 `businessPresentation`，也可读取旧 `businessSelection` 中已保存的业务。固定值约束工程初始化、保存、检查与生成，业务动作继续逐次授权。接口格式见 [Web 宿主契约](../../contracts/web-host/v1/README.md)。
 
 隔离试用的 `patrolUdpSimulation` 配置可选布尔值 `simulatedInputDeclared`，默认 false；显式为 true 时，满足既有工程授权条件的 Web context 才携带该声明。它仅代表部署方声明工程采集源用于模拟测试，服务不因此验证采集源，也不改变实时质量或授予权限；实时页在当前工程匹配时展示这一声明。详细限定见 [Web 宿主契约](../../contracts/web-host/v1/README.md)。
-
-当前没有首次登录自动保存、版本 CAS、部署级管理授权或网页修改接口；不得根据已有工程范围角色推断部署级修改权，也不能把浏览器存储当作部署权威。相关接口与字段见 [Web 宿主契约](../../contracts/web-host/v1/README.md)。
