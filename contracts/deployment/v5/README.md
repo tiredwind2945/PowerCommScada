@@ -2,6 +2,8 @@
 
 日期：2026-11-25。普通入口 `install/bin/install.py`，固定 Linux 用户模式 combined。软件归档仍使用 manifest v2，不拆分业务内核。该入口不升级、迁移或兼容旧实例，替代 v4 的网页首次选择和空白重选。
 
+2026-11-29 起，v5 是产品唯一的新安装方式。单文件安装器调用同一流程。`deploy.py` 提供包核验与既有实例启停、状态查询。
+
 安装参数 `--package`、`--directory`、`--business forward|auxiliary|central`、`--port`、`--service user|process`。业务可以在交互安装终端选择；非交互必须明确传入。每次安装先提示全部删除，再正常停止指定目录所属服务、进程及数据库，删除整棵目录，初始化全新实例。旧库及凭据不作为新安装输入。启用 MySQL AppArmor 的主机在清理前核验精确数据目录授权；缺少时由 sudo 安装步骤仅追加 owner 目录规则并重载原 profile，不关闭限制、不更改共享数据库。包校验失败、系统目录授权失败、目录范围不安全、进程无法停止或端口仍被占用时拒绝清理，不影响其他实例或共享 MySQL。
 
 `<root>/install/deployment.json` 字段沿用 v2 的 packageId/productVersion/prefix/configDir/dataDir/configRefs/services/sourceManifestSha256/installedAt，`schemaVersion:5`，`scenario` 是确定业务，`role:combined`、`mode:user`、`components:[Forward,Scada]`，新增整数 `entryPort`。三个目录固定 `<root>/install`、`<root>/config`、`<root>/data`。不得手改记录转换业务。

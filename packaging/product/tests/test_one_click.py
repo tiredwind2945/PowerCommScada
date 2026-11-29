@@ -50,7 +50,7 @@ class OneClickTests(unittest.TestCase):
         # Isolate filesystem checks, including /etc unit presence and resolve().
         replace('pathlib.Path.exists', False)
         replace('pathlib.Path.resolve', Path('/opt/powercomm/releases/pkg'))
-        self.install = replace('one_click.deploy.install_package', effect=lambda *_a, **_k: self.step('install', self.record))
+        self.install = replace('one_click.deploy._stage_installation', effect=lambda *_a, **_k: self.step('install', self.record))
         self.event = replace('one_click._event', effect=lambda _p, stage: self.calls.append('event:' + stage))
         replace('one_click.pwd.getpwnam', SimpleNamespace(pw_uid=1001, pw_gid=1001))
         replace('one_click.secrets.token_hex', '1234567890abcdef')

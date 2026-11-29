@@ -111,5 +111,5 @@ def install_fixture(directory: Path, scenario='central', role='center'):
     source = directory / 'source'
     make_package(source)
     plan = deploy.scenario_plan(scenario,role,prefix=directory/'prefix',config_dir=directory/'config',data_dir=directory/'data')
-    record = deploy.install_package(source,plan,check_runtime=False,allow_unconfigured=scenario=='unconfigured')
+    record = deploy._stage_installation(source,plan,check_runtime=False,allow_unconfigured=scenario=='unconfigured')
     return record, (Path(record['prefix'])/'current').resolve()

@@ -18,7 +18,7 @@ python3 packaging/product/build_linux_package.py --build-dir .build/linux \
 python3 packaging/product/deploy.py verify --package /absolute/path/to/package.tar.gz
 ```
 
-构建需要 Qt HttpServer/OpenSSL Crypto 等完整依赖，并找到 ABI 匹配的 QMYSQL 插件；可通过既有 `POWERCOMMSCADA_QT_SQL_PLUGIN_PATH` 配置插件父目录。节点仅安装 Forward 时不需要 SCADA 业务数据库、QMYSQL 或 SCADA 业务可执行文件。目标服务不需要 Node.js；部署工具使用 Python 3.10+、OpenSSL CLI 与 Linux 运行依赖检查工具。
+构建需要 Qt HttpServer、OpenSSL Crypto 等依赖和 ABI 匹配的 QMYSQL 插件。可通过 `POWERCOMMSCADA_QT_SQL_PLUGIN_PATH` 配置插件父目录。目标服务使用包内 Web 资源，安装工具需要 Python 3.10+、OpenSSL CLI 与 Linux 运行依赖。
 
 2026-10-24 开发包的 Framework App 为0.10，当前匹配矩阵为 `scada-0.1-forward-0.1-app-0.10-external-input1-model6`；实际严格结构检查为 `status=verified`，开发交付仍显式使用上例选项。早期App0.8与矩阵0.7不匹配属于当次环境。`--development-evidence` 仍先执行严格版本/模型/契约摘要检查：严格成功时保留 `status=verified` 与 `releaseCompatibilityVerified=true`；仅在可报告的矩阵/版本/摘要差异时回退，记录实际结构输入、摘要及原因，标记 `status=development-evidence`、`releaseCompatibilityVerified=false`。只要传入此开发选项，`releaseEligible` 始终为 false；模型/协议声明或本仓共享包路径/peer关系等基础错误仍拒绝。不加该选项时默认严格兼容检查，该选项与 `--release` 互斥。精确 Framework Git 修订是正式 `--release` 的额外门禁，不与默认结构兼容检查混同。
 
@@ -35,64 +35,18 @@ python3 packaging/product/deploy.py verify --package /absolute/path/to/package.t
 
 完整归档使用 [manifest v2](../../contracts/deployment/v2/README.md)，含产品版本、实际构建配置、两个组件、按组件必需文件、逐文件归属/摘要及 provenance。安装后的选定清单仅含所选组件和实际文件，保留完整来源清单摘要；共享运行库按归属并集保留。v2 软件包不能交给旧 `packaging/legacy/forward-v1/deploy.py` 当作 v1 Forward 包。
 
-## 只读计划与新安装
+## 安装与维护
 
-`plan` 返回目录、组件依赖与准确服务名/动作，不创建目录、账号或服务，不启动进程、不修改业务数据库。可加 `--package PATH` 只读核对文件摘要并显示选定文件/库统计，不执行包内探针。`verify` 单独验证软件归档。以下目录均须替换为本机新的绝对路径，安装目录、配置目录和数据目录须互相分离。
+新实例统一使用完整包内的 `install/bin/install.py` 或同一安装器的单文件交付。安装时确定采集转发、辅控或集控。采集转发使用本机 SQLite，辅控和集控使用实例专属 MySQL。默认注册同机用户服务，隔离环境可用进程模式启动同一类实例。 [安装操作](ONE-CLICK.md) · [部署 v5](../../contracts/deployment/v5/README.md)
 
-```sh
-python3 packaging/product/deploy.py plan --scenario forward \
-  --prefix /absolute/new-install --config-dir /absolute/new-config --data-dir /absolute/new-data
-python3 packaging/product/deploy.py install --package /absolute/path/to/package.tar.gz \
-  --scenario forward --prefix /absolute/new-install \
-  --config-dir /absolute/new-config --data-dir /absolute/new-data
-```
-
-| 场景 | 角色 | 安装与运行 |
-| --- | --- | --- |
-| `forward` / `auxiliary` / `central` | `combined`（默认） | Scada + 纳管 Forward 两进程 |
-| `forward` / `auxiliary` / `central` | `center` | Scada，外部 Forward 由原登记流程接入 |
-| `forward` / `auxiliary` / `central` | `node` | 纳管 Forward，本地正式配置写入关闭 |
-
-例如辅控中心使用 `--scenario auxiliary --role center`；集控节点使用 `--scenario central --role node`。场景不会产生第二套辅控/集控业务内核，也不证明集控容量或多节点发布已验证。不得用修改安装记录的方式转换已有场景或配置归属。
-
-安装只接受新目录，生成 `<prefix>/deployment.json`、选定安装树和树外的组件配置/数据目录，不覆盖现有部署。`deployment.json` 仅含场景、角色、包身份、服务名和配置路径；机密正文留在受保护文件。用户态记录及运行状态受私有权限保护；systemd 模式仅路径记录可供相关服务账号读取，组件配置与机密仍限制读取。完整字段见 [部署 v2](../../contracts/deployment/v2/统一管理部署.md)。
-
-## 显式启动、停止与状态
-
-三业务备份恢复已按最小范围冻结：Linux 用户模式 MySQL 可做维护备份；恢复工具只到待启用身份核查及启用前回退，**不提供恢复副本的业务启用**，不等于完整实例恢复交付。操作前阅读[最小操作说明](../../docs/interfaces/普通ZIP备份恢复最小操作说明.md)。systemd 维护、恢复网页和节点/队列对账暂缓，不影响下述原有普通启停入口；不得手改恢复代次绕过启动保护。
+`deploy.py` 用于核验软件归档以及启停、查询既有部署。历史中心、节点和同机记录继续按原配置和角色读取。
 
 ```sh
-python3 packaging/product/deploy.py start --prefix /absolute/new-install
-python3 packaging/product/deploy.py status --prefix /absolute/new-install
-python3 packaging/product/deploy.py stop --prefix /absolute/new-install
+python3 packaging/product/deploy.py verify --package /absolute/path/to/package.tar.gz
+python3 packaging/product/runtime.py status --deployment /absolute/instance/install/deployment.json
 ```
 
-转发默认同机安装平台与纳管 Forward，用户使用平台账号登录。部署阶段准备好数据库后，页面进入共享快捷配置；不再生成本地管理令牌或提供第二个 Web。旧 layout 1 包仅可核验，不接受新安装；旧 standalone 安装记录不自动迁移。
-
-含 Scada 的角色生成现有 AppConfig 与 `scada/secrets.env` 引用模板，安装不准备业务数据库、schema或管理员。部署者须单独完成授权的数据库/迁移/身份初始化、填写受保护机密与精确 Origin；缺少必要配置时启动拒绝。控制四开关默认关闭。combined 仅开启回环纳管入口，业务固定为所选场景；远程 center/node 仍须显式配置信任与节点范围。场景安装不授予控制权限。
-
-### SCADA 首次准备
-
-以下步骤由部署管理员在明确授权的新空目标执行，部署器不代为调用：
-
-1. 准备本机 MySQL、空库 `powercommscada` 和专用账号 `powercommscada_app`，按既有迁移/业务权限要求授权；确认数据库备份与恢复条件。不要将现有业务库当作新空目标。
-2. 在树外 `scada/secrets.env` 中填写 `POWERCOMMSCADA_MYSQL_PASSWORD` 与长期固定的 `POWERCOMMSCADA_IDENTITY_PEPPER_V1`，保持文件仅组件账号可读写。pepper 不随每次启动重新生成，已有身份不得通过任意更换 pepper“重置”。默认管理员为 `admin / admin123`；如需自定义初始口令，可设置 SecretRef 并提供符合口令策略的值。
-3. 确认实际端口、账号及受保护密码环境后，显式调用包内迁移器。当前 CLI **只接受 `--port` 与 `--backup-confirmed`**；目标固定为 `127.0.0.1`、上述库和账号，密码只读环境变量 `POWERCOMMSCADA_MYSQL_PASSWORD`，不支持用此 CLI 选择远程主机或自定义库/账号。
-
-```sh
-# 先通过受保护的操作环境提供 POWERCOMMSCADA_MYSQL_PASSWORD，不在命令中写密码。
-POWERCOMM_RELEASE=/absolute/new-install/current
-LD_LIBRARY_PATH="$POWERCOMM_RELEASE/lib" QT_PLUGIN_PATH="$POWERCOMM_RELEASE/plugins" \
-  "$POWERCOMM_RELEASE/bin/powercommscada-migrate-mysql" --port 3306 --backup-confirmed
-```
-
-`--backup-confirmed` 表示操作者已核验备份条件，不由安装器自动确认。该命令不是现有部署升级/回滚流程；其他数据库定位需要现有受控迁移途径，不能假定本工具支持任意目标。
-
-4. 核对 `scada/server.json` 的实际数据库配置、受保护 SecretRef 和精确 `allowedOrigins`。新安装默认启用管理员引导；新库无管理员时创建 `admin / admin123`，登录无需首次改密。既有 `admin` 不覆盖；数据库密码和稳定 pepper 仍须配置。已有账号的恢复使用身份维护流程。
-
-combined 新安装生成仅供本机互信的两张专用证书和私钥，私钥权限 0600，证书有效期 365 天；节点以指纹和机器身份登记到默认待激活工程 `default-project`，`allowFirstActivation=true` 允许等待首次发布，尚未采集或转发。部署维护须在到期前轮换证书。center/node 初始 `allowFirstActivation=false`，远程 TLS、节点身份与范围仍由部署者显式核验。进程就绪不等于工程实际生效。
-
-`status` 分开报告 `processRunning`、`processReady` 与业务状态。尚无已应用配置的纳管节点显示 `pending-first-activation`；其他运行进程显示 `not-assessed`，表示部署器未获得完整业务链路证据，不能据此认定采集、转发、实时或历史正常。实际链路沿既有业务API与专项检查验证。用户态控制核对 PID 与启动标记，按安装记录选择组件；启动中后续组件失败会停止本次已启动组件。SCADA 停止不应自动停止独立 Forward 已运行链路。
+用户服务模式采用对应实例的 systemd 用户服务管理。完整实例备份和待启用恢复的适用范围见 [最小操作说明](../../docs/interfaces/普通ZIP备份恢复最小操作说明.md)。
 
 ### Linux 专用 MySQL 内存回收
 

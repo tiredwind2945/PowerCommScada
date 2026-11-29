@@ -1,13 +1,6 @@
-#!/usr/bin/env python3
-"""New Linux combined installation with first-login business selection.
-
-This is a first-install operation, not an upgrade or recovery tool. The caller
-must provide a trusted archive and a pre-existing local MySQL server and nginx.
-No operating-system packages, firewall rules or certificate trust are changed.
-"""
+"""Historical v3 orchestration exercised only by packaging regression fixtures."""
 from __future__ import annotations
 
-import argparse
 from http.cookies import SimpleCookie
 import json
 import os
@@ -230,7 +223,7 @@ def install(args) -> dict:
                 'limitations': ['检查没有预留端口或目录；安装时会重新检查。',
                                 '尚未验证真实浏览器、WebSocket 或采集转发链路。']}
 
-    record = deploy.install_package(args.package, plan, provision_system_services=True, allow_unconfigured=True)
+    record = deploy._stage_installation(args.package, plan, provision_system_services=True, allow_unconfigured=True)
     journal = args.prefix / 'one-click-journal.jsonl'
     _event(journal, 'installed')
     account = pwd.getpwnam('powercomm-scada')
@@ -295,37 +288,3 @@ def install(args) -> dict:
             'businessChainVerified': False,
             'preflightWarnings': [item for item in report['checks'] if item['status'] == 'warning'],
             'journal': str(journal)}
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, epilog='单文件交付可用 --guide 查看完整部署说明。')
-    parser.add_argument('--package', type=Path, required=True, help=argparse.SUPPRESS)
-    parser.add_argument('--access-host', required=True, help='HTTPS 入口的 IP 地址或 DNS 名称')
-    parser.add_argument('--https-port', type=int, default=8443)
-    parser.add_argument('--mysql-socket', type=Path)
-    parser.add_argument('--legacy-platform-initialize', action='store_true',
-                        help='显式使用旧 systemd 平台预初始化流程；首次 SQLite 选择请使用 deploy.py 的 unconfigured/user')
-    parser.add_argument('--mysql-port', type=int, default=3306)
-    parser.add_argument('--mysql-defaults', type=Path)
-    parser.add_argument('--certificate', type=Path)
-    parser.add_argument('--private-key', type=Path)
-    parser.add_argument('--self-signed-review', action='store_true')
-    parser.add_argument('--review-account', action='store_true', help='新库使用 admin/admin123 评审账号')
-    parser.add_argument('--allow-development-package', action='store_true')
-    parser.add_argument('--check', action='store_true', help='仅检查，不创建数据库、安装目录或服务')
-    parser.add_argument('--prefix', type=Path, default=Path('/opt/powercomm'))
-    parser.add_argument('--config-dir', type=Path, default=Path('/etc/powercomm'))
-    parser.add_argument('--data-dir', type=Path, default=Path('/var/lib/powercomm'))
-    args = parser.parse_args()
-    if not args.legacy_platform_initialize or not args.mysql_socket:
-        parser.error('首次业务选择请使用 deploy.py install --scenario unconfigured --mode user；旧 systemd 流程须显式传入 --legacy-platform-initialize 和 --mysql-socket')
-    try:
-        print(json.dumps(install(args), ensure_ascii=False, indent=2))
-        return 0
-    except (InstallationError, ValueError, OSError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
-        print('安装未完成：' + str(exc) + '。保留现有数据和阶段记录；请先检查，不要自动重试。', file=sys.stderr)
-        return 1
-
-
-if __name__ == '__main__':
-    sys.exit(main())

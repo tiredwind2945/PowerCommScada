@@ -11,7 +11,6 @@ foreach(_component IN ITEMS Forward Scada)
     install(PROGRAMS "${CMAKE_CURRENT_LIST_DIR}/deploy.py"
         DESTINATION share/powercomm/product COMPONENT ${_component})
     install(FILES "${CMAKE_CURRENT_LIST_DIR}/package.py" "${CMAKE_CURRENT_LIST_DIR}/runtime.py"
-        "${CMAKE_CURRENT_LIST_DIR}/instance.py"
         "${CMAKE_CURRENT_LIST_DIR}/instance_backup.py" "${CMAKE_CURRENT_LIST_DIR}/instance_storage.py"
         "${CMAKE_CURRENT_LIST_DIR}/instance_tasks.py"
         "${CMAKE_CURRENT_LIST_DIR}/instance_host.py" "${CMAKE_CURRENT_LIST_DIR}/instance_maintenance.py"
@@ -24,13 +23,7 @@ install(FILES "${CMAKE_CURRENT_LIST_DIR}/installer.py" "${CMAKE_CURRENT_LIST_DIR
     "${CMAKE_CURRENT_LIST_DIR}/pdf_runtime.py"
     "${CMAKE_CURRENT_LIST_DIR}/pdf_permissions.py"
     DESTINATION share/powercomm/product COMPONENT Scada)
-install(PROGRAMS "${CMAKE_CURRENT_LIST_DIR}/one_click.py"
-    DESTINATION share/powercomm/product COMPONENT Scada)
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/ONE-CLICK.md"
-              "${CMAKE_CURRENT_LIST_DIR}/business_init.py"
-              "${CMAKE_CURRENT_LIST_DIR}/https_proxy.py"
-              "${CMAKE_CURRENT_LIST_DIR}/https_verify.py"
-              "${CMAKE_CURRENT_LIST_DIR}/preflight.py"
               "${CMAKE_CURRENT_LIST_DIR}/prepare_mysql.py"
               "${CMAKE_CURRENT_LIST_DIR}/managed_mysql.py"
     DESTINATION share/powercomm/product COMPONENT Scada)

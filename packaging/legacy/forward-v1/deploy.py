@@ -401,7 +401,7 @@ def deploy(action: str, prefix: Path, data: Path, package: Path | None = None,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["verify", "install", "upgrade", "rollback", "recover"])
+    parser.add_argument("action", choices=["verify", "upgrade", "rollback", "recover"])
     parser.add_argument("--package", type=Path)
     parser.add_argument("--prefix", type=Path, default=Path("/opt/powercomm"))
     parser.add_argument("--data-dir", type=Path, default=Path("/var/lib/powercomm"))
@@ -411,7 +411,7 @@ def main() -> int:
                         help="Use systemd READY for managed mode without an HTTP endpoint")
     parser.add_argument("--ready-url", default="http://127.0.0.1:8080/api/v1/health/ready")
     args = parser.parse_args()
-    if args.action in {"verify", "install", "upgrade"} and args.package is None:
+    if args.action in {"verify", "upgrade"} and args.package is None:
         parser.error("--package is required")
     if args.action in {"upgrade", "rollback", "recover"} and not args.manage_service:
         parser.error("--manage-service is required because data backup and rollback require a stopped service")

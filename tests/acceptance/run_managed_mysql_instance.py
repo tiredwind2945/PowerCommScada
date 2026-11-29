@@ -25,7 +25,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='pc-managed-instance-') as temporary:
         root=Path(temporary);record=None;report=[]
         try:
-            record=deploy.install_package(args.package.resolve(),deploy.scenario_plan('unconfigured','combined',prefix=root/'prefix',config_dir=root/'config',data_dir=root/'data'))
+            record=deploy._stage_installation(args.package.resolve(),deploy.scenario_plan('unconfigured','combined',prefix=root/'prefix',config_dir=root/'config',data_dir=root/'data'))
             directory=Path(record['dataDir'])/'scada';instance=directory/'instance.sqlite'
             with socket.socket() as probe:probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
             origin=f'http://127.0.0.1:{port}'

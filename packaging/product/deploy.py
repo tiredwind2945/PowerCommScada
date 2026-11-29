@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Verify and first-install product format 2, then explicitly control its services.
-
-This tool does not upgrade installations, provision SQL databases or run migrations.
-"""
+"""Verify product archives and control existing services."""
 from __future__ import annotations
 
 import argparse
@@ -317,6 +314,13 @@ def provision_system(record: dict, unit_dir: Path) -> None:
 
 
 def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
+                    prepared_pdf: Path | None = None) -> dict:
+    if plan.get("schemaVersion") != 5:
+        raise ValueError("New installations require install/bin/install.py and an installation-time business")
+    return _stage_installation(package, plan, check_runtime=check_runtime, prepared_pdf=prepared_pdf)
+
+
+def _stage_installation(package: Path, plan: dict, *, check_runtime: bool = True,
                     provision_system_services: bool = False,
                     allow_unconfigured: bool = False,
                     prepared_pdf: Path | None = None,
@@ -405,17 +409,13 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["verify", "plan", "install", "start", "stop", "status"])
+    parser = argparse.ArgumentParser(description=__doc__, epilog="New installations use install/bin/install.py --business.")
+    parser.add_argument("action", choices=["verify", "start", "stop", "status"])
     parser.add_argument("--package", type=Path)
     parser.add_argument("--scenario", choices=["forward", "auxiliary", "central", "unconfigured"])
     parser.add_argument("--role", choices=["combined", "center", "node"])
     parser.add_argument("--mode", choices=["user", "systemd"])
     parser.add_argument("--prefix", type=Path, default=Path("/opt/powercomm"))
-    parser.add_argument("--config-dir", type=Path, default=Path("/etc/powercomm"))
-    parser.add_argument("--data-dir", type=Path, default=Path("/var/lib/powercomm"))
-    parser.add_argument("--provision-system", action="store_true",
-                        help="Explicitly create/reuse dedicated service accounts and register units; never starts them")
     args = parser.parse_args()
     if args.action == "verify":
         if args.package is None:
@@ -425,17 +425,6 @@ def main() -> int:
             manifest = verify_package(Path(temporary))
         result = {"verified": manifest["packageId"], "components": manifest["components"],
                   "releaseEligible": manifest.get("releaseEligible", False)}
-    elif args.action in {"plan", "install"}:
-        if args.scenario is None:
-            parser.error("plan/install requires --scenario")
-        plan = scenario_plan(args.scenario, args.role, mode=args.mode or "user", prefix=args.prefix,
-                             config_dir=args.config_dir, data_dir=args.data_dir)
-        if args.action == "plan":
-            result = plan_package(plan, args.package) if args.package is not None else plan
-        else:
-            if args.package is None:
-                parser.error("install requires --package")
-            result = install_package(args.package, plan, provision_system_services=args.provision_system)
     else:
         record, release, _ = runtime.load_deployment(args.prefix / "deployment.json")
         if ((args.scenario and args.scenario != record["scenario"])

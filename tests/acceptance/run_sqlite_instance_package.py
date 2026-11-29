@@ -29,7 +29,7 @@ def main():
         root=Path(temporary);record=None
         plan=deploy.scenario_plan('unconfigured','combined',prefix=root/'prefix',config_dir=root/'config',data_dir=root/'data')
         try:
-            record=deploy.install_package(args.package.resolve(),plan)
+            record=deploy._stage_installation(args.package.resolve(),plan)
             assert record['schemaVersion']==4
             instance=Path(record['dataDir'])/'scada/instance.sqlite'
             with socket.socket() as probe:

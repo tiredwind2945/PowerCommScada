@@ -32,29 +32,11 @@ Python 3.10+、systemd 和 `ldd`，服务自身无需 Python。
 和打开内存 SQLite。目标机须满足包记录的 CPU/glibc ABI；不承诺跨发行版二进制兼容。
 SHA-256 检查传输损坏，部署仍须来自受信任渠道。
 
-## 首次安装
+## 既有实例维护
 
-包的默认安装结构为 `/opt/powercomm/releases/<packageId>/` 与原子切换的 `/opt/powercomm/current`。可写数据独立保存在 `/var/lib/powercomm/`。安装工具只接管空目录或具有自身标记的目录，拒绝路径穿越、软链接数据目录、未知包文件和内容摘要不符。安装只写版本目录，不启动服务：
+本工具保留包核验、既有 Forward v1 实例升级、回滚和恢复。新实例使用统一安装器，部署时确定业务。 [安装说明](../../product/ONE-CLICK.md)
 
-```sh
-sudo python3 packaging/legacy/forward-v1/deploy.py install --package .build/delivery-artifacts/<package>.tar.gz
-```
-
-由运维首次建立 `powercomm` 专用系统用户/组，然后创建数据目录与仅该账户可读写的管理令牌文件，安装并启动服务。以下命令是部署示例，构建和测试不会执行：
-
-```sh
-sudo useradd --system --home-dir /var/lib/powercomm --shell /usr/sbin/nologin powercomm
-sudo install -d -m 0700 -o powercomm -g powercomm /var/lib/powercomm
-sudo sh -c 'umask 077; openssl rand -hex 32 > /var/lib/powercomm/management.token'
-sudo chown powercomm:powercomm /var/lib/powercomm/management.token
-sudo install -d -m 0755 /etc/powercomm
-sudo install -m 0644 /opt/powercomm/current/share/powercomm/packaging/legacy/forward-v1er.env.example /etc/powercomm/forwarder.env
-sudo install -m 0644 /opt/powercomm/current/share/powercomm/packaging/powercomm-forwarder.service /etc/systemd/system/powercomm-forwarder.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now powercomm-forwarder.service
-```
-
-首次令牌初始化只执行一次，不能在升级时覆盖。默认管理地址为 `127.0.0.1:8080`；环境文件可以改变地址、端口和本机就绪探针 URL。token 不写入环境变量。对外访问的入口、TLS 和防火墙由部署环境配置。
+既有程序路径为 `/opt/powercomm/current`，默认数据目录为 `/var/lib/powercomm/`，默认本机管理地址为 `127.0.0.1:8080`。维护时沿用原服务配置与令牌。
 
 systemd 使用专用身份、只读系统目录、隔离临时目录、空 capability 集、0700 状态目录、0077 umask 和有界启停时间。`ExecStartPost` 在 15 秒内确认 `/api/v1/health/ready` 返回 200；失败启动由 systemd 处理。SIGTERM 交给服务做受控退出，20 秒后 systemd 才终止。存活检查为 `/api/v1/health/live`；两个健康端点不返回业务数据且无需 token。单元面向当前网络协议配置，串口设备接入需要单独制定设备访问策略。运行期 Watchdog 使用 Type=notify、WatchdogSec=30，心跳必须经过主线程与管理工作线程。NOTIFY_SOCKET 的进程测试验证 READY、暂停时无心跳、恢复心跳和 STOPPING；该通知测试本身不等同真实 systemd；新增实际服务验收见文末。
 

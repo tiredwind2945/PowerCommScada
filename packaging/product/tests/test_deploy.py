@@ -30,10 +30,10 @@ class DeployTests(unittest.TestCase):
         with self.assertRaises(ValueError): deploy.scenario_plan('forward','standalone')
         with self.assertRaises(ValueError): deploy.scenario_plan('central','standalone')
 
-    def test_unconfigured_install_does_not_require_mysql_preflight(self):
+    def test_new_install_rejects_unconfigured_business(self):
         plan = deploy.scenario_plan('unconfigured', 'combined', prefix=self.directory/'prefix',
                                     config_dir=self.directory/'config', data_dir=self.directory/'data')
-        with self.assertRaises((ValueError,FileNotFoundError)):
+        with self.assertRaisesRegex(ValueError, 'installation-time business'):
             deploy.install_package(self.directory/'unused', plan, check_runtime=False)
         self.assertFalse((self.directory/'prefix').exists())
 
@@ -97,14 +97,14 @@ class DeployTests(unittest.TestCase):
         before=Path(record['configRefs']['scada']).read_bytes()
         plan=deploy.scenario_plan('central','node',prefix=self.directory/'prefix',config_dir=self.directory/'config',data_dir=self.directory/'data')
         with self.assertRaisesRegex(ValueError,'existing'):
-            deploy.install_package(self.directory/'source',plan,check_runtime=False)
+            deploy._stage_installation(self.directory/'source',plan,check_runtime=False)
         self.assertEqual(Path(record['configRefs']['scada']).read_bytes(),before)
 
     def test_existing_empty_directory_is_not_adopted(self):
         source=self.directory/'source'; make_package(source)
         data=self.directory/'data'; data.mkdir(mode=0o750)
         plan=deploy.scenario_plan('central','center',prefix=self.directory/'prefix',config_dir=self.directory/'config',data_dir=data)
-        with self.assertRaises(ValueError): deploy.install_package(source,plan,check_runtime=False)
+        with self.assertRaises(ValueError): deploy._stage_installation(source,plan,check_runtime=False)
         self.assertEqual(data.stat().st_mode&0o777,0o750)
         self.assertFalse((self.directory/'prefix').exists())
 
@@ -119,7 +119,7 @@ class DeployTests(unittest.TestCase):
             (config/'sentinel').write_text('operator owned')
             return result
         with patch.object(deploy,'verify_package',side_effect=raced_verify):
-            with self.assertRaises(FileExistsError): deploy.install_package(source,plan,check_runtime=False)
+            with self.assertRaises(FileExistsError): deploy._stage_installation(source,plan,check_runtime=False)
         self.assertEqual((config/'sentinel').read_text(),'operator owned')
         self.assertEqual(config.stat().st_mode&0o777,0o750)
         self.assertEqual([item.name for item in config.iterdir()],['sentinel'])
@@ -146,7 +146,7 @@ class DeployTests(unittest.TestCase):
                         runtimeProbe={'Forward':'forward evidence','Scada':'scada evidence'})
         (source/'manifest.json').write_text(json.dumps(manifest))
         plan=deploy.scenario_plan('forward','node',prefix=self.directory/'prefix',config_dir=self.directory/'config',data_dir=self.directory/'data')
-        record=deploy.install_package(source,plan,check_runtime=False)
+        record=deploy._stage_installation(source,plan,check_runtime=False)
         selected=package.load_json_object((Path(record['prefix'])/'current').resolve()/'manifest.json')
         self.assertNotIn('libscada.so',selected['bundledLibraries'])
         self.assertEqual(selected['runtimeProbe'],{'Forward':'forward evidence'})
@@ -171,9 +171,9 @@ class DeployTests(unittest.TestCase):
         source=self.directory/'source'; make_package(source)
         plan=deploy.scenario_plan('central','center',prefix=self.directory/'prefix',config_dir=self.directory/'config',data_dir=self.directory/'data')
         with patch.object(deploy,'create_configuration',side_effect=RuntimeError('interrupted')):
-            with self.assertRaises(RuntimeError): deploy.install_package(source,plan,check_runtime=False)
+            with self.assertRaises(RuntimeError): deploy._stage_installation(source,plan,check_runtime=False)
         self.assertTrue((self.directory/'prefix/pending-install.json').exists())
-        with self.assertRaises(ValueError): deploy.install_package(source,plan,check_runtime=False)
+        with self.assertRaises(ValueError): deploy._stage_installation(source,plan,check_runtime=False)
 
     def test_systemd_units_do_not_bind_forward_lifecycle_to_scada(self):
         record,_=install_fixture(self.directory,'auxiliary','combined')

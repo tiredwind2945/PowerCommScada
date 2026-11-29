@@ -37,6 +37,7 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 - `POST .../apply`：JSON `{schemaVersion:1, expectedGeneration:"0", configuration:{...}}`；同内容不重复提交。
 - `POST .../retry`：JSON `{schemaVersion:1}`；只重试当前已保存配置。
 - `POST .../point-table/parse`：带页面配置、通道、格式、列映射和 Base64 文件的 JSON，仅返回内存候选；原始文件上限 2 MiB。`autoRecognize: true` 复用原工程点表识别器，可选 `ioaStart` 与 `dataEndRow`；此模式不能同时提供明确列映射。兼容解析请求不持久化原件、识别报告或生成工件。正式采集页使用互斥的 `{schemaVersion:1,configuration,channelId,file}` 载荷，`file` 直接遵循[工程文件契约](../../../project/engineering/v1/engineering-input.schema.json)，不再转换列名、丢弃字段或另设映射限制；混用新旧字段拒绝。三业务通过同一函数执行无状态文件检查，响应 `check` 使用[检查回执契约](../../../project/engineering/v1/point-file-check.schema.json#/$defs/fileCheck)，包含原文件 ID/摘要、工作表、表头、样例、排除行、警告及最多 20 条实际行号问题。成功 200 同时返回配置候选，逐行失败 422 携带 `check`；元数据/摘要或配置适配失败不提供可通过的检查回执。明确映射模式沿用工程规则，需要稳定来源编码；自动识别模式沿用原件身份规则。保存与发布仍分别验证配置，不因文件检查通过而自动提交。
+  旧 `columns` 载荷与工程文件载荷共用序号、点号连续性规则。两个列名在去除空白后识别，每列独立校验连续递增，允许从 0 起号，问题指向原始行号。
 - `GET .../backup`：返回 ZIP；`POST .../backup/preview` 和 `POST .../backup/restore` 接受 `application/zip`，后者需 `X-Expected-Generation`。ZIP 上限沿用现有备份的 64 MiB，恢复整体替换。
 - `GET .../points?pointId=...`：最多 256 点的当前值；`GET .../changes?epoch=...&after=...`：读取有序变化。
 - `GET .../events?epoch=...&after=...`：读取当前运行期间的有界 SOE 缓冲；游标及保留、溢出、拒绝计数由状态接口的 `buffers` 提供。进程退出或配置切换后不恢复历史事件。

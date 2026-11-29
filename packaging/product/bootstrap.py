@@ -11,7 +11,7 @@ import zipfile
 
 FILES = (
     'ONE-CLICK.md', 'installer.py', 'managed_mysql.py', 'database_permissions.py', 'pdf_runtime.py', 'pdf_permissions.py', 'deploy.py', 'package.py',
-    'prepare_mysql.py', 'runtime.py', 'instance.py', 'instance_generation.py', 'instance_backup.py',
+    'prepare_mysql.py', 'runtime.py', 'instance_generation.py', 'instance_backup.py',
     'instance_storage.py', 'instance_tasks.py', 'instance_host.py', 'instance_maintenance.py', 'instance_restore.py',
     'templates/powercomm-forwarder.service.in', 'templates/powercomm-scada.service.in',
     'product.tar.gz',

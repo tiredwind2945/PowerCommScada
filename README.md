@@ -96,7 +96,7 @@ flowchart TD
 
 ## 安装与运维
 
-普通安装支持 Linux 本机同机部署，默认使用 systemd 用户服务和回环端口 `18080`。采集转发使用 SQLite。辅控和集控需要本机 MySQL，由安装器创建实例专属数据库。辅控新装默认启用 PDF 导入和 OCR，使用包内依赖及模型，宿主需要匹配的 Python 和 bubblewrap。 [安装说明](packaging/product/ONE-CLICK.md) · [部署 v5](contracts/deployment/v5/README.md)
+Linux 新装只使用统一安装器，默认采用同机 systemd 用户服务和回环端口 `18080`。采集转发使用本机 SQLite。MySQL 是辅控和集控的唯一业务数据库，由安装器为新实例创建专属数据库。辅控新装默认启用 PDF 导入和 OCR，使用包内依赖及模型，宿主需要匹配的 Python 和 bubblewrap。 [架构与兼容范围](docs/architecture/README.md) · [安装说明](packaging/product/ONE-CLICK.md) · [部署 v5](contracts/deployment/v5/README.md)
 
 **安装器用于全新安装。对已有实例目录再次执行会清空该实例的工程、数据库、账号和凭据。** 使用完整包内的 `install/bin/install.py`，或运行单文件安装器。以下示例使用新建的辅控实例目录。
 
@@ -107,7 +107,7 @@ python3 .build/delivery-artifacts/powercommscada-linux-dev.pyz \
   --port 18080
 ```
 
-服务管理、日志和临时进程模式见[运行维护](packaging/product/ONE-CLICK.md#运行维护)和[本机运维工具](tools/ops/README.md)。中心与节点分机部署使用独立的[场景部署流程](packaging/product/README.md)。
+新实例在安装时确定业务，完整包和单文件安装器共用这一个入口。既有实例按原安装记录启停、备份和原地更新。 [部署与维护](docs/modules/部署与维护.md) · [本机运维工具](tools/ops/README.md)
 
 - **辅控工程备份**在左侧「工程配置」的最后一项「工程备份与还原」中导出已保存草稿或已发布版本。导入 ZIP 后在目标工程创建新草稿，检查并发布后生效。 [工程备份与还原](docs/modules/工程配置与备份.md#辅控工程-zip)
 - **实例级维护备份**按适用环境执行，可将副本恢复到待启用核查状态。 [实例备份与恢复核查](docs/interfaces/普通ZIP备份恢复最小操作说明.md)
