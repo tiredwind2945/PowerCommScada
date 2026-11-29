@@ -97,6 +97,36 @@ QByteArray csrfToken(QByteArrayView rawSessionToken)
     return token;
 }
 
+std::optional<transport::HttpResponse> readMutationSession(
+    const transport::HttpRequest &request, const AuthenticationHttpPolicy &policy,
+    CookieResult &session)
+{
+    if (!originAllowed(request, policy))
+        return publicError(request, 403, QStringLiteral("AUTH_ORIGIN_REJECTED"),
+                           QStringLiteral("请求来源不受信任"));
+
+    session = cookie(request, kSessionCookieName);
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        auto response = publicError(request, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+                                    QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return response;
+    }
+
+    auto csrfHeader = request.headers.value(QStringLiteral("x-csrf-token")).toLatin1();
+    auto expected = csrfToken(session.value);
+    const bool accepted = canonicalToken(csrfHeader) && constantTimeEqual(expected, csrfHeader);
+    wipe(expected);
+    wipe(csrfHeader);
+    if (accepted)
+        return std::nullopt;
+
+    wipe(session.value);
+    return publicError(request, 403, QStringLiteral("AUTH_CSRF_REJECTED"),
+                       QStringLiteral("请求安全校验失败"));
+}
+
 QByteArray setCookie(QByteArrayView name, QByteArrayView value, bool httpOnly)
 {
     QByteArray result(name.data(), name.size());

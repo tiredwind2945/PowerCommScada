@@ -1,4 +1,5 @@
 #include "powercommscada/app/HistoryEventComposition.h"
+#include "MySqlConnectionParameters.h"
 #include "powercommscada/app/EventHistoryConsumer.h"
 #include "powercommscada/persistence/mysql/MySqlEventConsumerRepository.h"
 #include "powercommscada/persistence/mysql/MySqlEventHistorySampleRepository.h"
@@ -6,29 +7,6 @@
 #include <QMutexLocker>
 
 namespace powercommscada::app {
-namespace {
-struct Connection {
-    persistence::mysql::MySqlProbeConfig config;
-    QString password;
-    ~Connection() { password.fill(QChar{}); password.clear(); }
-};
-bool connection(const AppConfig::IdentitySettings &settings,
-                const std::shared_ptr<const ISecretProvider> &secrets, Connection *out)
-{
-    if (!settings.enabled || !secrets) return false;
-    if (!settings.mysql.allowEmptyPassword) {
-        const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-        if (!secret.succeeded()) return false;
-        out->password = QString::fromUtf8(secret.value->bytes());
-    }
-    out->config.host = settings.mysql.host;
-    out->config.port = settings.mysql.port;
-    out->config.databaseName = settings.mysql.databaseName;
-    out->config.username = settings.mysql.username;
-    out->config.connectOptions = settings.mysql.connectOptions;
-    return true;
-}
-}
 EventHistoryRecoveryService::EventHistoryRecoveryService(Poll poll, QObject *parent)
     : EventHistoryRecoveryService(PollFactory{[poll = std::move(poll)] { return poll; }}, parent)
 {}
@@ -80,8 +58,8 @@ std::unique_ptr<EventHistoryRecoveryService> createMySqlEventHistoryRecovery(
 {
     return std::make_unique<EventHistoryRecoveryService>(EventHistoryRecoveryService::PollFactory{
         [settings, secrets = std::move(secrets)]() -> EventHistoryRecoveryService::Poll {
-            Connection conn;
-            if (!connection(settings, secrets, &conn)) return {};
+            const MySqlConnectionParameters conn(settings, secrets.get());
+            if (!conn) return {};
             auto connectedCheckpoints = persistence::mysql::MySqlEventConsumerRepository::connect(conn.config, conn.password);
             auto connectedSamples = persistence::mysql::MySqlEventHistorySampleRepository::connect(conn.config, conn.password);
             auto connectedPoints = persistence::mysql::MySqlLogicalPointRepository::connect(conn.config, conn.password);
@@ -119,8 +97,8 @@ HistoryQueryHttpApi::EventReader createMySqlEventHistoryReader(
     return [settings, secrets = std::move(secrets)](const HistoryQuery &query)
         -> persistence::DbResult<QVector<history::EventHistorySample>> {
         using Result = persistence::DbResult<QVector<history::EventHistorySample>>;
-        Connection conn;
-        if (!connection(settings, secrets, &conn)) return Result::failure({
+        const MySqlConnectionParameters conn(settings, secrets.get());
+        if (!conn) return Result::failure({
             persistence::DbErrorCode::Unavailable, QStringLiteral("事件历史数据库未配置"),
             QStringLiteral("EVENT_HISTORY_UNAVAILABLE"), true});
         auto repository = persistence::mysql::MySqlEventHistorySampleRepository::connect(conn.config, conn.password);

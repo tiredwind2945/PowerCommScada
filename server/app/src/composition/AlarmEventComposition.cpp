@@ -1,4 +1,5 @@
 #include "powercommscada/app/AlarmEventComposition.h"
+#include "MySqlConnectionParameters.h"
 #include "powercommscada/alarm/AlarmEventRecovery.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRecoveryRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h"
@@ -14,34 +15,16 @@
 
 namespace powercommscada::app {
 namespace {
-struct Connection {
-    persistence::mysql::MySqlProbeConfig config;
-    QString password;
-    ~Connection() { password.detach(); password.fill(QChar{}); password.clear(); }
-};
-bool connection(const AppConfig::IdentitySettings &settings,
-                const std::shared_ptr<const ISecretProvider> &secrets, Connection *out)
+void setRecoveryTimeoutDefaults(persistence::mysql::MySqlProbeConfig &config)
 {
-    if (!settings.enabled || !secrets) return false;
-    if (!settings.mysql.allowEmptyPassword) {
-        const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-        if (!secret.succeeded()) return false;
-        out->password = QString::fromUtf8(secret.value->bytes());
-    }
-    out->config.host = settings.mysql.host;
-    out->config.port = settings.mysql.port;
-    out->config.databaseName = settings.mysql.databaseName;
-    out->config.username = settings.mysql.username;
-    out->config.connectOptions = settings.mysql.connectOptions;
     for (const auto &option : {QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=3"),
                               QStringLiteral("MYSQL_OPT_READ_TIMEOUT=5"),
                               QStringLiteral("MYSQL_OPT_WRITE_TIMEOUT=5")}) {
-        if (!out->config.connectOptions.contains(option.section('=', 0, 0))) {
-            if (!out->config.connectOptions.isEmpty()) out->config.connectOptions += QLatin1Char(';');
-            out->config.connectOptions += option;
+        if (!config.connectOptions.contains(option.section('=', 0, 0))) {
+            if (!config.connectOptions.isEmpty()) config.connectOptions += QLatin1Char(';');
+            config.connectOptions += option;
         }
     }
-    return true;
 }
 realtime::UtcInstant now()
 {
@@ -56,8 +39,9 @@ std::unique_ptr<EventHistoryRecoveryService> createMySqlAlarmEventRecovery(
 {
     return std::make_unique<EventHistoryRecoveryService>(EventHistoryRecoveryService::PollFactory{
         [settings, secrets = std::move(secrets)]() -> EventHistoryRecoveryService::Poll {
-            Connection conn;
-            if (!connection(settings, secrets, &conn)) return {};
+            MySqlConnectionParameters conn(settings, secrets.get());
+            if (!conn) return {};
+            setRecoveryTimeoutDefaults(conn.config);
             auto connectedInputs = persistence::mysql::MySqlEventConsumerRepository::connect(conn.config, conn.password);
             auto connectedOutput = persistence::mysql::MySqlAlarmRecoveryRepository::connect(conn.config, conn.password);
             auto connectedRevisions = persistence::mysql::MySqlProjectRevisionRepository::connect(conn.config, conn.password);
@@ -134,8 +118,9 @@ ForwardIngress::AlarmAnchorPersister createMySqlAlarmAnchorPersister(
         if (!frozen.isFinished()) {qWarning()<<"ALARM_ANCHOR_CAPTURE_TIMEOUT";return false;}
         const auto checkpoint = frozen.result();
         if (!checkpoint) {const auto code=checkpoint.error().diagnosticCode;const bool safe=!code.isEmpty()&&code.size()<=96&&std::all_of(code.cbegin(),code.cend(),[](QChar c){return (c>=u'A'&&c<=u'Z')||(c>=u'0'&&c<=u'9')||c==u'_';});qWarning().noquote()<<"ALARM_ANCHOR_CAPTURE_REJECTED"<<(safe?code:QStringLiteral("UNAVAILABLE"));return false;}
-        Connection conn;
-        if (!connection(settings,secrets,&conn)) return false;
+        MySqlConnectionParameters conn(settings, secrets.get());
+        if (!conn) return false;
+        setRecoveryTimeoutDefaults(conn.config);
         auto rules = persistence::mysql::MySqlAlarmRuleRepository::connect(conn.config,conn.password);
         if (!rules) return false;
         auto repository = persistence::mysql::MySqlAlarmRecoveryAnchorRepository::connect(conn.config,conn.password);

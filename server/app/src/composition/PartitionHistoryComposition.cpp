@@ -1,4 +1,5 @@
 #include "powercommscada/project/SclAcquisition.h"
+#include "MySqlConnectionParameters.h"
 #include "powercommscada/app/PartitionHistoryComposition.h"
 #include "powercommscada/history/HistoryBatchProcessor.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
@@ -9,24 +10,6 @@
 
 namespace powercommscada::app {
 namespace {
-struct Connection {
-    persistence::mysql::MySqlProbeConfig config;
-    QString password;
-    ~Connection() { password.detach(); password.fill(QChar{}); }
-};
-bool connection(const AppConfig::IdentitySettings &settings,
-                const std::shared_ptr<const ISecretProvider> &secrets, Connection &out) {
-    if (!settings.enabled || !secrets) return false;
-    if (!settings.mysql.allowEmptyPassword) {
-        auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-        if (!secret.succeeded()) return false;
-        out.password = QString::fromUtf8(secret.value->bytes());
-    }
-    out.config.host=settings.mysql.host; out.config.port=settings.mysql.port;
-    out.config.databaseName=settings.mysql.databaseName; out.config.username=settings.mysql.username;
-    out.config.connectOptions=settings.mysql.connectOptions;
-    return true;
-}
 struct Partition {
     QHash<QString, history::HistoryRecordPolicy> policies;
     history::HistoryBatchProcessor processor{nullptr, history::HistoryRecordSelector::MaximumConfiguredTrackedPoints};
@@ -45,8 +28,8 @@ ForwardIngress::PartitionHistoryFactory createMySqlPartitionHistoryFactory(
     return [settings,secrets,metrics](const PowerComm::ForwardWire::RuntimePartitionPlan &plan)
         -> std::optional<integration::forward_::PartitionFrameReceiver::DeltaConsumer> {
         if (!PowerComm::ForwardWire::validateRuntimePartitionPlan(plan)) return std::nullopt;
-        Connection conn;
-        if (!connection(settings,secrets,conn)) return std::nullopt;
+        const MySqlConnectionParameters conn(settings, secrets.get());
+        if (!conn) return std::nullopt;
         auto points=persistence::mysql::MySqlLogicalPointRepository::connect(conn.config,conn.password);
         if (!points) return std::nullopt;
         const auto historyEnabled=points.value()->historyRecordingEnabled(plan.revisionId);
@@ -106,7 +89,8 @@ ForwardIngress::PartitionHistoryFactory createMySqlPartitionHistoryFactory(
                 if (partition->policies.isEmpty()) return true;
                 auto fail=[&] { ++metrics->failures;state->repositories.setLocalData(nullptr);return false; };
                 if (!state->repositories.hasLocalData()) {
-                    Connection conn;if (!connection(settings,secrets,conn)) return fail();
+                    const MySqlConnectionParameters conn(settings, secrets.get());
+                    if (!conn) return fail();
                     auto repository=persistence::mysql::MySqlHistorySampleRepository::connect(conn.config,conn.password);
                     if (!repository) return fail();
                     state->repositories.setLocalData(repository.takeValue().release());

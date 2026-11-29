@@ -4,6 +4,7 @@
 
 #include <QFuture>
 #include <QSet>
+#include <optional>
 #include <utility>
 
 namespace powercommscada::app {
@@ -60,6 +61,11 @@ bool constantTimeEqual(QByteArrayView left, QByteArrayView right);
 bool contentTypeIsJson(const transport::HttpRequest &request);
 bool originAllowed(const transport::HttpRequest &request,
                    const AuthenticationHttpPolicy &policy);
+// On success the caller owns the token and must wipe it after handing it to
+// the current-session check. This validates request security before parsing.
+std::optional<transport::HttpResponse> readMutationSession(
+    const transport::HttpRequest &request, const AuthenticationHttpPolicy &policy,
+    CookieResult &session);
 
 } // namespace session_http
 } // namespace powercommscada::app

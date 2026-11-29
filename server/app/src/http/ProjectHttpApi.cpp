@@ -1115,33 +1115,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createDraftRevision(
     const transport::HttpRequest &request)
 {
     const auto context = responseContext(request);
-    if (!originAllowed(request, m_policy))
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_ORIGIN_REJECTED"),
-            QStringLiteral("请求来源不受信任")));
-    CookieResult session = cookie(request, kSessionCookieName);
-    QByteArray csrfHeader = request.headers.value(
-        QStringLiteral("x-csrf-token")).toLatin1();
-    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
-        wipe(session.value);
-        wipe(csrfHeader);
-        auto response = publicError(context, 401,
-            QStringLiteral("AUTH_SESSION_INVALID"),
-            QStringLiteral("登录会话无效或已过期"));
-        addClearedCookies(&response);
-        return ready(std::move(response));
-    }
-    QByteArray expected = csrfToken(session.value);
-    const bool csrfAccepted = canonicalToken(csrfHeader)
-        && constantTimeEqual(expected, csrfHeader);
-    wipe(expected);
-    wipe(csrfHeader);
-    if (!csrfAccepted) {
-        wipe(session.value);
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
-    }
+    CookieResult session;
+    if (auto rejection = readMutationSession(request, m_policy, session))
+        return ready(std::move(*rejection));
     const auto parsed = parseDraftCreate(request, m_policy.maximumLoginBodyBytes);
     if (!parsed) {
         wipe(session.value);
@@ -1417,33 +1393,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftChannel(
     const transport::HttpRequest &request, bool update)
 {
     const auto context = responseContext(request);
-    if (!originAllowed(request, m_policy))
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_ORIGIN_REJECTED"),
-            QStringLiteral("请求来源不受信任")));
-    CookieResult session = cookie(request, kSessionCookieName);
-    QByteArray csrfHeader = request.headers.value(
-        QStringLiteral("x-csrf-token")).toLatin1();
-    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
-        wipe(session.value);
-        wipe(csrfHeader);
-        auto response = publicError(context, 401,
-            QStringLiteral("AUTH_SESSION_INVALID"),
-            QStringLiteral("登录会话无效或已过期"));
-        addClearedCookies(&response);
-        return ready(std::move(response));
-    }
-    QByteArray expected = csrfToken(session.value);
-    const bool csrfAccepted = canonicalToken(csrfHeader)
-        && constantTimeEqual(expected, csrfHeader);
-    wipe(expected);
-    wipe(csrfHeader);
-    if (!csrfAccepted) {
-        wipe(session.value);
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
-    }
+    CookieResult session;
+    if (auto rejection = readMutationSession(request, m_policy, session))
+        return ready(std::move(*rejection));
     const auto parsed = parseDraftChannelCreate(request,
                                                 m_policy.maximumLoginBodyBytes, update);
     if (!parsed) {
@@ -1518,33 +1470,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::deleteDraftChannel(
     const transport::HttpRequest &request)
 {
     const auto context = responseContext(request);
-    if (!originAllowed(request, m_policy))
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_ORIGIN_REJECTED"),
-            QStringLiteral("请求来源不受信任")));
-    CookieResult session = cookie(request, kSessionCookieName);
-    QByteArray csrfHeader = request.headers.value(
-        QStringLiteral("x-csrf-token")).toLatin1();
-    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
-        wipe(session.value);
-        wipe(csrfHeader);
-        auto response = publicError(context, 401,
-            QStringLiteral("AUTH_SESSION_INVALID"),
-            QStringLiteral("登录会话无效或已过期"));
-        addClearedCookies(&response);
-        return ready(std::move(response));
-    }
-    QByteArray expected = csrfToken(session.value);
-    const bool csrfAccepted = canonicalToken(csrfHeader)
-        && constantTimeEqual(expected, csrfHeader);
-    wipe(expected);
-    wipe(csrfHeader);
-    if (!csrfAccepted) {
-        wipe(session.value);
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
-    }
+    CookieResult session;
+    if (auto rejection = readMutationSession(request, m_policy, session))
+        return ready(std::move(*rejection));
     const auto parsed = parseDraftChannelDelete(request, m_policy.maximumLoginBodyBytes);
     if (!parsed) {
         wipe(session.value);
@@ -1626,33 +1554,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::deleteDraftPoint(
     const transport::HttpRequest &request)
 {
     const auto context = responseContext(request);
-    if (!originAllowed(request, m_policy))
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_ORIGIN_REJECTED"),
-            QStringLiteral("请求来源不受信任")));
-    CookieResult session = cookie(request, kSessionCookieName);
-    QByteArray csrfHeader = request.headers.value(
-        QStringLiteral("x-csrf-token")).toLatin1();
-    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
-        wipe(session.value);
-        wipe(csrfHeader);
-        auto response = publicError(context, 401,
-            QStringLiteral("AUTH_SESSION_INVALID"),
-            QStringLiteral("登录会话无效或已过期"));
-        addClearedCookies(&response);
-        return ready(std::move(response));
-    }
-    QByteArray expected = csrfToken(session.value);
-    const bool csrfAccepted = canonicalToken(csrfHeader)
-        && constantTimeEqual(expected, csrfHeader);
-    wipe(expected);
-    wipe(csrfHeader);
-    if (!csrfAccepted) {
-        wipe(session.value);
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
-    }
+    CookieResult session;
+    if (auto rejection = readMutationSession(request, m_policy, session))
+        return ready(std::move(*rejection));
     const auto parsed = parseDraftPointDelete(request, m_policy.maximumLoginBodyBytes);
     if (!parsed) {
         wipe(session.value);
@@ -1895,33 +1799,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftPoint(
     const transport::HttpRequest &request, bool update)
 {
     const auto context = responseContext(request);
-    if (!originAllowed(request, m_policy))
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_ORIGIN_REJECTED"),
-            QStringLiteral("请求来源不受信任")));
-    CookieResult session = cookie(request, kSessionCookieName);
-    QByteArray csrfHeader = request.headers.value(
-        QStringLiteral("x-csrf-token")).toLatin1();
-    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
-        wipe(session.value);
-        wipe(csrfHeader);
-        auto response = publicError(context, 401,
-            QStringLiteral("AUTH_SESSION_INVALID"),
-            QStringLiteral("登录会话无效或已过期"));
-        addClearedCookies(&response);
-        return ready(std::move(response));
-    }
-    QByteArray expected = csrfToken(session.value);
-    const bool csrfAccepted = canonicalToken(csrfHeader)
-        && constantTimeEqual(expected, csrfHeader);
-    wipe(expected);
-    wipe(csrfHeader);
-    if (!csrfAccepted) {
-        wipe(session.value);
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
-    }
+    CookieResult session;
+    if (auto rejection = readMutationSession(request, m_policy, session))
+        return ready(std::move(*rejection));
     const auto parsed = parseDraftPointCreate(request,
                                               m_policy.maximumLoginBodyBytes, update);
     if (!parsed) {
@@ -2253,33 +2133,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
     const transport::HttpRequest &request)
 {
     const auto context = responseContext(request);
-    if (!originAllowed(request, m_policy))
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_ORIGIN_REJECTED"),
-            QStringLiteral("请求来源不受信任")));
-    CookieResult session = cookie(request, kSessionCookieName);
-    QByteArray csrfHeader = request.headers.value(
-        QStringLiteral("x-csrf-token")).toLatin1();
-    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
-        wipe(session.value);
-        wipe(csrfHeader);
-        auto response = publicError(context, 401,
-            QStringLiteral("AUTH_SESSION_INVALID"),
-            QStringLiteral("登录会话无效或已过期"));
-        addClearedCookies(&response);
-        return ready(std::move(response));
-    }
-    QByteArray expected = csrfToken(session.value);
-    const bool csrfAccepted = canonicalToken(csrfHeader)
-        && constantTimeEqual(expected, csrfHeader);
-    wipe(expected);
-    wipe(csrfHeader);
-    if (!csrfAccepted) {
-        wipe(session.value);
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
-    }
+    CookieResult session;
+    if (auto rejection = readMutationSession(request, m_policy, session))
+        return ready(std::move(*rejection));
     const auto parsed = parseDraftArtifactSave(request, project::MaximumForwardRuntimeModelRecordBytes);
     if (!parsed) {
         wipe(session.value);
@@ -2580,33 +2436,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createPublicationTaskWithScope(
     const transport::HttpRequest &request, bool activationRequired)
 {
     const transport::HttpRequest context = responseContext(request);
-    if (!originAllowed(request, m_policy))
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_ORIGIN_REJECTED"),
-            QStringLiteral("请求来源不受信任")));
-    CookieResult session = cookie(request, kSessionCookieName);
-    QByteArray csrfHeader = request.headers.value(
-        QStringLiteral("x-csrf-token")).toLatin1();
-    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
-        wipe(session.value);
-        wipe(csrfHeader);
-        auto response = publicError(context, 401,
-            QStringLiteral("AUTH_SESSION_INVALID"),
-            QStringLiteral("登录会话无效或已过期"));
-        addClearedCookies(&response);
-        return ready(std::move(response));
-    }
-    QByteArray expected = csrfToken(session.value);
-    const bool csrfAccepted = canonicalToken(csrfHeader)
-        && constantTimeEqual(expected, csrfHeader);
-    wipe(expected);
-    wipe(csrfHeader);
-    if (!csrfAccepted) {
-        wipe(session.value);
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
-    }
+    CookieResult session;
+    if (auto rejection = readMutationSession(request, m_policy, session))
+        return ready(std::move(*rejection));
     const auto parsed = parsePublicationTaskCreate(
         request, m_policy.maximumLoginBodyBytes);
     if (!parsed) {
@@ -2708,33 +2540,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createPublicationTaskWithScope(
 QFuture<transport::HttpResponse> ProjectHttpApi::cancelPublicationTask(const transport::HttpRequest &request)
 {
     const transport::HttpRequest context = responseContext(request);
-    if (!originAllowed(request, m_policy))
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_ORIGIN_REJECTED"),
-            QStringLiteral("请求来源不受信任")));
-    CookieResult session = cookie(request, kSessionCookieName);
-    QByteArray csrfHeader = request.headers.value(
-        QStringLiteral("x-csrf-token")).toLatin1();
-    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
-        wipe(session.value);
-        wipe(csrfHeader);
-        auto response = publicError(context, 401,
-            QStringLiteral("AUTH_SESSION_INVALID"),
-            QStringLiteral("登录会话无效或已过期"));
-        addClearedCookies(&response);
-        return ready(std::move(response));
-    }
-    QByteArray expected = csrfToken(session.value);
-    const bool csrfAccepted = canonicalToken(csrfHeader)
-        && constantTimeEqual(expected, csrfHeader);
-    wipe(expected);
-    wipe(csrfHeader);
-    if (!csrfAccepted) {
-        wipe(session.value);
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
-    }
+    CookieResult session;
+    if (auto rejection = readMutationSession(request, m_policy, session))
+        return ready(std::move(*rejection));
     const auto parsed=parsePublicationDispatch(request,m_policy.maximumLoginBodyBytes);
     if(!parsed){wipe(session.value);return ready(publicError(context,400,QStringLiteral("PUBLICATION_CANCEL_INVALID"),QStringLiteral("取消任务参数无效")));}
     project::PublicationTaskCreationRequest data;data.projectId=parsed->projectId;data.publicationId=parsed->publicationId;data.nodeId=parsed->nodeId;
@@ -2769,33 +2577,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::dispatchOrReconcile(
     const transport::HttpRequest &request, bool reconcile)
 {
     const transport::HttpRequest context = responseContext(request);
-    if (!originAllowed(request, m_policy))
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_ORIGIN_REJECTED"),
-            QStringLiteral("请求来源不受信任")));
-    CookieResult session = cookie(request, kSessionCookieName);
-    QByteArray csrfHeader = request.headers.value(
-        QStringLiteral("x-csrf-token")).toLatin1();
-    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
-        wipe(session.value);
-        wipe(csrfHeader);
-        auto response = publicError(context, 401,
-            QStringLiteral("AUTH_SESSION_INVALID"),
-            QStringLiteral("登录会话无效或已过期"));
-        addClearedCookies(&response);
-        return ready(std::move(response));
-    }
-    QByteArray expected = csrfToken(session.value);
-    const bool csrfAccepted = canonicalToken(csrfHeader)
-        && constantTimeEqual(expected, csrfHeader);
-    wipe(expected);
-    wipe(csrfHeader);
-    if (!csrfAccepted) {
-        wipe(session.value);
-        return ready(publicError(context, 403,
-            QStringLiteral("AUTH_CSRF_REJECTED"),
-            QStringLiteral("请求安全校验失败")));
-    }
+    CookieResult session;
+    if (auto rejection = readMutationSession(request, m_policy, session))
+        return ready(std::move(*rejection));
     const auto parsed = parsePublicationDispatch(
         request, m_policy.maximumLoginBodyBytes);
     if (!parsed) {

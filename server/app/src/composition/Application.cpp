@@ -77,6 +77,7 @@
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -146,31 +147,18 @@ CheckpointConnection connectCheckpointRepository(
     const AppConfig::IdentitySettings &settings,
     const std::shared_ptr<const ISecretProvider> &secrets)
 {
-    if (!settings.enabled || !secrets)
+    const MySqlConnectionParameters connection(settings, secrets.get());
+    if (connection.status == MySqlConnectionParameters::Status::Unconfigured)
         return CheckpointConnection::failure({
             persistence::DbErrorCode::Unavailable,
             QStringLiteral("实时检查点需要身份数据库连接"),
             QStringLiteral("POINT_CHECKPOINT_DATABASE_UNCONFIGURED"), false});
-    QString password;
-    if (!settings.mysql.allowEmptyPassword) {
-        const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-        if (!secret.succeeded())
-            return CheckpointConnection::failure({
-                persistence::DbErrorCode::Unavailable,
-                QStringLiteral("无法解析检查点数据库口令引用"),
-                QStringLiteral("POINT_CHECKPOINT_SECRET_UNAVAILABLE"), true});
-        password = QString::fromUtf8(secret.value->bytes());
-    }
-    persistence::mysql::MySqlProbeConfig connection;
-    connection.host = settings.mysql.host;
-    connection.port = settings.mysql.port;
-    connection.databaseName = settings.mysql.databaseName;
-    connection.username = settings.mysql.username;
-    connection.connectOptions = settings.mysql.connectOptions;
-    auto repository = CheckpointRepository::connect(connection, password);
-    password.fill(QChar{});
-    password.clear();
-    return repository;
+    if (!connection)
+        return CheckpointConnection::failure({
+            persistence::DbErrorCode::Unavailable,
+            QStringLiteral("无法解析检查点数据库口令引用"),
+            QStringLiteral("POINT_CHECKPOINT_SECRET_UNAVAILABLE"), true});
+    return CheckpointRepository::connect(connection.config, connection.password);
 }
 
 struct HistoryWorkerRepositories {
@@ -488,9 +476,7 @@ bool Application::start(QString *error)
                     -> persistence::DbResult<qsizetype> {
                     using Result = persistence::DbResult<qsizetype>;
                     if (!settings.enabled || !secrets)
-                        return Result::failure({persistence::DbErrorCode::Unavailable,
-                            QStringLiteral("历史样本需要身份数据库连接"),
-                            QStringLiteral("HISTORY_DATABASE_UNCONFIGURED"), false});
+                        return Result::failure(historyConnectionError(MySqlConnectionParameters::Status::Unconfigured));
                     if (!state->repositories.hasLocalData())
                         state->repositories.setLocalData(new HistoryWorkerRepositories);
                     auto &worker = *state->repositories.localData();
@@ -504,20 +490,9 @@ bool Application::start(QString *error)
                             }
                         }
                     } reset{worker};
-                    QString password;
-                    struct WipePassword {
-                        QString &value;
-                        ~WipePassword() { value.detach(); value.fill(QChar{}); value.clear(); }
-                    } wipe{password};
-                    if (!settings.mysql.allowEmptyPassword) {
-                        const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-                        if (!secret.succeeded()) {
-                            return Result::failure({persistence::DbErrorCode::Unavailable,
-                                QStringLiteral("无法解析历史数据库口令引用"),
-                                QStringLiteral("HISTORY_SECRET_UNAVAILABLE"), true});
-                        }
-                        password = QString::fromUtf8(secret.value->bytes());
-                    }
+                    const MySqlConnectionParameters connection(settings, secrets.get());
+                    if (!connection) return Result::failure(historyConnectionError(connection.status));
+                    const auto &password = connection.password;
                     QCryptographicHash hash(QCryptographicHash::Sha256);
                     hash.addData(worker.salt);
                     hash.addData(QByteArrayView(reinterpret_cast<const char *>(password.utf16()),
@@ -528,7 +503,8 @@ bool Application::start(QString *error)
                         worker.credentialFingerprint.clear();
                     }
                     if (!worker.history) {
-                        auto repository = connectHistoryRepository(settings, password);
+                        auto repository = persistence::mysql::MySqlHistorySampleRepository::connect(
+                            connection.config, password);
                         if (!repository) return Result::failure(repository.error());
                         worker.history = repository.takeValue();
                         worker.credentialFingerprint = fingerprint;
@@ -569,30 +545,15 @@ bool Application::start(QString *error)
                 QStringView revisionId, QString *loadError)
                 -> std::optional<QHash<QString,
                     integration::forward_::TrustedSnapshotBinding>> {
-            if (!settings.enabled || !secrets) {
-                if (loadError) *loadError = QStringLiteral("已发布点位需要身份数据库连接");
+            const MySqlConnectionParameters connection(settings, secrets.get());
+            if (!connection) {
+                if (loadError) *loadError = connection.status == MySqlConnectionParameters::Status::Unconfigured
+                    ? QStringLiteral("已发布点位需要身份数据库连接")
+                    : QStringLiteral("无法解析点位数据库口令引用");
                 return std::nullopt;
             }
-            QString password;
-            if (!settings.mysql.allowEmptyPassword) {
-                const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-                if (!secret.succeeded()) {
-                    if (loadError) *loadError = QStringLiteral("无法解析点位数据库口令引用");
-                    return std::nullopt;
-                }
-                password = QString::fromUtf8(secret.value->bytes());
-            }
-            persistence::mysql::MySqlProbeConfig connection;
-            connection.host = settings.mysql.host;
-            connection.port = settings.mysql.port;
-            connection.databaseName = settings.mysql.databaseName;
-            connection.username = settings.mysql.username;
-            connection.connectOptions = settings.mysql.connectOptions;
-            auto repository =
-                persistence::mysql::MySqlLogicalPointRepository::connect(
-                    connection, password);
-            password.fill(QChar{});
-            password.clear();
+            auto repository = persistence::mysql::MySqlLogicalPointRepository::connect(
+                connection.config, connection.password);
             if (!repository) {
                 if (loadError) *loadError = QStringLiteral("无法连接已发布点位仓储");
                 return std::nullopt;
@@ -633,30 +594,15 @@ bool Application::start(QString *error)
             // Forwarding never records history, and ingress has already loaded
             // the exact published input bindings before asking for policies.
             if (noHistory) return QHash<QString, history::HistoryRecordPolicy>{};
-            if (!settings.enabled || !secrets) {
-                if (loadError) *loadError = QStringLiteral("已发布历史策略需要身份数据库连接");
+            const MySqlConnectionParameters connection(settings, secrets.get());
+            if (!connection) {
+                if (loadError) *loadError = connection.status == MySqlConnectionParameters::Status::Unconfigured
+                    ? QStringLiteral("已发布历史策略需要身份数据库连接")
+                    : QStringLiteral("无法解析历史策略数据库口令");
                 return std::nullopt;
             }
-            QString password;
-            if (!settings.mysql.allowEmptyPassword) {
-                const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-                if (!secret.succeeded()) {
-                    if (loadError) *loadError = QStringLiteral("无法解析历史策略数据库口令");
-                    return std::nullopt;
-                }
-                password = QString::fromUtf8(secret.value->bytes());
-            }
-            persistence::mysql::MySqlProbeConfig connection;
-            connection.host = settings.mysql.host;
-            connection.port = settings.mysql.port;
-            connection.databaseName = settings.mysql.databaseName;
-            connection.username = settings.mysql.username;
-            connection.connectOptions = settings.mysql.connectOptions;
-            auto repository =
-                persistence::mysql::MySqlLogicalPointRepository::connect(
-                    connection, password);
-            password.fill(QChar{});
-            password.clear();
+            auto repository = persistence::mysql::MySqlLogicalPointRepository::connect(
+                connection.config, connection.password);
             if (!repository) {
                 if (loadError) *loadError = QStringLiteral("无法连接已发布历史策略仓储");
                 return std::nullopt;
