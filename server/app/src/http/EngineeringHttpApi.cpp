@@ -245,12 +245,16 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     auto allowedQuery=requiredQuery;
     if(mode==Mode::StagingPage)allowedQuery.unite({"limit","afterRow","status","text","expectedTaskRowVersion"});
     else if(mode==Mode::StagingOwners)allowedQuery.insert("expectedTaskRowVersion");
-    else if(paged)allowedQuery.unite({"limit","afterPointId","channelId","equipmentId","text","expectedRevisionRowVersion"});
+    else if(paged)allowedQuery.unite({"limit","afterPointId","channelId","equipmentId","text","expectedRevisionRowVersion","page","kind"});
     for(const auto &item:QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)){
         bool valid=equipment::isEquipmentIdentifier(item.second);
         if(paged&&item.first=="text"){
             valid=!item.second.isEmpty()&&item.second.size()<=128;
             for(const auto c:item.second)valid&=!c.isNull()&&c.unicode()>=32;
+        }else if(mode==Mode::PublishedPage&&item.first=="page"){
+            quint64 value=0;valid=item.second=="last"||(version(item.second,&value)&&value<=quint64(std::numeric_limits<int>::max()));
+        }else if(mode==Mode::PublishedPage&&item.first=="kind"){
+            valid=item.second=="signal"||item.second=="measurement";
         }else if(paged&&(item.first=="limit"||item.first=="expectedRevisionRowVersion"||item.first=="expectedTaskRowVersion"||item.first=="afterRow")){
             quint64 value=0;valid=version(item.second,&value)&&(item.first!="limit"||value<=100)&&(item.first!="afterRow"||value<=200000);
         }
@@ -260,6 +264,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     for(const auto &key:requiredQuery)validQuery&=query.contains(key);
     if((mode==Mode::StagingPage||mode==Mode::StagingOwners)&&!query.contains("expectedTaskRowVersion"))validQuery=false;
     if(paged&&query.contains("afterPointId")&&!query.contains("expectedRevisionRowVersion"))validQuery=false;
+    if(mode==Mode::PublishedPage&&((query.contains("page")&&query.contains("afterPointId"))||(query.contains("kind")&&!query.contains("page"))))validQuery=false;
     if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>(inspecting?4096:mode==Mode::CheckPointFile?MaximumEngineeringFileBytes*4/3+16384:mode==Mode::InspectScl?4096:(mode==Mode::UploadPdf||mode==Mode::UploadScl)?2*1024*1024:MaximumBodyBytes)):!request.body.isEmpty())){
         wipe(raw.value);return ready(publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("工程请求参数或容量无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
@@ -626,6 +631,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 pageQuery.equipmentId=query.value("equipmentId");pageQuery.text=query.value("text");
                 pageQuery.limit=query.contains("limit")?query.value("limit").toInt():50;
                 pageQuery.expectedRevisionRowVersion=query.value("expectedRevisionRowVersion").toULongLong();
+                pageQuery.pointKind=query.value("kind");pageQuery.lastPage=query.value("page")=="last";
+                pageQuery.pageNumber=pageQuery.lastPage?1:query.value("page").toInt();
                 auto loaded=backend->publishedPage(projectId,revisionId,pageQuery);
                 if(!loaded)return storage(context,loaded.error());page=loaded.takeValue();
                 snapshot.project=page.project;snapshot.revision=page.revision;snapshot.channels=page.channels;
@@ -635,7 +642,15 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     ||(!page.nextAfterPointId.isEmpty()&&(page.points.size()!=pageQuery.limit||page.nextAfterPointId!=page.points.last().pointId)))return unavailableResponse(context,false);
                 if(pageQuery.expectedRevisionRowVersion&&snapshot.revision.rowVersion!=pageQuery.expectedRevisionRowVersion)
                     return publicError(context,409,"ENGINEERING_PUBLISHED_CHANGED",QStringLiteral("已发布版本发生变化，请重新读取"));
-                QString previous=pageQuery.afterPointId;
+                if(pageQuery.pageNumber){
+                    if(page.totalCount<0||page.totalCount>page.pointCount)return unavailableResponse(context,false);
+                    const int pages=qMax(1,int((page.totalCount+pageQuery.limit-1)/pageQuery.limit));
+                    const int target=pageQuery.lastPage?pages:qMin(pages,pageQuery.pageNumber);
+                    if(page.pageNumber!=target||page.totalPages!=pages
+                        ||page.points.size()!=qMin(qsizetype(pageQuery.limit),page.totalCount-qsizetype(target-1)*pageQuery.limit)
+                        ||(target==1)!=page.afterPointId.isEmpty()||((target<pages)!=!page.nextAfterPointId.isEmpty()))return unavailableResponse(context,false);
+                }
+                QString previous=pageQuery.pageNumber?page.afterPointId:pageQuery.afterPointId;
                 for(const auto &point:page.points){
                     if(point.pointId<=previous)return unavailableResponse(context,false);previous=point.pointId;
                     if(!pageQuery.channelId.isEmpty()&&std::none_of(point.iec104Inputs.cbegin(),point.iec104Inputs.cend(),[&](const auto &input){return input.channelId==pageQuery.channelId;}))return unavailableResponse(context,false);
@@ -681,6 +696,13 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 responseBody.insert("pointCount",page.pointCount);
                 responseBody.insert("nextAfterPointId",page.nextAfterPointId.isEmpty()?QJsonValue::Null:QJsonValue(page.nextAfterPointId));
                 responseBody.insert("filter",QJsonObject{{"channelId",pageQuery.channelId},{"equipmentId",pageQuery.equipmentId},{"text",pageQuery.text}});
+                if(pageQuery.pageNumber){
+                    responseBody.insert("pageNumber",page.pageNumber);
+                    responseBody.insert("pageSize",pageQuery.limit);
+                    responseBody.insert("totalPages",page.totalPages);
+                    responseBody.insert("totalCount",qint64(page.totalCount));
+                    responseBody.insert("afterPointId",page.afterPointId.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(page.afterPointId));
+                }
                 auto response=transport::HttpResponse::json(responseBody);
                 if(response.body.size()>4*1024*1024)return publicError(context,422,"ENGINEERING_PUBLISHED_LIMIT",QStringLiteral("只读快照超过4MiB，请缩小工程范围"));
                 return final(std::move(response));

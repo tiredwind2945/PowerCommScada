@@ -33,15 +33,22 @@ export function validatePublishedConfiguration(body, projectId, revisionId) {
   return {...body, channels: body.channels.map(channelView), points: body.points.map(pointView)};
 }
 export function validatePublishedPage(body, projectId, revisionId, options = {}) {
-  const {pointCount, nextAfterPointId, filter, directory, ...base} = body || {};
-  const {afterPointId = '', channelId = '', equipmentId = '', text = '', limit = 50, expectedRevisionRowVersion = ''} = options;
+  const {pointCount, nextAfterPointId, filter, directory, pageNumber, pageSize, totalCount, totalPages, afterPointId:pageAfter, ...base} = body || {};
+  const {afterPointId = '', channelId = '', equipmentId = '', text = '', limit = 50, expectedRevisionRowVersion = '', pageNumber:requestedPage, kind = ''} = options;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
       !Number.isSafeInteger(pointCount) || pointCount < 0 || pointCount > 200000 ||
       !filter || Object.keys(filter).length !== 3 || filter.channelId !== channelId || filter.equipmentId !== equipmentId || filter.text !== text ||
       !Array.isArray(base.points) || base.points.length > limit || base.points.length > pointCount ||
-      (!afterPointId && !channelId && !equipmentId && !text && base.points.length !== Math.min(limit, pointCount)) ||
+      (requestedPage === undefined && !afterPointId && !channelId && !equipmentId && !text && base.points.length !== Math.min(limit, pointCount)) ||
       (expectedRevisionRowVersion && base.revisionRowVersion !== expectedRevisionRowVersion) ||
       (nextAfterPointId !== null && (!validId(nextAfterPointId) || base.points.length !== limit || nextAfterPointId !== base.points.at(-1)?.pointId))) fail();
+  if (requestedPage !== undefined) {
+    const pages = Math.max(1, Math.ceil(totalCount / limit));
+    const target = requestedPage === 'last' ? pages : Math.min(requestedPage, pages);
+    if (!Number.isSafeInteger(totalCount) || totalCount < 0 || totalCount > pointCount || totalPages !== pages ||
+        pageNumber !== target || pageSize !== limit || base.points.length !== Math.min(limit, totalCount - (target - 1) * limit) ||
+        (target === 1 ? pageAfter !== null : !validId(pageAfter)) || (target < pages) !== (nextAfterPointId !== null)) fail();
+  } else if ([pageNumber, pageSize, totalCount, totalPages, pageAfter].some(value => value !== undefined)) fail();
   // Only the requested page is present. Directory references to other pages
   // remain valid; never fetch all points just to validate the visible subset.
   const result = validatePublishedConfiguration({...base, directory: null}, projectId, revisionId);
@@ -50,23 +57,29 @@ export function validatePublishedPage(body, projectId, revisionId, options = {})
   const device = equipmentId ? directory?.equipment.find(item => item.equipmentId === equipmentId) : null;
   if (equipmentId && !device) fail();
   for (const point of result.points) {
-    if (point.id <= afterPointId || channelId && !point.inputs.some(input => input.channelId === channelId) ||
+    if (point.id <= (pageAfter || afterPointId) || channelId && !point.inputs.some(input => input.channelId === channelId) ||
+        kind === 'signal' && !['single_point', 'double_point'].includes(point.type) || kind === 'measurement' && point.type !== 'analog' ||
         device && !device.pointBindings.some(binding => binding.pointId === point.id)) fail();
   }
-  return {...result, directory, pointCount, nextAfterPointId, filter};
+  return {...result, directory, pointCount, nextAfterPointId, filter,
+    ...(requestedPage === undefined ? {} : {pageNumber, pageSize, totalCount, totalPages, afterPointId:pageAfter || ''})};
 }
 
 export function createPublishedPageClient({projectId, revisionId}, fetcher = globalThis.fetch) {
   const request = createScadaRequester(fetcher);
   return {async read(options = {}, signal) {
-    const {afterPointId = '', channelId = '', equipmentId = '', text = '', limit = 50, expectedRevisionRowVersion = ''} = options;
+    const {afterPointId = '', channelId = '', equipmentId = '', text = '', limit = 50, expectedRevisionRowVersion = '', pageNumber, kind = ''} = options;
     if (!validId(projectId) || !validId(revisionId) || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
         [afterPointId, channelId, equipmentId].some(id => id && !validId(id)) ||
         typeof text !== 'string' || text.length > 128 || /[\u0000-\u001f]/u.test(text) ||
         expectedRevisionRowVersion && (!validVersion(expectedRevisionRowVersion) || expectedRevisionRowVersion === '0') ||
-        afterPointId && !expectedRevisionRowVersion) fail();
+        afterPointId && !expectedRevisionRowVersion || !['','signal','measurement'].includes(kind) ||
+        (pageNumber === undefined ? kind : afterPointId || (pageNumber !== 'last' &&
+          (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > 2147483647)))) fail();
     const query = new URLSearchParams({projectId, revisionId, limit: String(limit)});
     for (const [key, value] of Object.entries({afterPointId, channelId, equipmentId, text, expectedRevisionRowVersion})) if (value) query.set(key, value);
+    if (pageNumber !== undefined) query.set('page', String(pageNumber));
+    if (kind) query.set('kind', kind);
     const body = await request('/api/v1/engineering/published/page?' + query, {signal});
     return validatePublishedPage(body, projectId, revisionId, options);
   }};

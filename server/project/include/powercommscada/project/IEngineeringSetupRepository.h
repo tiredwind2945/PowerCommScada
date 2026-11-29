@@ -26,6 +26,9 @@ struct PublishedConfigurationQuery {
     QString afterPointId, channelId, equipmentId, text;
     int limit=50;
     quint64 expectedRevisionRowVersion=0;
+    QString pointKind;
+    int pageNumber=0;
+    bool lastPage=false;
 };
 struct PublishedConfigurationPage {
     Project project;
@@ -35,6 +38,9 @@ struct PublishedConfigurationPage {
     QList<LogicalPoint> points;
     qsizetype pointCount=0;
     QString nextAfterPointId;
+    qsizetype totalCount=0;
+    int pageNumber=0,totalPages=0;
+    QString afterPointId;
 };
 class IEngineeringSetupRepository {
 public:

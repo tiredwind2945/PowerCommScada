@@ -655,7 +655,9 @@ DbResult<PublishedConfigurationPage> MySqlEngineeringSetupRepository::publishedP
         for(const auto c:filter.text)validText&=!c.isNull()&&c.unicode()>=32;
         if(!equipment::isEquipmentIdentifier(projectId)||!equipment::isEquipmentIdentifier(revisionId)
             ||!validId(filter.afterPointId)||!validId(filter.channelId)||!validId(filter.equipmentId)
-            ||!validText||filter.limit<1||filter.limit>100||(!filter.afterPointId.isEmpty()&&!filter.expectedRevisionRowVersion))
+            ||!validText||filter.limit<1||filter.limit>100||(!filter.afterPointId.isEmpty()&&!filter.expectedRevisionRowVersion)
+            ||filter.pageNumber<0||(filter.pageNumber&&!filter.afterPointId.isEmpty())||(filter.lastPage&&!filter.pageNumber)
+            ||(!filter.pointKind.isEmpty()&&(!filter.pageNumber||(filter.pointKind!=u"signal"&&filter.pointKind!=u"measurement"))))
             reject(DbErrorCode::InvalidData,QStringLiteral("点目录分页条件无效"),QStringLiteral("ENGINEERING_PAGE_INVALID"));
         m_impl->query(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
         Transaction transaction(m_impl->db);
@@ -673,9 +675,14 @@ DbResult<PublishedConfigurationPage> MySqlEngineeringSetupRepository::publishedP
         if(!count.next()||count.value(0).toULongLong()>200000)
             reject(DbErrorCode::InvalidData,QStringLiteral("已发布目录超过20万点预算"),QStringLiteral("ENGINEERING_PAGE_BUDGET"));
         result.pointCount=count.value(0).toLongLong();
-        QString where=QStringLiteral(" WHERE revision_id=? AND point_id>?");
-        // A default QString is null; binding SQL NULL would make the first page empty.
-        QList<QVariant> values{revisionId.toString(),filter.afterPointId.isEmpty()?QStringLiteral(""):filter.afterPointId};
+        QString where=QStringLiteral(" WHERE revision_id=?");
+        QList<QVariant> values{revisionId.toString()};
+        if(!filter.afterPointId.isEmpty()){
+            where+=QStringLiteral(" AND point_id>?");
+            values.append(filter.afterPointId);
+        }
+        if(filter.pointKind==u"signal")where+=QStringLiteral(" AND point_type IN ('single_point','double_point')");
+        if(filter.pointKind==u"measurement")where+=QStringLiteral(" AND point_type='analog'");
         if(!filter.channelId.isEmpty()){
             // Binding objects are encoded canonically; use JSON membership,
             // never text matching against the serialized input document.
@@ -697,11 +704,29 @@ DbResult<PublishedConfigurationPage> MySqlEngineeringSetupRepository::publishedP
             for(const auto &binding:device->pointBindings){placeholders.append(QStringLiteral("?"));values.append(binding.pointId);}
             where+=placeholders.isEmpty()?QStringLiteral(" AND 1=0"):QStringLiteral(" AND point_id IN (")+placeholders.join(',')+QStringLiteral(")");
         }
+        int offset=0;
+        if(filter.pageNumber){
+            result.totalCount=result.pointCount;
+            if(!filter.channelId.isEmpty()||!filter.equipmentId.isEmpty()||!filter.text.isEmpty()||!filter.pointKind.isEmpty()){
+                auto filtered=m_impl->query(QStringLiteral("SELECT COUNT(*) FROM logical_points")+where,values);
+                if(!filtered.next()||filtered.value(0).toULongLong()>quint64(result.pointCount))
+                    reject(DbErrorCode::Unavailable,QStringLiteral("无法读取分页统计"),QStringLiteral("ENGINEERING_PAGE_COUNT"));
+                result.totalCount=filtered.value(0).toLongLong();
+            }
+            result.totalPages=qMax(1,int((result.totalCount+filter.limit-1)/filter.limit));
+            result.pageNumber=filter.lastPage?result.totalPages:qMin(filter.pageNumber,result.totalPages);
+            offset=(result.pageNumber-1)*filter.limit;
+        }
         values.append(filter.limit+1);
+        if(offset)values.append(offset-1);
         auto points=m_impl->query(QStringLiteral("SELECT point_id,point_type,point_name,unit,row_version,iec104_inputs,history_policy,CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END,OCTET_LENGTH(state_semantics) FROM logical_points")
-            +where+QStringLiteral(" ORDER BY point_id LIMIT ?"),values);
+            +where+QStringLiteral(" ORDER BY point_id LIMIT ?")+(offset?QStringLiteral(" OFFSET ?"):QString{}),values);
+        if(offset&&points.next())result.afterPointId=points.value(0).toString();
         while(points.next())result.points.append(m_impl->point(points,projectId,revisionId));
-        if(result.points.size()>filter.limit){result.points.removeLast();result.nextAfterPointId=result.points.last().pointId;}
+        const bool truncated=result.points.size()>filter.limit;
+        if(truncated)result.points.removeLast();
+        if(!result.points.isEmpty()&&(filter.pageNumber?result.pageNumber<result.totalPages:truncated))
+            result.nextAfterPointId=result.points.last().pointId;
         transaction.commit();return Result::success(std::move(result));
     }catch(const Failure &e){return Result::failure(e.error);}
 }
