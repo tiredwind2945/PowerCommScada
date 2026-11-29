@@ -6,6 +6,7 @@
 #include "powercommscada/transport/HttpTypes.h"
 
 #include <QFuture>
+#include <QJsonObject>
 #include <QObject>
 #include <QVector>
 #include <QMap>
@@ -16,6 +17,8 @@
 namespace powercommscada::identity { class BoundedAuthenticationWorker; }
 
 namespace powercommscada::app {
+
+struct AuthenticationHttpPolicy;
 
 struct RealtimePointSetReference
 {
@@ -51,6 +54,8 @@ public:
     RealtimePointSetHttpApi(identity::BoundedAuthenticationWorker &worker,
                             SnapshotReader reader, QObject *parent = nullptr);
     QFuture<transport::HttpResponse> summarize(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> summarizeHome(const transport::HttpRequest &request,
+                                                   const AuthenticationHttpPolicy &policy);
     QFuture<transport::HttpResponse> latestPoints(const transport::HttpRequest &request);
     // Internal only: references resolved from an authorized published screen.
     QFuture<transport::HttpResponse> latestScreenPoints(const transport::HttpRequest &request, const RealtimePointSetQuery &query);
@@ -59,7 +64,9 @@ public:
     static bool hasSessionCookie(const transport::HttpRequest &request);
 
 private:
-    QFuture<transport::HttpResponse> readPoints(const transport::HttpRequest &, const RealtimePointSetQuery &, bool screen);
+    using GroupRequirements = QHash<QString, QHash<QString, QJsonObject>>;
+    QFuture<transport::HttpResponse> readPoints(const transport::HttpRequest &, const RealtimePointSetQuery &,
+                                                bool screen, GroupRequirements requirements = {});
     ScopeReadAccess m_scopeAccess;
     identity::BoundedAuthenticationWorker &m_worker;
     SnapshotReader m_reader;

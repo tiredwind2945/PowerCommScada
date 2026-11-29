@@ -21,6 +21,7 @@
 #include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
 #include <algorithm>
 #include <limits>
+#include <optional>
 
 namespace powercommscada::app {
 using namespace session_http;
@@ -95,14 +96,14 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             if(!runtime&&!projectAllows(session,project,{"project.edit","equipment.read","point.edit"})&&!path.endsWith("/scope-change-confirmations")&&!path.endsWith("/operations")&&!path.endsWith("/scope-installation")&&!(path.endsWith("/scope-change-plans")&&method=="GET"))return denied();
             QString password;if(!m_settings.mysql.allowEmptyPassword){auto secret=m_secrets->resolve(m_settings.mysql.passwordSecretRef);if(!secret.succeeded()||!secret.value)return unavailable();const auto b=secret.value->bytes();password=QString::fromUtf8(b.data(),b.size());}
             persistence::mysql::MySqlProbeConfig config;config.host=m_settings.mysql.host;config.port=m_settings.mysql.port;config.databaseName=m_settings.mysql.databaseName;config.username=m_settings.mysql.username;config.connectOptions=m_settings.mysql.connectOptions;
-            auto scope=persistence::mysql::MySqlEquipmentScopeRepository::connect(config,password);
+            auto scope = runtime ? std::nullopt : std::optional{persistence::mysql::MySqlEquipmentScopeRepository::connect(config,password)};
             auto directories=persistence::mysql::MySqlEquipmentRepository::connect(config,password);
-            auto projects=persistence::mysql::MySqlProjectRepository::connect(config,password);
+            auto projects = runtime ? std::nullopt : std::optional{persistence::mysql::MySqlProjectRepository::connect(config,password)};
             auto revisions=persistence::mysql::MySqlProjectRevisionRepository::connect(config,password);
-            auto points=persistence::mysql::MySqlLogicalPointRepository::connect(config,password);
+            auto points = runtime ? std::nullopt : std::optional{persistence::mysql::MySqlLogicalPointRepository::connect(config,password)};
             auto engineering=persistence::mysql::MySqlEngineeringSetupRepository::connect(config,password);
             auto calculations=persistence::mysql::MySqlCalculationRepository::connect(config,password);wipe(password);
-            if(!scope||!directories||!projects||!revisions||!points||deadline.hasExpired())return unavailable();
+            if(!directories||!revisions||deadline.hasExpired()||(!runtime&&(!*scope||!*projects||!*points)))return unavailable();
             if(path.endsWith("/scope-installation")){
                 if(!keys(input,{"schemaVersion","projectId","publicationId"})||!equipment::isEquipmentIdentifier(input.value("publicationId").toString()))return invalid();
                 if(!projectAllows(session,project,{"project.publish"})||!m_recoverInstallation)return denied();
@@ -110,8 +111,8 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
                 if(!m_settings.mysql.allowEmptyPassword){auto secret=m_secrets->resolve(m_settings.mysql.passwordSecretRef);if(!secret.succeeded()||!secret.value)return unavailable();const auto b=secret.value->bytes();recoveryPassword=QString::fromUtf8(b.data(),b.size());}
                 auto publications=persistence::mysql::MySqlPublicationTaskRepository::connect(config,recoveryPassword);wipe(recoveryPassword);if(!publications)return unavailable();
                 auto task=publications.value()->find(input.value("publicationId").toString());if(!task)return failure(context,task.error());
-                auto head=scope.value()->loadCurrent(project);if(!head)return failure(context,head.error());
-                auto active=projects.value()->findById(project);if(!active)return failure(context,active.error());
+                auto head=scope->value()->loadCurrent(project);if(!head)return failure(context,head.error());
+                auto active=projects->value()->findById(project);if(!active)return failure(context,active.error());
                 if(!task.value()||task.value()->projectId!=project||task.value()->status!=project::PublicationTaskStatus::Completed
                     ||!head.value()||head.value()->revisionId!=task.value()->revisionId||!head.value()->pendingPublicationId.isEmpty()
                     ||!active.value()||active.value()->activeRevisionId!=task.value()->revisionId)
@@ -129,7 +130,7 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             }
             if(path.endsWith("/operations")){
                 if(!keys(input,{"projectId","operationId"})||!equipment::isEquipmentIdentifier(input.value("operationId").toString()))return invalid();
-                auto result=scope.value()->operation(project,input.value("operationId").toString());if(!result)return failure(context,result.error());
+                auto result=scope->value()->operation(project,input.value("operationId").toString());if(!result)return failure(context,result.error());
                 if(!result.value())return publicError(context,404,"EQUIPMENT_SCOPE_NOT_FOUND",QStringLiteral("尚无已提交操作凭证"));
                 if(result.value()->actorUserId!=session.success->user.userId||(!projectAllows(current(),project,{"project.edit"})&&!projectAllows(current(),project,{"iam.role.manage"})))return denied();
                 return transport::HttpResponse::json(equipment::scopeOperationToJson(*result.value()));
@@ -139,20 +140,20 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
                     if(!keys(input,{"projectId","planId"})||!equipment::isEquipmentIdentifier(input.value("planId").toString()))return invalid();
                     const bool engineer=projectAllows(session,project,{"project.edit","equipment.read","point.edit"});
                     if(!engineer&&!projectAllows(session,project,{"iam.role.manage"}))return denied();
-                    auto plan=scope.value()->plan(project,input.value("planId").toString());if(!plan)return failure(context,plan.error());if(!plan.value())return publicError(context,404,"EQUIPMENT_SCOPE_NOT_FOUND",QStringLiteral("范围计划不存在"));
+                    auto plan=scope->value()->plan(project,input.value("planId").toString());if(!plan)return failure(context,plan.error());if(!plan.value())return publicError(context,404,"EQUIPMENT_SCOPE_NOT_FOUND",QStringLiteral("范围计划不存在"));
                     auto json=equipment::scopePlanToJson(*plan.value());if(!engineer)json.remove("graph");json.remove("confirmedSessionId");
                     if(!projectAllows(current(),project,engineer?QStringList{"project.edit","equipment.read","point.edit"}:QStringList{"iam.role.manage"}))return denied();return transport::HttpResponse::json(json);
                 }
 
                 quint64 expected=0;if(!keys(input,{"schemaVersion","projectId","revisionId","expectedRevisionRowVersion","operationId"})||!number(input.value("expectedRevisionRowVersion"),&expected)||!expected||!equipment::isEquipmentIdentifier(input.value("operationId").toString())||!equipment::isEquipmentIdentifier(input.value("revisionId").toString()))return invalid();
                 equipment::ScopeVersionStamp versions;versions.revisionRowVersion=expected;
-                auto result=scope.value()->preparePlan(project,input.value("revisionId").toString(),input.value("operationId").toString(),versions,reauthorize);
+                auto result=scope->value()->preparePlan(project,input.value("revisionId").toString(),input.value("operationId").toString(),versions,reauthorize);
                 if(!result)return failure(context,result.error());auto json=equipment::scopePlanToJson(result.value());json.insert("schemaVersion",2);return transport::HttpResponse::json(json);
             }
             if(path.endsWith("/scope-change-confirmations")){
                 quint64 expected=0;const auto sha=input.value("contentSha256").toString().toLatin1();
                 if(!keys(input,{"schemaVersion","projectId","planId","expectedPlanRowVersion","contentSha256","operationId"})||!number(input.value("expectedPlanRowVersion"),&expected)||!expected||sha.size()!=64||QByteArray::fromHex(sha).toHex()!=sha||!equipment::isEquipmentIdentifier(input.value("operationId").toString())||!equipment::isEquipmentIdentifier(input.value("planId").toString()))return invalid();
-                auto result=scope.value()->confirmPlan(project,input.value("planId").toString(),expected,QByteArray::fromHex(sha),input.value("operationId").toString(),reauthorize);
+                auto result=scope->value()->confirmPlan(project,input.value("planId").toString(),expected,QByteArray::fromHex(sha),input.value("operationId").toString(),reauthorize);
                 if(!result)return failure(context,result.error());auto json=equipment::scopePlanToJson(result.value());json.insert("schemaVersion",2);if(!projectAllows(current(),project,{"project.edit","equipment.read","point.edit"}))json.remove("graph");json.remove("confirmedSessionId");return transport::HttpResponse::json(json);
             }
             if(path.endsWith("/point-assignments")){
@@ -162,18 +163,18 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
                     const auto changes=input.value("changes").toArray();if(changes.isEmpty()||changes.size()>100)return invalid();QVector<equipment::PointAssignmentChange> parsed;QSet<QString> seen;
                     for(const auto &value:changes){if(!value.isObject())return invalid();const auto c=value.toObject();quint64 version=0;const auto id=c.value("pointId").toString(),owner=c.value("ownerType").toString(),ownerId=c.value("ownerId").toString();
                         if(c.size()!=4||!keys(c,{"pointId","ownerType","ownerId","expectedRowVersion"})||!equipment::isEquipmentIdentifier(id)||seen.contains(id)||!number(c.value("expectedRowVersion"),&version)||!QStringList{"unassigned","station","area","equipment"}.contains(owner)||(owner=="unassigned"?!ownerId.isEmpty():!equipment::isEquipmentIdentifier(ownerId)))return invalid();seen.insert(id);parsed.append({id,owner,ownerId,version});}
-                    auto result=scope.value()->saveAssignmentChanges(project,revision,parsed,expected,input.value("operationId").toString(),reauthorize);if(!result)return failure(context,result.error());auto json=equipment::scopeOperationToJson(result.value());json.insert("schemaVersion",2);return transport::HttpResponse::json(json);
+                    auto result=scope->value()->saveAssignmentChanges(project,revision,parsed,expected,input.value("operationId").toString(),reauthorize);if(!result)return failure(context,result.error());auto json=equipment::scopeOperationToJson(result.value());json.insert("schemaVersion",2);return transport::HttpResponse::json(json);
                 }
                 if(!keys(input,{"projectId","revisionId","pointId","cursor","limit"}))return invalid();
-                auto rows=scope.value()->assignments(project,revision);if(!rows)return failure(context,rows.error());
+                auto rows=scope->value()->assignments(project,revision);if(!rows)return failure(context,rows.error());
                 auto rev=revisions.value()->findById(revision);if(!rev)return failure(context,rev.error());if(!rev.value()||rev.value()->projectId!=project)return publicError(context,404,"EQUIPMENT_SCOPE_NOT_FOUND",QStringLiteral("工程修订不存在"));
                 const auto exact=input.value("pointId").toString();QString after;const auto assignmentCursor=input.value("cursor").toString();
                 const QJsonObject assignmentBase{{"v",1},{"projectId",project},{"revisionId",revision},{"purpose","equipment.assignments"},{"subject",session.success->user.userId},{"revisionRowVersion",QString::number(rev.value()->rowVersion)},{"assignmentRowVersion",QString::number(rows.value().rowVersion)},{"authzVersion",QString::number(session.success->user.authzVersion)}};
                 if(!assignmentCursor.isEmpty()){auto decoded=decodeCursor(assignmentCursor,m_cursorKey);if(!decoded)return invalid();after=decoded->take("after").toString();if(*decoded!=assignmentBase||!equipment::isEquipmentIdentifier(after))return publicError(context,409,"EQUIPMENT_SCOPE_CURSOR_CHANGED",QStringLiteral("草稿或授权已变化，请重新加载"));}
                 int limit=50;if(input.contains("limit")){bool ok=false;limit=input.value("limit").toString().toInt(&ok);if(!ok||limit<1||limit>100)return invalid();}
-                auto list=points.value()->list(revision,after,{},limit+1);if(!list)return failure(context,list.error());QJsonArray output;QString next;
+                auto list=points->value()->list(revision,after,{},limit+1);if(!list)return failure(context,list.error());QJsonArray output;QString next;
                 auto append=[&](const project::LogicalPoint &point){equipment::PointAssignment assignment{point.pointId,"unassigned",{}};for(const auto &a:rows.value().assignments)if(a.pointId==point.pointId){assignment=a;break;}output.append(QJsonObject{{"pointId",point.pointId},{"name",point.name},{"ownerType",assignment.ownerType},{"ownerId",assignment.ownerId},{"rowVersion",QString::number(assignment.rowVersion)}});};
-                if(!exact.isEmpty()){if(!equipment::isEquipmentIdentifier(exact))return invalid();auto found=points.value()->find(revision,exact);if(!found)return failure(context,found.error());if(found.value())append(*found.value());}
+                if(!exact.isEmpty()){if(!equipment::isEquipmentIdentifier(exact))return invalid();auto found=points->value()->find(revision,exact);if(!found)return failure(context,found.error());if(found.value())append(*found.value());}
                 else for(const auto &point:list.value()){if(output.size()==limit){auto token=assignmentBase;token.insert("after",output.last().toObject().value("pointId"));next=encodeCursor(token,m_cursorKey);break;}append(point);}
                 if(!projectAllows(current(),project,{"project.edit","equipment.read","point.edit"}))return denied();
                 return transport::HttpResponse::json({{"schemaVersion",2},{"projectId",project},{"revisionId",revision},{"revisionRowVersion",QString::number(rev.value()->rowVersion)},{"assignmentRowVersion",QString::number(rows.value().rowVersion)},{"assignments",output},{"nextCursor",next}});
@@ -238,7 +239,8 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             QVector<QJsonObject> sorted;for(const auto &v:selected)sorted.append(v.toObject());std::sort(sorted.begin(),sorted.end(),[&](const auto&a,const auto&b){return a.value(key).toString()<b.value(key).toString();});
             QString after;const auto cursor=input.value("cursor").toString();const auto cursorBase=QJsonObject{{"v",1},{"projectId",project},{"subject",session.success->user.userId},{"purpose","equipment.runtime"},{"kind",kind},{"parentId",parent},{"q",q},{"revisionId",stamp->revisionId},{"authzVersion",QString::number(session.success->user.authzVersion)},{"scopeGraphVersion",QString::number(stamp->graphVersion)},{"iamVersion",QString::number(stamp->iamVersion)}};
             if(!cursor.isEmpty()){auto decoded=decodeCursor(cursor,m_cursorKey);if(!decoded)return invalid();after=decoded->take("after").toString();if(*decoded!=cursorBase||!equipment::isEquipmentIdentifier(after))return publicError(context,409,"EQUIPMENT_SCOPE_CURSOR_CHANGED",QStringLiteral("目录或授权已变化，请重新加载"));}
-            int limit=50;if(input.contains("limit")){bool ok=false;limit=input.value("limit").toString().toInt(&ok);if(!ok||limit<1||limit>100)return invalid();}
+            const int maximumPageSize = kind == "equipment" ? 200 : 100;
+            int limit=50;if(input.contains("limit")){bool ok=false;limit=input.value("limit").toString().toInt(&ok);if(!ok||limit<1||limit>maximumPageSize)return invalid();}
             QJsonArray page;bool more=false;for(const auto&v:sorted){if(v.value(key).toString()<=after)continue;if(page.size()>=limit){more=true;break;}page.append(v);}
             QString next;if(more){auto c=cursorBase;c.insert("after",page.last().toObject().value(key));next=encodeCursor(c,m_cursorKey);}
             if(!chosen.isEmpty()&&devices.isEmpty())return publicError(context,404,"EQUIPMENT_SCOPE_NOT_FOUND",QStringLiteral("设备不存在或不可见"));

@@ -14,7 +14,7 @@ PointAssignment 是唯一持久点主归属：ownerType=unassigned|station|area|
 
 | 方法 | 路径（均以前缀 /api/v2/equipment） | 行为 |
 | --- | --- | --- |
-| GET | /catalog | projectId、kind=stations/areas/equipment；可选 parentId/q/cursor/limit（默认50，最大100）。先授权再分页，只返回获准对象及必要最小路径。 |
+| GET | /catalog | projectId、kind=stations/areas/equipment；可选 parentId/q/cursor/limit（默认50，equipment 最大200，其他最大100）。先授权再分页，只返回获准对象及必要最小路径。 |
 | GET | /detail | projectId、equipmentId；返回设备配置运行投影。无 point.read 资格的槽不含实际点身份、名称、来源或无权数量。 |
 | GET | /point-assignments | projectId、revisionId；工程范围配置入口，可按 pointId 定位，分页 cursor/limit 同上。 |
 | PUT | /point-assignments | 双 CAS、operationId、1～100条 changes，只保存草稿。 |

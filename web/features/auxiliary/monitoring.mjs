@@ -20,10 +20,9 @@ export function configureMonitoring(device,profileId,makeId=()=>`slot-${crypto.r
   const monitoring=old?.profileId===profileId?{...old,signals}:{...createMonitoring(profileId),signals};
   return {...device,configurationStatus:'pending',slots,auxiliaryMonitoring:monitoring};
 }
-function compatibleValue(role,value){
-  if(!validValue(value))return false;
-  return role.types.some(type=>({single_point:['singlePoint'],analog:['float64','int64','uint64','decimal'],counter:['int64','uint64','decimal'],enumeration:['enumeration'],text:['text']})[type]?.includes(value.kind));
-}
+const valueKindsByType={single_point:['singlePoint'],analog:['float64','int64','uint64','decimal'],counter:['int64','uint64','decimal'],enumeration:['enumeration'],text:['text']};
+export const monitoringRoleTypes=role=>[...new Set(role.types.flatMap(type=>valueKindsByType[type]||[]))];
+const compatibleValue=(role,value)=>validValue(value)&&monitoringRoleTypes(role).includes(value.kind);
 export function projectMonitoring(device,rows,directory,{preview=false}={}){
   const m=device.auxiliaryMonitoring,profile=monitoringProfile(m?.profileId);if(!profile)return null;
   const roles=profile.roles.map(role=>{

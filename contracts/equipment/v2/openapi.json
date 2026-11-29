@@ -85,6 +85,7 @@
             "in": "query",
             "name": "limit",
             "required": false,
+            "description": "Defaults to 50. Maximum 200 for equipment, 100 for stations and areas.",
             "schema": {
               "type": "string"
             }

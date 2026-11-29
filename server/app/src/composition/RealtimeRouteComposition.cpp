@@ -7,6 +7,7 @@
 #include "powercommscada/app/RealtimePointWebSocketApi.h"
 #include "powercommscada/app/ScreenHttpApi.h"
 #include "powercommscada/app/ScreenWebSocketApi.h"
+#include "powercommscada/app/SessionHttpSecurity.h"
 #include "powercommscada/transport/IHttpTransport.h"
 
 namespace powercommscada::app {
@@ -72,6 +73,10 @@ void Application::registerRealtimeRoutes(const QSet<QString> &allowedOrigins)
     }
     m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/realtime/points/summary"),
         [this](const transport::HttpRequest &request) { return m_realtimePointSetHttpApi->summarize(request); });
+    m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/realtime/points/summary"),
+        [this, policy = AuthenticationHttpPolicy{allowedOrigins}](const transport::HttpRequest &request) {
+            return m_realtimePointSetHttpApi->summarizeHome(request, policy);
+        });
     m_realtimePointSetWebSocketApi = std::make_unique<RealtimePointSetWebSocketApi>(
         *m_realtimePointSetHttpApi, m_forwardIngress.get(), allowedOrigins);
     m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/realtime/points/set"),

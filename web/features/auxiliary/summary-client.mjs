@@ -47,7 +47,18 @@ export async function readAuxiliarySummary({projectId,revisionId,directory,point
    seen.add(group.key);totals[expected.equipmentId].current+=group.current;totals[expected.equipmentId].unknown+=group.unknown;
   }
  }
- const calculationIds=[...calculated.keys()];
+ const calculationStates=await readCalculatedAvailability(projectId,revisionId,[...calculated.keys()],signal,request);
+ for(const [pointId,entry] of calculationStates){
+  for(const total of calculated.get(pointId)){
+   if(entry.current)total.current++;
+   else total.unknown++;
+  }
+ }
+ signal?.throwIfAborted();return totals;
+}
+
+export async function readCalculatedAvailability(projectId,revisionId,calculationIds,signal,request){
+ const states=new Map();
  // The encoded query also has to fit even when all identifiers use punctuation.
  for(let offset=0;offset<calculationIds.length;offset+=64){
   signal?.throwIfAborted();
@@ -57,11 +68,8 @@ export async function readAuxiliarySummary({projectId,revisionId,directory,point
   if(result?.schemaVersion!==1||result.projectId!==projectId||result.configRevision!==revisionId||!Array.isArray(result.points)||result.points.length!==ids.length)throw Error('计算点摘要范围或版本不匹配。');
   for(const entry of result.points){
    if(!entry||typeof entry.current!=='boolean'||!remaining.delete(entry.pointId))throw Error('计算点摘要内容无效。');
-   for(const total of calculated.get(entry.pointId)){
-    if(entry.current)total.current++;
-    else total.unknown++;
-   }
+   states.set(entry.pointId,entry);
   }
  }
- signal?.throwIfAborted();return totals;
+ return states;
 }

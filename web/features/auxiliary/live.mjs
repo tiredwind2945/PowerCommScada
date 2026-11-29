@@ -15,7 +15,7 @@ export function subscribeAuxiliaryPoints(context,onUpdate,onError,subscribe=subs
   for(const points of pointSets){
     if(stopped)break;
     const index=groups.length;groups.push({});
-    const release=subscribe({...context,points},values=>{if(!stopped){
+    const release=subscribe({...context,points,webSocketFirst:true},values=>{if(!stopped){
       groups[index]=values;
       // Only the latest display snapshot is coalesced (one slot, at most 100ms).
       // Clear/unconfirmed/stale/bad-quality data bypasses it, as does revocation.

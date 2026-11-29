@@ -4,6 +4,11 @@ import {equipmentCardVisual} from './visuals.mjs';
 import {equipmentNamePresentation} from '../../../shared/point-recognition/presentation.mjs';
 import {compactSignalLabel} from '../summary-presentation.mjs';
 const numericKinds=new Set(['float32','float64','int64','uint64','decimal']);
+// Cards read the value field, while wire decimals use coefficient and scale.
+export const cardRoleTypes=role=>role.type==='singlePoint'?['singlePoint']:['float64','int64','uint64'];
+export const cardRoleNeedsCurrent=(role,bound)=>role.required||bound&&['fault','tamper','communicationFault'].includes(role.id);
+export const cardRoleSlotCompatible=(role,row)=>!!row&&row.allowedPointTypes?.includes(role.type==='analog'?'analog':'single_point')&&role.units.includes(row.unit);
+export const invalidCardTemplate=(device,definition)=>device.cardTemplate?templateDeviceErrors(device).length>0:definition.version>=2;
 function typedValue(row,type){
  const value=row?.typedValue;
  if(type==='singlePoint')return value?.kind==='singlePoint'&&typeof value.value==='boolean'?value.value:null;
@@ -22,18 +27,18 @@ export function projectDeviceCard(device,rows,related=[],{preview=false,location
   const values=Object.fromEntries(selected.map((row,i)=>[i?'secondary':'primary',current?(typedValue(row,roles[i].type)??row.value):null]));
   return {type:{id:'generic',name:'通用设备',device:device.name,short:naming.shortName,naming,location,roles,visual:equipmentCardVisual(device,rows)},sample:{values,unknown:!current,tone:current?'normal':'unknown',status:preview?'草稿预览':current?'数据有效':'数据未知',thresholds:{}},pointIds:rows.map(row=>row.pointId).filter(Boolean)};
  }
- const invalidTemplate=device.cardTemplate?templateDeviceErrors(device).length>0:definition.version>=2;
+ const invalidTemplate=invalidCardTemplate(device,definition);
  const roles=definition.roles.map(role=>{
   const mapping=device.cardTemplate?.roles.find(r=>r.roleId===role.id);
   const matches=rows.filter(row=>device.cardTemplate?row.slotId===templateRoleSlotId(device,role):row.label===role.name),row=matches.length===1?matches[0]:null;
-  const compatible=row&&row.allowedPointTypes?.includes(role.type==='analog'?'analog':'single_point')&&role.units.includes(row.unit);
+  const compatible=cardRoleSlotCompatible(role,row);
   const bound=!!(compatible&&row.pointId),raw=compatible?typedValue(row,role.type):null;
   const value=role.type==='singlePoint'&&raw!==null&&mapping?raw===mapping.activeValue:raw,current=bound&&row.current&&value!==null&&!preview&&!invalidTemplate;
   return {...role,...(mapping&&role.type==='singlePoint'?{activeValue:mapping.activeValue}:{}),bound,current,value:current?value:null,pointId:bound?row.pointId:'',unit:role.unit,exactText:row?row.value+row.unit:'',sourceTime:row?.sourceTime,receivedTime:row?.receivedTime,quality:row?.quality};
  });
  const values=Object.fromEntries(roles.map(role=>[role.id,role.value]));
  const missing=roles.some(role=>role.required&&!role.bound);
- const unknown=preview||invalidTemplate||missing||roles.some(role=>(role.required||['fault','tamper','communicationFault'].includes(role.id)&&role.bound)&&!role.current)||related.some(r=>!r.state.synchronized||r.state.indeterminate);
+ const unknown=preview||invalidTemplate||missing||roles.some(role=>cardRoleNeedsCurrent(role,role.bound)&&!role.current)||related.some(r=>!r.state.synchronized||r.state.indeterminate);
  const fault=values.fault===true||values.tamper===true||values.communicationFault===true;
  const signalAlarm=['alarm','high','low'].some(key=>values[key]===true),warning=values.timeout===true;
  const active=related.some(r=>r.state.active&&r.state.synchronized&&!r.state.indeterminate);

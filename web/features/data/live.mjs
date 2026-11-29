@@ -1,7 +1,7 @@
 import {invalidateAuthorityViews} from '../../shared/lifecycle/authority-events.mjs';
 import {createDataClient, validatePointSet} from './client.mjs';
 import {referenceKey, pageReferences, validCalculatedSummary, historyProjection} from './model.mjs';
-export function subscribePage({projectId, activeRevisionId, points}, onUpdate, onError, environment = {}) {
+export function subscribePage({projectId, activeRevisionId, points, webSocketFirst = false}, onUpdate, onError, environment = {}) {
   const references = pageReferences(points);
   const calculated = points.filter(point => point.sourceStatus === 'calculated' && point.canReadRealtime);
   if (points.length > 100 || new Set(references.map(referenceKey)).size !== references.length || new Set(calculated.map(point=>point.pointId)).size !== calculated.length) {
@@ -12,7 +12,7 @@ export function subscribePage({projectId, activeRevisionId, points}, onUpdate, o
   const ordinary = points.filter(point=>pageReferences([point]).length), starters = [];
   for (let i = 0; i < ordinary.length; i += 32) {
     const chunk=ordinary.slice(i,i+32);
-    starters.push((update,error)=>subscribeGroup({projectId,activeRevisionId,points:chunk},update,error,environment));
+    starters.push((update,error)=>subscribeGroup({projectId,activeRevisionId,points:chunk,webSocketFirst},update,error,environment));
   }
   if(calculated.length)starters.push((update,error)=>subscribeCalculatedSet({projectId,activeRevisionId,points:calculated},update,error,environment));
   const readings = Array.from({length: starters.length}, () => ({})), stops = [];
@@ -37,12 +37,12 @@ export function subscribePage({projectId, activeRevisionId, points}, onUpdate, o
 }
 
 // One acquisition group uses the original 32-point point-set contract.
-function subscribeGroup({projectId, activeRevisionId, points}, onUpdate, onError, environment = {}) {
+function subscribeGroup({projectId, activeRevisionId, points, webSocketFirst}, onUpdate, onError, environment = {}) {
   const references = pageReferences(points);
   const Socket = environment.WebSocket || globalThis.WebSocket;
   const timers = environment.timers || globalThis;
   const client = createDataClient({projectId}, environment.fetch || globalThis.fetch);
-  let stopped = false, socket = null, timer = null, retries = 0;
+  let stopped = false, socket = null, timer = null, firstFrameDeadline = null, retries = 0;
   const abort = new AbortController();
   let readings = Object.fromEntries(references.map(ref => [referenceKey(ref), {state: null, confirmed: false}]));
   const emit = () => {if (!stopped) onUpdate({...readings});};
@@ -52,7 +52,11 @@ function subscribeGroup({projectId, activeRevisionId, points}, onUpdate, onError
       ...(item.coverage?{coverage:item.coverage,configRevision:item.configRevision}:{})}]));
     emit();
   }
-  function stop() {stopped = true;abort.abort();if (timer !== null) timers.clearTimeout(timer);socket?.close();socket = null;}
+  function cancelFirstFrameDeadline() {
+    if (firstFrameDeadline === null) return;
+    timers.clearTimeout(firstFrameDeadline);firstFrameDeadline = null;
+  }
+  function stop() {stopped = true;abort.abort();cancelFirstFrameDeadline();if (timer !== null) timers.clearTimeout(timer);socket?.close();socket = null;}
   function fail(reason, fatal = false) {
     clear();
     if (!fatal && ++retries >= 5) {
@@ -62,37 +66,62 @@ function subscribeGroup({projectId, activeRevisionId, points}, onUpdate, onError
     if (fatal) stop();
     else if (!stopped && timer === null) timer = timers.setTimeout(() => {timer = null;void sync();}, Math.min(30000, 1000 * 2 ** Math.max(retries - 1, 0)));
   }
+  const fatalHttpError = reason => [401, 403, 409, 413, 502].includes(reason.status) || reason.code === 'REALTIME_RESPONSE_LIMIT';
+  async function diagnoseFirstFrame(disconnected) {
+    try {
+      await client.pointSet(references, activeRevisionId, points, abort.signal);
+    } catch (reason) {
+      if (!stopped) fail(reason, fatalHttpError(reason));
+      return;
+    }
+    if (!stopped) fail(disconnected);
+  }
   async function sync() {
     if (stopped) return;
     try {
-      const initial = await client.pointSet(references, activeRevisionId, points, abort.signal);
-      if (stopped) return;
-      apply(initial, false);
+      if (!webSocketFirst) {
+        const initial = await client.pointSet(references, activeRevisionId, points, abort.signal);
+        if (stopped) return;
+        apply(initial, false);
+      }
       const query = new URLSearchParams({projectId, points: JSON.stringify(references)});
       const url = new URL(`/api/v1/realtime/points/set/subscribe?${query}`, environment.baseUrl || globalThis.location.href);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       const connection = new Socket(url.href);socket = connection;
+      let receivedFirstFrame = false;
+      if (webSocketFirst) firstFrameDeadline = timers.setTimeout(() => connection.close(), 6500);
       connection.addEventListener('message', event => {
         if (stopped || socket !== connection) return;
         try {
           if (typeof event.data !== 'string' || event.data.length > 525312) throw new Error('实时响应超过页面预算，请缩小页大小。');
           const message = JSON.parse(event.data);
           if (message.schemaVersion !== 1) throw new Error('未知实时消息版本。');
-          if (message.messageType === 'PointStates') {apply(validatePointSet(message.states, projectId, references, activeRevisionId, points), true);retries = 0;}
+          if (message.messageType === 'PointStates') {
+            const snapshot = validatePointSet(message.states, projectId, references, activeRevisionId, points);
+            receivedFirstFrame = true;cancelFirstFrameDeadline();retries = 0;apply(snapshot, true);
+          }
           else if (message.messageType === 'ResyncRequired') {clear();invalidateAuthorityViews();connection.close();}
           else throw new Error('实时消息格式无效。');
         } catch (reason) {fail(reason, true);}
       });
       connection.addEventListener('close', event => {
         if (stopped || socket !== connection) return;
-        socket = null;
+        socket = null;cancelFirstFrameDeadline();
         const denied = event.code === 1008;
+        const reason = Object.assign(new Error(denied ? '当前授权已变化，已清除实时数据。' : '实时连接断开，正在重新连接。'), denied ? {status: 403} : {});
+        if (webSocketFirst && !receivedFirstFrame && !denied) {
+          void diagnoseFirstFrame(reason);
+          return;
+        }
         if (denied || event.code === 1006) invalidateAuthorityViews();
-        fail(Object.assign(new Error(denied ? '当前授权已变化，已清除实时数据。' : '实时连接断开，正在重新连接。'), denied ? {status: 403} : {}), denied);
+        fail(reason, denied);
       });
       connection.addEventListener('error', () => connection.close());
     } catch (reason) {
-      if (!stopped) fail(reason, [401, 403, 409, 413, 502].includes(reason.status) || reason.code === 'REALTIME_RESPONSE_LIMIT');
+      if (!stopped) {
+        if (webSocketFirst) void diagnoseFirstFrame(reason);
+        else fail(reason, fatalHttpError(reason));
+      }
     }
   }
   emit();if (references.length) void sync();

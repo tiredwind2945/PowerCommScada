@@ -8,7 +8,7 @@
 
 共同参数：`purpose=realtime|history`（必填）、`q`（可选，名称或稳定 ID 搜索，最多 128 字符）、`limit`（1～100，缺省 32）。工程页使用 `afterProjectId` 游标；通道页使用 `afterChannelKey`；点页使用 `afterPointId`。通道和点页必填 `projectId`，可携带 `expectedActiveRevisionId`；点页可携带 `channelKey` 筛选，或 `exactPointId` 精确定位已知稳定点引用（不与 q/游标/通道筛选混用）。点页可选 `pointKind=signal|measurement|other`：按目录元数据分别匹配单点及双点、模拟量、其余类型；缺省为全部。筛选作用于授权范围，且在分页之前执行；更改筛选条件应从首页重新查询。游标基于稳定键，名称不作为身份。
 
-实时点页的 `order=source` 响应附带 `indexFingerprint`（64 位十六进制摘要），用于确认会话、当前有效授权、可信范围图、生效修订及查询筛选是否与已有分页索引一致。实时采集值变化不会改变该摘要。可选 `indexOnly=1` 仅允许实时来源顺序、必须提供非空 `expectedActiveRevisionId`，单批 `limit` 为 1～400，点元素仅返回 `pointId`；每点仍按同一权限规则筛选并在响应前复核。普通点页保持单批 100 上限。客户端仅在当前正常点页的摘要与完整索引摘要一致后复用缓存；账号、会话、授权有效期或范围图、版本、通道、目标、名称或类型筛选发生变化时必须失效。扫描期间任一批摘要不一致应丢弃索引。
+实时点页的 `order=source` 响应附带 `indexFingerprint`（64 位十六进制摘要），用于确认会话、当前有效授权、可信范围图、生效修订及查询筛选是否与已有分页索引一致。实时采集值变化不会改变该摘要。可选 `indexOnly=1` 仅允许实时来源顺序、必须提供非空 `expectedActiveRevisionId`，单批 `limit` 为 1～400，点元素仅返回 `pointId`。按稳定点位 ID 顺序读取完整实时点目录时，提供非空 `expectedActiveRevisionId` 且未按 `exactPointId` 查询也可使用最多 400 条，保留 2 MiB 响应上限及逐点授权。其他完整点页最多 100 条。每点仍按同一权限规则筛选并在响应前复核。客户端仅在当前正常点页的摘要与完整索引摘要一致后复用缓存；账号、会话、授权有效期或范围图、版本、通道、目标、名称或类型筛选发生变化时必须失效。扫描期间任一批摘要不一致应丢弃索引。
 
 来源顺序的仓储内部页至多读取 500 个候选点；旧单模型工件也按这组点 ID 读取逻辑点并投影来源，不再为每个页面重复装配全点表。旧工件摘要与实际来源、停用状态和计算点的完整授权依赖仍按原规则核验；历史目录保持覆盖旧修订的完整语义。
 
@@ -33,6 +33,8 @@ HTTP 响应：`{schemaVersion:1,projectId,points:[{nodeId,pointId,availability,s
 WebSocket 服务端消息：`{schemaVersion:1,messageType:"PointStates",states:<HTTP响应>}` 或 `{schemaVersion:1,messageType:"ResyncRequired",reason}`。精确 Origin 白名单及 Cookie 校验后升级，接受时再核验；每次推送和每 10 秒复核当前授权。任一请求点撤权关闭整组连接，客户端清空旧值并重新加载授权目录。未知客户端消息拒绝。切页或切通道关闭旧连接，再以新点集建立连接；没有客户端修改订阅消息。
 
 每个 API 至多 64 客户端，发送缓冲至多 1 MiB；合并只作用于显示状态，慢客户端、认证不可用或响应超限发 ResyncRequired 后断开。后台失焦或切换视图暂停订阅；返回后重读，不把缓存恢复成当前数据。页面须同时核对目录 activeRevisionId 和观测 configRevision；旧修订、断线及待同步不显示为有效当前值。
+
+辅控优先打开实时点集 WebSocket，以首条授权的 `PointStates` 初始化显示。首帧失败时使用同范围 HTTP 点集定位会话、授权、版本或响应异常，诊断结果不作为实时确认。
 
 ## Web 行为
 

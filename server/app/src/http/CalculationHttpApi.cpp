@@ -357,7 +357,9 @@ QFuture<transport::HttpResponse> CalculationHttpApi::latestSet(const transport::
                     current = view->result.succeeded() && quality.validity == realtime::Validity::Good
                         && quality.freshness == realtime::Freshness::Fresh && !quality.test && !quality.substituted;
                 }
-                result.append(QJsonObject{{"pointId", point}, {"current", current}});
+                QJsonObject entry{{"pointId", point}, {"current", current}};
+                if (current) entry.insert("kind", calculatedPointSummaryJson(*view)["value"].toObject()["kind"]);
+                result.append(entry);
             } else {
                 result.append(QJsonObject{{"pointId",point},{"point",view?QJsonValue(calculatedPointSummaryJson(*view)):QJsonValue(QJsonValue::Null)}});
             }

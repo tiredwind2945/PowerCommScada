@@ -35,10 +35,10 @@ test('visible metadata is resolved only through the granted catalog with bounded
   await assert.rejects(resolveVisiblePoints('project','r',Array.from({length:2001},(_,i)=>'p'+i),null,fetcher),/2000/);
   await assert.rejects(resolveVisiblePoints('project','r',['p0'],null,async()=>new Response(JSON.stringify({code:'DENIED',message:'denied'}),{status:403})),{status:403});
 });
-test('large view resolves 581 authorized points with six bounded catalog pages instead of 581 full snapshots',async()=>{
+test('large view resolves 581 authorized points with two revision-bound catalog pages',async()=>{
   const ids=Array.from({length:581},(_,i)=>'p'+i).sort(),calls=[];
-  const fetcher=async url=>{const q=new URL(url,'http://localhost').searchParams;calls.push(q);const start=q.has('afterPointId')?ids.indexOf(q.get('afterPointId'))+1:0,rows=ids.slice(start,start+100);return new Response(JSON.stringify({schemaVersion:1,purpose:'realtime',projectId:'project',activeRevisionId:'r',points:rows.map(metadata),nextAfterPointId:start+100<ids.length?rows.at(-1):null}));};
-  const result=await resolveVisiblePoints('project','r',ids,new AbortController().signal,fetcher);assert.deepEqual(result.map(p=>p.pointId),ids);assert.equal(calls.length,6);assert.ok(calls.every(q=>q.get('limit')==='100'&&q.get('expectedActiveRevisionId')==='r'&&!q.has('exactPointId')));
+  const fetcher=async url=>{const q=new URL(url,'http://localhost').searchParams;calls.push(q);const start=q.has('afterPointId')?ids.indexOf(q.get('afterPointId'))+1:0,limit=Number(q.get('limit')),rows=ids.slice(start,start+limit);return new Response(JSON.stringify({schemaVersion:1,purpose:'realtime',projectId:'project',activeRevisionId:'r',points:rows.map(metadata),nextAfterPointId:start+limit<ids.length?rows.at(-1):null}));};
+  const result=await resolveVisiblePoints('project','r',ids,new AbortController().signal,fetcher);assert.deepEqual(result.map(p=>p.pointId),ids);assert.equal(calls.length,2);assert.ok(calls.every(q=>q.get('limit')==='400'&&q.get('expectedActiveRevisionId')==='r'&&!q.has('exactPointId')));
   await assert.rejects(resolveVisiblePoints('project','new',ids,new AbortController().signal,fetcher),{status:502});
 });
 test('alarm summaries use authorized server rule states scoped by actual device bindings',()=>{

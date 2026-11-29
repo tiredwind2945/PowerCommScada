@@ -531,12 +531,16 @@ function homeAlarmSummary(birdseye,known){
  return `<section class="panel aux-home-alarms station-alarm-panel" aria-label="首页告警摘要"><div class="aux-home-panel-heading"><h2>${icon('alarm')}告警与恢复记录</h2><span>${known?summary.pending.length+' 条待确认':'待同步'}</span></div><div class="alarm-list">${content}</div>${snapshot.alarmMessage?`<div class="aux-home-alarm-note aux-monitor-notice"><span role="status">${esc(snapshot.alarmMessage)}</span>${snapshot.canRetryAlarms?'<button type="button" class="link-button aux-monitor-retry" data-action="refresh" aria-label="重试读取告警">重试</button>':''}</div>`:''}<div class="aux-home-alarm-footer"><button class="link-button" data-view="alarms">查看告警中心 ${icon('arrow')}</button></div></section>`;
 }
 function overviewStatusBar(devices,inventory){
- const {current:available,unknown,alarmsKnown:alarmKnown}=inventory;
+ const initial=snapshot.initialAvailability;
+ const available=initial?devices.filter(device=>initial.has(device.id)&&!snapshot.uncertainAlarmDeviceIds?.has(device.id)).length:inventory.current;
+ const unknown=devices.length-available,alarmKnown=inventory.alarmsKnown;
  const abnormal=overviewAbnormalCount(devices);
  const pending=alarmKnown?summarizeAuxiliaryAlarms(currentAlarms()).pending.length:null;
- const percent=devices.length?(Math.floor(available/devices.length*1000)/10)+'%':'—';
+ const syncing=snapshot.availabilityPending&&devices.length>0;
+ const percent=syncing?'待同步':devices.length?(Math.floor(available/devices.length*1000)/10)+'%':'—';
+ const availabilityTitle=syncing?'正在同步当前测点':`${available}/${devices.length}台设备采集数据有效；专用量测还需绑定对应设备角色`;
  const sourceTime=latestSourceTimeText(devices);
- return `<section class="panel v2-runtime-overview ${state.offline?'is-offline':''}" aria-labelledby="v2-overview-title"><div class="v2-overview-heading">${icon('signal')}<h2 id="v2-overview-title">运行概况</h2><span>${state.offline?'连接中断 · 待同步':snapshot.summaryMode?'全站摘要 · 关键点源时间 '+sourceTime:(production?'源时间 ':'演示源 ')+sourceTime}</span></div><div class="v2-overview-metrics"><div><span>设备总数</span><b>${devices.length}<small>台</small></b></div><div title="${available}/${devices.length}台设备采集数据有效；专用量测还需绑定对应设备角色"><span>采集数据可用率</span><b>${percent}</b></div><div class="is-warning"><span>异常设备</span><b>${alarmKnown?abnormal:'—'}<small>台</small></b></div><div class="is-unknown"><span>数据未知</span><b>${unknown}<small>台</small></b></div><button data-view="alarms" data-health-pending ${alarmKnown?'':'disabled'} aria-label="待确认告警 ${pending===null?'待同步':pending+' 条'}"><span>待确认告警 ${icon('arrow')}</span><b>${pending??'—'}<small>条</small></b></button>${production?`<div><span>子模块</span><b>${auxiliarySections.length}<small>个</small></b></div>`:`<button class="v2-policy-metric" data-runtime-policy="all" aria-label="策略执行未接入，查看状态"><span>策略执行 ${icon('arrow')}</span><b>未接入</b></button>`}</div></section>`;
+ return `<section class="panel v2-runtime-overview ${state.offline?'is-offline':''}" aria-labelledby="v2-overview-title"><div class="v2-overview-heading">${icon('signal')}<h2 id="v2-overview-title">运行概况</h2><span>${state.offline?'连接中断 · 待同步':snapshot.summaryMode?'全站摘要 · 关键点源时间 '+sourceTime:(production?'源时间 ':'演示源 ')+sourceTime}</span></div><div class="v2-overview-metrics"><div><span>设备总数</span><b>${devices.length}<small>台</small></b></div><div title="${availabilityTitle}"><span>采集数据可用率</span><b>${percent}</b></div><div class="is-warning"><span>异常设备</span><b>${alarmKnown?abnormal:'—'}<small>台</small></b></div><div class="is-unknown"><span>数据未知</span><b>${syncing?'—':unknown}<small>台</small></b></div><button data-view="alarms" data-health-pending ${alarmKnown?'':'disabled'} aria-label="待确认告警 ${pending===null?'待同步':pending+' 条'}"><span>待确认告警 ${icon('arrow')}</span><b>${pending??'—'}<small>条</small></b></button>${production?`<div><span>子模块</span><b>${auxiliarySections.length}<small>个</small></b></div>`:`<button class="v2-policy-metric" data-runtime-policy="all" aria-label="策略执行未接入，查看状态"><span>策略执行 ${icon('arrow')}</span><b>未接入</b></button>`}</div></section>`;
 }
 function stationRegionCatalog(){return buildStationRegions(currentDevices(),currentAlarms(),{statusOf:effectiveStatus,qualityOf:currentQuality,production});}
 function currentStationRegion(catalog){
@@ -1494,8 +1498,8 @@ function reportVisiblePoints(){
   ...devicePoints,...(locationVisible&&!stationSummary?locationPoints:[]),...moduleSupplementaryPoints(),
  ])].sort();
  const priorityIds=home&&ids.length>auxiliaryPointBudget?homeRealtimePointIds(devices,locationVisible):[];
- const key=JSON.stringify([ids,priorityIds]);
- if(key!==lastPointIds){lastPointIds=key;options.onVisiblePoints?.(ids,priorityIds);}
+ const key=JSON.stringify([ids,priorityIds,home]);
+ if(key!==lastPointIds){lastPointIds=key;options.onVisiblePoints?.(ids,priorityIds,home);}
  let detail=home?drawerIds:[];
  if(detail.length){
   const shared=new Set(ids.length<=auxiliaryPointBudget?ids:priorityIds);

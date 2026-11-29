@@ -28,7 +28,7 @@ HTTP：GET/PUT `/api/v1/calculations/draft`、GET `published/sources/operations/
 
 帧为 `{schemaVersion:1, messageType:"CalculatedPoints", states:{schemaVersion:1, projectId, points:[{pointId, point}]}}`。非空 `point` 是原计算结果去掉 `dependencies` 与 `evidence` 的列表摘要，其余字段和原类型语义不变；详情仍使用原单点接口读取完整证据。完整摘要响应上限 512 KiB；服务端以 100ms 窗口合并变化，每两秒复核授权，断连后客户端清除该组值并有界重连。此连接是按展示范围复用，不用于事件或历史记录。
 
-`GET /api/v1/calculations/points/availability` 返回 `{schemaVersion:1, projectId, configRevision, points:[{pointId, current}]}`。请求包含 `projectId`、`revisionId` 和 URL 编码的 `pointIds` JSON 数组，1～100 个唯一合法点 ID，查询上限 16384 字符。复用点集的逐点及完整依赖授权和出站栅栏；任一点拒绝则整批拒绝。请求修订与当前发布修订不一致时返回 409。已就绪结果须有值、良好、新鲜、非测试且非替代才计为 `current:true`。未就绪结果计为 `false`，响应不含点值、时标或依赖。
+`GET /api/v1/calculations/points/availability` 返回 `{schemaVersion:1, projectId, configRevision, points:[{pointId, current}]}`，当前有效点可附带运行值类型 `kind`。请求包含 `projectId`、`revisionId` 和 URL 编码的 `pointIds` JSON 数组，1～100 个唯一合法点 ID，查询上限 16384 字符。复用点集的逐点及完整依赖授权和出站栅栏；任一点拒绝则整批拒绝。请求修订与当前发布修订不一致时返回 409。已就绪结果须有值、良好、新鲜、非测试且非替代才计为 `current:true`。未就绪结果计为 `false`，响应不含点值、时标或依赖。
 
 派生输出持续以原已完成发布任务的initiatedBy重验当前账号及同条project.publish/point.read全闭包；不用退出前缓存会话续发。每500ms重载证明、1000ms过期，250ms续租。ScopeRuntime当前安全图/独占实例租约及最终发送栅栏缺一即停发；节点按1000ms单调租约撤销。被拒绝或失效的wire executionId不重开，本切片需重建认证会话或显式重启后重新建立当前值同步。
 

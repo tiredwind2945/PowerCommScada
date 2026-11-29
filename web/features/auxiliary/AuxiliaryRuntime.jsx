@@ -1,13 +1,16 @@
 import {resolveSummaryPoints} from './model.mjs';
 import {readAuxiliarySummary} from './summary-client.mjs';
+import {readHomeAvailability} from './home-availability.mjs';
 import {auxiliaryPointBudget} from './point-budget.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {AuxiliaryView} from './AuxiliaryView.jsx';
 import {loadAuxiliaryPointScope} from './point-scope.mjs';
 import {createAlarmClient} from '../alarms/client.mjs';
+import {pageReferences,referenceKey} from '../data/model.mjs';
 export function AuxiliaryRuntime({page,context,projectName,onRefresh,toolbar,foreground=true}){
   const [summary,setSummary]=useState(null),[summaryNotice,setSummaryNotice]=useState(null);
-  const [{ids,priorityIds},setVisiblePoints]=useState({ids:[],priorityIds:[]});
+  const [{ids,priorityIds,reported,home},setVisiblePoints]=useState({ids:[],priorityIds:[],reported:false,home:false});
+  const [homeAvailability,setHomeAvailability]=useState(null),[bootstrapClosedScope,setBootstrapClosedScope]=useState('');
   const [points,setPoints]=useState([]),[readings,setReadings]=useState({}),[pointNotice,setPointNotice]=useState(null),[alarms,setAlarms]=useState(null),[alarmNotice,setAlarmNotice]=useState(null);
   const [dataScope,setDataScope]=useState(''),[alarmScope,setAlarmScope]=useState('');
   const [drawerIds,setDrawerIds]=useState([]),[drawerData,setDrawerData]=useState(null);
@@ -49,13 +52,15 @@ export function AuxiliaryRuntime({page,context,projectName,onRefresh,toolbar,for
     return()=>{stopped=true;controller?.abort();if(timer!==null)clearTimeout(timer);};
   },[active,projectId,revisionId,scope,idsKey,summaryMode]);
   useEffect(()=>{
-    setPoints([]);setReadings({});setPointNotice(null);
+    setPoints([]);setReadings({});setDataScope('');setPointNotice(null);
+    setHomeAvailability(null);setBootstrapClosedScope('');
     if(!active||liveKey==='[]')return;
     return loadAuxiliaryPointScope({projectId,revisionId,pointIds:JSON.parse(liveKey)},{
       onMetadata:metadata=>{setPoints(metadata);setDataScope(liveScope);},
       onReadings:values=>{setReadings(values);if(Object.values(values).some(value=>value.confirmed))setPointNotice(null);},
       onError:error=>{
         setReadings({});
+        setHomeAvailability(null);setBootstrapClosedScope(liveScope);
         if([401,403,409,502].includes(error.status))setPoints([]);
         setPointNotice(pointFailure(error,'测点同步失败，请重新读取。'));
       },
@@ -82,6 +87,34 @@ export function AuxiliaryRuntime({page,context,projectName,onRefresh,toolbar,for
     void load();const timer=setInterval(()=>void load(),15000);return()=>{stopped=true;clearInterval(timer);controller.abort();};
   },[alarmClient,active,revisionId,page.scopeGraphVersion,context.refreshVersion]);
   const shownSummary=active&&summary?.scope===scope?summary:null;
+  const subscribedKeys=useMemo(()=>[
+    ...pageReferences(points).map(referenceKey),
+    ...points.filter(point=>point.sourceStatus==='calculated'&&point.canReadRealtime)
+      .map(point=>referenceKey({pointId:point.pointId})),
+  ],[points]);
+  const liveReady=active&&dataScope===liveScope&&!pointNotice&&subscribedKeys.every(key=>readings[key]?.confirmed);
+  const bootstrap=active&&home&&!summaryMode&&!!context.csrfToken&&dataScope===liveScope&&!pointNotice
+    &&bootstrapClosedScope!==liveScope&&!liveReady;
+  const initialAvailability=bootstrap&&homeAvailability?.scope===liveScope?homeAvailability.available:null;
+  useEffect(()=>{
+    if(liveReady)setBootstrapClosedScope(liveScope);
+  },[liveReady,liveScope]);
+  useEffect(()=>{
+    if(!bootstrap)return;
+    const controller=new AbortController();
+    const signal=controller.signal;
+    void readHomeAvailability({projectId,revisionId,csrfToken:context.csrfToken,directory:page.directory,
+      points,pointIds:JSON.parse(idsKey),signal}).then(available=>{
+      if(!signal.aborted)setHomeAvailability({scope:liveScope,available});
+    }).catch(error=>{
+      if(signal.aborted)return;
+      controller.abort();
+      if([401,403,409].includes(error.status)&&error.code!=='AUTH_CSRF_REJECTED')
+        pointFailure(error,'首页数据可用率同步失败。');
+    });
+    return()=>controller.abort();
+  },[bootstrap,projectId,revisionId,context.csrfToken,page.directory,points,idsKey,liveScope]);
+  const availabilityPending=!reported||(summaryMode?!shownSummary:liveKey!=='[]'&&!initialAvailability&&!liveReady);
   const shownPoints=useMemo(()=>{
     const livePoints=active&&dataScope===liveScope?points:[];
     return shownSummary?[...new Map([...shownSummary.metadata,...livePoints].map(point=>[point.pointId,point])).values()]:livePoints;
@@ -89,5 +122,5 @@ export function AuxiliaryRuntime({page,context,projectName,onRefresh,toolbar,for
   const notice=summaryNotice||pointNotice||(shownSummary&&!priorityIds.length
     ?{message:'当前范围使用数据可用性摘要；打开设备详情查看实时值和状态。'}:null);
   if(!context.visible)return null;
-  return <AuxiliaryView onAppearance={context.onAppearance} embeddedShell={context.embeddedShell} controlContext={{...context,visible:active,projectId,revisionId}} refreshVersion={context.refreshVersion} openReference={context.openReference} toolbar={toolbar} key={projectId} directory={page.directory} revisionId={revisionId} projectName={projectName} detail={active&&drawerData?.scope===drawerScope?drawerData:null} summaryMode={summaryMode} summaries={shownSummary?.totals||{}} points={shownPoints} readings={active&&dataScope===liveScope?readings:{}} alarms={alarmScope===alarmKey?alarms:null} alarmMessage={alarmNotice?.message} canRetryAlarms={alarmNotice?.canRetry} message={notice?.message} canRetryData={notice?.canRetry} onVisiblePoints={(ids,priorityIds=[])=>setVisiblePoints({ids,priorityIds})} onDrawerPoints={setDrawerIds} onRefresh={onRefresh} onOpenPoint={context.onOpenPoint} onOpenAlarms={context.onOpenAlarms} onOpenEngineering={context.onOpenEngineering} onSessionExpired={context.onSessionExpired} userName={context.userName} onOpenOpsView={context.onOpenOpsView} onOpenDiagnostics={context.onOpenDiagnostics} onOpenWorkspaces={context.onOpenWorkspaces} onOpenPassword={context.onOpenPassword} onLogout={context.onLogout}/>;
+  return <AuxiliaryView onAppearance={context.onAppearance} embeddedShell={context.embeddedShell} controlContext={{...context,visible:active,projectId,revisionId}} refreshVersion={context.refreshVersion} openReference={context.openReference} toolbar={toolbar} key={projectId} directory={page.directory} revisionId={revisionId} projectName={projectName} detail={active&&drawerData?.scope===drawerScope?drawerData:null} summaryMode={summaryMode} availabilityPending={availabilityPending} initialAvailability={initialAvailability} summaries={shownSummary?.totals||{}} points={shownPoints} readings={active&&dataScope===liveScope?readings:{}} alarms={alarmScope===alarmKey?alarms:null} alarmMessage={alarmNotice?.message} canRetryAlarms={alarmNotice?.canRetry} message={notice?.message} canRetryData={notice?.canRetry} onVisiblePoints={(ids,priorityIds=[],home=false)=>setVisiblePoints({ids,priorityIds,home,reported:true})} onDrawerPoints={setDrawerIds} onRefresh={onRefresh} onOpenPoint={context.onOpenPoint} onOpenAlarms={context.onOpenAlarms} onOpenEngineering={context.onOpenEngineering} onSessionExpired={context.onSessionExpired} userName={context.userName} onOpenOpsView={context.onOpenOpsView} onOpenDiagnostics={context.onOpenDiagnostics} onOpenWorkspaces={context.onOpenWorkspaces} onOpenPassword={context.onOpenPassword} onLogout={context.onLogout}/>;
 }

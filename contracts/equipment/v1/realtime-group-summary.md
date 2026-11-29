@@ -15,3 +15,5 @@ GET `/api/v1/realtime/points/summary?projectId=...&revisionId=...&groups=...`
 中心计算点使用[计算点集可用性接口](../../calculation/v1/README.md)，每批最多100点。客户端按逻辑点 ID 将结果计入引用它的设备组，与采集点摘要一起在整轮成功后提交。
 
 辅控视图的完整实时点集上限为 2000 点。超过上限时，首页用完整摘要计算全站可用率，同时独立订阅最多 1024 个关键点供当前卡片和站区视图显示。关键点实时值和详情值不替换或补算全站摘要。
+
+辅控首页在常规范围内通过 `POST /api/v1/realtime/points/summary` 启动首轮摘要，与实时订阅并行。请求携带 Cookie、精确 Origin、CSRF 及 JSON `{schemaVersion:1,projectId,revisionId,groups}`。组沿用 GET 的结构；每个引用同时携带预期的 `bindingId`、`channelId` 和可选的 `kinds`（可接受的运行值类型，省略表示任意）。最多 2000 个组、2000 个不同引用、8000 个引用条目和 2 MiB 请求体。返回与 GET 同形的计数，绑定、通道或类型不匹配计入未知。请求组来自当前授权设备目录，静态角色或槽未就绪的设备计入未知；计算点可用性并行读取。当前范围全部实时首帧确认后，由实时证据更新可用率。失败和撤权使对应摘要失效。

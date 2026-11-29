@@ -98,7 +98,11 @@ std::optional<Query> parse(const transport::HttpRequest &request, int kind)
     }
     if (result.purposeName.isEmpty() || (kind != 0 && result.projectId.isEmpty())) return std::nullopt;
     if (result.sourceOrder && (result.purpose!=project::RuntimeCatalogPurpose::Realtime || !result.exactPointId.isEmpty())) return std::nullopt;
-    if ((!result.indexOnly && result.limit > 100) || (result.indexOnly && (!result.sourceOrder || !result.expectedSet || result.expected.isEmpty()))) return std::nullopt;
+    const bool revisionBound = result.expectedSet && !result.expected.isEmpty();
+    const bool wideRealtimePage = kind == 2 && result.purpose == project::RuntimeCatalogPurpose::Realtime
+        && revisionBound && !result.sourceOrder && result.exactPointId.isEmpty();
+    if (result.indexOnly ? !result.sourceOrder || !revisionBound : result.limit > 100 && !wideRealtimePage)
+        return std::nullopt;
     if (!result.destinationId.isEmpty() && (!result.sourceOrder || !result.filterChannel.isEmpty())) return std::nullopt;
     if (result.sourceOrder && !result.after.isEmpty() && (!result.expectedSet || result.expected.isEmpty())) return std::nullopt;
     if (!result.exactPointId.isEmpty() && (seen.contains(QStringLiteral("q"))

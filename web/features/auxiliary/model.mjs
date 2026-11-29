@@ -42,11 +42,20 @@ async function resolvePointScope(projectId,revisionId,pointIds,signal,fetcher,bu
   if(pointIds.length>budget || new Set(pointIds).size!==pointIds.length)throw new Error(`当前辅控视图最多读取 ${budget} 个不同测点，请按模块或设备分页查看。`);
   const client=createDataClient({projectId,purpose:'realtime'},fetcher),pending=[...pointIds],results=new Map();let failed=false;
   if(pointIds.length>32){
-    const wanted=new Set(pointIds);let afterPointId='',exhausted=false;
+    const wanted=new Set(pointIds);let afterPointId='',exhausted=false,pageSize=400,scanned=0;
     // Each response is already filtered and reauthorized by the catalog API.
     // A bound also prevents a small view from walking an arbitrarily large project.
-    for(let page=0;page<Math.ceil(budget/100)&&wanted.size;page++){
-      signal?.throwIfAborted();const body=await client.points({projectId,expectedActiveRevisionId:revisionId,limit:100,...(afterPointId?{afterPointId}:{})},signal);
+    while(scanned<budget&&wanted.size){
+      signal?.throwIfAborted();
+      const fields={projectId,expectedActiveRevisionId:revisionId,limit:Math.min(pageSize,budget-scanned),...(afterPointId?{afterPointId}:{})};
+      let body;
+      try {body=await client.points(fields,signal);}
+      catch(error){
+        if(fields.limit<=100||!['RUNTIME_CATALOG_QUERY_INVALID','RUNTIME_CATALOG_BUDGET_EXCEEDED'].includes(error.code))throw error;
+        pageSize=100;
+        continue;
+      }
+      scanned+=fields.limit;
       for(const point of body.points)if(wanted.delete(point.pointId))results.set(point.pointId,point);
       if(!body.nextAfterPointId){exhausted=true;break;}afterPointId=body.nextAfterPointId;
     }
