@@ -90,7 +90,7 @@
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-right .panel {background:transparent;border:0;border-radius:0;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-overview .aux-home-controls {
  --home-light-row-height:40px;--home-light-row-gap:6px;
- --home-light-list-height:calc(4 * var(--home-light-row-height) + 3 * var(--home-light-row-gap));
+ --home-light-list-height:calc(3 * var(--home-light-row-height) + 2 * var(--home-light-row-gap));
  grid-template-rows:none;
  gap:var(--home-right-panel-gap);height:auto;min-height:0;padding:0 16px;
 }
@@ -108,7 +108,7 @@
  height:var(--home-light-list-height);min-height:var(--home-light-list-height);max-height:var(--home-light-list-height);
  grid-auto-rows:var(--home-light-row-height);row-gap:var(--home-light-row-gap);scrollbar-gutter:auto;
 }
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-overview .aux-home-controls .v2-control-regions>.v2-station-control-empty {grid-row:1/5;}
+.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-overview .aux-home-controls .v2-control-regions>.v2-station-control-empty {grid-row:1/4;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-overview .aux-home-controls .v2-control-region {height:var(--home-light-row-height);min-height:var(--home-light-row-height);padding:4px 0;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-controls .v2-published-lighting {grid-template-columns:minmax(0,1fr);gap:4px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-controls .v2-published-lighting:not(:has(.v2-light-scene-button)) {grid-template-columns:minmax(0,1fr);}
