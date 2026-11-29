@@ -6,15 +6,15 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 
-from package import verify_package
+from package import verify_package, write_package_archive
 from compatibility import compatibility_evidence
 import pdf_runtime
 
@@ -23,6 +23,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 import build_support
 
 COMPONENTS = ("Forward", "Scada")
+
+
+def package_time() -> datetime:
+    value = os.environ.get("SOURCE_DATE_EPOCH")
+    if value is None:
+        return datetime.now(timezone.utc)
+    if not value.isascii() or not value.isdecimal() or len(value) > 10 or int(value) > 0xffffffff:
+        raise ValueError("SOURCE_DATE_EPOCH must be a nonnegative integer in the gzip timestamp range")
+    return datetime.fromtimestamp(int(value), timezone.utc)
 
 
 def write_installer_sha256(installer: Path) -> str:
@@ -176,6 +185,7 @@ def main(argv=None) -> int:
     # product release must first replace and review that policy explicitly.
     if args.release:
         parser.error("Formal release blocked: review and replace the pre-release non-expiring login policy")
+    source_time = package_time() if "SOURCE_DATE_EPOCH" in os.environ else None
     root = Path(__file__).resolve().parents[2]
     build = args.build_dir.resolve()
     validate_build_origin(root, build, args.release)
@@ -232,7 +242,8 @@ def main(argv=None) -> int:
         runtime['Scada'] += '; offline PDF parser and OCR models ready'
         if any(f"Qt {lock['qtSeries']}." not in report for report in runtime.values()):
             raise ValueError("Packaged Qt runtime does not match the locked series")
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        created = source_time or package_time()
+        timestamp = created.strftime("%Y%m%dT%H%M%SZ")
         required = {
             "Forward": ["bin/powercomm-forwarderd", "bin/powercomm-launch", "bin/powercomm-runtime-probe",
                         "bin/powercomm-product-runtime-probe", "plugins/sqldrivers/libqsqlite.so",
@@ -263,7 +274,7 @@ def main(argv=None) -> int:
             "forwarderVersion": versions["Forward"], "scadaVersion": versions["Scada"],
             "apiVersion": lock["apiVersion"], "webVersion": web["version"],
             "webIndexSha256": hashlib.sha256((build / "web/scada/index.html").read_bytes()).hexdigest(),
-            "createdAt": datetime.now(timezone.utc).isoformat(), "releaseEligible": eligible,
+            "createdAt": created.isoformat(), "releaseEligible": eligible,
             "releaseBaseline": lock.get("releaseBaseline"), "compatibility": compatibility,
             "sources": sources, "runtimeProbe": runtime,
             "platform": {"system": "Linux", "machine": platform.machine(), "libc": list(platform.libc_ver())},
@@ -279,11 +290,7 @@ def main(argv=None) -> int:
         verify_package(stage, check_runtime=True)
         build_support.assert_unchanged_sources(directories, sources)
         destination = output / f"powercommscada-{manifest['packageId']}-{platform.machine()}.tar.gz"
-        if destination.exists():
-            raise ValueError("Package destination already exists")
-        with tarfile.open(destination, "w:gz") as archive:
-            for path in sorted(stage.rglob("*")):
-                archive.add(path, arcname=path.relative_to(stage).as_posix(), recursive=False)
+        write_package_archive(stage, destination, manifest, epoch=int(created.timestamp()))
         digest = hashlib.sha256(destination.read_bytes()).hexdigest()
         destination.with_suffix(destination.suffix + ".sha256").write_text(f"{digest}  {destination.name}\n")
         from build_bundle import build_bundle

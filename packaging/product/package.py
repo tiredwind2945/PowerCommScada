@@ -6,6 +6,7 @@ Legacy Forward format 1 is deliberately handled by its original deployment tool.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import math
@@ -16,6 +17,7 @@ import shutil
 import stat
 import subprocess
 import tarfile
+import tempfile
 
 
 COMPONENTS = frozenset({"Forward", "Scada"})
@@ -311,6 +313,31 @@ def verify_package(root: Path, check_runtime: bool = True, components=None) -> d
     if check_runtime:
         verify_runtime(root, manifest, selected)
     return manifest
+
+
+def write_package_archive(root: Path, output: Path, manifest: dict, *, epoch: int) -> None:
+    """Archive a verified payload without recording build paths, owners or file mtimes."""
+    root = root.resolve(strict=True)
+    output = output.parent.resolve(strict=True) / output.name
+    if output.is_relative_to(root):
+        raise ValueError("Write the archive outside the package tree")
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    entries = {name: item["executable"] for name, item in manifest["files"].items()}
+    entries["manifest.json"] = False
+    with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".release-") as staged:
+        with gzip.GzipFile(filename="", fileobj=staged, mode="wb", mtime=epoch, compresslevel=6) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w|") as archive:
+                for name, executable in sorted(entries.items()):
+                    with (root / name).open("rb") as source:
+                        item = tarfile.TarInfo(name)
+                        item.size = os.fstat(source.fileno()).st_size
+                        item.mode = 0o755 if executable else 0o644
+                        item.mtime = epoch
+                        archive.addfile(item, source)
+        staged.flush()
+        os.fsync(staged.fileno())
+        os.link(staged.name, output)
 
 
 def extract_package(package: Path, destination: Path) -> None:
