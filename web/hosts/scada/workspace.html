@@ -6,7 +6,7 @@
             <button id="ops-tab-screen" type="button" role="tab" aria-selected="false" aria-controls="ops-screen-pane">监控画面</button>
             <button id="ops-tab-realtime" type="button" role="tab" aria-selected="true" aria-controls="ops-data-pane">实时数据</button>
             <button id="ops-tab-history" type="button" role="tab" aria-selected="false" aria-controls="ops-data-pane">历史查询</button>
-            <button id="ops-tab-alarms" type="button" role="tab" aria-selected="false" aria-controls="ops-alarm-tools">告警<span id="ops-alarm-reminder-status"></span></button>
+            <button id="ops-tab-alarms" type="button" role="tab" aria-selected="false" aria-controls="ops-alarm-tools"><span class="pc-alarm-navigation-label">告警</span><span id="ops-alarm-reminder-status"></span></button>
             <button id="ops-tab-control" type="button" role="tab" aria-selected="false" aria-controls="ops-control-pane">控制与操作</button>
             <button id="ops-tab-equipment" type="button" role="tab" aria-selected="false" aria-controls="ops-equipment-pane">设备</button>
             <button id="ops-tab-reports" type="button" role="tab" aria-selected="false" aria-controls="ops-reports-pane" hidden>报表</button>
@@ -16,7 +16,13 @@
           <div id="ops-control-pane" role="tabpanel" aria-labelledby="ops-tab-control" hidden><div id="control-runtime-root"></div></div>
           <div id="ops-equipment-pane" role="tabpanel" aria-labelledby="ops-tab-equipment" hidden><div id="equipment-runtime-root"></div></div>
           <div id="ops-data-pane" role="tabpanel" aria-labelledby="ops-tab-realtime"><div id="data-browser-root"></div></div>
-          <details id="ops-alarm-tools" class="sc-ops-tools" hidden><summary>告警列表与确认</summary><div id="ops-alarm-reminder-settings"></div><div id="alarm-runtime-root"></div></details>
+          <div id="ops-alarm-tools" role="tabpanel" aria-labelledby="ops-tab-alarms" hidden>
+            <div class="pc-module-header pc-alarm-view-bar">
+              <div id="ops-alarm-view-tabs"></div>
+              <div id="ops-alarm-reminder-settings"></div>
+            </div>
+            <div id="alarm-runtime-root"></div>
+          </div>
           <details id="ops-point-tools" class="sc-ops-tools"><summary>高级单点核对（按 ID）</summary>
           <p>按工程、节点和逻辑点 ID 监视一个点。状态由服务端逐次授权；断线或发布切换后，旧值会标记为待同步。</p>
           <form id="ops-point-form" class="ops-controls">
@@ -161,9 +167,10 @@
               <section id="engineering-placement-view" class="engineering-module-view" hidden aria-label="设备位置"><div id="equipment-placement-root"></div></section>
               <section id="engineering-screens-view" class="engineering-module-view" hidden aria-label="监控图与接线图"><div id="screen-management-root"></div></section>
               <section id="engineering-publication-view" class="engineering-module-view" hidden aria-label="检查与发布">
-                <div class="eg-page-heading">
+                <header class="eg-page-heading pc-module-header">
                   <div><h1 id="publication-flow-title">发布配置</h1><p id="publication-flow-description">检查通过后自动发布，完成后进入实时数据。</p></div>
-                </div>
+                </header>
+                <div class="pc-module-body pc-module-body--inset">
                 <section id="publication-flow-panel" class="eg-check-panel publication-flow-panel" aria-labelledby="publication-flow-title">
                   <h2 class="central-publication-heading">发布与检查</h2>
                   <p id="publication-flow-status" class="eg-note" role="status" aria-live="polite">选择已保存的配置后，检查发布目标。</p>
@@ -230,6 +237,7 @@
                   <button id="publication-dispatch-button" class="secondary-button" type="button" hidden>派发此任务</button>
                 </section>
                 </details>
+                </div>
               </section>
               <section id="engineering-users-view" class="engineering-module-view" hidden aria-label="用户与权限"><div id="identity-management-root"></div></section>
             </div>

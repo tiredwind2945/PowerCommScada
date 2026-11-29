@@ -46,7 +46,8 @@ export function SystemInfoWorkspace({onSessionExpired, context = {}}) {
   const networks=latest?.networks?.filter(n=>all||!n.loopback)||[];
   const handleTabKey=event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?2:(tab+(event.key==='ArrowLeft'?2:1))%3;setTab(next);event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next].focus();};
   return <section className="pc-system-info pc-maintenance" aria-label="系统信息">
-    <div className="pc-system-toolbar"><div className="pc-tabs" role="tablist" aria-label="系统信息分类">{tabs.map((label,i)=><button key={label} className="pc-tab" role="tab" id={`system-tab-${i}`} aria-controls={`system-panel-${i}`} aria-selected={i===tab} tabIndex={i===tab?0:-1} onKeyDown={handleTabKey} onClick={()=>setTab(i)}>{label}</button>)}</div><div className="pc-system-tools"><time title="北京时间 · UTC+8">{lastTime?time(lastTime):'等待采样'}</time><label><input type="checkbox" checked={automatic} onChange={e=>{setAutomatic(e.target.checked);poller.current?.automatic(e.target.checked);}}/>自动刷新</label><button className="pc-system-refresh" aria-label="刷新系统信息" title="刷新系统信息" disabled={state.busy} onClick={()=>poller.current?.refresh()}><ArrowClockwise size={18} aria-hidden="true"/></button></div></div>
+    <header className="pc-system-toolbar pc-module-header pc-module-header--sticky"><div className="pc-tabs" role="tablist" aria-label="系统信息分类">{tabs.map((label,i)=><button key={label} className="pc-tab" role="tab" id={`system-tab-${i}`} aria-controls={`system-panel-${i}`} aria-selected={i===tab} tabIndex={i===tab?0:-1} onKeyDown={handleTabKey} onClick={()=>setTab(i)}>{label}</button>)}</div><div className="pc-system-tools"><time title="北京时间 · UTC+8">{lastTime?time(lastTime):'等待采样'}</time><label><input type="checkbox" checked={automatic} onChange={e=>{setAutomatic(e.target.checked);poller.current?.automatic(e.target.checked);}}/>自动刷新</label><button className="pc-system-refresh" aria-label="刷新系统信息" title="刷新系统信息" disabled={state.busy} onClick={()=>poller.current?.refresh()}><ArrowClockwise size={18} aria-hidden="true"/></button></div></header>
+    <div className="pc-module-body pc-module-body--inset">
     {state.error&&<p role="alert" className="pc-system-notice">{state.error}<button disabled={state.busy} onClick={()=>poller.current?.refresh()}>重试</button></p>}
     {metrics?.reason&&<p role="status" className="pc-system-notice">{metrics.reason}</p>}
     {stale&&<p role="status" className="pc-system-notice">数据已过期 · 最后采样 {time(lastTime,true)}</p>}
@@ -75,5 +76,6 @@ export function SystemInfoWorkspace({onSessionExpired, context = {}}) {
       </div>}
       </div>
     </>}
+    </div>
   </section>;
 }

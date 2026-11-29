@@ -29,12 +29,12 @@ export function ScadaAcquisition({context}) {
   useEffect(() => () => context.onPendingChange?.(false), [context.onPendingChange]);
   if (context.visible===false&&!pending) return null;
   if (context.point.business==='central') return context.historyVisible && context.point.revisionId
-    ? <section aria-label="采集点配置"><nav className="eg-toolbar" aria-label="采集点配置类型">
-        <button type="button" className="eg-button" aria-pressed={centralTab==='history'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('history')}>历史记录</button>
-        <button type="button" className="eg-button" aria-pressed={centralTab==='states'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('states')}>点位状态配置</button>
-      </nav>{centralTab==='history'
+    ? <section aria-label="采集点配置"><header className="pc-module-header"><nav className="pc-tabs" aria-label="采集点配置类型">
+        <button type="button" className="pc-tab" aria-pressed={centralTab==='history'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('history')}>历史记录</button>
+        <button type="button" className="pc-tab" aria-pressed={centralTab==='states'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('states')}>点位状态配置</button>
+      </nav></header><div className="pc-module-body pc-module-body--inset">{centralTab==='history'
         ? <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={context.point} onPendingChange={setHistoryPending}/>
-        : <ScadaPoints context={{...context.point,editable:context.point.editable&&!context.inlineLocked}} embedded onEditorChange={setPointEditing}/>}</section>
+        : <ScadaPoints context={{...context.point,editable:context.point.editable&&!context.inlineLocked}} embedded onEditorChange={setPointEditing}/>}</div></section>
     : null;
   if (historyOpen) return <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={{...context.point,editable:context.point.editable&&!context.inlineLocked}}
     onBack={()=>setHistoryOpen(false)} onPendingChange={setHistoryPending}/>;

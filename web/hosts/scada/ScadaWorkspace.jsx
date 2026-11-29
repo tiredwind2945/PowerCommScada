@@ -5,6 +5,7 @@ import {createScadaViews} from './views.jsx';
 import {mountScadaController} from './controller.js';
 import {mountOwnedScadaSurface} from './lifecycle.mjs';
 import './scada.css';
+import '../../features/common/management-page.css';
 import {SystemInfoWorkspace} from '../../features/system-info/SystemInfoWorkspace.jsx';
 
 /** The shared shell owns identity and routes; this host owns business views only. */

@@ -112,21 +112,17 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  },[noLocationPlans,roomEditable,tab,roomChoice,directory,device]);
  const matchCurrent=context.visible&&!context.locked&&matchReview?.scope===scope&&matchReview.page===m.page
   &&matching.complete&&matching.signature===matchReview.report.signature;
- function openMatchReview(continueAfterApply=false){
+ function openMatchReview(){
   if(!editable||!matching.complete)return;
-  setMatchReview({scope,page:m.page,report:matching,continueAfterApply});
+  setMatchReview({scope,page:m.page,report:matching});
  }
  async function applyMatches(ids){
   if(!ids.length||working.current||!m.editable||operationBlocked||publishIntent||!matchCurrent)return;
-  const {report,continueAfterApply}=matchReview;
+  const {report}=matchReview;
   try{
    const next=applyAuxiliaryMatches(directory,pointReview.boundPoints,report,ids);
    m.update(()=>next);
    setMatchReview(null);
-   if(!continueAfterApply){
-    setFeedback(`已应用 ${ids.length} 台设备的业务类型与角色，请保存草稿后检查并启用。`);
-    return;
-   }
    const selected=new Set(ids);
    const remaining=report.unmatched.length+report.candidates.filter(row=>row.missing.length||!selected.has(row.equipmentId)).length;
    if(await save(next)&&alive.current&&latestScope.current===scope)enterBuildLocation(remaining);
@@ -279,26 +275,24 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
     canOpen={step=>step<buildStep&&!blocked&&(step>2||(!dirty&&context.canOpenBuildSetup))}
     onStep={step=>step<3?context.openBuildSetup?.(context.revisionId,step):switchTab(step===3?'config':'location')}
     secondaryAction={showBuildMatchAction?<button type="button" className="ae-link ae-match-action" disabled={!editable}
-      onClick={()=>openMatchReview(true)}>核对业务匹配建议（可选）</button>:undefined}
+      onClick={openMatchReview}>核对业务匹配建议（可选）</button>:undefined}
     enableAction={showEnableStep?{disabled:nextBuildDisabled||!context.canPublish,onClick:checkAndEnable}:undefined}
     action={!showEnableStep&&<button type="button" className="ae-primary" disabled={nextBuildDisabled} aria-busy={saving}
       title="保存当前修改后进入下一步" onClick={()=>void advanceBuild()}>{saving?'正在保存…':'下一步'}<ArrowRight size={17} aria-hidden="true"/></button>}>
     {buildStep===3?(dirty?'点击“下一步”保存当前修改并进入设备位置。':'进入设备位置导入图纸。')
       :drawingHint+(buildStep===4&&dirty?'点击“下一步”保存当前修改。':'')+deferredMatchNotice}
   </AuxiliaryBuildPath>}
-  <div className="ae-tabsbar"><div role="tablist" aria-label="设备工作区">{[['config','设备配置',Devices],['location','设备位置',MapPin]].map(([id,label,Icon],i)=><button ref={el=>tabRefs.current[i]=el} key={id} id={`ae-${id}-tab`} type="button" role="tab" aria-selected={tab===id} aria-controls={`ae-${id}-panel`} tabIndex={tab===id?0:-1} disabled={buildPath&&saving} onKeyDown={e=>tabKeys(e,i)} onClick={()=>switchTab(id)}><Icon size={18}/>{label}</button>)}</div>
+  <div className="ae-tabsbar pc-module-header"><div role="tablist" aria-label="设备工作区">{[['config','设备配置',Devices],['location','设备位置',MapPin]].map(([id,label,Icon],i)=><button ref={el=>tabRefs.current[i]=el} key={id} id={`ae-${id}-tab`} type="button" role="tab" aria-selected={tab===id} aria-controls={`ae-${id}-panel`} tabIndex={tab===id?0:-1} disabled={buildPath&&saving} onKeyDown={e=>tabKeys(e,i)} onClick={()=>switchTab(id)}><Icon size={18}/>{label}</button>)}</div>
    <div className="ae-metrics" aria-label={tab==='config'?'设备绑定统计':'设备房间统计'}>{filters.map(([id,label])=><span key={id}>
     {id==='all'?'设备':label} <b className={id==='unbound'||id==='unassigned'?'ae-amber':undefined}>{directory?filterState.counts[id]:'—'}</b>
    </span>)}</div>
    <div className="ae-save"><span className={dirty?'ae-amber':''} role="status">{status}</span>{context.readOnly?<button type="button" className="ae-primary" disabled={blocked||!context.canStartEditing} onClick={context.onStartEditing}>开始编辑</button>:<>{!buildPath&&<button type="button" disabled={blocked||!dirty||!m.editable} onClick={()=>void save()}><Check size={17}/>保存草稿</button>}{!buildPath&&context.onPublish&&<button type="button" className="ae-primary" disabled={blocked||!context.canPublish||!location.loaded||!!location.failure} title="保存当前修改，检查并发布整个工程草稿" onClick={()=>void checkAndEnable()}>检查并启用<ArrowRight size={17}/></button>}</>}</div>
   </div>
-  {!context.readOnly&&tab==='config'&&directory&&!showBuildMatchAction&&(!completePoints||matching.candidates.length>0||matching.unmatched.length>0)&&<div className="ae-matching">
-   <span role="status">{completePoints?'设备业务匹配建议'
-    :m.reviewingMatchingPoints?'正在读取业务匹配建议':morePoints?`设备匹配待核对 · 已读取 ${pointReview.readCount} 点`:'点表尚未核对完整'}
-    <small>{completePoints?'根据已有绑点核对设备类型和测点角色。':m.message||'点表未完整读取，请重新核对'}</small></span>
-   {completePoints?<button type="button" disabled={!editable} onClick={()=>openMatchReview()}>
-    {matching.candidates.length?'查看业务匹配建议':'查看人工核对原因'}</button>
-    :<button disabled={!editable||m.reviewingMatchingPoints} onClick={()=>void m.reviewMatchingPoints()}>{morePoints?'继续读取下一批':'重新核对点表'}</button>}
+  <div className="ae-module-content pc-module-body">
+  {buildPath&&buildStep===3&&directory&&!completePoints&&<div className="ae-matching">
+   <span role="status">{m.reviewingMatchingPoints?'正在读取业务匹配建议':morePoints?`设备匹配待核对 · 已读取 ${pointReview.readCount} 点`:'点表尚未核对完整'}
+    <small>{m.message||'点表未完整读取，请重新核对'}</small></span>
+   <button type="button" disabled={!editable||m.reviewingMatchingPoints} onClick={()=>void m.reviewMatchingPoints()}>{morePoints?'继续读取下一批':'重新核对点表'}</button>
   </div>}
   {(feedback||m.conflict||m.unknown)&&<p className="ae-feedback" role="status">{feedback||m.message}</p>}
   {m.unknown&&<EquipmentUnknownSave operationId={m.unknown.operationId} busy={m.busy} onVerify={()=>{setFeedback('');void m.verify();}}/>}
@@ -345,8 +339,9 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
    </section>
   </div></div>}
   <footer className="ae-foot"><span>{context.readOnly?'当前已发布版本':'保存草稿后，需发布才在运行页生效'}{context.openReference?.equipmentId&&context.onReturn&&<button disabled={dirty||blocked} onClick={context.onReturn}>返回设备详情</button>}</span><details><summary>版本与恢复</summary><p>{m.page?.revisionId} · 修订 {m.page?.revisionRowVersion} · 目录 {m.page?.rowVersion}</p><button disabled={blocked||m.dirty||location.dirty} onClick={()=>{void m.load();void locationRef.current?.load();}}>刷新配置与位置</button>{m.dirty&&<button disabled={saving||m.busy} onClick={()=>void m.load()}>放弃设备配置修改</button>}</details></footer>
+  </div>
   {pdfOpen&&<PdfLocationDialog context={context} stationId={device?.stationId||directory?.stations[0]?.stationId} onClose={()=>setPdfOpen(false)} onChanged={pdfChanged} onPendingChange={onPdfPending}/>}
-  {matchReview&&<EquipmentMatchDialog review={matchReview.report} continueAfterApply={matchReview.continueAfterApply}
+  {matchReview&&<EquipmentMatchDialog review={matchReview.report} continueAfterApply
    disabled={!matchCurrent||!m.editable||operationBlocked} onClose={()=>setMatchReview(null)} onApply={applyMatches}/>}
  </section>;
 }

@@ -11,7 +11,6 @@
 
 
 .sf-page{display:flex;flex-direction:column;box-sizing:border-box;height:max(480px,calc(100dvh - 86px));min-height:0;width:100%;max-width:none;min-width:0;margin:0;color:var(--pc-theme-ink,#26394f);font-size:13px}
-.sf-workspace-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin:0 0 12px;padding:10px 12px;border:1px solid var(--pc-border,#d7e2f2);border-radius:8px;background:var(--pc-surface,#fff)}
 .sf-page .sf-workspace-tabs{margin:0}
 .sf-actions{justify-content:flex-end;margin:0 0 0 auto}
 .sf-actions,.sf-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}

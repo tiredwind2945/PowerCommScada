@@ -109,7 +109,7 @@ function roomWalls(background,anchor,labels){
   return [left,top,right,bottom];
 }
 
-export function moduleRoomOutline(scene,room,frame,zoom){
+export function moduleRoomOutline(scene,room){
   if(!scene||!room||room.key==='unmatched')return null;
   if(room.room?.box)return {box:room.room.box};
   const [left,top,right,bottom]=room.box;
@@ -126,18 +126,7 @@ export function moduleRoomOutline(scene,room,frame,zoom){
     const walls=anchor&&roomWalls(background,anchor,labels);
     if(walls)return {box:walls};
   }
-  // Open or missing walls still get a visible selection range from the saved
-  // anchors. Render it as a dashed range and keep it out of engineering data.
-  const padding=14/zoom,inset=3/zoom;
-  function fitRange(start,end,origin,length){
-    const margin=Math.min(inset,length/4),limit=origin+length-margin;
-    const minimum=Math.min(padding*2,length-2*margin);
-    const near=clamp(start-padding,origin+margin,limit-minimum);
-    return [near,clamp(end+padding,near+minimum,limit)];
-  }
-  const [x1,x2]=fitRange(left,right,frame.x,frame.width);
-  const [y1,y2]=fitRange(top,bottom,frame.y,frame.height);
-  return {estimated:true,box:[x1,y1,x2,y2]};
+  return null;
 }
 
 function roomTypeColumns(typeCount,width,height){

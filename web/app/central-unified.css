@@ -36,8 +36,8 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-central-equipment>header,.pc-equipment-panel:not(.pc-central-equipment)>header,.pc-alarm-heading,.pc-control-heading) {
   align-items:center;
   gap:8px;
-  margin-bottom:12px;
 }
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-central-equipment>header,.pc-equipment-panel:not(.pc-central-equipment)>header,.pc-alarm-heading,.pc-control-heading):not(.pc-module-header) {margin-bottom:12px}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-central-equipment>header,.pc-equipment-panel:not(.pc-central-equipment)>header,.pc-alarm-heading,.pc-control-heading) > :last-child {
   margin-left:auto;
 }
@@ -91,8 +91,6 @@
   background:var(--pc-surface-subtle);
   font-size:13px;
 }
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-alarm-list-heading h3,.pc-alarm-overview-head span) {display:none}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-alarm-list-heading {justify-content:flex-end}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-control-panel:not(.pc-engineering-control) {padding:0;border:0;background:transparent;box-shadow:none}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-control-panel:not(.pc-engineering-control) .pc-control-heading {justify-content:flex-end}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-control-notice {border-color:var(--pc-border);background:var(--pc-accent-soft)}
@@ -106,10 +104,7 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-panel .pc-equipment-layout aside {border-color:var(--pc-border);background:var(--pc-theme-surface,#fff)}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-panel .pc-equipment-search {margin:8px 0 12px}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-panel .pc-equipment-search input {height:var(--pc-control-size)}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-reports .hr-report-head {margin:0 0 8px;justify-content:flex-end}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-reports .hr-filter-limit {margin:8px 0;color:var(--pc-muted);font-size:13px}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-reports .hr-type {min-height:var(--pc-compact-size);border-color:var(--pc-control-border);color:var(--pc-ink)}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-reports .hr-type.selected {border-color:var(--pc-accent);background:var(--pc-accent-soft);box-shadow:inset 0 0 0 1px var(--pc-accent)}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-reports .pc-report-picker>summary {box-sizing:border-box;height:var(--pc-control-size);padding:0 12px;border-color:var(--pc-control-border);color:var(--pc-ink)}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-reports .pc-report-picker fieldset {top:var(--pc-control-size)}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-central-history-page .pc-history-form-heading {margin:0}

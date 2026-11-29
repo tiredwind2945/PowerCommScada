@@ -502,7 +502,7 @@
 .pc-single-engineering .engineering-inline-details {margin:16px 0;border:1px solid #dce4ee;border-radius:10px;background:white;padding:16px 20px;}
 .pc-single-engineering .engineering-inline-details > summary {cursor:pointer;font-weight:600;color:#405770;}
 .pc-single-engineering .engineering-inline-details[open] > summary {margin-bottom:16px;}
-.pc-single-engineering #engineering-publication-view {margin:20px 0;padding:20px;background:#fff;border:1px solid #dce4ee;border-radius:12px;}
+.pc-single-engineering #engineering-publication-view {margin:20px 0;}
 .pc-single-engineering #engineering-forwarding-view > .eg-page-heading {display:none;}
 .eg-app:not(.pc-single-engineering) .engineering-inline-details > summary {display:none;}
 .eg-app:not(.pc-single-engineering) .engineering-advanced-details > summary {display:none;}

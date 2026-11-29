@@ -59,7 +59,7 @@ export function SimpleForwarding({context, page, configuration, nodes, sourceRea
     return new Map([...current].map(([id,row])=>[id,{count:row.mappings.length,saved:saved.has(id)&&JSON.stringify(saved.get(id))===JSON.stringify(row)}]));
   },[configuration,baseline]);
   return <section className="sf-page sf-page--central sf-page--workspace" aria-label="转发配置">
-    <div className="sf-workspace-bar"><nav className="pc-tabs sf-workspace-tabs" aria-label="转发配置内容">
+    <div className="sf-workspace-bar pc-module-header pc-module-header--sticky"><nav className="pc-tabs sf-workspace-tabs" aria-label="转发配置内容">
       <button type="button" className="pc-tab" aria-current={!selectionView?'page':undefined} disabled={navigationLocked} onClick={()=>onView?.(false)}>转发配置</button>
       <button type="button" className="pc-tab" aria-current={selectionView?'page':undefined} disabled={navigationLocked} onClick={()=>onView?.(true)}>转发点维护</button>
     </nav><div className="sf-actions">{onAdvanced&&<details className="sf-more"><summary aria-label="更多转发配置">更多</summary><button type="button" disabled={navigationLocked} onClick={onAdvanced}>详细转发配置</button></details>}<button type="button" disabled={navigationLocked||dirty||!context.revisionId} onClick={onLoad}>刷新</button>{configuration&&!selectionView&&<button type="button" className="sf-primary" disabled={!editable||rcdPending||configuration.destinations.length>=100||!sourceReady} onClick={()=>open(null)}><Plus size={16} aria-hidden="true"/>添加转发目标</button>}</div></div>

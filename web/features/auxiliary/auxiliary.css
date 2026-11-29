@@ -154,7 +154,6 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 .aux-native .aux-location-plan>.sc-scene{position:absolute;inset:0;border:0;border-radius:0;box-shadow:none;background:transparent}
 .aux-native .aux-location-plan>.plan-marker{cursor:pointer}
 .aux-native .plan-marker>.marker-group-count{position:absolute;right:-6px;top:-14px;min-width:16px;height:16px;padding:0 3px;border:1px solid #c5d4e6;border-radius:8px;background:#fff;color:#43617f;font-size:9px;line-height:14px;font-weight:600}
-.aux-native .aux-room-summary{font-size:10px;line-height:1.4;color:var(--muted);flex:0 0 auto}
 .aux-native .aux-room-devices{position:absolute;right:6px;top:6px;width:min(300px,95%);max-height:90%;overflow:auto;z-index:9;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 24px #253d6120;padding:10px}
 .aux-native .aux-room-devices header{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:12px;padding-bottom:7px;border-bottom:1px solid var(--line)}
 .aux-native .aux-room-devices header button{padding:3px}.aux-native .aux-room-devices .icon{width:16px;height:16px}

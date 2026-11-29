@@ -2975,7 +2975,7 @@ function renderOpsViews() {
     data.hidden = !["realtime", "history"].includes(state.opsView);
     data.setAttribute("aria-labelledby", `ops-tab-${state.opsView === "history" ? "history" : "realtime"}`);
   }
-  if (alarms) { alarms.hidden = state.opsView !== "alarms"; if (state.opsView === "alarms") alarms.open = true; }
+  if (alarms) alarms.hidden = state.opsView !== "alarms";
   if (advanced) advanced.hidden = true;
   if ((!visible || state.opsView !== "realtime") && state.ops.active) stopOpsMonitor();
   const reportPane=dom.querySelector('#ops-reports-pane');if(reportPane)reportPane.hidden=state.opsView!=='reports'||!supportsReports(callbacks.context?.business)||!activeModules.has('monitoring');
@@ -3057,7 +3057,7 @@ function renderRoute() {
   if (callbacks.context?.business !== 'auxiliary') ui?.updateEquipmentRuntime?.({business:callbacks.context?.business,epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "equipment",
     projectId: state.opsProjectId, onProjectChanged: selectOpsProject, onSessionExpired: expireSession,
     onOpenPoint: reference => {state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference, nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();}});
-  ui?.updateAlarmRuntime?.({business:callbacks.context?.business,workspaceReminder:true,onProjectChanged:selectOpsProject,onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,epoch: state.epoch, actorUserId:state.session?.user?.userId, csrfToken: state.csrfToken, visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId, onSessionExpired: expireSession});
+  ui?.updateAlarmRuntime?.({business:callbacks.context?.business,workspaceReminder:true,onProjectChanged:selectOpsProject,onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,epoch: state.epoch, actorUserId:state.session?.user?.userId, csrfToken: state.csrfToken, visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms", projectId:state.opsProjectId, onSessionExpired: expireSession});
   ui?.updateScreenRuntime?.({onAppearance:callbacks.onAuxiliaryAppearance,business:callbacks.context?.business,embeddedShell:true,epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "screen", projectId: state.opsProjectId, autoSelectFirst:state.opsAutoSelectScreen, onProjectChanged: selectOpsProject, onSessionExpired: expireSession, onOpenHistory: openOpsHistory,
     onOpenScreenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')&&activeModules.has('configuration')&&activeModules.has('screens')?()=>selectEngineeringView('screens'):undefined,
     openReference:state.opsReturnReference,onOpenPoint: reference => {state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();},
@@ -3076,11 +3076,6 @@ function renderRoute() {
     if (!state.engineering.loaded && !state.engineering.loadingProjects) void loadProjects(false);
   }
 }
-dom.querySelector("#ops-alarm-tools")?.addEventListener("toggle", () => {
-  ui?.updateAlarmRuntime?.({business:callbacks.context?.business,workspaceReminder:true,onProjectChanged:selectOpsProject,onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,epoch: state.epoch, actorUserId:state.session?.user?.userId, csrfToken: state.csrfToken,
-    visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId,
-    onSessionExpired: expireSession});
-});
 for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"]) {
   const tab = dom.querySelector(`#ops-tab-${view}`);
   tab?.addEventListener("click", () => {

@@ -72,7 +72,10 @@ export function createScadaViews(container) {
     updateReports(context) { render("reports-root", Reports, context, `${context.epoch}:${context.projectId||""}`); },
     updateDataBrowser(context) { render("data-browser-root", context.mode !== 'history' ? RealtimeDataWorkspace : DataBrowser, context, `${context.epoch}:${context.refreshVersion||0}`); },
     updateAlarms(context) { render("alarm-management-root", AlarmEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
-    updateAlarmRuntime(context) { render("alarm-runtime-root", AlarmRuntime, context, `${context.epoch}:${context.projectId||""}`); },
+    updateAlarmRuntime(context) {
+      const tabsTarget = container.querySelector('#ops-alarm-view-tabs');
+      render('alarm-runtime-root', AlarmRuntime, {...context, tabsTarget}, `${context.epoch}:${context.projectId||''}`);
+    },
     updateScreens(context) { render("screen-management-root", ScreenEditor, {...context,visible:context.visible!==false&&context.business==='central'}, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateScreenRuntime(context) { render("screen-runtime-root", MonitorWorkspace, context, context.epoch); },
     updateAcquisition(context) { render("acquisition-management-root", ScadaAcquisition, context, `${context.channel.epoch}:${context.channel.projectId}:${context.channel.revisionId}`); },

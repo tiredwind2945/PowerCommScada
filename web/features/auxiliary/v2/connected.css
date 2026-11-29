@@ -327,7 +327,6 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 
 .aux-native .aux-room-map-cluster{position:absolute;z-index:8;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:7px;pointer-events:none}
 .aux-native .aux-room-focus-outline{position:absolute;z-index:5;pointer-events:none;border:2px solid var(--blue);background:color-mix(in srgb,var(--blue) 10%,transparent)}
-.aux-native .aux-room-focus-outline[data-estimated=true]{border-style:dashed}
 .aux-native .aux-room-map-cluster>button{box-sizing:border-box;display:flex;flex:0 0 50px;align-items:center;justify-content:center;height:32px;gap:3px;padding:2px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--ink);font-size:11px;white-space:nowrap;pointer-events:auto}
 .aux-native .aux-room-map-cluster>button[data-alarm=true]{border-color:var(--red-line);color:var(--red)}
 .aux-native .aux-room-map-cluster .icon{width:19px;height:19px;filter:var(--icon-filter,none)}
@@ -373,8 +372,6 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 }
 
 .aux-native .plan-marker>.marker-group-count{position:absolute;right:-6px;top:-14px;min-width:16px;height:16px;padding:0 3px;border:1px solid #c5d4e6;border-radius:8px;background:#fff;color:#43617f;font-size:9px;line-height:14px;font-weight:600}
-
-.aux-native .aux-room-summary{font-size:10px;line-height:1.4;color:var(--muted);flex:0 0 auto}
 
 .aux-native .aux-room-devices{position:absolute;right:6px;top:6px;width:min(300px,95%);max-height:90%;overflow:auto;z-index:9;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 24px #253d6120;padding:10px}
 

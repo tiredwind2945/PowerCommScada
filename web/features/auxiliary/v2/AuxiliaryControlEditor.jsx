@@ -9,7 +9,8 @@ import '../../control/lighting-scene-editor.css';
 // Saving, CAS, original-operation recovery and publication remain in ControlEditor.
 export function AuxiliaryControlEditor({context}){
  const lighting=context.controlSection==='lighting';
- return <><div className="pc-tabs" role="tablist" aria-label="控制配置内容">{[['actions','动作与联动'],['lighting','照明场景']].map(([id,label])=><button key={id} type="button" className="pc-tab" role="tab" aria-selected={lighting===(id==='lighting')} disabled={!!context.controlSectionLocked} onClick={()=>context.onControlSectionChanged?.(id)}>{label}</button>)}</div><ControlEditor context={context} sceneOnly={lighting} SceneEditorComponent={lighting?LightingSceneEditor:undefined}/></>;
+ const navigation=<div className="pc-tabs" role="tablist" aria-label="控制配置内容">{[['actions','动作与联动'],['lighting','照明场景']].map(([id,label])=><button key={id} type="button" className="pc-tab" role="tab" aria-selected={lighting===(id==='lighting')} disabled={!!context.controlSectionLocked} onClick={()=>context.onControlSectionChanged?.(id)}>{label}</button>)}</div>;
+ return <ControlEditor context={context} sceneOnly={lighting} navigation={navigation} SceneEditorComponent={lighting?LightingSceneEditor:undefined}/>;
 }
 
 export function LightingSceneEditor({context,revisionRowVersion,scenes,targets,onChange,editable}){

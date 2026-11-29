@@ -178,7 +178,7 @@
 @media(max-width:1100px){.collector-inline .collector-review-grid{flex-direction:column}.collector-inline .collector-reference{box-sizing:border-box;flex:auto;width:100%}.collector-inline .collector-reference img{max-height:180px}.collector-inline .collector-config-table{width:100%;box-sizing:border-box}}
 
 /* Central screen configuration keeps the editor and its empty state compact. */
-.pc-app-shell[data-business=central] .sc-editor .sc-documentbar{padding:8px 0;border:0;border-radius:0;background:transparent}
+.pc-app-shell[data-business=central] .sc-editor .sc-documentbar:not(.pc-module-header){padding:8px 0;border:0;border-radius:0;background:transparent}
 .pc-app-shell[data-business=central] .sc-editor .sc-collector-entry{gap:8px;padding:12px 0;border:0;border-radius:0;background:transparent}
 .pc-app-shell[data-business=central] .sc-editor .sc-collector-entry>div:first-child{gap:4px}
 .pc-app-shell[data-business=central] .sc-editor .sc-collector-entry>button:first-of-type{min-height:32px;padding:4px 12px;border-radius:6px}

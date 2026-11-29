@@ -36,9 +36,9 @@ function LocalAuditPanel({context}) {
   useEffect(()=>{if(context.visible)void load();else {sequence.current++;setBusy(false);setLogs(null);setEvents(null);}},[context.visible,tab]);
   const toolbar=<div className="pc-iam-toolbar pc-iam-local-audit-toolbar"><div className="pc-tabs" role="tablist" aria-label="日志类型"><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='logs'} onClick={()=>setTab('logs')}>运行日志</button><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='events'} onClick={()=>setTab('events')}>事件</button></div><div className="pc-iam-actions"><AuditRefresh label="刷新当前列表" disabled={busy} onRefresh={()=>void load()}/></div></div>;
   const records=tab==='logs'?(logs?.entries||[]).map((entry,index)=>({
-    id:`log:${entry.time}:${index}`,time:auditDisplayTime(entry.time,'+08:00'),level:auditLevelNames[entry.level]||entry.level,source:entry.category||'—',content:entry.message,
-    details:<details><summary>查看详情</summary><dl><dt>记录时间</dt><dd>{entry.time}</dd><dt>来源</dt><dd>{entry.category||'—'}</dd></dl></details>,
-  })):(events?.points||[]).map((entry,index)=>({id:`event:${entry.sequence}:${index}`,time:null,level:null,source:'事件缓冲',content:`事件序号 ${entry.sequence}`,details:<details><summary>查看详情</summary><pre>{JSON.stringify(entry,null,2)}</pre></details>}));
+    id:`log:${entry.time}:${index}`,time:auditDisplayTime(entry.time,'+08:00'),levelCode:entry.level,level:auditLevelNames[entry.level]||entry.level,source:entry.category||'—',content:entry.message,
+    details:<dl><dt>记录时间</dt><dd>{entry.time}</dd><dt>来源</dt><dd>{entry.category||'—'}</dd></dl>,
+  })):(events?.points||[]).map((entry,index)=>({id:`event:${entry.sequence}:${index}`,time:null,level:null,source:'事件缓冲',content:`事件序号 ${entry.sequence}`,details:<pre>{JSON.stringify(entry,null,2)}</pre>}));
   return <LogWorkspace toolbar={toolbar} notice={`仅显示本次进程运行期间的有界内存记录，重启后清空。${tab==='logs'&&logs?` 已丢弃 ${logs.dropped} 条。`:tab==='events'&&events?` 已丢弃 ${events.droppedEvents} 条。`:''}`} message={message} error records={records} busy={busy} loaded={tab==='logs'?!!logs:!!events}/>;
 }
 
@@ -97,17 +97,155 @@ function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized,
   }
   const field = (key, label, max = 128) => <label key={key}><span>{label}</span><input value={filters[key] || ''} maxLength={max} placeholder="全部" disabled={busy} onChange={event => setFilters(old => ({...old, [key]: event.target.value}))}/></label>;
   const range = applied?.fromUtc && applied?.untilUtc ? `${auditDisplayTime(applied.fromUtc, filters.offset)} 至 ${auditDisplayTime(applied.untilUtc, filters.offset)}（不含）` : applied?.fromUtc ? `自 ${auditDisplayTime(applied.fromUtc, filters.offset)} 起` : applied?.untilUtc ? `截至 ${auditDisplayTime(applied.untilUtc, filters.offset)}（不含）` : '不限时间';
-  const records=(page?.audit||[]).map(row=>({id:row.auditId,level:auditLevelNames[row.level]||row.level,time:<>{auditDisplayTime(row.occurredAt, filters.offset)}</>,actor:<>{row.actorId === 'anonymous' ? '未认证请求' : ['scada-runtime','forward-runtime'].includes(row.actorId) ? '系统服务' : nameOf?.('users', row.actorId) || (row.actorId ? '已登记主体' : '未认证主体')}<details><summary>操作人标识</summary>{row.actorId || '—'}</details></>,action:<>{auditActionLabel(row.action)}<small>{auditModuleLabel(row.moduleId)}</small><small>{(row.categories||[]).map(k=>auditCategoryNames[k]).join(' / ')}{row.level && ` · ${auditLevelNames[row.level]}`}</small></>,subject:<>{row.moduleId==='performance'?'HTTP 服务':objectNames[row.subjectType] || row.subjectType || '—'}{row.moduleId!=='performance'&&<small>{nameOf?.({human_user: 'users', system: 'systems', role: 'roles'}[row.subjectType], row.subjectId) || '对象名称未记录'}</small>}{onRelated && ['human_user', 'role', 'system'].includes(row.subjectType) && <button type="button" onClick={() => onRelated(row.subjectType, row.subjectId)}>核对当前对象</button>}</>,outcome:<><span className="pc-audit-outcome" data-outcome={auditOutcome(row).tone}>{auditOutcome(row).label}</span>{row.context?.reasonCode && row.context.reasonCode!=='none' && auditReasonLabel(row.context.reasonCode) !== auditOutcome(row).label && <small>{auditReasonLabel(row.context.reasonCode)}</small>}</>,details:<><details><summary>查看详情</summary>{protocolIncidentQuery(row,applied?.auditScope)&&<button type="button" disabled={busy} onClick={()=>{const query=protocolIncidentQuery(row,applied?.auditScope);setFilters({...defaultAuditFilters(),from:'',until:'',offset:filters.offset,...query});void load(false,query);}}>查看同次运行关联</button>}{row.action==='audit.retention.record'&&row.moduleId==='audit.retention'&&canRead&&page.auditArchiveReadEnabled===true&&<button type="button" disabled={busy} onClick={()=>void readOriginal(row)}>查看归档原文</button>}{archived?.receiptAuditId===row.auditId&&<section aria-label="归档原文"><p>原记录 · {auditDisplayTime(archived.original.event.occurredAt,filters.offset)} · {auditActionLabel(archived.original.event.action)} · {outcomeNames[archived.original.event.outcome]||archived.original.event.outcome}</p><p>操作人 {archived.original.event.actorId} · 对象 {archived.original.event.subjectId}</p><details><summary>原始详情与核验依据</summary><p>原序号 {archived.original.sequence} · 稳定标识 {archived.original.event.stableId}</p><p>SHA-256 {archived.original.payloadSha256}</p><p>归档清单摘要 {archived.archiveSetSha256}</p><p>来源摘要 {archived.archiveSha256s.join('、')}</p><pre>{JSON.stringify(archived.original.event,null,2)}</pre></details></section>}<dl>{Object.entries(row.details).filter(([key]) => Object.hasOwn(detailNames, key)).map(([key, value]) => <div key={key}><dt>{detailNames[key]}</dt><dd>{detailValue(value, key)}</dd></div>)}{auditContextKeys.filter(key => row.context?.[key]).map(key => <div key={key}><dt>{contextNames[key]}</dt><dd>{row.context[key]}{['requestId', 'taskId', 'commandId', 'reasonCode'].includes(key) && <button type="button" disabled={busy} onClick={() => {const value = {...filters, [key]: row.context[key]}; setFilters(value); void load(false, auditQuery(value));}}>查找关联记录</button>}</dd></div>)}</dl><details><summary>审计标识、载荷摘要与原始详情</summary><p>动作 {row.action} · 模块 {row.moduleId || '—'} · 结果 {row.outcome}</p><p>序号 {row.auditId} · 稳定标识 {row.stableId || '旧记录未提供'}</p><p>对象 {row.subjectId || '—'} · {row.projectId ? `工程 ID ${row.projectId}` : '实例范围'}</p><p>SHA-256 {row.payloadSha256 || '旧记录无摘要，未验证'}。载荷摘要用于记录核对，不证明防止数据库管理员篡改。</p><pre>{JSON.stringify(row.details, null, 2)}</pre></details></details></>}));
-  const toolbar=<form className="pc-iam-filter pc-iam-audit-filter" onSubmit={event => {event.preventDefault(); void load();}}>{canAction(actions, 'listInstanceAudit') && <label><span>日志范围</span><select aria-label="日志范围" value={filters.auditScope} disabled={busy} onChange={event => {setPage(null);setApplied(null);setFilters(old => ({...old, auditScope: event.target.value}));}}>{canAction(actions, 'listAudit') && <option value="project">业务操作</option>}<option value="instance">系统与安全</option></select></label>}{[['category','分类',auditCategoryNames],['level','等级',auditLevelNames]].map(([key,label,names])=><label key={key}><span>{label}</span><select aria-label={`日志${label}`} value={filters[key]||''} disabled={busy} onChange={event=>setFilters(old=>({...old,[key]:event.target.value}))}><option value="">全部{label}</option>{Object.entries(names).map(([value,name])=><option key={value} value={value}>{name}</option>)}</select></label>)}{[['from', '开始时间'], ['until', '结束时间（不含）']].map(([key, label]) => <label key={key}><span>{label}</span><input type="datetime-local" step="1" value={filters[key]} disabled={busy} onChange={event => setFilters(old => ({...old, [key]: event.target.value}))}/></label>)}<label><span>动作</span><select value={filters.action} disabled={busy} onChange={event => setFilters(old => ({...old, action:event.target.value}))}><option value="">全部动作</option>{filters.action && !auditActions[filters.action] && <option value={filters.action}>{filters.action}</option>}{Object.entries(auditActions).map(([key,name]) => <option key={key} value={key}>{name}</option>)}</select></label><label><span>结果</span><select value={filters.outcome} disabled={busy} onChange={event => setFilters(old => ({...old, outcome: event.target.value}))}><option value="">全部结果</option>{Object.entries(outcomeNames).map(([key, name]) => <option value={key} key={key}>{name}</option>)}</select></label><details className="pc-iam-filter-advanced"><summary>更多筛选</summary><div className="pc-iam-fields">{field('action', '动作代码')}{field('actorId', '操作人标识', 64)}{field('subjectId', '直接对象标识', 64)}{field('relatedUserId', '关联账号标识', 64)}{field('moduleId', '业务模块', 64)}{field('requestId', '请求 ID')}{field('taskId', '任务 ID')}{field('commandId', '命令 ID')}{field('reasonCode', '原因码')}{field('sourceId','运行关联标识')}{field('configRevision','配置版本',64)}</div></details><div className="pc-iam-actions">{[1,24].map(hours=><button key={hours} type="button" disabled={busy} onClick={()=>{const now=new Date();const value={...filters,from:fromUtc(new Date(now.getTime()-hours*3600000).toISOString(),filters.offset),until:fromUtc(now.toISOString(),filters.offset)};setFilters(value);void load(false,auditQuery(value));}}>近 {hours} 小时</button>)}<button className="pc-iam-primary" type="submit" disabled={busy}>查询</button><button type="button" disabled={busy} onClick={() => {const value = {...filters, from: '', until: ''}; try {setFilters(value); void load(false, auditQuery(value));} catch (err) {setError(true); setMessage(err.message);}}}>不限时间</button>{canExport && <button type="button" disabled={busy || !page || !applied} onClick={() => void exportRows()}>导出 CSV</button>}{onRefresh && <AuditRefresh disabled={busy} onRefresh={onRefresh}/>}</div></form>;
+  const compact = ['forward', 'auxiliary'].includes(context.business);
+  const records = (page?.audit || []).map(row => {
+    const action = auditActionLabel(row.action);
+    const module = auditModuleLabel(row.moduleId);
+    const categories = (row.categories || []).map(key => auditCategoryNames[key]).filter(Boolean).join(' / ');
+    const actorName = row.actorId === 'anonymous' ? '未认证请求'
+      : ['scada-runtime', 'forward-runtime'].includes(row.actorId) ? '系统服务'
+        : nameOf?.('users', row.actorId) || (row.actorId ? '已登记主体' : '未认证主体');
+    const subjectList = {human_user: 'users', system: 'systems', role: 'roles'}[row.subjectType];
+    const subjectName = subjectList && nameOf?.(subjectList, row.subjectId);
+    const subjectType = row.moduleId === 'performance' ? 'HTTP 服务' : objectNames[row.subjectType] || row.subjectType || '—';
+    const related = onRelated && subjectList && <button type="button" onClick={() => onRelated(row.subjectType, row.subjectId)}>核对当前对象</button>;
+    const outcome = auditOutcome(row);
+    const reasonCode = row.context?.reasonCode;
+    const reason = reasonCode && reasonCode !== 'none' && auditReasonLabel(reasonCode);
+    const additionalReason = reason && reason !== outcome.label ? reason : '';
+    const result = <span className="pc-audit-outcome" data-outcome={outcome.tone}>{outcome.label}</span>;
+    const incident = protocolIncidentQuery(row, applied?.auditScope);
+    const canReadOriginal = row.action === 'audit.retention.record' && row.moduleId === 'audit.retention' && canRead && page.auditArchiveReadEnabled === true;
+    const technicalFields = Object.entries(row.details || {}).filter(([key]) => Object.hasOwn(detailNames, key));
+    const contextFields = auditContextKeys.filter(key => row.context?.[key]);
+    const details = <>
+      {compact && <dl className="pc-log-detail-meta">
+        <div><dt>来源模块</dt><dd>{module}</dd></div>
+        {categories && <div><dt>分类</dt><dd>{categories}</dd></div>}
+        <div><dt>操作人</dt><dd>{actorName}{row.actorId && <small>{row.actorId}</small>}</dd></div>
+        <div><dt>对象</dt><dd>{subjectType}{subjectName && <small>{subjectName}</small>}{related}</dd></div>
+        {additionalReason && <div><dt>原因</dt><dd>{additionalReason}</dd></div>}
+      </dl>}
+      {(incident || canReadOriginal) && <div className="pc-log-detail-actions">
+        {incident && <button type="button" disabled={busy} onClick={() => {
+          setFilters({...defaultAuditFilters(), from: '', until: '', offset: filters.offset, ...incident});
+          void load(false, incident);
+        }}>查看同次运行关联</button>}
+        {canReadOriginal && <button type="button" disabled={busy} onClick={() => void readOriginal(row)}>查看归档原文</button>}
+      </div>}
+      {archived?.receiptAuditId === row.auditId && <section aria-label="归档原文">
+        <p>原记录 · {auditDisplayTime(archived.original.event.occurredAt, filters.offset)} · {auditActionLabel(archived.original.event.action)} · {outcomeNames[archived.original.event.outcome] || archived.original.event.outcome}</p>
+        <p>操作人 {archived.original.event.actorId} · 对象 {archived.original.event.subjectId}</p>
+        <details><summary>原始详情与核验依据</summary>
+          <p>原序号 {archived.original.sequence} · 稳定标识 {archived.original.event.stableId}</p>
+          <p>SHA-256 {archived.original.payloadSha256}</p>
+          <p>归档清单摘要 {archived.archiveSetSha256}</p>
+          <p>来源摘要 {archived.archiveSha256s.join('、')}</p>
+          <pre>{JSON.stringify(archived.original.event, null, 2)}</pre>
+        </details>
+      </section>}
+      {(technicalFields.length > 0 || contextFields.length > 0) && <dl>
+        {technicalFields.map(([key, value]) => <div key={key}><dt>{detailNames[key]}</dt><dd>{detailValue(value, key)}</dd></div>)}
+        {contextFields.map(key => <div key={key}><dt>{contextNames[key]}</dt><dd>{row.context[key]}
+          {['requestId', 'taskId', 'commandId', 'reasonCode'].includes(key) && <button type="button" disabled={busy} onClick={() => {
+            const value = {...filters, [key]: row.context[key]};
+            setFilters(value);
+            void load(false, auditQuery(value));
+          }}>查找关联记录</button>}
+        </dd></div>)}
+      </dl>}
+      <details><summary>审计标识、载荷摘要与原始详情</summary>
+        <p>动作 {row.action} · 模块 {row.moduleId || '—'} · 结果 {row.outcome}</p>
+        <p>序号 {row.auditId} · 稳定标识 {row.stableId || '旧记录未提供'}</p>
+        <p>对象 {row.subjectId || '—'} · {row.projectId ? `工程 ID ${row.projectId}` : '实例范围'}</p>
+        <p>SHA-256 {row.payloadSha256 || '旧记录无摘要，未验证'}。载荷摘要用于记录核对，不证明防止数据库管理员篡改。</p>
+        <pre>{JSON.stringify(row.details, null, 2)}</pre>
+      </details>
+    </>;
+    const common = {id: row.auditId, time: auditDisplayTime(row.occurredAt, filters.offset), level: auditLevelNames[row.level] || row.level};
+    if (compact) return {...common, levelCode: row.level, source: action, details, content: <div className="pc-log-summary">{result}{subjectName && <span>{subjectName}</span>}</div>};
+    return {
+      ...common,
+      actor: <>{actorName}<details><summary>操作人标识</summary>{row.actorId || '—'}</details></>,
+      action: <>{action}<small>{module}</small><small>{categories}{row.level && ` · ${auditLevelNames[row.level]}`}</small></>,
+      subject: <>{subjectType}{row.moduleId !== 'performance' && <small>{subjectName || '对象名称未记录'}</small>}{related}</>,
+      outcome: <>{result}{additionalReason && <small>{additionalReason}</small>}</>,
+      details: <details><summary>查看详情</summary>{details}</details>,
+    };
+  });
+
+  function applyTimeRange(hours) {
+    const now = Date.now();
+    const value = {...filters,
+      from: hours ? fromUtc(new Date(now - hours * 3600000).toISOString(), filters.offset) : '',
+      until: hours ? fromUtc(new Date(now).toISOString(), filters.offset) : ''};
+    setFilters(value);
+    try {void load(false, auditQuery(value));}
+    catch (err) {setError(true); setMessage(err.message);}
+  }
+
+  const toolbar = <form className="pc-iam-audit-filter" aria-label="日志筛选" onSubmit={event => {event.preventDefault(); void load();}}>
+    <div className="pc-audit-criteria" role="group" aria-label="日志条件">
+      {canAction(actions, 'listInstanceAudit') && <label>
+        <span>日志范围</span>
+        <select value={filters.auditScope} disabled={busy} onChange={event => {
+          setPage(null);
+          setApplied(null);
+          setFilters(old => ({...old, auditScope: event.target.value}));
+        }}>
+          {canAction(actions, 'listAudit') && <option value="project">业务操作</option>}
+          <option value="instance">系统与安全</option>
+        </select>
+      </label>}
+      {[['category', '分类', auditCategoryNames], ['level', '等级', auditLevelNames], ['action', '动作', auditActions], ['outcome', '结果', outcomeNames]].map(([key, label, names]) => <label key={key}>
+        <span>{label}</span>
+        <select aria-label={key === 'category' || key === 'level' ? `日志${label}` : undefined} value={filters[key] || ''} disabled={busy}
+          onChange={event => setFilters(old => ({...old, [key]: event.target.value}))}>
+          <option value="">全部{label}</option>
+          {key === 'action' && filters.action && !Object.hasOwn(names, filters.action) && <option value={filters.action}>{filters.action}</option>}
+          {Object.entries(names).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select>
+      </label>)}
+    </div>
+    <div className="pc-audit-query">
+      <div className="pc-audit-dates" role="group" aria-label="查询时间">
+        {[['from', '开始时间'], ['until', '结束时间（不含）']].map(([key, label]) => <label key={key}>
+          <span>{label}</span>
+          <input type="datetime-local" step="1" value={filters[key]} disabled={busy}
+            onChange={event => setFilters(old => ({...old, [key]: event.target.value}))}/>
+        </label>)}
+      </div>
+      <div className="pc-iam-actions" role="group" aria-label="快捷时间">
+        {[1, 24].map(hours => <button key={hours} type="button" disabled={busy} onClick={() => applyTimeRange(hours)}>近 {hours} 小时</button>)}
+        <button type="button" disabled={busy} onClick={() => applyTimeRange(0)}>不限时间</button>
+      </div>
+      <button className="pc-iam-primary" type="submit" disabled={busy}>查询</button>
+    </div>
+    <details className="pc-iam-filter-advanced">
+      <summary>更多筛选</summary>
+      <div className="pc-iam-fields">
+        {field('action', '动作代码')}{field('actorId', '操作人标识', 64)}{field('subjectId', '直接对象标识', 64)}
+        {field('relatedUserId', '关联账号标识', 64)}{field('moduleId', '业务模块', 64)}{field('requestId', '请求 ID')}
+        {field('taskId', '任务 ID')}{field('commandId', '命令 ID')}{field('reasonCode', '原因码')}
+        {field('sourceId', '运行关联标识')}{field('configRevision', '配置版本', 64)}
+      </div>
+    </details>
+  </form>;
   const beforeTable=<>
     {applied?.relatedUserId && <p className="pc-iam-note">关联账号 {nameOf?.('users', applied.relatedUserId) || applied.relatedUserId}：包括其作为操作人、直接用户对象或持久详情中主体 / 目标的记录。不会按当前角色绑定反推历史影响。</p>}
-    {page && <p className="pc-iam-muted">已读取 {page.audit.length} 条{page.nextAfter ? '，尚有下一页' : ''} · {range} · 最新记录在前 · {filters.offset === 'Z' ? 'UTC' : '北京时间'}</p>}
+    {(page || canExport || onRefresh) && <div className="pc-audit-results-toolbar">
+      {page && <p className="pc-iam-muted">已读取 {page.audit.length} 条{page.nextAfter ? '，尚有下一页' : ''} · {range} · 最新记录在前 · {filters.offset === 'Z' ? 'UTC' : '北京时间'}</p>}
+      {(canExport || onRefresh) && <div className="pc-iam-actions" role="group" aria-label="日志结果操作">
+        {canExport && <button type="button" disabled={busy || !page || !applied} onClick={() => void exportRows()}>导出 CSV</button>}
+        {onRefresh && <AuditRefresh disabled={busy} onRefresh={onRefresh}/>}
+      </div>}
+    </div>}
     {page && applied?.category==='performance' && <AuditPerformanceSummary rows={page.audit} offset={filters.offset}/>}
     {page&&applied?.moduleId==='integration.forward.protocol'&&applied.sourceId&&<ProtocolIncidentSummary rows={page.audit} sourceId={applied.sourceId} hasMore={!!page.nextAfter} offset={filters.offset}/>}
     </>;
   const footer=<>{page?.nextAfter && page.audit.length>=1000 && <Message>已达到本次读取 1000 条上限，请缩小筛选范围后继续。</Message>}{page?.nextAfter && page.audit.length<1000 && <button className="pc-iam-more" type="button" disabled={busy} onClick={() => void load(true)}>加载下一页（50 条）</button>}</>;
-  if(['forward','auxiliary'].includes(context.business))return <LogWorkspace toolbar={toolbar} message={message} error={error} beforeTable={beforeTable}
+  if (compact) return <LogWorkspace toolbar={toolbar} message={message} error={error} beforeTable={beforeTable}
     notice="持久审计记录；查询范围、读取权限和留存状态由服务端核验。" busy={busy} loaded={!!page} footer={footer}
-    records={records.map(record=>({...record,source:record.action,content:<>{record.outcome}<div className="pc-log-object">{record.subject}</div><div className="pc-log-object">操作人：{record.actor}</div></>}))}/>;
-  return <section className="pc-iam-audit-panel" aria-label="审计查询">{message&&<Message error={error}>{message}</Message>}{toolbar}{beforeTable}<div className="pc-iam-table-wrap"><table><caption className="pc-iam-sr-only">持久审计记录</caption><thead><tr>{[filters.offset === 'Z' ? '时间（UTC）' : '时间（北京）', '操作人', '动作 / 模块', '对象', '执行结果 / 事件', '详情'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead><tbody>{records.map(record=><tr key={record.id}>{['time','actor','action','subject','outcome','details'].map(key=><td key={key}>{record[key]}</td>)}</tr>)}{!page?.audit.length && <EmptyRows columns={6} busy={busy} loaded={!!page}/>}</tbody></table></div>{footer}</section>;
+    records={records}/>;
+  return <section className="pc-iam-audit-panel" aria-label="审计查询"><header className="pc-module-header"><h2>日志与事件</h2>{toolbar}</header><div className="pc-module-body pc-module-body--inset">{message&&<Message error={error}>{message}</Message>}{beforeTable}<div className="pc-iam-table-wrap"><table><caption className="pc-iam-sr-only">持久审计记录</caption><thead><tr>{[filters.offset === 'Z' ? '时间（UTC）' : '时间（北京）', '操作人', '动作 / 模块', '对象', '执行结果 / 事件', '详情'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead><tbody>{records.map(record=><tr key={record.id}>{['time','actor','action','subject','outcome','details'].map(key=><td key={key}>{record[key]}</td>)}</tr>)}{!page?.audit.length && <EmptyRows columns={6} busy={busy} loaded={!!page}/>}</tbody></table></div>{footer}</div></section>;
 }

@@ -41,7 +41,7 @@ export function WorkspaceAlarmReminder({context}){
   <HelpTooltip label="告警提醒说明" content="开启后在本工程运行页面间持续提醒；搁置、陈旧和不确定状态不响铃。声音需单独开启。"/>
   {soundMessage&&<span role="status">{soundMessage}</span>}
  </aside>;
- const status=view.status==='current'?`可见未确认 ${view.count} 条`:({loading:'核对中',paused:'提醒暂停',unavailable:'读取失败',denied:'授权失效'})[view.status];
+ const status=view.status==='current'?(view.count>0?String(view.count):''):({loading:'核对中',paused:'提醒暂停',unavailable:'读取失败',denied:'授权失效'})[view.status];
  const statusDetail=view.status==='current'?`当前可见未确认活动告警：${view.count} 条`:(labels[view.status]||'');
  return <>{context.settingsTarget&&createPortal(settings,context.settingsTarget)}{context.badgeTarget&&status&&createPortal(<span className="pc-alarm-navigation-status" title={statusDetail} aria-label={statusDetail}>{status}</span>,context.badgeTarget)}</>;
 }

@@ -89,10 +89,12 @@ export function PublishedConfiguration({context}) {
   const paging={filter:current.filter,index:current.index,busy:busy||!matched,count:data?.points.length||0,total:data?.pointCount||0,nextAfterPointId:data?.nextAfterPointId,
     change,first:()=>setSelection({...current,index:0}),previous:()=>setSelection({...current,index:Math.max(0,current.index-1)}),
     next:()=>{if(data?.nextAfterPointId)setSelection({...current,cursors:[...current.cursors.slice(0,current.index+1),data.nextAfterPointId],index:current.index+1});}};
-  return <section className="eg-published" aria-label="已发布配置只读浏览"><header className="eg-published-heading"><div><h1>{context.section === 'acquisition' ? '采集配置' : context.section === 'equipment' && context.business!=='forward' ? '站点与设备' : '工程概况'}</h1><p>已发布配置 · 只读浏览</p></div><button type="button" disabled={busy || !visible || !revisionId} onClick={() => {setResult(null);setRefresh(value => value + 1);callbacks.current.onRefreshProject?.();}}>刷新已发布配置</button></header>
+  return <section className="eg-published" aria-label="已发布配置只读浏览"><header className="eg-published-heading pc-module-header"><div><h1>{context.section === 'acquisition' ? '采集配置' : context.section === 'equipment' && context.business!=='forward' ? '站点与设备' : '工程概况'}</h1><p>已发布配置 · 只读浏览</p></div><button type="button" disabled={busy || !visible || !revisionId} onClick={() => {setResult(null);setRefresh(value => value + 1);callbacks.current.onRefreshProject?.();}}>刷新已发布配置</button></header>
+    <div className="pc-module-body pc-module-body--inset">
     <dl className="eg-published-versions"><div><dt>中心已发布</dt><dd>{revisionId || '尚未发布'}</dd></div><div><dt>编辑草稿</dt><dd>{context.draftRevisionId || (context.hasDrafts ? '已有保存版本，点击开始编辑选择' : '未选择')}</dd></div><div><dt>节点实际生效</dt><dd>未核验</dd></div></dl>
     <p role="status">{busy && !data ? '正在读取已发布配置…' : message || (revisionId ? '刷新后读取当前授权配置。' : '此工程尚未发布，请开始配置。')}</p>
     {context.openReference?.equipmentId&&<p>来自设备：{context.openReference.equipmentName||context.openReference.equipmentId} <button type="button" onClick={context.onReturn}>返回设备详情</button>{data?.directory&&!data.directory.equipment.some(item=>item.equipmentId===context.openReference.equipmentId)&&' · 当前版本中未找到此设备'}</p>}
     {data && <PublishedConfigurationContent key={scope} paging={paging} business={context.business} data={data} section={context.section} openReference={context.openReference} onSection={context.onSection} onRuntime={context.onRuntime}/>}
+    </div>
   </section>;
 }

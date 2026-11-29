@@ -222,8 +222,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
   const selectDevice=id=>{const device=devices.find(item=>item.equipmentId===id);if(device)onSelectDevice(device);};
   const selectedDeviceId=activeRoom&&roomFilter.entryFocus===context?.focus?'':context?.selectedEquipmentId;
   const layout=scene?moduleRoomLayout(activeRoom&&!overviewGroup?[activeRoom]:rooms,fitted.frame,fitted.zoom,selectedDeviceId,overviewGroup?undefined:activeRoom?.key,iconPositions):null;
-  const roomOutline=moduleRoomOutline(scene,activeRoom,fitted.frame,fitted.zoom);
-  const roomBounds=roomOutline?.box;
+  const roomBounds=moduleRoomOutline(scene,activeRoom)?.box;
   const setFilter=patch=>setRoomFilter(previous=>({...previous,...patch}));
   function startIconDrag(event,key,point){
     if(!adjustIcons||!event.isPrimary||event.button!==0||iconDrag.current)return;
@@ -331,7 +330,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
         {!overviewGroup&&catalogState==='loaded'&&!choices.length&&<div className="aux-location-empty"><strong>当前设备尚未配置位置图</strong><p>可先通过设备列表查看全部信号和量测。</p><button type="button" className="button" data-mode="cards">查看设备列表</button></div>}{scene&&referenceVisible&&reference?<img className="aux-plan-reference" src={`data:${reference.mediaType};base64,${reference.dataBase64}`} alt={screenName+'原图对照'}/>:scene&&<div className="aux-location-window" data-cad-outline={cadOutlineOnly||undefined} style={{width:frame.width*zoom,height:frame.height*zoom}}><div className="site-plan aux-location-plan" data-adjust-icons={adjustIcons||undefined} data-published-location={String(!preview)} role="group" aria-label={screenName} style={{width:scene.width*zoom,height:height*zoom,position:'absolute',left:-frame.x*zoom,top:-frame.y*zoom}}>
         {art&&<img src={art.src} alt={art.label+'平面示意图'}/>}
         {(!art||background.elements.length>0)&&<SceneSvg scene={background} readings={readings} zoom={zoom} hideNavigation cadOutlineOnly={cadOutlineOnly}/>}
-        {roomBounds&&<div className="aux-room-focus-outline" data-estimated={roomOutline.estimated||undefined} aria-hidden="true"
+        {roomBounds&&<div className="aux-room-focus-outline" aria-hidden="true"
           style={{left:roomBounds[0]*zoom,top:roomBounds[1]*zoom,width:(roomBounds[2]-roomBounds[0])*zoom,height:(roomBounds[3]-roomBounds[1])*zoom}}/>}
         {layout?.typeGroups.map(({room,x,y,width})=><div key={room.key} className="aux-room-map-cluster" style={{left:x*zoom,top:y*zoom,width}}>
           {room.types.map(type=>{
@@ -379,7 +378,6 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
           onClick={event=>{groupTrigger.current=event.currentTarget;if(overviewGroup){if(shown)leaveRoom();else openRoom('unmatched',type);}else setActiveGroup(marker.key);}}>
           <img className="icon" src={auxiliaryAsset(view.icon+'.svg')} alt=""/>{marker.label}<b>{marker.memberCount}</b></button>;
       })}</div></section>}
-      {!referenceVisible&&roomOutline?.estimated&&<div className="aux-room-summary">虚线表示设备分布范围</div>}
     </div>
     {scene&&<div className="map-summary" role="group" aria-label="位置图状态栏">
       <div className="aux-map-footer-counts">{summary&&<>

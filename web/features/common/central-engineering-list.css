@@ -1,7 +1,5 @@
 /* Engineering lists follow the central review prototype while retaining the real editors. */
 .pc-app-shell[data-business='central'] :is(.pc-engineering-alarm,.pc-engineering-control){padding:0;border:0;background:transparent;box-shadow:none}
-.pc-app-shell[data-business='central'] :is(.pc-engineering-alarm .pc-alarm-heading,.pc-engineering-control .pc-control-heading){display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px}
-.pc-app-shell[data-business='central'] :is(.pc-engineering-alarm .pc-alarm-heading h2,.pc-engineering-control .pc-control-heading h2){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .pc-app-shell[data-business='central'] :is(.pc-engineering-alarm .pc-alarm-heading p,.pc-engineering-control .pc-control-heading p){margin:0;color:var(--pc-theme-muted,#60718a);font-size:13px}
 .pc-app-shell[data-business='central'] :is(.pc-engineering-alarm .pc-alarm-heading,.pc-engineering-control .pc-control-heading) button{box-sizing:border-box;min-height:34px;margin:0;padding:0 12px;border-radius:6px;font-size:13px;font-weight:400}
 .pc-app-shell[data-business='central'] :is(.pc-engineering-alarm .pc-alarm-heading,.pc-engineering-control .pc-control-heading)>div:last-child{display:flex;flex-wrap:wrap;gap:8px}

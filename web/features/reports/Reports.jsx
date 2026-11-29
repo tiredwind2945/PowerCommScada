@@ -32,8 +32,12 @@ function ReportWorkspace({context}){
  async function checkUnknown(valid){try{const result=await client.task(unknown);if(!valid())return;setRows([]);setTask(result);setOffset(0);localStorage.removeItem(pendingKey);setUnknown('');setRefresh(x=>x+1);}catch(e){if(e.status===404&&valid()){localStorage.removeItem(pendingKey);setUnknown('');setMessage('原号查询确认未创建任务，可重新生成。');}else throw e;}}
  async function print(valid){const r=await client.print(task.operationId);if(!valid())return;setPrintData(r);requestAnimationFrame(()=>requestAnimationFrame(()=>{if(valid()){document.body.classList.add('pc-report-printing');window.print();}}));}
  return <section className="pc-reports oc-page hr-page hr-report" aria-label="运行报表">
- <div className="hr-report-head"><span>北京时间 · UTC+8</span></div>
- <div className="hr-report-types" role="group" aria-label="选择报表类型">{Object.entries(reportKinds).map(([key,label])=><button type="button" key={key} aria-pressed={kind===key} className={'hr-type'+(kind===key?' selected':'')} onClick={()=>{setAfter('');setKind(key);}}>{label}</button>)}</div>
+ <header className="pc-module-header">
+  <nav className="pc-tabs" aria-label="选择报表类型">
+   {Object.entries(reportKinds).map(([key,label])=><button type="button" key={key} aria-pressed={kind===key} className="pc-tab" onClick={()=>{setAfter('');setKind(key);}}>{label}</button>)}
+  </nav>
+ </header>
+ <div className="pc-module-body pc-module-body--inset">
  {message&&<p role="alert">{message}</p>}{unknown&&<p role="status">任务提交结果待核验：{unknown} <button disabled={busy} onClick={()=>action(checkUnknown)}>查询原任务</button></p>}
  <form className="hr-filter-card" noValidate onSubmit={e=>{e.preventDefault();void action(generate);}}><p className="hr-filter-limit">每份最多 100 点、31 天</p>
  <div className="hr-filter-grid"><label>开始日期<input required type="date" value={fromDate} onChange={e=>setFrom(e.target.value)}/></label><label>结束日期<input required type="date" value={throughDate} min={fromDate} onChange={e=>setThrough(e.target.value)}/></label>
@@ -46,6 +50,7 @@ function ReportWorkspace({context}){
  {['queued','running'].includes(task.state)?<button disabled={busy} onClick={()=>action(async valid=>{const r=await client.change(task.operationId,'cancel');if(valid()){setTask(r);setRefresh(x=>x+1);}})}>取消生成</button>:<button disabled={busy||task.state==='deleted'} onClick={()=>action(async valid=>{const r=await client.change(task.operationId,'delete');if(valid()){setTask(r);setRows([]);setRefresh(x=>x+1);}})}>删除此报表</button>}
  {task.state==='completed'&&<>{task.rowCount>2000&&<p>超过 2000 行，请下载 Excel 打印。</p>}<div className="pc-report-results" role="region" aria-label="报表结果，可横向滚动" tabIndex="0"><ReportTable rows={rows} statistics={task.kind==='statistics'}/></div><TablePagination label="报表结果分页" itemLabel="行" pageNumber={Math.floor(offset/100)+1} pageSize={100} totalCount={task.rowCount} totalPages={Math.max(1,Math.ceil(task.rowCount/100))} disabled={busy} onPage={value=>setOffset(((value==='last'?Math.max(1,Math.ceil(task.rowCount/100)):value)-1)*100)}/></>}</section>}
  <details className="hr-report-tasks"><summary>我的报表</summary><button disabled={busy} onClick={()=>setRefresh(x=>x+1)}>刷新任务</button><ul>{tasks.map(t=><li key={t.operationId}><button onClick={()=>{setRows([]);setTask(t);setOffset(0);setPrintData(null);}}>{reportKinds[t.kind]} · {t.fromDate} 至 {t.throughDate} · {reportStates[t.state]}</button></li>)}</ul><button disabled={!listAfter} onClick={()=>setListAfter('')}>任务首页</button><button disabled={!nextTask} onClick={()=>setListAfter(nextTask)}>下一页</button></details>
+ </div>
  {printData&&<div className="pc-report-print" ref={printRoot}><h1>{reportKinds[printData.task.kind]}</h1><p>{printData.task.fromDate} 至 {printData.task.throughDate} · 北京时间 · 接收/计算时间 · {printData.task.partialPeriod?'截至生成时刻':'完整日期范围'}</p><p>生成：{displayTime(printData.task.generatedAt)} · {printData.task.algorithmVersion} · {printData.task.frozen?.revisionId}</p><p>最近前值取用，容差{printData.task.toleranceMinutes}分钟；缺数不补零；有效格数不代表采集完整率。</p>{[...new Set(printData.rows.map(r=>r.pointId))].map(pointId=><section className="pc-report-print-group" key={pointId}><h2>{printData.rows.find(r=>r.pointId===pointId)?.name||pointId}</h2><ReportTable rows={printData.rows.filter(r=>r.pointId===pointId)} statistics={printData.task.kind==='statistics'}/></section>)}</div>}
  </section>;
 }

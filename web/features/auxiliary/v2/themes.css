@@ -50,7 +50,7 @@ html[data-theme="tech"]{
   --nav-overview-border:#398eb4;--overlay:#000b18b8;--shadow:0 8px 30px #000a172e;
   --drawer-shadow:-12px 0 45px #00071460;--modal-shadow:0 20px 80px #00071475;
   --plot-grid:#244b66;--plot-threshold:#e6bc71;--inactive-line:#47637e;
-  --icon-filter:brightness(1.7) saturate(.7);--green-icon-filter:hue-rotate(315deg) brightness(1.55);
+  --tech-icon-filter:brightness(1.7) saturate(.7);--icon-filter:var(--tech-icon-filter);--green-icon-filter:hue-rotate(315deg) brightness(1.55);
   --red-icon-filter:hue-rotate(125deg) brightness(1.6);--amber-icon-filter:hue-rotate(167deg) brightness(1.6);
   --unknown-icon-filter:grayscale(1) brightness(1.7);--floorplan-filter:invert(.95) hue-rotate(180deg) brightness(1.2) contrast(.9);
   --scene-filter:brightness(.66) saturate(.68) contrast(1.06);--scene-overlay:#06335138;

@@ -1,14 +1,32 @@
 .pc-log-workspace{min-width:0;color:var(--pc-ink,#102e57);font-size:14px}
 .pc-log-toolbar{min-width:0;margin-bottom:12px}
 .pc-log-toolbar>.pc-iam-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0}
-.pc-log-toolbar .pc-iam-actions{margin-left:auto}
+.pc-log-toolbar>.pc-iam-toolbar>.pc-iam-actions{margin-left:auto}
+.pc-log-toolbar:has(.pc-iam-filter-advanced[open]){position:static}
 .pc-log-workspace .pc-log-source-notice{margin:0 0 12px;overflow-wrap:anywhere}
 .pc-log-records{min-width:0;overflow:auto;border:1px solid var(--pc-border,#d7e2f2);border-radius:6px}
-.pc-log-workspace .pc-log-records table{width:100%;min-width:820px;table-layout:fixed}
-.pc-log-records th:nth-child(1){width:18%}.pc-log-records th:nth-child(2){width:8%}.pc-log-records th:nth-child(3){width:22%}.pc-log-records th:nth-child(4){width:32%}.pc-log-records th:nth-child(5){width:20%}
-.pc-log-workspace .pc-log-records :is(th,td){padding:10px 12px;vertical-align:top;overflow-wrap:anywhere;font-size:13px;line-height:20px}
-.pc-app-shell .pc-log-workspace.pc-iam-audit-panel .pc-log-records :is(th,td){vertical-align:top}
+.pc-log-workspace .pc-log-records table{width:100%;min-width:720px;table-layout:fixed}
+.pc-log-records th:nth-child(1){width:204px}
+.pc-log-records th:nth-child(2){width:78px}
+.pc-log-records th:nth-child(3){width:24%}
+.pc-log-records th:last-child{width:112px}
+.pc-app-shell .pc-log-workspace .pc-log-records :is(th,td){padding:5px 12px;vertical-align:middle;overflow-wrap:anywhere;font-size:13px;line-height:20px}
 .pc-log-records th{background:var(--pc-surface-subtle,#f6f8fc);color:var(--pc-muted,#60718a)}
+.pc-log-time{white-space:nowrap;font-variant-numeric:tabular-nums}
+.pc-log-source{font-weight:600}
+.pc-log-level{display:inline-block;padding:1px 8px;border-radius:5px;background:var(--pc-surface-subtle);color:var(--pc-muted);font-size:12px;white-space:nowrap}
+.pc-log-level[data-level=warning]{background:var(--pc-theme-warning-soft);color:var(--pc-theme-warning)}
+.pc-log-level[data-level=error]{background:var(--pc-theme-danger-soft);color:var(--pc-theme-danger)}
+.pc-log-summary{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
+.pc-log-summary .pc-audit-outcome{white-space:normal}
+.pc-log-summary > :last-child:not(.pc-audit-outcome){color:var(--pc-muted)}
+.pc-log-records .pc-log-toggle{display:inline-flex;align-items:center;gap:5px;padding-inline:8px;white-space:nowrap}
+.pc-log-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.pc-log-row[data-expanded=true],.pc-log-records .pc-log-detail{background:var(--pc-surface-subtle)}
+.pc-app-shell .pc-log-workspace .pc-log-detail > td{padding:12px 16px}
+.pc-log-records .pc-log-detail-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px 16px;margin:0 0 10px}
+.pc-log-records .pc-log-detail-meta > div{display:block;padding:0}
+.pc-log-detail-meta dt{font-size:12px}
+.pc-log-detail-actions{display:flex;flex-wrap:wrap;gap:8px}
 .pc-log-records pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
-.pc-log-records .pc-log-object{margin-top:6px;color:var(--pc-muted,#60718a)}
 .pc-log-footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
