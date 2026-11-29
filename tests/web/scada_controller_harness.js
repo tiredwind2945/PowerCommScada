@@ -31,8 +31,8 @@ function controllerSource() {
   `);
   const host = instrument('hosts/scada/controller.js', '  update(initial);', `
     Object.defineProperty(state, 'engineering', {get: () => globalThis.engineeringState});
-    ${bindings(['activeModules', 'callbacks', 'canNavigate', 'deactivate', 'dispose', 'historyPlotModel', 'navigate',
-      'openOpsHistory', 'renderRoute', 'returnToAuxiliaryDevice', 'state', 'trendPlotModel', 'ui', 'update'], ['currentPath', 'sessionBusiness'])}
+    ${bindings(['activeModules', 'callbacks', 'canNavigate', 'deactivate', 'dispose', 'navigate',
+      'openOpsHistory', 'renderRoute', 'returnToAuxiliaryDevice', 'state', 'ui', 'update'], ['currentPath', 'sessionBusiness'])}
   `);
   const dependencies = [...imports].join('\n');
   const names = [...dependencies.matchAll(/import\s*\{([^}]+)\}/g)]

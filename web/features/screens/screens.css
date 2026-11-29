@@ -267,9 +267,6 @@ body[data-view='workspace']:has(#ops-panel:not([hidden])) #back-to-workspaces { 
 .sc-reading-table th, .sc-reading-table td { padding: 8px; text-align: left; border-bottom: 1px solid #e7ecf3; }
 .sc-reading-table th { color: #8593a8; font-size: 10px; font-weight: 500; }
 .sc-reading-table small { display: block; color: #9aa7b9; font-size: 10px; }
-.sc-ops-tools { margin: 18px 0 0; padding: 13px 16px; border: 1px solid var(--pc-theme-line,#e1e7f0); background: var(--pc-theme-surface,white); border-radius: 7px; }
-.sc-ops-tools > summary { color: var(--pc-theme-muted,#71859f); font: 12px/1.5 system-ui, sans-serif; cursor: pointer; }
-.sc-ops-tools[open] > summary { padding-bottom: 13px; border-bottom: 1px solid var(--pc-theme-line,#edf1f7); margin-bottom: 14px; }
 
 /* Shared structure used by the editor and monitoring panels. */
 .sc-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

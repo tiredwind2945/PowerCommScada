@@ -241,21 +241,19 @@ export function DataBrowser({context}) {
     const app = viewport.closest('.pc-data-app');
     const main = viewport.closest('.pc-data-main') || viewport.closest('.pc-central-realtime');
     const footer = main?.querySelector('.pc-data-table-foot, .pc-table-pagination');
-    const tools = document.getElementById('ops-point-tools');
     let frame;
     const measure = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const top = viewport.getBoundingClientRect().top + window.scrollY;
-        const toolsHeight = tools && !tools.hidden ? tools.getBoundingClientRect().height + 20 : 0;
         const bottomSpace = sharedRealtime ? 0 : 42;
-        const height = Math.min(1800, Math.max(240, Math.floor(window.innerHeight - top - (footer?.getBoundingClientRect().height || 60) - toolsHeight - bottomSpace)));
+        const height = Math.min(1800, Math.max(240, Math.floor(window.innerHeight - top - (footer?.getBoundingClientRect().height || 60) - bottomSpace)));
         setViewportHeight(height);
         viewport.style.height = `${height}px`;
       });
     };
     const observer = new ResizeObserver(measure);
-    for (const element of [app, footer, tools, app?.parentElement]) if (element) observer.observe(element);
+    for (const element of [app, footer, app?.parentElement]) if (element) observer.observe(element);
     window.addEventListener('resize', measure);measure();
     return () => {observer.disconnect();window.removeEventListener('resize',measure);cancelAnimationFrame(frame);viewport.style.height='';};
   }, [context.visible, purpose, runtimeOverview, centralEmpty, projectError, !!projects]);

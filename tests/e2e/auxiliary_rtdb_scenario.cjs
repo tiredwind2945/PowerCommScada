@@ -1,6 +1,7 @@
 "use strict";
 // Opt-in capacity scene: shipped APIs/UI and independent product processes.
 // The only DOM instrumentation observes rendered text; it changes no app state.
+const {openRuntimePointTable} = require("./runtime_point_views.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -9,7 +10,7 @@ const execFile = require("node:util").promisify(execFileCallback);
 const {setTimeout: delay} = require("node:timers/promises");
 
 exports.run = async function run({page,context,origin,login,createdPoint,clickApi,
-  showPublication,readPublication,readPoint,status,control,until,openDetails,enterRestoredWorkspace,timings=()=>[]}) {
+  showPublication,readPublication,readPoint,status,control,until,enterRestoredWorkspace,timings=()=>[]}) {
   const points=Number(process.env.POWERCOMMSCADA_LOOP_RTDB_POINTS);
   const seconds=Number(process.env.POWERCOMMSCADA_LOOP_RTDB_SECONDS);
   const filename=process.env.POWERCOMMSCADA_LOOP_RTDB_EVIDENCE;
@@ -104,12 +105,8 @@ exports.run = async function run({page,context,origin,login,createdPoint,clickAp
       return row;
     };
     await enterRestoredWorkspace("/ops");
-    await openDetails("#ops-point-tools");
-    await page.locator("#ops-project-id").fill("default-project");
-    await page.locator("#ops-node-id").fill("loop-node");
-    await page.locator("#ops-point-id").fill("loop-point");
-    await page.locator("#ops-monitor-button").click();
-    await until(()=>page.locator("#ops-availability").textContent(),v=>v==="当前","browser current");
+    const runtimePoint = await openRuntimePointTable(page, createdPoint.name);
+    await until(() => runtimePoint.getAttribute("aria-label"), value => value.endsWith("，当前有效"), "browser current");
     await delay(1000);
     // Point reads/subscriptions deliberately do not count as human activity.
     // Exercise the existing authenticated session activity API during this

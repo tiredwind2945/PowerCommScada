@@ -37,7 +37,6 @@
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-panel :is(.pc-data-eyebrow,.sc-runtime-breadcrumb) {display:none}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-panel .sc-runtime-heading {margin:0 0 12px}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-panel .sc-runtime-toolbar {border-color:var(--pc-theme-line,#d7e2f2);border-radius:8px}
-  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-panel .sc-ops-tools {border-color:var(--pc-theme-line,#d7e2f2);border-radius:8px}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-panel .pc-alarm-panel {margin:0;padding:0;border:0;background:transparent}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-panel .pc-alarm-heading p {margin-top:0}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-panel .pc-alarm-table {border:1px solid var(--pc-theme-line,#d7e2f2);border-radius:8px}

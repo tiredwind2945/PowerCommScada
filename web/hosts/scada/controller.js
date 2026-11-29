@@ -2,8 +2,6 @@ import {businessModules} from '../../app/business-context.mjs';
 import {supportsReports} from '../../features/reports/client.mjs';
 import {runtimeEntry} from '../../features/project/runtime-entry.mjs';
 import {centralRuntimeCapabilities, centralRuntimeDefault} from '../../features/project/central-runtime-navigation.mjs';
-import {responseJson, publicError, pointIdPattern} from '../../shared/http/scada-http.mjs';
-import {createRequestScope} from '../../shared/lifecycle/request-scope.mjs';
 import {mountEngineeringWorkspace} from '../../workspaces/engineering/controller.js';
 /** Native SCADA business controller hosted by the shared React AppShell.
  * Authentication, account forms, workspace selection and browser history are not owned here.
@@ -95,25 +93,8 @@ export function mountScadaController({container, views, ...initial}) {
     if (module && !activeModules.has(module)) return () => {};
     return target[name];
   }});
-  const requests = createRequestScope(() => {
-    if (!disposed) callbacks.context?.onAuthorizationChanged?.();
-  });
-  const {fetch} = requests;
-const API = Object.freeze({
-  realtimeLatest: "/api/v1/realtime/points/latest",
-  historyPoints: "/api/v1/history/points",
-  historyEvents: "/api/v1/history/events",
-  historyTrends: "/api/v1/history/trends",
-  realtimeSubscribe: "/api/v1/realtime/points/subscribe",
-});
 const state = { session: null, csrfToken: "", epoch: 0,
-  opsView: (initial.context?.business === 'central' ? centralRuntimeDefault(new Set(initial.context?.modules || [])) : runtimeEntry(initial.context?.business, new Set(Array.isArray(initial.context?.modules) ? initial.context.modules : []))?.view) || "screen", opsProjectId: "", opsAutoSelectScreen: false, opsOpenPoint: null, opsOpenNonce: 0, opsReturnReference: null,
-  ops: { active: false, generation: 0, key: null, socket: null, retryTimer: null,
-    retries: 0, last: null, confirmed: false,
-    historyLoading: false, historySamples: [], historyMessage: "",
-    historyRange: null, historyNextAfter: null, historyPage: 0,
-    trendLoading: false, trendRows: [], trendSeries: [], trendRange: null,
-    trendMessage: "" } };
+  opsView: (initial.context?.business === 'central' ? centralRuntimeDefault(new Set(initial.context?.modules || [])) : runtimeEntry(initial.context?.business, new Set(Array.isArray(initial.context?.modules) ? initial.context.modules : []))?.view) || "screen", opsProjectId: "", opsAutoSelectScreen: false, opsOpenPoint: null, opsOpenNonce: 0, opsReturnReference: null };
 
 const engineering = mountEngineeringWorkspace({
   container, views, unifiedNavigation, navigate, expireSession,
@@ -144,7 +125,7 @@ function canNavigate(path, retry) {
 }
 function expireSession() {
   if (disposed) return;
-  stopOpsMonitor(); ++state.epoch; state.session = null;
+  ++state.epoch; state.session = null;
   engineering.suspend();
   ui.reset(); callbacks.onSessionExpired?.();
 }
@@ -194,638 +175,6 @@ function updateWorkspaceTheme() {
   container.toggleAttribute('data-central-specialized', specialized);
 }
 
-function stopOpsMonitor() {
-  const ops = state.ops;
-  ops.generation++;
-  ops.active = false;
-  ops.key = null;
-  ops.last = null;
-  ops.confirmed = false;
-  ops.retries = 0;
-  ops.historyLoading = false;
-  ops.historySamples = [];
-  ops.historyMessage = "";
-  ops.historyRange = null;
-  ops.historyNextAfter = null;
-  ops.historyPage = 0;
-  ops.trendLoading = false;
-  ops.trendRows = [];
-  ops.trendSeries = [];
-  ops.trendRange = null;
-  ops.trendMessage = "";
-  if (ops.retryTimer !== null) window.clearTimeout(ops.retryTimer);
-  ops.retryTimer = null;
-  if (ops.socket) ops.socket.close();
-  ops.socket = null;
-  renderOpsReading();
-  renderOpsHistory();
-  renderOpsTrend();
-  opsMessage("输入三个 ID 后开始监视。");
-}
-
-function opsIsActive(generation) {
-  return state.ops.active && state.ops.generation === generation
-    && currentPath === "/ops" && Boolean(state.session);
-}
-
-function pointValueLabel(value) {
-  if (!value || typeof value.kind !== "string") return "—";
-  switch (value.kind) {
-    case "singlePoint": return value.value === true ? "true" : value.value === false ? "false" : "—";
-    case "doublePoint": return ["on", "off", "intermediate", "indeterminate"].includes(value.value)
-      ? value.value : "—";
-    case "int64": case "uint64": case "text": case "enumeration":
-      return String(value.kind === "enumeration" ? value.code : value.value ?? "—");
-    case "float64": return typeof value.value === "number" ? String(value.value) : "—";
-    case "decimal": return `${value.coefficient} × 10^${-value.scale}`;
-    default: return "—";
-  }
-}
-
-function pointTimeLabel(time) {
-  if (!time || typeof time.seconds !== "string" || !Number.isInteger(time.nanos))
-    return "未提供";
-  const value = `${time.seconds}.${String(time.nanos).padStart(9, "0")} Unix 秒`;
-  return time.precision ? `${value} · ${time.precision} · ${time.trust}` : value;
-}
-
-function historyQualityTone(quality) {
-  return quality.validity === "good" && quality.freshness === "fresh"
-      && !quality.test && !quality.substituted ? "good"
-    : quality.validity === "bad" || quality.freshness === "stale" ? "bad" : "suspect";
-}
-
-function historyPlotModel(samples) {
-  const candidates = [];
-  for (const sample of samples) {
-    const point = sample?.point;
-    if (point?.value?.kind !== "float64" || !Number.isFinite(point.value.value)
-        || typeof point.receivedTime?.seconds !== "string"
-        || !/^-?(0|[1-9][0-9]*)$/.test(point.receivedTime.seconds)
-        || !Number.isInteger(point.receivedTime.nanos)
-        || point.receivedTime.nanos < 0 || point.receivedTime.nanos >= 1e9)
-      continue;
-    const time = BigInt(point.receivedTime.seconds) * 1000000000n
-      + BigInt(point.receivedTime.nanos);
-    const quality = point.quality || {};
-    const tone = historyQualityTone(quality);
-    candidates.push({time, value: point.value.value, tone,
-      label: `${pointTimeLabel(point.receivedTime)} · ${point.value.value} · ${quality.validity || "unknown"}/${quality.freshness || "unknown"}`});
-  }
-  if (!candidates.length) return null;
-  const minTime = candidates.reduce((value, item) => item.time < value ? item.time : value,
-    candidates[0].time);
-  const maxTime = candidates.reduce((value, item) => item.time > value ? item.time : value,
-    candidates[0].time);
-  const span = maxTime - minTime;
-  // 当前 UI 只查询 1/24 小时；超出此边界的损坏响应不转换为不精确的 JS 数字。
-  if (span > 86401000000000n) return null;
-  const minValue = Math.min(...candidates.map(item => item.value));
-  const maxValue = Math.max(...candidates.map(item => item.value));
-  const scale = Math.max(Math.abs(minValue), Math.abs(maxValue), 1);
-  const low = minValue / scale;
-  const high = maxValue / scale;
-  const rawSpan = maxValue - minValue;
-  const valueSpan = high - low;
-  return {minValue, maxValue, points: candidates.map(item => ({
-    x: span === 0n ? 320 : 42 + Number(item.time - minTime) / Number(span) * 556,
-    y: rawSpan === 0 ? 110 : 18 + (Number.isFinite(rawSpan)
-      ? (maxValue - item.value) / rawSpan
-      : (high - item.value / scale) / valueSpan) * 184,
-    tone: item.tone, label: item.label
-  }))};
-}
-
-function renderOpsHistoryChart(samples) {
-  if (disposed) return;
-  const container = dom.querySelector("#ops-history-chart");
-  container.replaceChildren();
-  const model = historyPlotModel(samples);
-  container.hidden = !model;
-  dom.querySelector("#ops-history-legend").hidden = !model;
-  if (!model) return;
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 640 230");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", `浮点原始历史样本，共 ${model.points.length} 条；绿色为好质量，黄色为可疑，红色为坏质量或陈旧`);
-  const axis = document.createElementNS(ns, "path");
-  axis.setAttribute("d", "M 42 18 V 202 H 598");
-  axis.setAttribute("fill", "none");
-  axis.setAttribute("stroke", "#5d7778");
-  svg.append(axis);
-  for (const marker of model.points) {
-    const circle = document.createElementNS(ns, "circle");
-    circle.setAttribute("cx", String(marker.x));
-    circle.setAttribute("cy", String(marker.y));
-    circle.setAttribute("r", "4");
-    circle.setAttribute("fill", marker.tone === "good" ? "#57e3b5"
-      : marker.tone === "suspect" ? "#f0bd60" : "#ff8585");
-    const title = document.createElementNS(ns, "title");
-    title.textContent = marker.label;
-    circle.append(title);
-    svg.append(circle);
-  }
-  container.append(svg);
-}
-
-function trendPlotModel(series, range) {
-  if (!range || !Array.isArray(series) || !series.length) return null;
-  const from = BigInt(range.from.seconds) * 1000000000n + BigInt(range.from.nanos);
-  const through = BigInt(range.through.seconds) * 1000000000n + BigInt(range.through.nanos);
-  const span = through - from;
-  if (span <= 0n || span > 86401000000000n) return null;
-  let plotted = 0;
-  const lanes = series.map((item, index) => {
-    const candidates = [];
-    for (const sample of item.samples) {
-      const point = sample?.point;
-      if (point?.value?.kind !== "float64" || !Number.isFinite(point.value.value)
-          || typeof point.receivedTime?.seconds !== "string"
-          || !/^-?(0|[1-9][0-9]*)$/.test(point.receivedTime.seconds)
-          || !Number.isInteger(point.receivedTime.nanos)
-          || point.receivedTime.nanos < 0 || point.receivedTime.nanos >= 1e9)
-        continue;
-      const time = BigInt(point.receivedTime.seconds) * 1000000000n
-        + BigInt(point.receivedTime.nanos);
-      if (time < from || time >= through) continue;
-      candidates.push({time, value: point.value.value,
-        tone: historyQualityTone(point.quality || {}),
-        label: `${item.pointId} · ${pointTimeLabel(point.receivedTime)} · ${point.value.value} · ${point.quality?.validity || "unknown"}/${point.quality?.freshness || "unknown"}`});
-    }
-    plotted += candidates.length;
-    const top = 18 + index * 112;
-    if (!candidates.length) return {pointId: item.pointId, top, points: []};
-    const minimum = Math.min(...candidates.map(candidate => candidate.value));
-    const maximum = Math.max(...candidates.map(candidate => candidate.value));
-    const rawSpan = maximum - minimum;
-    const scale = Math.max(Math.abs(minimum), Math.abs(maximum), 1);
-    const normalizedSpan = maximum / scale - minimum / scale;
-    return {pointId: item.pointId, top, minimum, maximum,
-      points: candidates.map(candidate => ({
-        x: 42 + Number(candidate.time - from) / Number(span) * 556,
-        y: rawSpan === 0 ? top + 57 : top + 26 + (Number.isFinite(rawSpan)
-          ? (maximum - candidate.value) / rawSpan
-          : (maximum / scale - candidate.value / scale) / normalizedSpan) * 62,
-        tone: candidate.tone, label: candidate.label
-      }))};
-  });
-  return plotted ? {height: 18 + lanes.length * 112, lanes, plotted} : null;
-}
-
-function renderOpsTrendChart(series, range) {
-  if (disposed) return;
-  const container = dom.querySelector("#ops-trend-chart");
-  container.replaceChildren();
-  const model = trendPlotModel(series, range);
-  container.hidden = !model;
-  dom.querySelector("#ops-trend-legend").hidden = !model;
-  if (!model) return;
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", `0 0 640 ${model.height}`);
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", `${model.lanes.length} 个逻辑点，共 ${model.plotted} 条浮点原始样本；共用接收时间横轴，各点独立数值轴；颜色区分质量`);
-  for (const lane of model.lanes) {
-    const label = document.createElementNS(ns, "text");
-    label.setAttribute("x", "42");
-    label.setAttribute("y", String(lane.top + 12));
-    label.setAttribute("fill", "#d8ebdf");
-    label.setAttribute("font-size", "12");
-    label.textContent = lane.points.length
-      ? `${lane.pointId} · ${lane.minimum.toPrecision(4)} ～ ${lane.maximum.toPrecision(4)}`
-      : `${lane.pointId} · 无浮点样本`;
-    svg.append(label);
-    const axis = document.createElementNS(ns, "path");
-    axis.setAttribute("d", `M 42 ${lane.top + 24} V ${lane.top + 88} H 598`);
-    axis.setAttribute("fill", "none");
-    axis.setAttribute("stroke", "#5d7778");
-    svg.append(axis);
-    for (const marker of lane.points) {
-      const circle = document.createElementNS(ns, "circle");
-      circle.setAttribute("cx", String(marker.x));
-      circle.setAttribute("cy", String(marker.y));
-      circle.setAttribute("r", "4");
-      circle.setAttribute("fill", marker.tone === "good" ? "#57e3b5"
-        : marker.tone === "suspect" ? "#f0bd60" : "#ff8585");
-      const title = document.createElementNS(ns, "title");
-      title.textContent = marker.label;
-      circle.append(title);
-      svg.append(circle);
-    }
-  }
-  for (const [x, anchor, time] of [[42, "start", range.from], [598, "end", range.through]]) {
-    const tick = document.createElementNS(ns, "text");
-    tick.setAttribute("x", String(x));
-    tick.setAttribute("y", String(model.height - 5));
-    tick.setAttribute("text-anchor", anchor);
-    tick.setAttribute("fill", "#9fb9b6");
-    tick.setAttribute("font-size", "10");
-    tick.textContent = `${time.seconds} Unix 秒`;
-    svg.append(tick);
-  }
-  container.append(svg);
-}
-
-function renderOpsHistory() {
-  if (disposed) return;
-  const ops = state.ops;
-  dom.querySelector("#ops-history").hidden = !ops.active;
-  dom.querySelector("#ops-history-load").disabled = !ops.active || ops.historyLoading;
-  dom.querySelector("#ops-history-source").disabled = ops.historyLoading;
-  const next = dom.querySelector("#ops-history-next");
-  next.hidden = !ops.active || !ops.historyNextAfter;
-  next.disabled = ops.historyLoading;
-  dom.querySelector("#ops-history-message").textContent = ops.historyMessage;
-  const body = dom.querySelector("#ops-history-rows");
-  body.replaceChildren();
-  for (const sample of ops.historySamples) {
-    const row = document.createElement("tr");
-    const quality = sample.point.quality;
-    const cells = [pointTimeLabel(sample.point.receivedTime),
-      pointValueLabel(sample.point.value),
-      `${quality.validity} · ${quality.freshness}${quality.test ? " · 测试" : ""}${quality.substituted ? " · 替代" : ""}`,
-      pointTimeLabel(sample.point.sourceTime),
-      `${sample.nodeId} / ${sample.streamId} / ${sample.sequence}`
-        + (sample.event ? ` · ${sample.event.eventId} · ${sample.event.origin} · ${sample.event.effectiveConfigRevision}` : "")];
-    for (const value of cells) {
-      const cell = document.createElement("td");
-      cell.textContent = value;
-      row.append(cell);
-    }
-    body.append(row);
-  }
-  renderOpsHistoryChart(ops.historySamples);
-}
-
-function renderOpsTrend() {
-  if (disposed) return;
-  const ops = state.ops;
-  dom.querySelector("#ops-trend").hidden = !ops.active;
-  dom.querySelector("#ops-trend-load").disabled = !ops.active || ops.trendLoading;
-  dom.querySelector("#ops-trend-sampling").disabled = !ops.active || ops.trendLoading;
-  dom.querySelector("#ops-trend-message").textContent = ops.trendMessage;
-  const body = dom.querySelector("#ops-trend-rows");
-  body.replaceChildren();
-  for (const item of ops.trendRows) {
-    const row = document.createElement("tr");
-    const quality = item.sample.point.quality;
-    for (const value of [item.pointId,
-      pointTimeLabel(item.sample.point.receivedTime),
-      pointValueLabel(item.sample.point.value),
-      `${quality.validity} · ${quality.freshness}`,
-      item.sample.nodeId]) {
-      const cell = document.createElement("td");
-      cell.textContent = value;
-      row.append(cell);
-    }
-    body.append(row);
-  }
-  renderOpsTrendChart(ops.trendSeries, ops.trendRange);
-}
-
-async function loadOpsTrend() {
-  const ops = state.ops;
-  const generation = ops.generation;
-  if (!opsIsActive(generation) || ops.trendLoading) return;
-  const pointIds = dom.querySelector("#ops-trend-points").value
-    .split(",").map(value => value.trim());
-  if (pointIds.length < 1 || pointIds.length > 4
-      || pointIds.some(value => !pointIdPattern.test(value))
-      || new Set(pointIds).size !== pointIds.length) {
-    ops.trendRows = [];
-    ops.trendSeries = [];
-    ops.trendRange = null;
-    ops.trendMessage = "请输入 1～4 个不同的有效逻辑点 ID。";
-    renderOpsTrend();
-    return;
-  }
-  const hours = Number(dom.querySelector("#ops-history-window").value);
-  if (hours !== 1 && hours !== 24) return;
-  const sampling = dom.querySelector("#ops-trend-sampling").value;
-  if (sampling !== "raw" && sampling !== "preserveBreaks") return;
-  const now = Math.floor(Date.now() / 1000);
-  const params = new URLSearchParams({projectId: ops.key.projectId,
-    pointIds: pointIds.join(","), fromSeconds: String(now - hours * 3600),
-    fromNanos: "0", throughSeconds: String(now + 1), throughNanos: "0",
-    maxSamples: "100"});
-  if (sampling === "preserveBreaks") params.set("sampling", sampling);
-  ops.trendLoading = true;
-  ops.trendRows = [];
-  ops.trendSeries = [];
-  ops.trendRange = null;
-  ops.trendMessage = "正在读取点集历史…";
-  renderOpsTrend();
-  try {
-    const response = await fetch(`${API.historyTrends}?${params}`, {
-      credentials: "same-origin", cache: "no-store"
-    });
-    const payload = await responseJson(response);
-    if (!opsIsActive(generation)) return;
-    if (response.status === 401) { expireSession(); return; }
-    if (!response.ok) {
-      ops.trendMessage = response.status === 403
-        ? "当前会话没有点集中所有逻辑点的历史读取权限。"
-        : response.status === 409 || response.status === 422
-          ? "关键样本超出有界扫描范围或返回预算，请缩小时间窗或点集。"
-          : publicError(payload, "点集历史查询暂不可用，请稍后重试");
-      return;
-    }
-    if (payload.schemaVersion !== 1 || payload.projectId !== ops.key.projectId
-        || (payload.sampling || "raw") !== sampling
-        || payload.requestedMaxSamples !== 100
-        || payload.limitPerPoint !== Math.floor(100 / pointIds.length)
-        || payload.from?.seconds !== params.get("fromSeconds")
-        || payload.from?.nanos !== 0
-        || payload.through?.seconds !== params.get("throughSeconds")
-        || payload.through?.nanos !== 0
-        || !Array.isArray(payload.series) || payload.series.length !== pointIds.length)
-      throw new Error("invalid trend response");
-    const rows = [];
-    const truncated = [];
-    let scanned = 0;
-    for (let i = 0; i < pointIds.length; i++) {
-      const series = payload.series[i];
-      if (series?.pointId !== pointIds[i] || typeof series.truncated !== "boolean"
-          || !Array.isArray(series.samples)
-          || series.samples.length > payload.limitPerPoint
-          || (sampling === "preserveBreaks" && (series.truncated
-            || !Number.isInteger(series.scannedCount) || series.scannedCount < series.samples.length
-            || series.scannedCount > 999))
-          || series.samples.some(sample => sample?.point?.pointId !== pointIds[i]
-            || !sample.point.value || !sample.point.quality
-            || typeof sample.nodeId !== "string"))
-        throw new Error("invalid trend series");
-      if (series.truncated) truncated.push(series.pointId);
-      if (sampling === "preserveBreaks") scanned += series.scannedCount;
-      for (const sample of series.samples) rows.push({pointId: series.pointId, sample});
-    }
-    ops.trendRows = rows;
-    ops.trendSeries = payload.series;
-    ops.trendRange = {from: payload.from, through: payload.through};
-    ops.trendMessage = sampling === "preserveBreaks"
-      ? `从 ${scanned} 条原始样本选取 ${rows.length} 条，保留极值和变化边界。`
-      : truncated.length
-        ? `已读取 ${rows.length} 条；${truncated.join("、")} 尚有记录，请在单点历史继续查看。`
-        : `已读取 ${rows.length} 条原始样本。`;
-  } catch (_) {
-    if (opsIsActive(generation)) ops.trendMessage = "点集历史查询失败，请稍后重试。";
-  } finally {
-    if (opsIsActive(generation)) {
-      ops.trendLoading = false;
-      renderOpsTrend();
-    }
-  }
-}
-
-async function loadOpsHistory(nextPage = false) {
-  const ops = state.ops;
-  const generation = ops.generation;
-  if (!opsIsActive(generation) || ops.historyLoading) return;
-  if (nextPage && (!ops.historyNextAfter || !ops.historyRange)) return;
-  if (!nextPage) {
-    ops.historyInputSource = dom.querySelector("#ops-history-source").value === "events"
-      ? "events" : "realtime";
-    const hours = Number(dom.querySelector("#ops-history-window").value);
-    if (hours !== 1 && hours !== 24) return;
-    const now = Math.floor(Date.now() / 1000);
-    ops.historyRange = {fromSeconds: String(now - hours * 3600),
-      fromNanos: "0", throughSeconds: String(now + 1), throughNanos: "0"};
-    ops.historyNextAfter = null;
-    ops.historyPage = 0;
-    ops.historySamples = [];
-  }
-  const events = ops.historyInputSource === "events";
-  const params = new URLSearchParams({projectId: ops.key.projectId,
-    pointId: ops.key.pointId, ...ops.historyRange, limit: "100"});
-  if (nextPage) {
-    const cursor = ops.historyNextAfter;
-    params.set("afterSeconds", cursor.seconds);
-    params.set("afterNanos", String(cursor.nanos));
-    params.set("afterNodeId", cursor.nodeId);
-    if (!events) params.set("afterInstanceId", cursor.instanceId);
-    params.set("afterStreamId", cursor.streamId);
-    if (!events) params.set("afterSessionEpoch", cursor.sessionEpoch);
-    params.set("afterSequence", cursor.sequence);
-  }
-  ops.historySamples = [];
-  ops.historyNextAfter = null;
-  ops.historyLoading = true;
-  ops.historyMessage = "正在读取历史样本…";
-  renderOpsHistory();
-  try {
-    const response = await fetch(`${events ? API.historyEvents : API.historyPoints}?${params}`, {
-      credentials: "same-origin", cache: "no-store"
-    });
-    const payload = await responseJson(response);
-    if (!opsIsActive(generation)) return;
-    if (response.status === 401) { expireSession(); return; }
-    if (!response.ok) {
-      ops.historySamples = [];
-      ops.historyNextAfter = null;
-      ops.historyMessage = response.status === 403
-        ? "当前会话没有此点的历史读取权限。"
-        : publicError(payload, "历史查询暂不可用，请稍后重试");
-      return;
-    }
-    if (events && Array.isArray(payload.samples)) {
-      payload.samples = payload.samples.map(sample => ({...sample,
-        point: sample.event, sequence: sample.event?.sequence}));
-    }
-    const nextAfter = payload.nextAfter ?? null;
-    if (payload.schemaVersion !== 1 || payload.projectId !== ops.key.projectId
-        || payload.pointId !== ops.key.pointId || !Array.isArray(payload.samples)
-        || typeof payload.truncated !== "boolean" || payload.samples.length > 100
-        || payload.from?.seconds !== params.get("fromSeconds")
-        || payload.from?.nanos !== Number(params.get("fromNanos"))
-        || payload.through?.seconds !== params.get("throughSeconds")
-        || payload.through?.nanos !== Number(params.get("throughNanos"))
-        || (payload.truncated && !payload.samples.length)
-        || (!payload.truncated && nextAfter !== null)
-        || (nextAfter && (typeof nextAfter.seconds !== "string"
-          || !Number.isInteger(nextAfter.nanos)
-          || typeof nextAfter.nodeId !== "string"
-          || (!events && typeof nextAfter.instanceId !== "string")
-          || typeof nextAfter.streamId !== "string"
-          || (!events && typeof nextAfter.sessionEpoch !== "string")
-          || typeof nextAfter.sequence !== "string"))
-        || payload.samples.some(sample => !sample?.point
-          || sample.point.pointId !== ops.key.pointId
-          || !sample.point.value || !sample.point.quality
-          || typeof sample.nodeId !== "string" || typeof sample.streamId !== "string"
-          || typeof sample.sequence !== "string"
-          || (events && (sample.event?.eventKind !== "pointTransition"
-            || typeof sample.event.eventId !== "string"
-            || typeof sample.event.effectiveConfigRevision !== "string"))))
-      throw new Error("invalid history response");
-    ops.historySamples = payload.samples;
-    ops.historyNextAfter = nextAfter;
-    ops.historyPage++;
-    ops.historyMessage = payload.truncated
-      ? nextAfter
-        ? `第 ${ops.historyPage} 页，共 ${payload.samples.length} 条；还有记录可继续读取。`
-        : `已显示 ${payload.samples.length} 条，时间窗内还有记录；请缩小范围。`
-      : `第 ${ops.historyPage} 页，共 ${payload.samples.length} 条；已到时间窗末尾。`;
-  } catch (_) {
-    if (opsIsActive(generation)) {
-      ops.historySamples = [];
-      ops.historyNextAfter = null;
-      ops.historyMessage = "历史查询失败，请稍后重试。";
-    }
-  } finally {
-    if (opsIsActive(generation)) {
-      ops.historyLoading = false;
-      renderOpsHistory();
-    }
-  }
-}
-
-function renderOpsReading() {
-  if (disposed) return;
-  const ops = state.ops;
-  const reading = dom.querySelector("#ops-reading");
-  reading.hidden = !ops.last;
-  if (!ops.last) return;
-  const data = ops.last;
-  const point = data.point;
-  const current = ops.confirmed && data.availability === "current";
-  const availability = dom.querySelector("#ops-availability");
-  availability.textContent = current ? "当前" : data.availability === "stale" ? "陈旧" : "待同步";
-  availability.classList.toggle("current", current);
-  availability.classList.toggle("stale", !current);
-  dom.querySelector("#ops-value").textContent = pointValueLabel(point.value);
-  dom.querySelector("#ops-value-kind").textContent = point.value.kind;
-  const quality = point.quality;
-  const rawQuality = quality.raw && typeof quality.raw.protocol === "string"
-    && typeof quality.raw.bits === "string" ? ` · ${quality.raw.protocol}:${quality.raw.bits}` : "";
-  dom.querySelector("#ops-quality").textContent =
-    `${quality.validity} · ${quality.freshness}${quality.test ? " · 测试" : ""}${quality.substituted ? " · 替代" : ""}${rawQuality}`;
-  dom.querySelector("#ops-source-time").textContent = pointTimeLabel(point.sourceTime);
-  dom.querySelector("#ops-received-time").textContent = pointTimeLabel(point.receivedTime);
-  dom.querySelector("#ops-source-node").textContent = data.nodeId;
-  dom.querySelector("#ops-revision").textContent = data.configRevision;
-  dom.querySelector("#ops-sequence").textContent = `${data.streamId} / ${data.nextSequence}`;
-}
-
-function opsMessage(message) {
-  if (disposed) return;
-  dom.querySelector("#ops-message").textContent = message;
-}
-
-function validOpsState(data, key) {
-  return data && data.schemaVersion === 1 && data.projectId === key.projectId
-    && data.nodeId === key.nodeId && (data.availability === "current" || data.availability === "stale")
-    && typeof data.configRevision === "string" && typeof data.streamId === "string"
-    && typeof data.nextSequence === "string" && data.point
-    && data.point.pointId === key.pointId && data.point.value
-    && typeof data.point.value.kind === "string" && data.point.quality
-    && typeof data.point.quality.validity === "string"
-    && typeof data.point.quality.freshness === "string"
-    && data.point.receivedTime && typeof data.point.receivedTime.seconds === "string"
-    && Number.isInteger(data.point.receivedTime.nanos);
-}
-
-function scheduleOpsRetry(generation) {
-  const ops = state.ops;
-  if (!opsIsActive(generation) || ops.retryTimer !== null) return;
-  ops.confirmed = false;
-  renderOpsReading();
-  const delay = Math.min(30000, 1000 * 2 ** Math.min(ops.retries++, 5));
-  opsMessage(`连接中断，${Math.round(delay / 1000)} 秒后重新同步；旧值暂不可用。`);
-  ops.retryTimer = window.setTimeout(() => {
-    ops.retryTimer = null;
-    void syncOpsPoint(generation);
-  }, delay);
-}
-
-function subscribeOpsPoint(generation) {
-  if (!opsIsActive(generation)) return;
-  const ops = state.ops;
-  const url = new URL(API.realtimeSubscribe, window.location.href);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  for (const [name, value] of Object.entries(ops.key)) url.searchParams.set(name, value);
-  let socket;
-  try { socket = new WebSocket(url.href); }
-  catch (_) { scheduleOpsRetry(generation); return; }
-  ops.socket = socket;
-  socket.addEventListener("open", () => {
-    if (!opsIsActive(generation) || ops.socket !== socket) return;
-    ops.retries = 0;
-    opsMessage("已连接，等待服务端确认实时状态…");
-  });
-  socket.addEventListener("message", event => {
-    if (!opsIsActive(generation) || ops.socket !== socket) return;
-    let message;
-    try { message = JSON.parse(event.data); } catch (_) { socket.close(); return; }
-    if (message.schemaVersion !== 1) { socket.close(); return; }
-    if (message.messageType === "PointState") {
-      const data = message.state;
-      if (!validOpsState(data, ops.key)) { socket.close(); return; }
-      ops.last = data;
-      ops.confirmed = true;
-      renderOpsReading();
-      opsMessage(data.availability === "current" ? "正在接收实时状态。" : "来源当前不可用，显示陈旧值。");
-    } else if (message.messageType === "PointUnavailable") {
-      ops.last = null;
-      ops.confirmed = false;
-      renderOpsReading();
-      opsMessage("暂无快照或点不存在，请核对 ID；订阅将继续等待数据。");
-    } else if (message.messageType === "ResyncRequired") {
-      ops.confirmed = false;
-      renderOpsReading();
-      socket.close();
-    } else {
-      socket.close();
-    }
-  });
-  socket.addEventListener("close", () => {
-    if (ops.socket === socket) ops.socket = null;
-    scheduleOpsRetry(generation);
-  });
-  socket.addEventListener("error", () => {
-    if (ops.socket === socket) socket.close();
-  });
-}
-
-async function syncOpsPoint(generation) {
-  if (!opsIsActive(generation)) return;
-  const ops = state.ops;
-  const params = new URLSearchParams(ops.key);
-  try {
-    const response = await fetch(`${API.realtimeLatest}?${params}`, {
-      credentials: "same-origin", cache: "no-store"
-    });
-    const payload = await responseJson(response);
-    if (!opsIsActive(generation)) return;
-    if (response.status === 401) { expireSession(); return; }
-    if (response.status === 403) {
-      stopOpsMonitor();
-      opsMessage("当前会话没有此点的读取权限。");
-      return;
-    }
-    if (response.status === 404 && payload.code !== "POINT_NOT_FOUND") {
-      stopOpsMonitor();
-      opsMessage("实时查询服务尚未启用。");
-      return;
-    }
-    if (response.ok && validOpsState(payload, ops.key)) {
-      ops.last = payload;
-      ops.confirmed = false;
-      renderOpsReading();
-    } else if (response.ok || response.status !== 404) {
-      scheduleOpsRetry(generation);
-      return;
-    } else {
-      ops.last = null;
-      renderOpsReading();
-    }
-    opsMessage("正在建立实时订阅…");
-    subscribeOpsPoint(generation);
-  } catch (_) {
-    scheduleOpsRetry(generation);
-  }
-}
-
 function openOpsHistory(reference) {
   state.opsProjectId = reference.projectId;
   state.opsOpenPoint = {...reference, history: true, nonce: ++state.opsOpenNonce};
@@ -848,7 +197,6 @@ function renderOpsViews() {
   const equipment = dom.querySelector("#ops-equipment-pane");
   const data = dom.querySelector("#ops-data-pane");
   const alarms = dom.querySelector("#ops-alarm-tools");
-  const advanced = dom.querySelector("#ops-point-tools");
   if (screen) screen.hidden = state.opsView !== "screen";
   if (equipment) equipment.hidden = state.opsView !== "equipment";
   const control=dom.querySelector("#ops-control-pane");if(control)control.hidden=state.opsView!=="control";
@@ -857,8 +205,6 @@ function renderOpsViews() {
     data.setAttribute("aria-labelledby", `ops-tab-${state.opsView === "history" ? "history" : "realtime"}`);
   }
   if (alarms) alarms.hidden = state.opsView !== "alarms";
-  if (advanced) advanced.hidden = true;
-  if ((!visible || state.opsView !== "realtime") && state.ops.active) stopOpsMonitor();
   const reportPane=dom.querySelector('#ops-reports-pane');if(reportPane)reportPane.hidden=state.opsView!=='reports'||!supportsReports(callbacks.context?.business)||!activeModules.has('monitoring');
   dom.querySelector('#ops-tab-reports').hidden=!supportsReports(callbacks.context?.business)||!activeModules.has('monitoring');
   ui?.updateReports?.({business:callbacks.context?.business,epoch:state.epoch,visible:visible&&!reportPane?.hidden,projectId:state.opsProjectId,actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
@@ -914,7 +260,6 @@ function renderRoute() {
     onOpenDiagnostics:activeModules.has('pointDiagnostics')?reference=>{if(!reference?.pointId)return;state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,diagnostics:true,history:false,nonce:++state.opsOpenNonce};state.opsView='realtime';renderRoute();}:undefined,
     onOpenWorkspaces:()=>void navigate('/workspaces'),onOpenPassword:()=>void navigate('/password'),onLogout:()=>callbacks.onLogout?.(),
     onOpenEngineering: workspaces().some(workspace=>workspace.entryPath==='/engineering') ? engineering.openAuxiliaryEngineering : undefined});
-  if (currentPath !== "/ops" && state.ops.active) stopOpsMonitor();
   dom.querySelector("#diagnostics-panel").hidden = currentPath !== "/diagnostics";
   dom.querySelector("#ops-panel").hidden = currentPath !== "/ops";
   engineering.renderRoute();
@@ -953,50 +298,6 @@ function openCentralRuntimeOverview() {
   renderRoute();
 }
 globalThis.addEventListener('powercomm:central-runtime-overview', openCentralRuntimeOverview);
-dom.querySelector("#ops-point-tools")?.addEventListener("toggle", () => {
-  if (!dom.querySelector("#ops-point-tools")?.open && state.ops.active) stopOpsMonitor();
-});
-dom.querySelector("#ops-point-form").addEventListener("submit", event => {
-  event.preventDefault();
-  const key = {
-    projectId: dom.querySelector("#ops-project-id").value.trim(),
-    nodeId: dom.querySelector("#ops-node-id").value.trim(),
-    pointId: dom.querySelector("#ops-point-id").value.trim()
-  };
-  if (!Object.values(key).every(value => pointIdPattern.test(value))) {
-    opsMessage("ID 须以字母或数字开头，只能使用字母、数字、点、下划线、冒号和短横线，最长 64 字符。");
-    return;
-  }
-  stopOpsMonitor();
-  state.ops.active = true;
-  state.ops.key = key;
-  dom.querySelector("#ops-trend-points").value = key.pointId;
-  renderOpsHistory();
-  renderOpsTrend();
-  opsMessage("正在读取最新状态…");
-  void syncOpsPoint(state.ops.generation);
-});
-
-dom.querySelector("#ops-history-load").addEventListener("click", () => {
-  void loadOpsHistory();
-});
-
-dom.querySelector("#ops-history-source").addEventListener("change", () => {
-  state.ops.historyNextAfter = null;
-  state.ops.historySamples = [];
-  state.ops.historyMessage = "记录来源已切换，请查询历史。";
-  renderOpsHistory();
-});
-
-dom.querySelector("#ops-history-next").addEventListener("click", () => {
-  void loadOpsHistory(true);
-});
-
-dom.querySelector("#ops-trend-form").addEventListener("submit", event => {
-  event.preventDefault();
-  void loadOpsTrend();
-});
-
   function update(next) {
     if (disposed) return;
     const identity = `${next.session?.user?.userId || ""}:${next.context?.requestGeneration ?? ""}`;
@@ -1007,7 +308,7 @@ dom.querySelector("#ops-trend-form").addEventListener("submit", event => {
     const changedModules = [...nextModules].sort().join(',') !== [...activeModules].sort().join(',');
     activeModules = nextModules;
     if (sessionIdentity !== identity || sessionBusiness !== next.context?.business) {
-      stopOpsMonitor(); ui.reset();
+      ui.reset();
       engineering.reset({startInSetup: nextPath === '/engineering' && ['forward', 'auxiliary', 'central'].includes(next.context?.business)
         && nextModules.has('configuration')});
       state.opsView = (next.context?.business === 'central' ? centralRuntimeDefault(nextModules) : runtimeEntry(next.context?.business, nextModules)?.view) || "screen";
@@ -1025,10 +326,9 @@ dom.querySelector("#ops-trend-form").addEventListener("submit", event => {
       sessionIdentity = identity;
       sessionBusiness = next.context?.business;
     } else if (changedWorkspace || changedModules) {
-      stopOpsMonitor(); ui.reset();
+      ui.reset();
       ++state.epoch;
       engineering.suspend();
-      requests.abort();
     }
     state.session = next.session;
     state.csrfToken = typeof next.session?.csrfToken === "string" ? next.session.csrfToken : "";
@@ -1053,8 +353,6 @@ dom.querySelector("#ops-trend-form").addEventListener("submit", event => {
     disposed = true;
     ++state.epoch;
     engineering.deactivate();
-    stopOpsMonitor();
-    requests.abort();
     state.session = null;
     globalThis.removeEventListener('powercomm:central-runtime-overview', openCentralRuntimeOverview);
     restoreOpsNavigation();

@@ -11,6 +11,9 @@ const {spawn} = require("node:child_process");
 const {once} = require("node:events");
 const {randomBytes} = require("node:crypto");
 const {setTimeout: delay} = require("node:timers/promises");
+const {openRuntimePointTable, runtimePointRow} = require("./runtime_point_views.cjs");
+
+const pointName = "模拟开关";
 
 const disposableDatabase = process.env.POWERCOMM_TEST_MIGRATE_EXECUTABLE
   ? process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE === "powercommscada"
@@ -189,29 +192,38 @@ async function main() {
     };
     const openDetails = async selector => {
       if (selector === "#ops-alarm-tools") await page.locator("#ops-tab-alarms").click();
-      if (selector === "#ops-point-tools") await page.locator("#ops-tab-realtime").click();
       const details = page.locator(selector);
       if (await details.getAttribute("open") === null)
         await details.locator("summary").first().click();
     };
+    const readRuntimePointStatus = async targetPage => {
+      const row = runtimePointRow(targetPage, pointName);
+      return await row.isVisible() ? (await row.getAttribute("aria-label")).split("，").at(-1) : null;
+    };
+    const waitForRuntimePoint = (targetPage = page, matches = value => value === "当前有效") =>
+      until(() => readRuntimePointStatus(targetPage), matches, "published point table status");
+    const waitForStaleRuntimePoint = () => waitForRuntimePoint(page, value => /陈旧|通道已断线|流已失效/.test(value));
+    const verifyRuntimeRevision = async (targetPage, revision) => {
+      const row = await openRuntimePointTable(targetPage, pointName);
+      await waitForRuntimePoint(targetPage);
+      await row.getByRole("button", {name:pointName, exact:true}).click();
+      const details = targetPage.getByRole("region", {name:"点位详情", exact:true});
+      await details.getByText("高级信息与稳定 ID", {exact:true}).click();
+      await details.getByText(revision, {exact:true}).waitFor();
+      await details.getByRole("button", {name:"关闭点位详情"}).click();
+    };
     const waitForReauthorizedCurrentPoint = async (targetPage = page) => {
-      // A process/security epoch change may remove the old monitor. Restore it
-      // only through the shipped explicit context revalidation control.
+      // Reopen the authorized point table if the shell cleared the old view.
       await until(async () => {
-        const revalidate = targetPage.getByRole("button", {name: "重新核验并读取", exact: true});
+        const revalidate = targetPage.getByRole("button", {name:"重新核验并读取", exact:true});
         if (await revalidate.isVisible()) {
           await revalidate.click();
-          await targetPage.locator("#ops-tab-realtime").click();
-          const tools = targetPage.locator("#ops-point-tools");
-          if (await tools.getAttribute("open") === null) await tools.locator("summary").click();
-          await targetPage.locator("#ops-project-id").fill("default-project");
-          await targetPage.locator("#ops-node-id").fill("loop-node");
-          await targetPage.locator("#ops-point-id").fill("loop-point");
-          await targetPage.locator("#ops-monitor-button").click();
+          await openRuntimePointTable(targetPage, pointName);
+        } else if (await targetPage.getByRole("table", {name:"采集与转发通道详情"}).isVisible()) {
+          await openRuntimePointTable(targetPage, pointName);
         }
-        const values = await targetPage.locator("#ops-availability").allTextContents();
-        return values[0] ?? null;
-      }, value => value === "当前", "explicitly reauthorized monitor after process restart", 30000);
+        return readRuntimePointStatus(targetPage);
+      }, value => value === "当前有效", "authorized point table after process restart", 30000);
     };
     const showDetailedEngineering = async () => {
       const detailed=page.getByRole('button',{name:'详细配置',exact:true});
@@ -431,7 +443,7 @@ async function main() {
     assert.equal(emptyPointList.points.length, 0);
     await page.locator("#draft-point-new").click();
     for (const [selector, value] of Object.entries({"#draft-point-id": "loop-point",
-      "#draft-point-name": "模拟开关", "#draft-point-binding": "loop-binding",
+      "#draft-point-name": pointName, "#draft-point-binding": "loop-binding",
       "#draft-point-ioa": "1001"}))
       await page.locator(selector).fill(value);
     assert.equal(await page.locator("#draft-point-channel").inputValue(), "loop-channel",
@@ -456,7 +468,7 @@ async function main() {
     }
     if (process.env.POWERCOMMSCADA_LOOP_RTDB_POINTS) {
       await require("./auxiliary_rtdb_scenario.cjs").run({page,context,origin,login,createdPoint,clickApi,
-        showPublication,readPublication,readPoint,status,control,until,openDetails,
+        showPublication,readPublication,readPoint,status,control,until,
         timings:()=>{
           if(!(process.env.QT_LOGGING_RULES||"").includes("powercommscada.recovery"))return [];
           return [info.scadaLog,info.forwardLog].flatMap(filename=>{
@@ -790,17 +802,11 @@ async function main() {
       await until(() => page.locator(".sc-runtime-metric").first().locator("strong").textContent(), value => value.replace(/\s/g, "") === "1/1", "same scene selectable after list refresh");
       console.log("PASS: published graphics → authorized real HTTP/WS point state → shared SVG renderer");
     }
-    if (await page.locator("#ops-point-tools").count()) await openDetails("#ops-point-tools");
-    await page.locator("#ops-project-id").fill("default-project");
-    await page.locator("#ops-node-id").fill("loop-node");
-    await page.locator("#ops-point-id").fill("loop-point");
-    await page.locator("#ops-monitor-button").click();
-    await textIs("#ops-availability", "当前");
-    await textIs("#ops-revision", "loop-revision");
-    const previousValue = await page.locator("#ops-value").textContent();
+    await verifyRuntimeRevision(page, "loop-revision");
+    const displayedValue = runtimePointRow(page, pointName).locator('[title^="单点原始值 "]');
+    const previousValue = await displayedValue.textContent();
     await control("update", {value: false});
-    await until(() => page.locator("#ops-value").textContent(),
-      value => value !== previousValue, "real WebSocket update");
+    await until(() => displayedValue.textContent(), value => value !== previousValue, "real point-table WebSocket update");
     if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
       await page.locator("#ops-tab-screen").click();
       await until(() => page.getByLabel("已发布画面", {exact: true}).locator('option[value="loop-screen"]').count(),
@@ -808,9 +814,8 @@ async function main() {
       if (await page.getByLabel("已发布画面", {exact: true}).inputValue() !== "loop-screen")
         await page.getByLabel("已发布画面", {exact: true}).selectOption("loop-screen");
       await until(() => page.locator("#screen-runtime-root svg.sc-scene").textContent(), value => value.includes("分闸"), "breaker state follows real point update");
-      await openDetails("#ops-point-tools");
-      await page.locator("#ops-monitor-button").click();
-      await textIs("#ops-availability", "当前");
+      await openRuntimePointTable(page, pointName);
+      await waitForRuntimePoint();
     }
     if (alarmsEnabled) {
       const recovered = await until(readAlarm, value => value.record?.state.synchronized && !value.record.state.active, "alarm recovers after real false input");
@@ -891,23 +896,34 @@ async function main() {
     }
 
     if (alarmsEnabled) {
-      await openDetails("#ops-point-tools");
-      await page.locator("#ops-monitor-button").click();
-      await textIs("#ops-availability", "当前");
+      await openRuntimePointTable(page, pointName);
+      await waitForRuntimePoint();
     }
-    if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
-      await page.locator("#ops-history-source").selectOption("events");
+    const row = runtimePointRow(page, pointName);
+    const historyButton = row.getByRole("button", {name:/^(查看)?历史$/});
+    if (await historyButton.isVisible()) await historyButton.click();
+    else {
+      await row.getByRole("button", {name:pointName, exact:true}).click();
+      await page.getByRole("region", {name:"点位详情", exact:true})
+        .getByRole("button", {name:/^(查看历史|查询已有历史)$/}).click();
+    }
+    const history = page.getByRole("dialog", {name:`${pointName}历史`, exact:true});
+    const source = process.env.POWERCOMMSCADA_LOOP_EVENTS === "1" ? "events" : "realtime";
+    await history.getByLabel("历史记录来源", {exact:true}).selectOption(source);
     await until(async () => {
-      await clickApi("#ops-history-load", process.env.POWERCOMMSCADA_LOOP_EVENTS === "1"
-        ? "/api/v1/history/events" : "/api/v1/history/points", "GET");
-      return page.locator("#ops-history-rows tr").count();
+      await history.getByRole("button", {name:"最近 1 小时", exact:true}).click();
+      await clickApi('.pc-data-history button:text-is("查询历史")',
+        source === "events" ? "/api/v1/history/events" : "/api/v1/history/points", "GET");
+      await history.getByRole("region", {name:"历史查询结果", exact:true}).waitFor();
+      return history.locator(".pc-data-history-table tbody tr").count();
     }, count => count > 0, "history persisted and displayed");
+    await history.getByRole("button", {name:"关闭历史侧栏", exact:true}).click();
     await control("device-stop");
-    await textIs("#ops-availability", "陈旧");
+    await waitForStaleRuntimePoint();
     await control("device-start");
     await until(status, value => value.clients === 1, "device reconnection");
     await control("update", {value: true});
-    await textIs("#ops-availability", "当前");
+    await waitForRuntimePoint();
 
     // A real second revision inherits the first point and adds another binding.
     await page.goto(`${origin}/engineering`);
@@ -964,14 +980,8 @@ async function main() {
     monitor.on("pageerror", error => pageErrors.push(error.message));
     await monitor.goto(`${origin}/ops`);
     await enterRestoredWorkspace(monitor, "/ops");
-    await monitor.locator("#ops-tab-realtime").click();
-    await monitor.locator("#ops-point-tools summary").click();
-    await monitor.locator("#ops-project-id").fill("default-project");
-    await monitor.locator("#ops-node-id").fill("loop-node");
-    await monitor.locator("#ops-point-id").fill("loop-point");
-    await monitor.locator("#ops-monitor-button").click();
-    await until(() => monitor.locator("#ops-availability").textContent(),
-      value => value === "当前", "existing subscription before replacement");
+    await openRuntimePointTable(monitor, pointName);
+    await waitForRuntimePoint(monitor);
 
     await showPublication();
     await page.locator("#publication-create-id").fill("loop-publication-failed");
@@ -1087,16 +1097,8 @@ async function main() {
       // A scope epoch change aborts the old connection and clears its view.
       // Explicitly reauthorize the same point through the shipped controls.
       await monitor.bringToFront(); await revalidateMonitor.click();
-      await monitor.locator("#ops-tab-realtime").click();
-      const tools = monitor.locator("#ops-point-tools");
-      if (await tools.getAttribute("open") === null) await tools.locator("summary").click();
-      await monitor.locator("#ops-project-id").fill("default-project");
-      await monitor.locator("#ops-node-id").fill("loop-node");
-      await monitor.locator("#ops-point-id").fill("loop-point");
-      await monitor.locator("#ops-monitor-button").click();
     }
-    await until(() => monitor.locator("#ops-revision").textContent(),
-      value => value === "loop-revision-2", "reauthorized monitor reads the committed revision");
+    await verifyRuntimeRevision(monitor, "loop-revision-2");
     await control("update", {ioa: 1002, value: true});
     await until(() => readPoint("loop-point-2"), value => value.point?.value.value === true,
       "new point live increment");
@@ -1104,12 +1106,7 @@ async function main() {
     await monitor.close();
     await page.goto(`${origin}/ops`);
     await enterRestoredWorkspace(page, "/ops");
-    await openDetails("#ops-point-tools");
-    await page.locator("#ops-project-id").fill("default-project");
-    await page.locator("#ops-node-id").fill("loop-node");
-    await page.locator("#ops-point-id").fill("loop-point");
-    await page.locator("#ops-monitor-button").click();
-    await textIs("#ops-revision", "loop-revision-2");
+    await verifyRuntimeRevision(page, "loop-revision-2");
     if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
       const published = await context.request.get(`${origin}/api/v1/screens/published?projectId=default-project&screenId=loop-screen`);
       assert.equal(published.status(), 200);
@@ -1209,9 +1206,8 @@ async function main() {
         fs.writeFileSync(artifact, JSON.stringify(report));
       }
       console.log("PASS: real post-boundary checkpoints across TLS instances → v2 read-only replay and v1 compatibility → explicit incomplete coverage → current acknowledgement unchanged");
-      await openDetails("#ops-point-tools");
-      await page.locator("#ops-monitor-button").click();
-      await textIs("#ops-availability", "当前");
+      await openRuntimePointTable(page, pointName);
+      await waitForRuntimePoint();
     }
     if (alarmsEnabled) {
       await openDetails("#ops-alarm-tools");
@@ -1290,12 +1286,11 @@ async function main() {
         fs.writeFileSync(artifact, JSON.stringify(report));
       }
       console.log("PASS: current display filters → retained original revision alarm history → explicit time basis, original rules and stable scan pagination → current acknowledgement unchanged");
-      await openDetails("#ops-point-tools");
-      await page.locator("#ops-monitor-button").click();
-      await textIs("#ops-availability", "当前");
+      await openRuntimePointTable(page, pointName);
+      await waitForRuntimePoint();
     }
     await control("forward-stop");
-    await textIs("#ops-availability", "陈旧");
+    await waitForStaleRuntimePoint();
     await control("scada-stop");
     await control("scada-start");
     const restored = await until(readPoint, value => value.status === 200,
