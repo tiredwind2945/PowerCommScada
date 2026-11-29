@@ -14,18 +14,20 @@ const output=await build({entryPoints:['web/workspaces/engineering/ProjectSetup.
 const dir=await mkdtemp(join(tmpdir(),'setup-business-'));let ProjectSetup,PublishedConfigurationContent,AcquisitionChannels,CompactPointEditor,TablePagination;
 try{for(const f of output.outputFiles)await writeFile(join(dir,basename(f.path).replace(/\.js$/,'.mjs')),f.text);({ProjectSetup}=await import(pathToFileURL(join(dir,'ProjectSetup.mjs'))));({PublishedConfigurationContent}=await import(pathToFileURL(join(dir,'PublishedConfiguration.mjs'))));({AcquisitionChannels}=await import(pathToFileURL(join(dir,'AcquisitionChannels.mjs'))));({CompactPointEditor}=await import(pathToFileURL(join(dir,'CompactPointEditor.mjs'))));({TablePagination}=await import(pathToFileURL(join(dir,'TablePagination.mjs'))));}finally{await rm(dir,{recursive:true,force:true});}
 const render=(Component,props)=>renderToStaticMarkup(React.createElement(Component,props));
-test('forward backup entry supports an empty project and a saved draft',()=>{
- const empty=render(ProjectSetup,{context:{business:'forward',visible:true,project:{projectId:'p',name:'新工程',status:'pending_activation',rowVersion:'1'},drafts:[]}});
- assert.match(empty,/导入配置/);
- const draft=render(ProjectSetup,{context:{business:'forward',visible:true,revisionId:'draft',project:{projectId:'p',name:'工程',status:'pending_activation'}}});
- assert.match(draft,/配置备份与导入/);
- assert.match(draft,/ps-channel-toolbar-actions[^]*配置备份与导入[^]*批量导入/);
- const published=render(ProjectSetup,{context:{business:'forward',visible:true,project:{projectId:'p',name:'工程',status:'active',activeRevisionId:'published'}}});
- assert.match(published,/配置备份与导入/);
- const choices=render(ProjectSetup,{context:{business:'forward',visible:true,project:{projectId:'p',name:'工程',status:'active',activeRevisionId:'published'},drafts:[{revisionId:'draft-1',revisionNumber:1},{revisionId:'draft-2',revisionNumber:2}]}});
- assert.match(choices,/配置备份与导入/);
- const auxiliary=render(ProjectSetup,{context:{business:'auxiliary',visible:true,revisionId:'draft',project:{projectId:'p',name:'工程',status:'pending_activation'}}});
- assert.doesNotMatch(auxiliary,/配置备份与导入/);
+test('project backup has its own engineering view for all three businesses',()=>{
+ const project={projectId:'p',name:'工程',status:'pending_activation',rowVersion:'1'};
+ for(const business of ['forward','auxiliary','central']){
+  const context={business,visible:true,project};
+  assert.doesNotMatch(render(ProjectSetup,{context}),/工程备份与还原/);
+  const empty=render(ProjectSetup,{context:{...context,backupOnly:true}});
+  assert.match(empty,/工程备份与还原/);
+  assert.match(empty,business==='central'?/暂未开放/:/准备还原/);
+  if(business==='central')continue;
+  const draft=render(ProjectSetup,{context:{...context,backupOnly:true,revisionId:'draft'}});
+  assert.match(draft,/导出 ZIP/);
+  const published=render(ProjectSetup,{context:{...context,backupOnly:true,project:{...project,status:'active',activeRevisionId:'published'}}});
+  assert.match(published,/已发布配置/);
+ }
 });
 test('forward setup starts in the selected business without choices, CAD or other business labels',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,revisionId:'draft',onRuntime:()=>{},project:{projectId:'p',name:'采集工程',status:'active',activeRevisionId:'published'}}});

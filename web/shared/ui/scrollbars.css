@@ -5,7 +5,7 @@
   --pc-scrollbar-active:#3e678b;
   --pc-scrollbar-track:transparent;
 }
-:where(html:has(.pc-app-shell:is([data-business=forward],[data-business=auxiliary])), .pc-app-shell:is([data-business=forward],[data-business=auxiliary]), .pc-app-navigation, .aux-app[data-theme=tech]) {
+:where(html:has(.pc-app-shell:is([data-business=forward],[data-business=auxiliary],[data-business=central]):not(:where(:has(.scada-workspace[data-central-specialized]:not([hidden]))))), .pc-app-shell:is([data-business=forward],[data-business=auxiliary],[data-business=central]):not(:where(:has(.scada-workspace[data-central-specialized]:not([hidden])))), .pc-app-navigation, .aux-app[data-theme=tech]) {
   --pc-scrollbar-thumb:#3878a8;
   --pc-scrollbar-hover:#56a3ce;
   --pc-scrollbar-active:#77d4ee;

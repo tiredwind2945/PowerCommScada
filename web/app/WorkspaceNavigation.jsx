@@ -11,12 +11,11 @@ function NavigationClock(){
 export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, id, children, business, locked = false, mobileOpen = false, onMobileNavigate, centralCanOpenUsers = false}) {
   const visible = items.filter(item => !item.module || modules.includes(item.module))
     .map(item => ['forward','auxiliary','central'].includes(business) && id !== 'workspace-list' && item.path === '/ops' ? {...item, group:'runtime'} : item);
-  const commonNavigation = ['forward','auxiliary'].includes(business) && id !== 'workspace-list';
-  const central = ['forward','auxiliary','central'].includes(business) && id !== 'workspace-list';
-  const groupOrder = central ? ['runtime', 'configuration', 'maintenance', 'workspaces'] : Object.keys(groupNames);
-  const groups = groupOrder.filter(group => visible.some(item => (item.group || 'workspaces') === group) || (central && group === 'maintenance' && centralCanOpenUsers));
-  const renderGroup = group => <section className="pc-navigation-group" key={group} aria-label={central && group === 'runtime' ? '运行监控' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}>
-      <h2>{central && group === 'runtime' ? '运行监控' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}</h2>{central && group === 'maintenance' && centralCanOpenUsers && <div id="central-maintenance-users-slot"/>}{visible.filter(item => (item.group || 'workspaces') === group).map(item => {
+  const sharedNavigation = ['forward','auxiliary','central'].includes(business) && id !== 'workspace-list';
+  const groupOrder = sharedNavigation ? ['runtime', 'configuration', 'maintenance', 'workspaces'] : Object.keys(groupNames);
+  const groups = groupOrder.filter(group => visible.some(item => (item.group || 'workspaces') === group) || (sharedNavigation && group === 'maintenance' && centralCanOpenUsers));
+  const renderGroup = group => <section className="pc-navigation-group" key={group} aria-label={sharedNavigation && group === 'runtime' ? '运行监控' : sharedNavigation && group === 'maintenance' ? '系统维护' : groupNames[group]}>
+      <h2>{sharedNavigation && group === 'runtime' ? '运行监控' : sharedNavigation && group === 'maintenance' ? '系统维护' : groupNames[group]}</h2>{sharedNavigation && group === 'maintenance' && centralCanOpenUsers && <div id="central-maintenance-users-slot"/>}{visible.filter(item => (item.group || 'workspaces') === group).map(item => {
         const Icon = navigationIcons[item.id] || ChartLine;
         const disabled = locked && item.path !== path && item.path !== '/system-info';
         if (['forward','auxiliary','central'].includes(business) && id !== 'workspace-list' && item.path === '/ops')
@@ -25,12 +24,12 @@ export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, i
       })}
     </section>;
   const navigationContent=<>
-    {businessNames[business] && <div className={`pc-navigation-business${central?' pc-navigation-business--central':''}`}><span>当前业务</span><strong>{businessNames[business]}</strong></div>}
+    {businessNames[business] && <div className={`pc-navigation-business${sharedNavigation?' pc-navigation-business--central':''}`}><span>当前业务</span><strong>{businessNames[business]}</strong></div>}
     {onBack && <button id="back-to-workspaces" className="pc-workspace-back" onClick={onBack}>← 返回工作区</button>}
-    {central ? <>{groups.filter(group => group !== 'maintenance').map(renderGroup)}{children}{groups.filter(group => group === 'maintenance').map(renderGroup)}<div id="central-extra-navigation" inert={locked || undefined}/></> : <>{groups.map(renderGroup)}{children}</>}
+    {sharedNavigation ? <>{groups.filter(group => group !== 'maintenance').map(renderGroup)}{children}{groups.filter(group => group === 'maintenance').map(renderGroup)}<div id="central-extra-navigation" inert={locked || undefined}/></> : <>{groups.map(renderGroup)}{children}</>}
   </>;
-  return <nav id={id} className={`pc-app-navigation${commonNavigation?' pc-app-navigation--shared':''}${central && mobileOpen?' pc-app-navigation--mobile-open':''}`} aria-label="工作导航" onKeyDown={central ? event => {if(event.key==='Escape' && mobileOpen){event.preventDefault();onMobileNavigate?.();}} : undefined} onClick={central ? event => {if (event.target.closest('a[href],button:not(:disabled)')) onMobileNavigate?.();} : undefined}>
-    {commonNavigation?<div className="pc-navigation-scroll">{navigationContent}</div>:navigationContent}
-    {commonNavigation&&<NavigationClock/>}
+  return <nav id={id} className={`pc-app-navigation${sharedNavigation?' pc-app-navigation--shared':''}${sharedNavigation && mobileOpen?' pc-app-navigation--mobile-open':''}`} aria-label="工作导航" onKeyDown={sharedNavigation ? event => {if(event.key==='Escape' && mobileOpen){event.preventDefault();onMobileNavigate?.();}} : undefined} onClick={sharedNavigation ? event => {if (event.target.closest('a[href],button:not(:disabled)')) onMobileNavigate?.();} : undefined}>
+    {sharedNavigation?<div className="pc-navigation-scroll">{navigationContent}</div>:navigationContent}
+    {sharedNavigation&&<NavigationClock/>}
   </nav>;
 }

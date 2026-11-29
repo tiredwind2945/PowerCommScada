@@ -97,7 +97,7 @@ function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized,
   }
   const field = (key, label, max = 128) => <label key={key}><span>{label}</span><input value={filters[key] || ''} maxLength={max} placeholder="全部" disabled={busy} onChange={event => setFilters(old => ({...old, [key]: event.target.value}))}/></label>;
   const range = applied?.fromUtc && applied?.untilUtc ? `${auditDisplayTime(applied.fromUtc, filters.offset)} 至 ${auditDisplayTime(applied.untilUtc, filters.offset)}（不含）` : applied?.fromUtc ? `自 ${auditDisplayTime(applied.fromUtc, filters.offset)} 起` : applied?.untilUtc ? `截至 ${auditDisplayTime(applied.untilUtc, filters.offset)}（不含）` : '不限时间';
-  const compact = ['forward', 'auxiliary'].includes(context.business);
+  const compact = ['forward', 'auxiliary', 'central'].includes(context.business);
   const records = (page?.audit || []).map(row => {
     const action = auditActionLabel(row.action);
     const module = auditModuleLabel(row.moduleId);

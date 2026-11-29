@@ -7,23 +7,34 @@ import {createLocalForwardClient} from '../../features/project/local-forward-cli
 import {beginLocalForwardOperation} from '../../features/project/local-forward-operation.mjs';
 import './forward-backup.css';
 
+export const backupTitle='工程备份与还原';
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 const validVersion=value=>typeof value==='string'&&/^[1-9][0-9]{0,19}$/.test(value)&&BigInt(value)<18446744073709551615n;
 const badEvidence=()=>Object.assign(new ScadaApiError(502,'服务返回的数据无法核验，请查询原操作。'),{invalidEvidence:true});
 const backupTime=value=>{const time=new Date(value);return Number.isNaN(time.getTime())?value:new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(time);};
 
+function projectBackupScope({auxiliary,actorId,projectId,revisionId}) {
+  const namespace=auxiliary?'auxiliary-restore':'forward-import';
+  const scope=auxiliary?projectId:`${projectId}:${revisionId}`;
+  return {key:`${namespace}:${actorId||''}:${scope}`,lock:`${namespace}:${scope}`};
+}
+
+export function hasPendingProjectBackup(context) {
+  try{return !!readPendingWrite(projectBackupScope(context).key);}
+  catch{return true;}
+}
+
 export function ForwardBackupPanel(props) {
   return props.localForward?<LocalForwardBackupPanel {...props}/>:<ProjectConfigurationBackupPanel {...props}/>;
 }
 
-function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpenChange,onImported,expectedGeneration,initialOpen=false,onInitialOpenConsumed}) {
-  const [open,setOpen]=useState(initialOpen),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
+function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpenChange,onImported,expectedGeneration,backupOnly}) {
+  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
   const [archive,setArchive]=useState(null),[preview,setPreview]=useState(null),[generation,setGeneration]=useState(null),[fileName,setFileName]=useState(''),[unknown,setUnknown]=useState(false);
-  const [view,setView]=useState(initialOpen?'backup':'advanced'),[clearSnapshot,setClearSnapshot]=useState(null),[confirmation,setConfirmation]=useState('');
+  const [view,setView]=useState('advanced'),[clearSnapshot,setClearSnapshot]=useState(null),[confirmation,setConfirmation]=useState('');
   const alive=useRef(true),busyRef=useRef(false);
   const client=useRef(null);if(!client.current)client.current=createLocalForwardClient({csrfToken,isCurrent:()=>alive.current});
   useEffect(()=>()=>{alive.current=false;},[]);
-  useEffect(()=>{if(initialOpen)onInitialOpenConsumed?.();},[]);
   useEffect(()=>{onPendingChange?.(busy||unknown);},[busy,unknown,onPendingChange]);
   useEffect(()=>{onOpenChange?.(open);},[open,onOpenChange]);
   useEffect(()=>()=>{onOpenChange?.(false);},[onOpenChange]);
@@ -63,10 +74,16 @@ function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpe
   });}
   const locked=busy||disabled||dirty||unknown;
   const close=()=>{if(!busy&&!unknown){setOpen(false);setView('advanced');setMessage('');setClearSnapshot(null);setConfirmation('');}};
+  if(backupOnly)return <div className="ps-backup-dialog"><p className="ps-backup-intro">导出未加密的 ZIP 配置备份，或恢复本机配置。</p>
+    {dirty&&<p className="ps-backup-notice" role="status">页面有未保存的修改，请先保存并生效。</p>}
+    <section className="ps-backup-section"><div><h3>导出配置</h3><p>导出当前已保存的配置。</p></div><div className="ps-backup-export-row"><button type="button" className="eg-button" disabled={locked} onClick={()=>void download()}>导出 ZIP</button></div></section>
+    <section className="ps-backup-section"><div><h3>恢复配置</h3><p>还原会整体替换当前配置，请先核对通道和地址。</p></div><div className="ps-backup-file-row"><label className={`ps-backup-file-button${locked?' is-disabled':''}`}>选择 ZIP 文件<input aria-label="选择 ZIP 文件" type="file" accept=".zip,application/zip" disabled={locked} onChange={event=>{const file=event.target.files?.[0];event.target.value='';void chooseFile(file);}}/></label><span>{fileName||'尚未选择文件，最大 64 MiB'}</span></div>
+      {preview&&<div className="ps-backup-preview" aria-label="备份预检结果"><div className="ps-backup-preview-heading"><strong>备份信息</strong><span>确认后整体替换</span></div><div className="ps-backup-counts"><span>通道 <strong>{preview.channels.length}</strong></span><span>点位 <strong>{preview.points.length}</strong></span><span>转发目标 <strong>{preview.destinations.length}</strong></span><span>映射 <strong>{preview.mappings.length}</strong></span></div><p>{preview.channels.map(c=>`${c.name}（${c.address}:${c.port}）`).join('、')}</p><p>{preview.destinations.map(d=>`${d.name}（${d.address}:${d.port}）`).join('、')}</p></div>}
+      {unknown||preview ? <div className="ps-backup-actions">{unknown?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void reconcile()}>读取当前配置</button>:<button type="button" className="eg-button primary" disabled={locked} onClick={()=>void restore()}>恢复并生效</button>}</div>:null}
+    </section>{busy&&<p className="ps-backup-notice" role="status">正在处理，请稍候…</p>}{message&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}</div>;
   return <><button type="button" className="eg-button ps-advanced-button" aria-label="高级配置" title="高级配置" disabled={open||(disabled&&!unknown)} onClick={()=>setOpen(true)}><Icon name="gear"/></button>
     {open&&view==='advanced'&&<Dialog title="高级配置" onClose={close} busy={busy||unknown} footer={<button type="button" className="eg-button" disabled={busy||unknown} onClick={close}>关闭</button>}>
-      <div className="ps-backup-dialog"><section className="ps-advanced-action"><div><h3>备份和导入</h3><p>导出配置备份或从备份恢复。</p></div><button type="button" className="eg-button" disabled={locked} onClick={()=>{setMessage('');setView('backup');}}>备份和导入</button></section>
-      <section className="ps-advanced-action"><div><h3>清空所有配置</h3><p>清除采集通道、点位、转发目标和映射，并停止现有采集与转发。</p></div><button type="button" className="eg-button ps-danger-button" disabled={locked} onClick={()=>void prepareClear()}>清空所有配置</button></section>
+      <div className="ps-backup-dialog"><section className="ps-advanced-action"><div><h3>清空所有配置</h3><p>清除采集通道、点位、转发目标和映射，并停止现有采集与转发。</p></div><button type="button" className="eg-button ps-danger-button" disabled={locked} onClick={()=>void prepareClear()}>清空所有配置</button></section>
       {dirty&&<p className="ps-backup-notice" role="status">页面有未保存的修改，请先保存并生效。</p>}{message&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}</div>
     </Dialog>}
     {open&&view==='clear'&&<Dialog title="清空所有配置" onClose={close} busy={busy||unknown} footer={<><button type="button" className="eg-button" disabled={busy||unknown} onClick={()=>{setView('advanced');setClearSnapshot(null);setConfirmation('');setMessage('');}}>取消</button>{unknown?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void reconcile()}>读取当前配置</button>:<button type="button" className="eg-button ps-danger-button" disabled={locked||confirmation!=='清空'} onClick={()=>void clearConfiguration()}>确认清空并生效</button>}</>}>
@@ -74,32 +91,19 @@ function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpe
       {clearSnapshot&&<div className="ps-backup-counts"><span>通道 <strong>{clearSnapshot.configuration.channels.length}</strong></span><span>点位 <strong>{clearSnapshot.configuration.points.length}</strong></span><span>转发目标 <strong>{clearSnapshot.configuration.destinations.length}</strong></span><span>映射 <strong>{clearSnapshot.configuration.mappings.length}</strong></span></div>}
       {!unknown&&<label className="ps-clear-confirmation">输入“清空”以确认<input value={confirmation} disabled={busy} onChange={event=>setConfirmation(event.target.value)} autoComplete="off"/></label>}
       {message&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}</div>
-    </Dialog>}
-    {open&&view==='backup'&&<Dialog title="备份和导入" onClose={close} busy={busy||unknown} footer={<><span className="ps-backup-footer-note">恢复会整体替换当前配置。</span><button type="button" className="eg-button" disabled={busy||unknown} onClick={()=>{setView('advanced');setMessage('');}}>返回</button>{unknown?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void reconcile()}>读取当前配置</button>:preview&&<button type="button" className="eg-button primary" disabled={locked} onClick={()=>void restore()}>恢复并生效</button>}</>}>
-      <div className="ps-backup-dialog"><p className="ps-backup-intro">导出未加密的 ZIP 配置备份，或恢复本机配置。</p>
-        {dirty&&<p className="ps-backup-notice" role="status">页面有未保存的修改，请先保存并生效。</p>}
-        <section className="ps-backup-section"><div><h3>导出配置</h3><p>导出当前已保存的配置。</p></div><div className="ps-backup-export-row"><button type="button" className="eg-button" disabled={locked} onClick={()=>void download()}>导出 ZIP</button></div></section>
-        <section className="ps-backup-section"><div><h3>恢复配置</h3><p>恢复前请核对通道和地址。</p></div><div className="ps-backup-file-row"><label className={`ps-backup-file-button${locked?' is-disabled':''}`}>选择 ZIP 文件<input aria-label="选择 ZIP 文件" type="file" accept=".zip,application/zip" disabled={locked} onChange={event=>{const file=event.target.files?.[0];event.target.value='';void chooseFile(file);}}/></label><span>{fileName||'尚未选择文件，最大 64 MiB'}</span></div>
-          {preview&&<div className="ps-backup-preview" aria-label="备份预检结果"><div className="ps-backup-preview-heading"><strong>备份信息</strong><span>确认后整体替换</span></div><div className="ps-backup-counts"><span>通道 <strong>{preview.channels.length}</strong></span><span>点位 <strong>{preview.points.length}</strong></span><span>转发目标 <strong>{preview.destinations.length}</strong></span><span>映射 <strong>{preview.mappings.length}</strong></span></div><p>{preview.channels.map(c=>`${c.name}（${c.address}:${c.port}）`).join('、')}</p><p>{preview.destinations.map(d=>`${d.name}（${d.address}:${d.port}）`).join('、')}</p></div>}
-        </section>{busy&&<p className="ps-backup-notice" role="status">正在处理，请稍候…</p>}{message&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}</div>
     </Dialog>}</>;
 }
 
-function ProjectConfigurationBackupPanel({auxiliary=false,projectId,revisionId,publishedRevisionId,actorId,csrfToken,disabled,dirty,onPendingChange,onOpenChange,onImported,initialOpen=false,onInitialOpenConsumed}) {
-  const [open,setOpen]=useState(initialOpen),[pending,setPending]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
+function ProjectConfigurationBackupPanel({auxiliary=false,projectId,revisionId,publishedRevisionId,actorId,csrfToken,disabled,dirty,onPendingChange,onImported}) {
+  const [pending,setPending]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
   const [preview,setPreview]=useState(null),[zip,setZip]=useState(''),[nodeMap,setNodeMap]=useState({}),[fileName,setFileName]=useState('');
   const [selected,setSelected]=useState(revisionId||publishedRevisionId||'');
   const alive=useRef(true), busyRef=useRef(false);
   const targetRevision=revisionId || (auxiliary ? publishedRevisionId : '');
   const basePath='/api/v1/engineering/'+(auxiliary?'auxiliary-backup':'forward-backup');
-  const namespace=auxiliary?'auxiliary-restore':'forward-import';
   const archiveLimitMiB=auxiliary?140:64;
-  const title=auxiliary?'工程备份与还原':'配置备份与导入';
-  const scope=auxiliary?projectId:`${projectId}:${targetRevision}`;
-  const key=`${namespace}:${actorId||''}:${scope}`,lock=`${namespace}:${scope}`;
+  const {key,lock}=projectBackupScope({auxiliary,projectId,actorId,revisionId:targetRevision});
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[]);
-  useEffect(()=>{if(auxiliary)onOpenChange?.(open);return ()=>{if(auxiliary)onOpenChange?.(false);};},[auxiliary,open,onOpenChange]);
-  useEffect(()=>{if(initialOpen)onInitialOpenConsumed?.();},[]);
   useEffect(()=>{try{setPending(readPendingWrite(key));}catch{setPending({corrupt:true});}},[key]);
   useEffect(()=>{onPendingChange?.(busy||!!pending);},[busy,pending,onPendingChange]);
   const request=createScadaRequester(undefined,{timeoutMs:240000});
@@ -151,17 +155,8 @@ function ProjectConfigurationBackupPanel({auxiliary=false,projectId,revisionId,p
       if(!uncertain){clearPendingWrite(key,record);if(alive.current)setPending(null);throw error;}
       try{await finish(record);}catch{throw Error(`导入结果暂未确认（操作 ${record.operationId}），请查询原操作；不会重复导入。`);}}
   }));}
-  const close=()=>{if(!busy)setOpen(false);};
   const locked=busy||disabled||dirty||!!pending;
-  return <>
-    <button type="button" className="eg-button" disabled={disabled&&!pending} onClick={()=>setOpen(true)}>{pending?'核查导入结果':title}</button>
-    {open&&<Dialog title={title} onClose={close} busy={busy} footer={<>
-      <span className="ps-backup-footer-note">导入后需检查地址和节点，再发布生效。</span>
-      <button type="button" className="eg-button" disabled={busy} onClick={close}>关闭</button>
-      {pending?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void lookup()}>查询原操作</button>
-        :preview&&<button type="button" className="eg-button primary" disabled={locked||preview.sourceNodes.some(n=>!nodeMap[n])} onClick={()=>void submit()}>{auxiliary?'还原为新草稿':'导入草稿'}</button>}
-    </>}>
-      <div className="ps-backup-dialog">
+  return <div className="ps-backup-dialog">
         <p className="ps-backup-intro">{auxiliary?'备份包括站点、通道、点表、设备绑定、位置图、告警和控制配置，以及已保存的工程原件。':'导出不加密的 ZIP 备份，或将备份导入空白工程草稿。'}</p>
         {dirty&&<p className="ps-backup-notice" role="status">页面有未保存的修改，请先保存草稿。</p>}
         {pending&&<p className="ps-backup-notice" role="status">上次导入结果待核查，请查询原操作。</p>}
@@ -183,9 +178,12 @@ function ProjectConfigurationBackupPanel({auxiliary=false,projectId,revisionId,p
               {preview.targetNodes.length===0&&<p className="ps-backup-warning">当前工程没有可用的目标节点，请先配置节点。</p>}</div>}
           </div>}
         </section>}
+        {pending||preview ? <div className="ps-backup-actions">
+          <span className="ps-backup-footer-note">导入后需检查地址和节点，再发布生效。</span>
+          {pending?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void lookup()}>查询原操作</button>
+            :<button type="button" className="eg-button primary" disabled={locked||preview.sourceNodes.some(n=>!nodeMap[n])} onClick={()=>void submit()}>{auxiliary?'还原为新草稿':'导入草稿'}</button>}
+        </div>:null}
         {busy&&<p className="ps-backup-notice" role="status">正在处理，请稍候…</p>}
         {message&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}
-      </div>
-    </Dialog>}
-  </>;
+      </div>;
 }

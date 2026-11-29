@@ -91,6 +91,7 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-control,
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-tab-control {--central-nav-icon:url('/assets/home/central-nav-sliders-regular.svg')}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-publication {--central-nav-icon:url('/assets/home/central-nav-shield-regular.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-backup {--central-nav-icon:url('/assets/home/central-nav-database-regular.svg')}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-users {--central-nav-icon:url('/assets/home/central-nav-users-regular.svg')}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand .pc-central-brand-mark {width:32px;height:32px;object-fit:cover;border-radius:6px;background:transparent}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand-bar {min-height:60px;padding:0 16px;border-color:var(--pc-theme-line,#e8ebef)}
@@ -146,12 +147,12 @@
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions button {min-height:34px;padding:0 8px;font-size:13px}
 }
 /* Keep the clock visible while long shared navigation scrolls independently. */
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary']) .pc-app-navigation--shared {overflow:hidden}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary']) .pc-navigation-scroll {flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary']) .pc-navigation-scroll>.pc-navigation-group:last-of-type {border-bottom:0;margin-bottom:0}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary']) .pc-app-navigation--shared .pc-navigation-clock {display:block;flex:0 0 auto;margin:0;padding:16px 12px 0;border-top:1px solid var(--pc-theme-line);color:var(--pc-theme-muted)}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary']) .pc-navigation-clock time {display:block;margin-top:6px}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary']) .pc-navigation-clock strong {font-size:21px;color:var(--pc-theme-ink)}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation--shared {overflow:hidden}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-scroll {flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-scroll>.pc-navigation-group:last-of-type {border-bottom:0;margin-bottom:0}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation--shared .pc-navigation-clock {display:block;flex:0 0 auto;margin:0;padding:16px 12px 0;border-top:1px solid var(--pc-theme-line);color:var(--pc-theme-muted)}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-clock time {display:block;margin-top:6px}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-clock strong {font-size:21px;color:var(--pc-theme-ink)}
 @media(min-width:851px) {
-  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary']) .pc-app-navigation--shared {position:sticky;top:60px;align-self:start;box-sizing:border-box;height:calc(100dvh - 60px);min-height:0}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation--shared {position:sticky;top:60px;align-self:start;box-sizing:border-box;height:calc(100dvh - 60px);min-height:0}
 }

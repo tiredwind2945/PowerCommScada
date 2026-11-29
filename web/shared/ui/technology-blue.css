@@ -1,7 +1,7 @@
 /* Shared technology-blue palette, including floating menus and tooltips. */
-.pc-app-shell:is([data-business=forward],[data-business=auxiliary]),
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary],[data-business=central]):not(:where(:has(.scada-workspace[data-central-specialized]:not([hidden])))),
 .aux-app[data-theme=tech],
-body:has(.pc-app-shell:is([data-business=forward],[data-business=auxiliary])) > :is(.pc-tooltip,.pc-runtime-tree-menu,.pc-runtime-tree-tooltip) {
+body:has(.pc-app-shell:is([data-business=forward],[data-business=auxiliary],[data-business=central]):not(:where(:has(.scada-workspace[data-central-specialized]:not([hidden]))))) > :is(.pc-tooltip,.pc-runtime-tree-menu,.pc-runtime-tree-tooltip) {
  --pc-theme-surface:#072b59;
  --pc-theme-surface-subtle:#0a3264;
  --pc-theme-surface-strong:#062650;
