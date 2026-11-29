@@ -182,7 +182,7 @@ class TestApplication : public QObject
     Q_OBJECT
 
 private slots:
-    void runtimeProfileSelectsActualModuleGraph();
+    void runtimeProfileReportsConfiguredModules();
     void recoveryStopFencesRestartAndExpiresWithOwner();
     void servesHealthAndStopsCleanly();
     void servesEmbeddedWebLoginPage();
@@ -195,7 +195,7 @@ private slots:
     void rejectsForwardListenerWithoutCredentials();
 };
 
-void TestApplication::runtimeProfileSelectsActualModuleGraph()
+void TestApplication::runtimeProfileReportsConfiguredModules()
 {
     for (const auto &business : {QString{}, QString("forward"), QString("auxiliary"), QString("central")}) {
         AppConfig config;config.http.port=0;config.businessPresentation=business;

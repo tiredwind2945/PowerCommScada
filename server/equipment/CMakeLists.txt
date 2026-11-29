@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_equipment equipment)
+powercommscada_add_module(powercommscada_equipment)
 
 set(_auxiliary_profiles "${PROJECT_SOURCE_DIR}/contracts/equipment/v1/auxiliary-monitoring-profiles.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_auxiliary_profiles}")

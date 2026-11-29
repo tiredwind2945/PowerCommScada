@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_project project)
+powercommscada_add_module(powercommscada_project)
 target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/PlainInstanceRecords.h
     src/package/PlainInstanceRecords.cpp)

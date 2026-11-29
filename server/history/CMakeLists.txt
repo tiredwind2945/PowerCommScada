@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_history history)
+powercommscada_add_module(powercommscada_history)
 target_sources(powercommscada_history PRIVATE src/RetentionTask.cpp)
 
 target_sources(powercommscada_history PRIVATE

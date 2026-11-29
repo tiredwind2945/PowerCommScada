@@ -1,1 +1,1 @@
-powercommscada_add_module(powercommscada_integration_powercore integration/powercore)
+powercommscada_add_module(powercommscada_integration_powercore)

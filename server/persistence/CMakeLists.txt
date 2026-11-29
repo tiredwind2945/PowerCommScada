@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_persistence persistence)
+powercommscada_add_module(powercommscada_persistence)
 
 target_sources(powercommscada_persistence PRIVATE
     include/powercommscada/persistence/DbContracts.h

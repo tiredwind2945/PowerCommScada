@@ -18,14 +18,21 @@ QSet<QString> BusinessRuntimeProfile::webModules() const {
     return result;
 }
 
-bool BusinessRuntimeProfile::includesModule(QStringView id) const {
-    if (id == u"persistence" || id == u"identity") return true;
-    if (!selected()) return false;
-    if (id == u"screens") return graphicalScreens();
-    static const QSet<QString> shared{"project", "integration.powercore", "integration.forward",
-        "realtime", "event", "history", "diagnostics"};
-    static const QSet<QString> scada{"equipment", "alarm", "report", "control", "rules"};
-    return shared.contains(id.toString()) || (fullScada() && scada.contains(id.toString()));
+QStringList BusinessRuntimeProfile::runtimeModules() const {
+    QStringList modules{QStringLiteral("persistence"), QStringLiteral("identity")};
+    if (!selected()) return modules;
+
+    modules.append(QStringLiteral("project"));
+    if (fullScada()) modules.append(QStringLiteral("equipment"));
+    modules += {QStringLiteral("integration.powercore"), QStringLiteral("integration.forward"),
+                QStringLiteral("realtime")};
+    if (fullScada()) modules.append(QStringLiteral("alarm"));
+    modules += {QStringLiteral("event"), QStringLiteral("history")};
+    if (fullScada())
+        modules += {QStringLiteral("report"), QStringLiteral("control"), QStringLiteral("rules")};
+    if (graphicalScreens()) modules.append(QStringLiteral("screens"));
+    modules.append(QStringLiteral("diagnostics"));
+    return modules;
 }
 
 std::optional<BusinessRuntimeProfile> loadBusinessRuntimeProfile(const AppConfig &config, QString *error) {

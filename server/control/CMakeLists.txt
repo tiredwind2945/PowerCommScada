@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_control control)
+powercommscada_add_module(powercommscada_control)
 
 target_sources(powercommscada_control PRIVATE
     include/powercommscada/control/Control.h

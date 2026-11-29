@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_realtime realtime)
+powercommscada_add_module(powercommscada_realtime)
 
 
 target_sources(powercommscada_realtime PRIVATE

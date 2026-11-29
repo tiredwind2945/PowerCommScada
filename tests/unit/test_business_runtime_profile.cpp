@@ -13,19 +13,22 @@ private slots:
         auto profile=loadBusinessRuntimeProfile(config,&error);
         QVERIFY(profile);QVERIFY(!profile->selected());QVERIFY(!profile->fullScada());
         QCOMPARE(profile->webModules(),QSet<QString>{"identity"});
-        QVERIFY(!profile->includesModule(u"realtime"));
+        QCOMPARE(profile->runtimeModules(), (QStringList{"persistence","identity"}));
         config.businessPresentation="forward";profile=loadBusinessRuntimeProfile(config,&error);
         QVERIFY(profile);QVERIFY(profile->selected());QVERIFY(!profile->fullScada());
-        for(const auto &id:{u"alarm",u"equipment",u"screens",u"report",u"control",u"rules"})QVERIFY(!profile->includesModule(id));
-        for(const auto &id:{u"identity",u"project",u"realtime",u"event",u"history",u"integration.forward"})QVERIFY(profile->includesModule(id));
+        QCOMPARE(profile->runtimeModules(), (QStringList{"persistence","identity","project","integration.powercore",
+            "integration.forward","realtime","event","history","diagnostics"}));
         QVERIFY(profile->webModules().contains("points"));QVERIFY(!profile->webModules().contains("alarms"));QVERIFY(!profile->webModules().contains("history"));
-        QVERIFY(!profile->includesModule(u"future.unregistered"));
         for(const auto &business:{"auxiliary","central"}){
             config.businessPresentation=business;profile=loadBusinessRuntimeProfile(config,&error);
-            QVERIFY(profile);QVERIFY(profile->fullScada());QVERIFY(profile->includesModule(u"alarm"));
+            QVERIFY(profile);QVERIFY(profile->fullScada());
             QVERIFY(profile->webModules().contains("alarms"));
             QCOMPARE(profile->graphicalScreens(),QString(business)==u"central");
-            QCOMPARE(profile->includesModule(u"screens"),profile->graphicalScreens());
+            QStringList expected{"persistence","identity","project","equipment","integration.powercore",
+                "integration.forward","realtime","alarm","event","history","report","control","rules"};
+            if (profile->graphicalScreens()) expected.append("screens");
+            expected.append("diagnostics");
+            QCOMPARE(profile->runtimeModules(),expected);
             QCOMPARE(profile->webModules().contains("screens"),profile->graphicalScreens());
             QVERIFY(profile->webModules().contains("equipment"));
         }

@@ -5,7 +5,9 @@
 - `src/composition`：Application、启动配置、秘密解析、仓储和运行服务装配。
 - `src/http`：HTTP / WebSocket API、会话及请求来源适配。
 - `src/runtime`：跨领域运行协调、数据/恢复管线及生命周期服务。
-- `src/main.cpp`、模块注册：程序入口与模块清单。
+- `src/main.cpp`：程序入口。
+
+`BusinessRuntimeProfile` 提供诊断用模块清单。组合根完成实际服务启动后，健康报告中的 `module-lifecycle` 才显示就绪。
 
 启动失败与正常停机共用按依赖顺序执行的清理。HTTP 和受管入口先关闭，再排空各队列并收集原有审计缺口。重启会重新建立运行期审计和批次处理对象，HTTP 路由沿用同一份注册。
 

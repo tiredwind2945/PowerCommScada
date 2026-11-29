@@ -8,8 +8,8 @@
 #include <QJsonDocument>
 
 namespace powercommscada::app {
-// This deliberately has no call to registerModules/registerRoutes. Even a
-// database containing unfinished execution records can only serve identity.
+// Recovery review registers its own routes and serves identity only, including
+// when the restored database contains unfinished execution records.
 bool Application::startRecoveryReview(QString *error)
 {
     if (!m_config.identity.enabled || m_config.identity.bootstrapDefaultAdministrator

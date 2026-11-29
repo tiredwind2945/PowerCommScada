@@ -1,3 +1,3 @@
-powercommscada_add_module(powercommscada_rules rules)
+powercommscada_add_module(powercommscada_rules)
 target_sources(powercommscada_rules PRIVATE src/AutomaticScenes.cpp src/Calculation.cpp)
 target_link_libraries(powercommscada_rules PUBLIC powercommscada_control powercommscada_realtime)

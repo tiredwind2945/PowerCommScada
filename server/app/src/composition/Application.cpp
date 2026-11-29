@@ -61,10 +61,6 @@
 #include "powercommscada/transport/IHttpTransport.h"
 #include "powercommscada/transport/QtHttpTransport.h"
 
-#include "powercommscada/alarm/Module.h"
-#include "powercommscada/control/Module.h"
-#include "powercommscada/diagnostics/Module.h"
-#include "powercommscada/equipment/Module.h"
 #include "powercommscada/app/EquipmentHttpApi.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
 #include "powercommscada/app/ControlHttpApi.h"
@@ -78,21 +74,10 @@
 #include "powercommscada/app/PointEvidenceDispatch.h"
 #include "powercommscada/app/HistoryInputRouting.h"
 #include "powercommscada/app/CalculationComposition.h"
-#include "powercommscada/event/Module.h"
-#include "powercommscada/history/Module.h"
-#include "powercommscada/report/Module.h"
-#include "powercommscada/identity/Module.h"
-#include "powercommscada/integration/forward/Module.h"
-#include "powercommscada/integration/powercore/Module.h"
-#include "powercommscada/persistence/Module.h"
-#include "powercommscada/project/Module.h"
-#include "powercommscada/realtime/Module.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
-#include "powercommscada/rules/Module.h"
-#include "powercommscada/screens/Module.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -100,7 +85,6 @@
 #include <QThreadStorage>
 #include <QUuid>
 
-#include <array>
 #include <utility>
 
 Q_LOGGING_CATEGORY(lcApp, "scada.app")
@@ -331,7 +315,7 @@ bool Application::start(QString *error)
 
     const auto profile = loadBusinessRuntimeProfile(m_config, error);
     if (!profile) return false;
-    if (m_modulesRegistered && profile->business != m_businessProfile.business) {
+    if (m_businessProfileBound && profile->business != m_businessProfile.business) {
         if (error) *error = QStringLiteral("业务变化需要重建服务装配");
         return false;
     }
@@ -343,10 +327,7 @@ bool Application::start(QString *error)
         return false;
     }
 
-    if (!m_modulesRegistered && !registerModules(error))
-        return false;
-    if (!m_modules.startAll(error))
-        return false;
+    m_businessProfileBound = true;
 
     auto rollback = qScopeGuard([this] { stopServices(); });
 
@@ -1093,7 +1074,6 @@ void Application::stopServices()
         if(stats.durablePending)m_stopIssues.append(QStringLiteral("PERFORMANCE_LOG_PENDING_DELIVERY"));
         m_performanceJournal.reset();
     }
-    m_modules.stopAll();
 }
 
 std::shared_ptr<project::IPackageRecoveryRuntimeGuard> Application::stopForRecovery(QDeadlineTimer deadline,QString *error)
@@ -1154,35 +1134,6 @@ quint16 Application::forwardListeningPort() const
     return m_started && m_forwardIngress ? m_forwardIngress->listeningPort() : 0;
 }
 
-bool Application::registerModules(QString *error)
-{
-    const std::array modules = {
-        powercommscada::persistence::createModule(),
-        powercommscada::identity::createModule(),
-        powercommscada::project::createModule(),
-        powercommscada::equipment::createModule(),
-        powercommscada::integration::powercore::createModule(),
-        powercommscada::integration::forward_::createModule(),
-        powercommscada::realtime::createModule(),
-        powercommscada::alarm::createModule(),
-        powercommscada::event::createModule(),
-        powercommscada::history::createModule(),
-        powercommscada::report::createModule(),
-        powercommscada::control::createModule(),
-        powercommscada::rules::createModule(),
-        powercommscada::screens::createModule(),
-        powercommscada::diagnostics::createModule(),
-    };
-
-    for (auto module : modules) {
-        if (!m_businessProfile.includesModule(module.id)) continue;
-        if (!m_modules.add(std::move(module), error))
-            return false;
-    }
-    m_modulesRegistered = true;
-    return true;
-}
-
 void Application::registerRoutes()
 {
     if (!m_webShellHttpApi) m_webShellHttpApi = std::make_unique<WebShellHttpApi>();
@@ -1220,16 +1171,16 @@ void Application::registerRoutes()
     m_health.addCheck(QStringLiteral("business-runtime"), [this] {
         return HealthCheckResult{QStringLiteral("ok"), QStringLiteral("business=%1; modules=%2")
             .arg(m_businessProfile.selected() ? m_businessProfile.business : QStringLiteral("unconfigured"),
-                 m_modules.startedModuleIds().join(u','))};
+                 m_businessProfile.runtimeModules().join(u','))};
     });
 
     m_health.addCheck(QStringLiteral("module-lifecycle"), [this]() {
-        if (m_modules.isStarted()) {
+        if (m_started) {
             return HealthCheckResult{
                 QStringLiteral("ok"),
-                QStringLiteral("模块边界已装配；不表示对应业务能力已经实现")};
+                QStringLiteral("服务装配与启动已完成")};
         }
-        return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("模块生命周期未启动")};
+        return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("服务装配或启动尚未完成")};
     });
 
     m_health.addCheck(QStringLiteral("transport"), [this]() {

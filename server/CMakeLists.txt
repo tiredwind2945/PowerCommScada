@@ -7,15 +7,8 @@ add_subdirectory(shared/forwardmodel)
 add_subdirectory(forward)
 
 # SCADA 公共能力模块（需求文档 §18）；业务专属用例在 business 中组合。
-# 组合根通过模块描述验证依赖和生命周期，成熟度以专项验收记录为准。
+# 组合根装配运行服务，领域目标在 CMake 中声明代码依赖。
 include(cmake/AddPowerCommScadaModule.cmake)
-
-add_library(powercommscada_module_api STATIC
-    app/include/powercommscada/app/ModuleDescriptor.h
-    app/src/ModuleDescriptor.cpp
-)
-target_include_directories(powercommscada_module_api PUBLIC app/include)
-target_link_libraries(powercommscada_module_api PUBLIC Qt6::Core)
 
 add_subdirectory(transport)
 add_subdirectory(persistence)

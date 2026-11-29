@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_diagnostics diagnostics)
+powercommscada_add_module(powercommscada_diagnostics)
 
 target_sources(powercommscada_diagnostics PRIVATE
     include/powercommscada/diagnostics/PointDiagnostics.h

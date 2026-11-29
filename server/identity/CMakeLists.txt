@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_identity identity)
+powercommscada_add_module(powercommscada_identity)
 
 set(_audit_schema "${PROJECT_SOURCE_DIR}/contracts/audit/v1/audit-event.schema.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_audit_schema}")

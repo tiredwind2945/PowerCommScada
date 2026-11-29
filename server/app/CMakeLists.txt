@@ -40,7 +40,6 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/PointCheckpointService.h
     include/powercommscada/app/Application.h
     include/powercommscada/app/HealthService.h
-    include/powercommscada/app/ModuleRegistry.h
     include/powercommscada/app/SecretProvider.h
     include/powercommscada/app/TrustedRequestSource.h
     include/powercommscada/app/WebShellHttpApi.h
@@ -116,7 +115,6 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/EquipmentScopeHttpApi.h
     src/composition/Application.cpp
     src/runtime/HealthService.cpp
-    src/ModuleRegistry.cpp
     src/composition/SecretProvider.cpp
     src/http/TrustedRequestSource.cpp
     src/http/WebShellHttpApi.cpp
@@ -142,7 +140,6 @@ target_link_libraries(powercommscada_app PRIVATE powercommscada_local_forward_wo
 target_link_libraries(powercommscada_app
     PUBLIC
         Qt6::Core
-        powercommscada_module_api
         powercommscada_transport
         powercommscada_identity
         powercomm_forwardwire

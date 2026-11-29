@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_alarm alarm)
+powercommscada_add_module(powercommscada_alarm)
 
 target_sources(powercommscada_alarm PRIVATE
     src/AlarmCompositeEvidence.cpp

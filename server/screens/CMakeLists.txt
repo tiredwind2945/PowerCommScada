@@ -1,4 +1,4 @@
-powercommscada_add_module(powercommscada_screens screens)
+powercommscada_add_module(powercommscada_screens)
 
 target_sources(powercommscada_screens PRIVATE
     include/powercommscada/screens/ScreenScene.h

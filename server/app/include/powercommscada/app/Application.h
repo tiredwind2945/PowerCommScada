@@ -3,7 +3,6 @@
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/app/BusinessRuntimeProfile.h"
 #include "powercommscada/app/HealthService.h"
-#include "powercommscada/app/ModuleRegistry.h"
 
 #include <QObject>
 #include <QDeadlineTimer>
@@ -117,7 +116,6 @@ private:
     void startRuntimeJournals();
     void stopServices();
     void stopNetworkJournal();
-    bool registerModules(QString *error);
     void registerRoutes();
     void stopPointCheckpoints();
     void stopHistoryBatches();
@@ -126,7 +124,6 @@ private:
     BusinessRuntimeProfile m_businessProfile;
     bool m_businessRestartRequested = false;
     HealthService m_health;
-    ModuleRegistry m_modules;
     std::unique_ptr<transport::IHttpTransport> m_transport;
     std::shared_ptr<const ISecretProvider> m_secrets;
     std::shared_ptr<ScopeRuntime> m_scopeRuntime;
@@ -191,7 +188,7 @@ private:
     std::unique_ptr<EventHistoryRecoveryService> m_eventHistoryRecovery;
     std::unique_ptr<EventHistoryRecoveryService> m_alarmEventRecovery;
     std::unique_ptr<RealtimePointWebSocketApi> m_realtimePointWebSocketApi;
-    bool m_modulesRegistered = false;
+    bool m_businessProfileBound = false;
     bool m_routesRegistered = false;
     bool m_controlStartupReconciled = false;
     bool m_started = false;
