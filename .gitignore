@@ -21,6 +21,7 @@ desktop.ini
 /data/
 /runtime/
 /output/
+/outputs/
 /logs/
 /tmp/
 /.cache/
