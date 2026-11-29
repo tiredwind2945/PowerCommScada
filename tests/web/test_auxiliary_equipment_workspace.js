@@ -14,7 +14,7 @@ const {harness,savedDraft,flush}=require('./test_engineering_flow.js');
  app.evaluate("state.engineering.browsingPublished=false;renderEngineering()");
  assert.equal(app.window.equipmentContext.readOnly,true,'unified setup entry without a draft reads the published directory');
  assert.equal(app.window.equipmentContext.revisionId,'live-1');
- app.evaluate("state.opsProjectId='project-1';openAuxiliaryEngineering({projectId:'project-1',equipmentId:'equipment-27',screenId:'floor-2',revisionId:'live-1',target:'placement'})");await flush();
+ app.evaluate("opsState.projectId='project-1';openAuxiliaryEngineering({projectId:'project-1',equipmentId:'equipment-27',screenId:'floor-2',revisionId:'live-1',target:'placement'})");await flush();
  assert.equal(app.evaluate('state.engineering.view'),'equipment');
  assert.equal(app.window.equipmentContext.initialTab,'location');
  assert.equal(app.window.equipmentContext.openReference.equipmentId,'equipment-27');

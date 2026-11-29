@@ -33,9 +33,13 @@ const context = vm.createContext({AbortController, AbortSignal, queueMicrotask, 
 (async () => {
   const dataContexts = [];
   const alarmContexts = [];
+  let runtimeResets = 0, runtimeDisposals = 0;
   context.controllerInitial = initialController({element, session, window, workspace:"ops",
-    views:{updateDataBrowser(value){dataContexts.push(value);},
+    views:{resetOps(){runtimeResets++;}, disposeOps(){runtimeDisposals++;},
+      updateDataBrowser(value){dataContexts.push(value);},
       updateAlarmRuntime(value){alarmContexts.push(value);}}});
+  const initial = context.controllerInitial;
+  initial.context = {...initial.context, business:"central", runtimeSelection:{current:null}};
   vm.runInContext(source, context);
   context.controllerInitial.update = value => {context.nextControllerProps=value;vm.runInContext("update(nextControllerProps)",context);};
   const assertAlarmContext = (visible, token, entry) => {
@@ -77,15 +81,36 @@ const context = vm.createContext({AbortController, AbortSignal, queueMicrotask, 
   element("#ops-tab-realtime").trigger("click");
   assert.equal(dataContexts.at(-1).visible, true);
   assert.equal(dataContexts.at(-1).mode, "realtime");
-  context.controllerInitial.visible = false;
-  context.controllerInitial.update(context.controllerInitial);
+  dataContexts.at(-1).onProjectChanged("project-1");
+  vm.runInContext(`opsState.configurationReference = {pointId:"current-point"};
+    opsState.publicationTarget = {projectId:"project-1", revisionId:"live", channelId:"input"};
+    renderRoute();`, context);
+  assert.equal(initial.context.runtimeSelection.current.actorUserId, "operator-1");
+  const resets = runtimeResets;
+  initial.visible = false;
+  initial.update(initial);
+  assert.equal(runtimeResets, resets + 1, "leaving the route releases the runtime roots");
   assert.equal(element("#workspace-panel").hidden, true, "hiding the workspace closes its host panel");
-  context.controllerInitial.visible = true;
-  context.controllerInitial.context = {...context.controllerInitial.context, modules:[]};
-  context.controllerInitial.update(context.controllerInitial);
+  initial.visible = true;
+  initial.update(initial);
+  assert.equal(dataContexts.at(-1).projectId, "project-1", "same-session return keeps the project selection");
+  assert.equal(dataContexts.at(-1).runtimeReference.pointId, "current-point");
+  initial.context = {...initial.context, requestGeneration:2};
+  initial.update(initial);
+  assert.equal(dataContexts.at(-1).projectId, "project-1", "same actor restores the authorized-directory lookup hint");
+  assert.equal(dataContexts.at(-1).publicationTarget.revisionId, "live");
+  assert.equal(dataContexts.at(-1).runtimeReference, null, "a new generation clears the old point action");
+  initial.session = {...initial.session, user:{userId:"operator-2"}, csrfToken:"second-actor"};
+  initial.update(initial);
+  assert.equal(dataContexts.at(-1).projectId, "", "a new actor gets no prior project hint");
+  assert.equal(dataContexts.at(-1).publicationTarget, null);
+  assert.equal(dataContexts.at(-1).openPoint, null);
+  initial.context = {...initial.context, modules:[]};
+  initial.update(initial);
   assert.equal(element("#workspace-panel").hidden, true, "absent capability assembly stays closed");
   assert.equal(element("#scada-capability-unavailable").hidden, false);
   vm.runInContext("deactivate(); dispose()", context);
+  assert.equal(runtimeDisposals, 1);
   const renderCount = dataContexts.length;
   context.controllerInitial.update(context.controllerInitial);
   assert.equal(dataContexts.length, renderCount, "a disposed controller cannot resume the data workspace");

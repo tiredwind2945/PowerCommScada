@@ -14,7 +14,7 @@ function controllerSource() {
   function instrument(relative, marker, source) {
     const file = path.join(webRoot, relative);
     const code = fs.readFileSync(file, 'utf8').replace(/^import \{([^}]+)\} from '([^']+)';\n/gm, (_, names, specifier) => {
-      if (names !== 'mountEngineeringWorkspace') {
+      if (!['mountEngineeringWorkspace', 'mountOpsWorkspace'].includes(names)) {
         imports.add(`import {${names}} from ${JSON.stringify(path.resolve(path.dirname(file), specifier))};`);
       }
       return '';
@@ -29,10 +29,15 @@ function controllerSource() {
       'pollSimplePublication', 'prepareSimplePublication', 'publishSimpleConfiguration', 'renderEngineering',
       'renderEngineeringView', 'renderSimpleEngineering', 'singlePageEngineering', 'stopSimplePolling'], ['forwardingLeaveHandler'])}
   `);
+  const ops = instrument('workspaces/ops/controller.js', '  return {reset, suspend,', `
+    Object.defineProperty(globalThis, 'opsState', {get: () => state});
+    ${bindings(['openHistory', 'returnToDevice'])}
+  `);
   const host = instrument('hosts/scada/controller.js', '  update(initial);', `
+    const ui = views;
     Object.defineProperty(state, 'engineering', {get: () => globalThis.engineeringState});
     ${bindings(['activeModules', 'callbacks', 'canNavigate', 'deactivate', 'dispose', 'navigate',
-      'openOpsHistory', 'renderRoute', 'returnToAuxiliaryDevice', 'state', 'ui', 'update'], ['currentPath', 'sessionBusiness'])}
+      'renderRoute', 'state', 'ui', 'update'], ['currentPath', 'sessionBusiness'])}
   `);
   const dependencies = [...imports].join('\n');
   const names = [...dependencies.matchAll(/import\s*\{([^}]+)\}/g)]
@@ -41,7 +46,7 @@ function controllerSource() {
   const bundled = buildSync({stdin:{contents:dependencies + `\nexport {${names.join(',')}};`, resolveDir:webRoot},
     bundle:true, write:false, format:'iife', globalName:'controllerDependencies', platform:'browser',
     logLevel:'silent'}).outputFiles[0].text;
-  return `${bundled}\nconst {${names.join(',')}} = controllerDependencies;\n${engineering}\n${host}
+  return `${bundled}\nconst {${names.join(',')}} = controllerDependencies;\n${engineering}\n${ops}\n${host}
 globalThis.addEventListener ??= window.addEventListener.bind(window);
 globalThis.removeEventListener ??= () => {};
 globalThis.setTimeout ??= window.setTimeout.bind(window);

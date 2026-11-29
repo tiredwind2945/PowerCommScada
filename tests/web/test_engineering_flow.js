@@ -514,7 +514,7 @@ if (require.main === module) (async () => {
   assert.equal(restoredDispatch.writes('/api/v1/publication-tasks/dispatch').length, 0, 'restoration only reads the original task');
 
   const deviceHandoff = await harness(createEngineeringWorkflow, {drafts:[savedDraft("device-draft")],autoStartEditing:false});
-  deviceHandoff.evaluate(`state.opsProjectId='project-1';openAuxiliaryEngineering({projectId:'project-1',equipmentId:'equipment-27',equipmentName:'二层风机',screenId:'floor-2',revisionId:'live-1',target:'placement'})`);
+  deviceHandoff.evaluate(`opsState.projectId='project-1';openAuxiliaryEngineering({projectId:'project-1',equipmentId:'equipment-27',equipmentName:'二层风机',screenId:'floor-2',revisionId:'live-1',target:'placement'})`);
   await flush();
   assert.equal(deviceHandoff.evaluate("state.engineering.view"),'placement');
   assert.equal(deviceHandoff.evaluate("state.engineering.browsingPublished"),true);
@@ -533,9 +533,9 @@ if (require.main === module) (async () => {
   assert.equal(deviceHandoff.evaluate("state.engineering.selectedProjectId"),'project-2');
   assert.equal(deviceHandoff.acquisition.channel.revisionId,'','switching project cannot retain the old project draft');
   assert.equal(deviceHandoff.evaluate("state.engineering.openReference.equipmentId"),'other-device');
-  deviceHandoff.evaluate("state.engineering.pendingSources={};state.engineering.pendingEdits=false;state.opsOpenPoint={projectId:'project-1',equipmentId:'equipment-27',pointId:'point-27',history:true};state.opsView='history';returnToAuxiliaryDevice(state.opsOpenPoint)");
-  assert.equal(deviceHandoff.evaluate("state.opsView"),'screen');
-  assert.equal(deviceHandoff.evaluate("state.opsReturnReference.equipmentId"),'equipment-27');
+  deviceHandoff.evaluate("state.engineering.pendingSources={};state.engineering.pendingEdits=false;opsState.openPoint={projectId:'project-1',equipmentId:'equipment-27',pointId:'point-27',history:true};opsState.view='history';returnToDevice(opsState.openPoint)");
+  assert.equal(deviceHandoff.evaluate("opsState.view"),'screen');
+  assert.equal(deviceHandoff.evaluate("opsState.returnReference.equipmentId"),'equipment-27');
 
 
   const preparingRace = await harness(createEngineeringWorkflow, {drafts: [savedDraft("restore-preparing")], restoredTask: pendingTask("stale-preparing", "restore-preparing"), restoredStatuses: ["actual_unknown"], deferRestoration: true, deferArtifact: true});

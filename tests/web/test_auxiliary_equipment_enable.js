@@ -16,7 +16,7 @@ const {harness,savedDraft,flush}=require('./test_engineering_flow.js');
  const click=app.window.equipmentContext.onPublish;
  click('equipment-draft');click('equipment-draft');await clickReady(app);
  assert.equal(app.writes('/api/v1/publication-tasks/dispatch').length,1);assert.equal(app.evaluate('state.engineering.flow.openMonitor'),true);
- await app.poll();assert.equal(app.project.activeRevisionId,'equipment-draft');assert.equal(app.evaluate('state.opsView'),'screen');
+ await app.poll();assert.equal(app.project.activeRevisionId,'equipment-draft');assert.equal(app.evaluate('opsState.view'),'screen');
  for(const mutation of ["activeModules.delete('equipment')","activeModules.delete('configuration')","state.engineering.flow.publishDenied=true","state.engineering.flow.phase='unknown'","state.engineering.browsingPublished=true","state.engineering.pendingEdits=true","state.engineering.pendingSources.control=true","state.engineering.view='setup'","state.epoch++","state.session.user.userId='different-actor'","state.engineering.projects[0].status='archived'"]){
   const guarded=await fixture(),stale=guarded.window.equipmentContext.onPublish;guarded.evaluate(mutation);stale('equipment-draft');await clickReady(guarded);assert.equal(guarded.writes('/api/v1/publication-tasks/dispatch').length,0,mutation);
  }

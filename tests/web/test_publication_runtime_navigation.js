@@ -23,7 +23,7 @@ const {harness,savedDraft,flush} = require('./test_engineering_flow.js');
   assert.equal(app.evaluate('currentPath'),'/engineering','pending editor acknowledgement must keep navigation blocked');
   app.evaluate(`engineeringPendingChanged(false,'setup');`);await flush();
   assert.equal(app.evaluate('currentPath'),'/ops',`${business}: completion resumes navigation when editor acknowledgement clears`);
-  assert.equal(app.evaluate('state.opsView'),'realtime','publication opens the live point table');
+  assert.equal(app.evaluate('opsState.view'),'realtime','publication opens the live point table');
   assert.equal(app.evaluate('window.runtimeContext.projectId'),'project-1');
   assert.ok(app.evaluate('window.runtimeContext.refreshVersion')>0,'new publication invalidates the previous runtime view');
  }
