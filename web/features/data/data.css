@@ -257,7 +257,7 @@
 .pc-runtime-tree-list{max-height:242px;overflow:auto;margin:1px 0 2px 13px;padding:0 0 0 7px;border-left:1px solid var(--pc-theme-line,#dce5ee);scrollbar-width:thin;scrollbar-color:#b9c8d7 transparent}
 .pc-runtime-tree-item{display:flex;align-items:center;gap:4px;width:100%;min-width:0;height:auto;min-height:var(--pc-compact-size,34px);border:0;border-radius:6px;background:transparent;color:var(--pc-theme-muted,#445a72);text-align:left;padding:6px 6px}
 .pc-runtime-tree-item:hover{background:var(--pc-theme-surface-subtle,#f1f6fc)}
-.pc-runtime-tree-item[aria-current=page]{background:var(--pc-theme-surface-subtle,#e5f0fd);color:var(--pc-theme-link,#1c5da7);font-weight:650}
+.pc-runtime-tree-item[aria-current=page]{background:var(--pc-theme-surface-subtle,#e5f0fd)}
 .pc-runtime-tree-name{min-width:0;flex:1;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc-runtime-tree-name small{font-size:10px;color:var(--pc-theme-muted,#6b8096)}
 .pc-runtime-tree-state{display:inline-flex;align-items:center;gap:3px;flex:none;font-size:10px;font-weight:500;line-height:20px;white-space:nowrap;color:var(--pc-theme-muted,#65788b)}
