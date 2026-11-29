@@ -1,8 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {publicationRestoreDenied, publicationEditingLocked, resolvePublicationReviewFailure} from '../features/project/publication-recovery.mjs';
+import {createPublicationRecovery, createPublicationState, publicationRestoreDenied, publicationEditingLocked, resolvePublicationReviewFailure} from '../features/project/publication-recovery.mjs';
 
 const task = {projectId:'project',publicationId:'original',revisionId:'draft',nodeId:'node',status:'pending_authorization'};
+test('the existing task discovered on conflict is polled after the lookup releases its guard', async () => {
+  const flow = {...createPublicationState(), relatedPublicationId:task.publicationId};
+  const calls = [];
+  const completed = {...task, status:'completed'};
+  flow.client = {
+    queryById:async id => {calls.push(id); return {...task, status:'activating'};},
+    query:async original => {calls.push(original.publicationId); return completed;},
+  };
+  let finish;
+  const settled = new Promise(resolve => {finish=resolve;});
+  const recovery = createPublicationRecovery({scope:()=>({flow,projectId:task.projectId,current:()=>true}), onChange(){},
+    onTask:result=>{if (result === completed) finish();}});
+  await recovery.related();
+  await settled;
+  assert.equal(flow.phase, 'completed');
+  assert.deepEqual(calls, ['original','original']);
+  assert.equal(flow.pollTimer, null);
+});
+
+test('a task read from a former engineering scope cannot change the current display', async () => {
+  const flow = {...createPublicationState(), task, phase:'waiting'};
+  let current = true, complete;
+  flow.client = {query:() => new Promise(resolve => {complete=resolve;})};
+  const recovery = createPublicationRecovery({scope:()=>({flow,projectId:task.projectId,current:()=>current}),
+    onTask:()=>assert.fail('stale task must not reach the view')});
+  const pending = recovery.poll();
+  current = false;
+  complete({...task,status:'completed'});
+  await pending;
+  assert.equal(flow.phase, 'waiting');
+  assert.equal(flow.querying, false);
+});
 test('only a definite publication permission denial without an attempted dispatch permits draft editing',()=>{
   const denied={status:403,code:'PUBLICATION_ACCESS_DENIED'};
   assert.equal(publicationRestoreDenied(denied),true);

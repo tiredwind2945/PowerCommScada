@@ -251,7 +251,10 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     current();
     if (!reviews.has(review) || consumed.has(review)) throw new EngineeringFlowError('配置检查已过期，请重新点击发布。', 409);
     consumed.add(review);
-    const task = review.task;
+    return dispatchTask(review.task);
+  }
+  async function dispatchTask(task) {
+    requireValid(task.projectId === projectId && validId(task.publicationId) && validId(task.nodeId) && task.status === 'pending_authorization');
     const accepted = await post('/api/v1/publication-tasks/dispatch', {publicationId: task.publicationId, nodeId: task.nodeId});
     requireValid(accepted.accepted === true && accepted.publicationId === task.publicationId);
     return task;
@@ -273,5 +276,5 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     const accepted = await post('/api/v1/publication-tasks/reconcile', {publicationId: task.publicationId, nodeId: task.nodeId});
     requireValid(accepted.accepted === true && accepted.publicationId === task.publicationId);
   }
-  return {artifactVersions:(revisionId,nodeId)=>get('/api/v1/draft-artifacts',{revisionId,nodeId}), listDrafts, readDraft, createDraft, targets, prepare, reviewExisting, currentTask, restoreTask, dispatch, cancel, query, queryById, reconcile};
+  return {artifactVersions:(revisionId,nodeId)=>get('/api/v1/draft-artifacts',{revisionId,nodeId}), listDrafts, readDraft, createDraft, targets, prepare, reviewExisting, currentTask, restoreTask, dispatch, dispatchTask, cancel, query, queryById, reconcile};
 }

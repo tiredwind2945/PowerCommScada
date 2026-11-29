@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {publicationPresentation,canReviewSavedForwardSetup,singlePageView} from '../features/project/publication-presentation.mjs';
+import {publicationPresentation,publicationVersions,canReviewSavedForwardSetup,singlePageView} from '../features/project/publication-presentation.mjs';
+
+test('a node receipt does not update the displayed draft or central revision', () => {
+  const task = {nodeId:'node',revisionId:'candidate',status:'node_applied_pending_commit'};
+  const versions = {draftRevisionId:'candidate',activeRevisionId:'previous',task};
+  assert.deepEqual(publicationVersions(versions), {draft:'candidate',published:'previous',applied:'node · candidate（待中心确认）'});
+  assert.equal(publicationVersions({...versions, task:{...task,status:'actual_unknown'}}).applied, '未核验');
+  const batch = {nodes:[{nodeId:'a',appliedProof:{configRevision:'candidate'}},{nodeId:'b'}]};
+  assert.deepEqual(publicationVersions({...versions,batch}), {draft:'candidate',published:'previous',applied:'1 / 2 个节点已有应用回执'});
+});
 
 test('review and a rejected pending task stay in the publication step until explicitly returning',()=>{
   const review=publicationPresentation({phase:'review'},{view:'publication',showOriginal:true});

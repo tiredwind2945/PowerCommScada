@@ -39,6 +39,7 @@ import {completeAddressSamples} from './quick-forward-address-review.mjs';
 import {ipValid} from '../../shared/validation/host.mjs';
 import {IpAddressInput} from '../../shared/ui/IpAddressInput.jsx';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
+import {PublishedConfiguration} from './PublishedConfiguration.jsx';
 import {PublishedSummary} from './PublishedSummary.jsx';
 import {SemanticReview} from './../../features/point-recognition/SemanticReview.jsx';
 import {StateDefaultsPage} from './StateDefaultsPage.jsx';
@@ -159,6 +160,7 @@ export function ProjectSetup({context}) {
   const [buildAdvance,setBuildAdvance]=useState('');
   const [auxiliaryPage,setAuxiliaryPage]=useState(false),[auxiliaryPending,setAuxiliaryPending]=useState(false);
   const [pointPage,setPointPage]=useState(false),[pointEditing,setPointEditing]=useState(false),[pointChannel,setPointChannel]=useState('');
+  const resumeSetupSection=useRef('');
   const pointSources=loaded?.setup?.sources||[];
   const pointGroups=collectionChannelGroups(pointSources);
   const selectedPointChannel=pointSources.some(source=>source.channelId===pointChannel)?pointChannel:(pointGroups[0]?.items[0]?.channelId||'');
@@ -169,7 +171,11 @@ export function ProjectSetup({context}) {
   useEffect(()=>()=>{current.current=false;serial.current++;},[]);
   const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(current.current)setMessage('正在核对本次保存结果，请稍候…');}}):createSetupClient({actorUserId:context.actorUserId,projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.actorUserId,context.localForward]);
   useEffect(()=>{callbacks.current.onPendingChange?.(stationPending||busy||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen);},[stationPending,busy,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen]);
-  useEffect(()=>{setPointPage(false);setPointEditing(false);setPointChannel('');setStatePage(false);setStatePageDirty(false);setAuxiliaryPage(false);setChannelEditor(null);setChannelRemoval(null);setBatchImport(false);},[context.revisionId,context.project?.projectId,context.epoch]);
+  useEffect(()=>{
+    setPointPage(false);
+    setPointEditing(false);setPointChannel('');setStatePage(false);setStatePageDirty(false);
+    setAuxiliaryPage(false);setChannelEditor(null);setChannelRemoval(null);setBatchImport(false);
+  },[context.revisionId,context.project?.projectId,context.epoch]);
   useEffect(()=>{if(!dirty&&!importProgress&&!receiverPending&&!statePageDirty&&!stateSaveUnknown&&!stateApplyPending&&!stateExternalPending&&!pointEditing&&!auxiliaryPending&&!batchImport)return;const warn=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,importProgress,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,batchImport]);
   async function load(id=context.revisionId,{preserveMessage=false}={}){
     if(!client||!id||busyRef.current)return;
@@ -516,6 +522,16 @@ export function ProjectSetup({context}) {
   const pdfStructure=!!loaded?.setup?.auxiliaryDraft&&loaded.setup.drawings.some(f=>f.format==='pdf');
   const needsDraft=project?.activeRevisionId&&!context.revisionId;
   const chooseDraft=!context.revisionId&&context.drafts?.length>0&&(context.drafts.length>1||context.draftMore);
+  useEffect(()=>{
+    const section=resumeSetupSection.current;
+    if(!section||!context.visible||context.loading||disabled||!context.revisionId||loaded?.revisionId!==context.revisionId)return;
+    resumeSetupSection.current='';
+    if(section==='points'){setPointPage(true);return;}
+    if(!loaded.setup){setMessage('当前编辑版本缺少采集配置资料。');setFailure(true);return;}
+    if(section==='station')setStationEditing(true);
+    if(section==='states')setStatePage(true);
+    if(section==='history')setAdvancedOpen(true);
+  },[context.visible,context.loading,context.revisionId,disabled,loaded]);
   const runtimeTarget=context.runtimeReference&&!context.runtimeReference.destinationId?runtimeFocus(context.runtimeReference,{projectId:context.project?.projectId,activeRevisionId:context.project?.activeRevisionId,channels:data.sources}):null;
   useEffect(()=>{
     if(runtimeTarget?.status!=='found'||busy||!context.visible)return;
@@ -670,6 +686,22 @@ export function ProjectSetup({context}) {
   const stateAvailable=sharedAcquisition&&context.revisionId&&loaded?.setup;
   const stateNavigationBlocked=statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending;
   const pageNavigationBlocked=disabled||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||stateNavigationBlocked;
+  const canPrepareSettings=needsDraft&&!!context.onStartEditing;
+  function editSetupSection(section){
+    if(pageNavigationBlocked||dirty)return;
+    setAdvancedOpen(false);
+    if(!context.revisionId){
+      if(!canPrepareSettings)return;
+      resumeSetupSection.current=section;
+      setPointPage(false);
+      void callbacks.current.onStartEditing?.();
+      return;
+    }
+    if(section==='station')setStationEditing(true);
+    if(section==='states'){
+      setStatePage(true);setPointPage(false);if(auxiliaryPage)closeAuxiliary();setMessage('');setFailure(false);
+    }
+  }
   const buildAcquisition=context.buildPath&&!context.auxiliarySetup&&!pointPage&&!statePage&&!auxiliaryPage;
   const buildReady=canReviewSavedForwardSetup({loaded,revisionId:context.revisionId,dirty,uncertain,forwardingRequired:false})
     &&data.sources.length>0&&data.sources.every(source=>sourceHasPoints(source));
@@ -741,26 +773,29 @@ export function ProjectSetup({context}) {
       {context.buildPublishing?'启用完成后进入本站监控。':stationEditing?null:buildReady?'已读取当前草稿中的采集配置，可继续核对设备。':'为采集装置导入点表、填写 IP，检查通过后进入设备核对。'}
     </AuxiliaryBuildPath>}
     {(pointPage||statePage)&&!centralHeaderSlot&&projectHeader}
-    {sharedAcquisition&&ready&&!chooseDraft&&!importingBuildPoints&&<AcquisitionHeader page={pointPage?'points':statePage||auxiliaryPage?'advanced':'acquisition'} blocked={pageNavigationBlocked} pointsDisabled={!context.revisionId||pageNavigationBlocked||dirty}
-      onAcquisition={()=>{setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
+    {sharedAcquisition&&ready&&!chooseDraft&&!importingBuildPoints&&<AcquisitionHeader page={pointPage?'points':statePage||auxiliaryPage?'advanced':'acquisition'} blocked={pageNavigationBlocked} pointsDisabled={(!context.revisionId&&!needsDraft)||pageNavigationBlocked||dirty}
+      onAcquisition={()=>{resumeSetupSection.current='';setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       onPoints={()=>{if(!pointPage)setPointChannel(pointGroups[0]?.items[0]?.channelId||'');setPointPage(true);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       actions={<AcquisitionChannelActions sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources}
         toolbarActions={<>{context.localForward&&backupControl}{!context.localForward&&<IconButton label="高级配置" className="ps-advanced-button" icon={<GearSix size={18}/>} help="站点信息、状态含义和历史保存期限" disabled={pageNavigationBlocked||dirty} onClick={()=>setAdvancedOpen(true)}/>}</>}
         onAdd={addSource} onBatchImport={()=>setBatchImport(true)}/>}/>}
     {advancedOpen&&<AcquisitionAdvancedSettings business={business} blocked={pageNavigationBlocked||dirty}
-      stateDisabled={!stateAvailable||disabled||dirty||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||statePageDirty||stateApplyPending}
-      onStationInfo={loaded?.setup?.stationInfo?()=>{setAdvancedOpen(false);setStationEditing(true);}:undefined}
+      stateDisabled={!stateAvailable&&!canPrepareSettings}
+      onStationInfo={canPrepareSettings||stateAvailable?()=>editSetupSection('station'):undefined}
       historyRetentionDays={data.historyRetentionDays??1095}
-      historyEditingRequired={!context.revisionId}
-      onEditHistory={context.onStartEditing?()=>{setAdvancedOpen(false);callbacks.current.onStartEditing?.();}:undefined}
+      editingRequired={!context.revisionId}
+      onEditHistory={canPrepareSettings?()=>editSetupSection('history'):undefined}
       onHistoryRetentionDays={days=>{const next=structuredClone(inputRef.current);next.historyRetentionDays=days;edit(next);setMessage('历史数据保存期限已修改，请保存并生效。');}}
       onClose={()=>setAdvancedOpen(false)}
-      onStateDefaults={()=>{setAdvancedOpen(false);setStatePage(true);setPointPage(false);if(auxiliaryPage)closeAuxiliary();setMessage('');setFailure(false);}}
+      onStateDefaults={()=>editSetupSection('states')}
       />}
     {stationEditing&&loaded?.setup&&<StationInformationEditor state={loaded} client={client} onPendingChange={setStationPending} onClose={()=>setStationEditing(false)} onSaved={stationInfoSaved}/>}
-    <PublicationProgress progress={context.publicationProgress||pipelineProgress} onContinue={context.onPublicationRecovery}/>
+    <PublicationProgress progress={context.publicationProgress||pipelineProgress} versions={context.publicationVersions} onContinue={context.onPublicationRecovery}/>
     {stateExternalPending&&!statePage&&<p className="ps-message" role="status">本工程有待核查的状态含义写入；请先完成当前编辑，再进入状态含义预设核查。</p>}
     {statePage&&stateEditor}
+    {pointPage&&!statePage&&sharedAcquisition&&needsDraft&&!chooseDraft&&<PublishedConfiguration
+      context={{...context, section:'acquisition'}} pointMaintenance
+      onStartEditing={canPrepareSettings?()=>editSetupSection('points'):undefined}/>}
     {pointPage&&!statePage&&sharedAcquisition&&context.revisionId&&<section className="ps-point-maintenance" aria-label="采集点维护"><aside className="pc-point-tree" aria-label="采集通道"><div className="pc-point-tree__heading"><strong>采集通道</strong><span>{pointSources.length}</span></div><nav className="pc-point-tree__list" aria-label="按通道筛选">{pointGroups.map(group=><div key={group.key||'ungrouped'}>{group.name&&<span className="ps-channel-group">{group.name}</span>}{group.items.map(source=><button className="pc-point-tree__item" type="button" key={source.channelId} title={source.name||source.channelId} aria-pressed={selectedPointChannel===source.channelId} disabled={pointEditing} onClick={()=>setPointChannel(source.channelId)}>{source.name||source.channelId}</button>)}</div>)}</nav></aside>{selectedPointChannel?<ScadaPoints context={{...context.pointContext,revisionId:context.revisionId,business,editable:!!context.pointContext?.editable&&!disabled}} embedded drawer fixedChannelId={selectedPointChannel} channelOptions={pointSources.map(source=>({id:source.channelId,name:source.name||source.channelId}))} onEditorChange={setPointEditing}/>:<section className="eg-list-pane ps-point-placeholder"><div className="eg-empty"><strong>{loaded?.setup?'暂无采集通道':'正在读取采集通道'}</strong>{loaded?.setup&&<p>请先在采集配置中添加通道。</p>}</div></section>}</section>}
     {auxiliaryPage==='drawings'&&!statePage?<AuxiliaryDrawingImport key={`${project.projectId}:${context.revisionId}:${context.epoch}`} context={{...context,projectId:project.projectId,revisionId:context.revisionId,setupClient:client}} onClose={closeAuxiliary} onPendingChange={setAuxiliaryPending} onSaved={info=>{setLoaded(info);setInput(editable(info.setup));callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:false});}}/>:auxiliaryPage&&!statePage&&<ProjectSetup context={{...context,auxiliarySetup:true,onPendingChange:setAuxiliaryPending,onCloseAuxiliary:closeAuxiliary}}/>}
     {(configurationRecovery.length>0||recoveryError)&&<section className="ps-card ps-publication-recovery" aria-label="配置草稿与任务恢复"><h2>配置草稿与任务恢复</h2><p>{recoveryError||'发现原配置操作。核查只读取原状态，不会自动保存或发布。'}</p><button type="button" disabled={busy} onClick={()=>void (context.localForward?refreshConfigurationRecovery():recoverConfiguration('query'))}>核查原操作</button>{context.localForward&&configurationRecovery.map(record=><div key={record.draftId}><p>草稿 {record.draftId} · {record.state}</p>{!record.dispatchUncertain&&!record.replacementPending&&record.state==='draft'&&<button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>void recoverConfiguration('publish',record)}>继续发布已保存草稿</button>}{['draft','failed'].includes(record.state)&&!record.dispatchUncertain&&<><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>void recoverConfiguration('edit',record)}>恢复草稿编辑</button><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending} onClick={()=>void recoverConfiguration('discard',record)}>丢弃未发布草稿</button></>}</div>)}</section>}
