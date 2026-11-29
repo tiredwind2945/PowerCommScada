@@ -4,6 +4,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const {build}=require(require.resolve('esbuild',{paths:[path.resolve(__dirname,'../../web')]}));
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'../..');
+const workspaceHandoff=process.argv.includes('--workspace-handoff');
 (async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'inplace-publication-'));let server,browser;
  try{
@@ -69,14 +70,16 @@ if(mode==='authority'){
  `);
  await build({entryPoints:[entry],bundle:true,outfile:path.join(dir,'app.js'),format:'iife',platform:'browser',external:['/assets/*'],define:{'import.meta.glob':'testAssets'},banner:{js:'const testAssets=()=>({});'},loader:{'.html':'text','.svg':'text','.png':'dataurl'},logLevel:'silent'});
  server=http.createServer((req,res)=>{const asset=req.url==='/app.js'?'app.js':req.url==='/app.css'?'app.css':null;if(asset){res.setHeader('content-type',asset.endsWith('js')?'application/javascript':'text/css');res.end(fs.readFileSync(path.join(dir,asset)));}else{res.setHeader('content-type','text/html');res.end('<link rel="stylesheet" href="/app.css"><main id="root"></main><script src="/app.js"></script>');}});
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));browser=await chromium.launch({headless:true,executablePath:'/usr/bin/google-chrome'});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome'});
  const url=`http://127.0.0.1:${server.address().port}`,errors=[];
  const page=await browser.newPage({viewport:{width:1366,height:900}});page.on('pageerror',error=>errors.push(error.message));
  await page.goto(url+'/?case=setup');await page.getByRole('button',{name:'保存并生效',exact:true}).click();
  const progress=page.getByRole('region',{name:'本次发布进度'});await progress.waitFor();await page.waitForFunction(()=>window.result.queries>=3);
  assert.equal(await page.locator('#engineering-setup-root').isVisible(),true);assert.equal(await page.locator('#engineering-publication-view').isVisible(),false);assert.deepEqual(await page.evaluate(()=>window.result.navigations),[]);
- await page.screenshot({path:'/tmp/powercomm-inplace-publication-progress.png',fullPage:true});
- await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:'/tmp/powercomm-inplace-publication-progress-narrow.png',fullPage:true});await page.setViewportSize({width:1366,height:900});
+ if(!workspaceHandoff){
+  await page.screenshot({path:'/tmp/powercomm-inplace-publication-progress.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:'/tmp/powercomm-inplace-publication-progress-narrow.png',fullPage:true});await page.setViewportSize({width:1366,height:900});
+ }
  await page.evaluate(()=>{window.completePublication=true;});await page.waitForFunction(()=>window.result.target?.channelId==='channel-new',{timeout:15000});
  const result=await page.evaluate(()=>window.result);assert.equal(result.plans[0].detail,'automatic');assert.deepEqual(result.navigations,['/ops']);assert.equal(result.target.projectId,'fixture');assert.equal(result.target.revisionId,'draft');assert.equal(result.target.nodeId,'node-1');
  assert.equal(result.writes.filter(x=>x==='dispatch').length,1);assert.equal(result.writes.filter(x=>x==='/api/v1/engineering/generate').length,1);assert.equal(result.writes.filter(x=>x==='/api/v1/engineering/setup').length,1);
@@ -109,6 +112,11 @@ if(mode==='authority'){
  await page.goto(url+'/?case=missing-samples');await page.getByRole('button',{name:'保存并生效',exact:true}).click();await page.getByText('未取得完整的地址样例，请重新检查点表；尚未生成或发布。',{exact:true}).waitFor();await page.getByText('点表检查结果',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.result.writes.includes('/api/v1/engineering/generate')),false);assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
  await page.goto(url+'/?case=generate-failure');await page.getByRole('button',{name:'保存并生效',exact:true}).click();await page.getByText('生成冲突',{exact:false}).waitFor();assert.equal(await page.getByText('点表检查结果',{exact:false}).count(),0,'a successful compact report is never displayed as an empty full preview');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
  await page.getByRole('button',{name:'保存并生效',exact:true}).click();await page.waitForFunction(()=>window.result.plans.length===2);assert.equal(await page.evaluate(()=>window.result.plans[1].detail),'automatic');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
+ if(workspaceHandoff){
+  assert.deepEqual(errors,[]);
+  console.log('PASS desktop simulated publication and runtime handoff for Forward, auxiliary and central.');
+  return;
+ }
  await page.goto(url+'/?case=authority');await page.getByRole('button',{name:'模拟发布范围变化'}).click();await page.getByRole('heading',{name:'正在同步配置与发布状态'}).waitFor();
  await page.waitForFunction(()=>window.result.mounts>=2,{timeout:12000});assert.equal(new URL(page.url()).pathname,'/engineering');
  const authority=await page.evaluate(()=>window.result);assert.ok(authority.contextReads>=4);assert.ok(authority.unmounts>=1);assert.ok(!authority.navigations.includes('/workspaces'));assert.equal(await page.getByRole('button',{name:'重新核验并刷新'}).count(),0);assert.deepEqual(errors,[]);

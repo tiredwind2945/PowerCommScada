@@ -1,5 +1,8 @@
 {
   "name": "powercommscada-e2e",
   "private": true,
+  "scripts": {
+    "test:workspace": "node run_inplace_publication_browser.cjs --workspace-handoff && node run_runtime_workspace_browser.cjs"
+  },
   "devDependencies": {"playwright": "1.62.1"}
 }

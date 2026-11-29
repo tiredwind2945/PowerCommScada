@@ -1,8 +1,68 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createPublicationRecovery, createPublicationState, publicationRestoreDenied, publicationEditingLocked, resolvePublicationReviewFailure} from '../features/project/publication-recovery.mjs';
+import {publicationCacheKey, readPublicationCache} from '../features/project/publication-cache.mjs';
 
 const task = {projectId:'project',publicationId:'original',revisionId:'draft',nodeId:'node',status:'pending_authorization'};
+
+test('manual dispatch with a lost reply keeps the exact task locked for both entry points', async t => {
+  const prefix = 'powercomm:';
+  const keys = [];
+  const data = new Map();
+  const storage = {getItem:key => data.get(key) ?? null, setItem:(key, value) => data.set(key, value),
+    removeItem:key => data.delete(key)};
+  const properties = Object.getOwnPropertyDescriptors(globalThis);
+  Object.defineProperties(globalThis, {
+    localStorage:{value:storage, configurable:true},
+    sessionStorage:{value:null, configurable:true},
+    navigator:{value:{locks:{request:async (key, _options, callback) => {
+      keys.push(key);
+      return callback({name:key});
+    }}}, configurable:true},
+  });
+  t.after(() => {
+    for (const name of ['localStorage','sessionStorage','navigator']) {
+      if (properties[name]) Object.defineProperty(globalThis, name, properties[name]);
+      else delete globalThis[name];
+    }
+  });
+  const actor = 'operator';
+  const first = createPublicationState();
+  const reads = [];
+  let dispatches = 0;
+  const client = {
+    dispatchTask:async candidate => {
+      assert.equal(candidate, task);
+      assert.equal(readPublicationCache(actor, task.projectId).dispatchAttempted, true);
+      dispatches++;
+      throw Error('下发结果未知');
+    },
+    dispatch:async () => assert.fail('the reviewed entry must not dispatch the original task again'),
+    query:async original => {
+      reads.push(original.publicationId);
+      assert.equal(original.nodeId, task.nodeId);
+      return task;
+    },
+    queryById:async () => assert.fail('known original task must be queried by its full identity'),
+  };
+  const mount = flow => createPublicationRecovery({
+    scope:() => ({flow, actor, projectId:task.projectId, current:() => true}),
+    createClient:() => client, onChange(){}, onTask(){},
+    onError:() => true,
+  });
+  const manual = mount(first);
+  await manual.submit({task, manual:true});
+  assert.equal(first.phase, 'waiting');
+  await manual.lookup(task.publicationId);
+  assert.equal(first.phase, 'waiting');
+
+  const reviewed = {...createPublicationState(), task, client, phase:'review'};
+  await mount(reviewed).submit({task, review:{task}});
+  assert.equal(reviewed.phase, 'waiting');
+  assert.equal(dispatches, 1);
+  assert.deepEqual(reads, [task.publicationId, task.publicationId]);
+  assert.deepEqual(keys, Array(2).fill(prefix + publicationCacheKey(actor, task.projectId)));
+});
 test('the existing task discovered on conflict is polled after the lookup releases its guard', async () => {
   const flow = {...createPublicationState(), relatedPublicationId:task.publicationId};
   const calls = [];
