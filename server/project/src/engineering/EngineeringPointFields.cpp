@@ -1,4 +1,5 @@
 #include "EngineeringPointFields.h"
+#include "powercomm/pointtable/PointTableImport.h"
 #include <QMap>
 #include <QSet>
 #include <QRegularExpression>
@@ -13,8 +14,7 @@ QString explicitNameUnit(const QString &name, LogicalPointType type) {
     return found.size()==1?*found.begin():QString{};
 }
 bool decimal(const QString &v,quint32 maximum,quint32 *out) {
-    if(v.isEmpty()||v.size()>10)return false;for(const auto c:v)if(c<'0'||c>'9')return false;
-    bool ok=false;const auto n=v.toULongLong(&ok);if(!ok||n>maximum)return false;*out=quint32(n);return true;
+    return v.size() <= 10 && powercomm::pointtable::PointTableImport::parseDecimal(v, maximum, out);
 }
 static const QMap<QString,QStringList> aliases={
     {"sourcePointId",{"sourcepointid","源点编码","测点编码","点编码"}},

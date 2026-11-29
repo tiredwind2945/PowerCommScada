@@ -26,13 +26,6 @@ QString pointType(int type) {
     default: return {};
     }
 }
-bool number(const QString &text,int maximum,int *out) {
-    if (text.isEmpty()) return false;
-    for (const auto c : text) if (c < u'0' || c > u'9') return false;
-    bool ok=false; const auto n=text.toULongLong(&ok);
-    if (!ok || n>quint64(maximum)) return false;
-    *out=int(n); return true;
-}
 }
 LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointImportRequest &request) {
     if(request.reimport)return reimportLocalForwardPoints(request);
@@ -142,11 +135,17 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
             addresses.insert(QString::number(point.value("address").toInt(-1))+":"+QString::number(point.value("typeId").toInt(-1)));
     }
     LocalForwardPointImportResult result; bool sawHeader=false; int width=0;
+    powercomm::pointtable::PointTableSequence sequence;
+    const auto sourceLabel = request.sheetName.isEmpty() ? QStringLiteral("点表") : request.sheetName;
     const auto consume=[&](const Reader::Record &record) {
         if (record.row<request.headerRow) return true;
         if (!record.errors.isEmpty()) { result=failure("CELL_INVALID",QStringLiteral("点表包含不支持的单元格"),record.row); return false; }
         if (!sawHeader) {
             sawHeader=true; width=record.cells.size();
+            if (const auto issue = sequence.readHeader(record.cells)) {
+                result = failure(issue->code, issue->message, record.row);
+                return false;
+            }
             for (int index : indexes) if (index>=record.cells.size()) {
                 result=failure("COLUMNS_INVALID",QStringLiteral("列映射超出表头范围"),record.row); return false;
             }
@@ -155,11 +154,15 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
         if (record.cells.size()!=width) {
             result=failure("ROW_INVALID",QStringLiteral("数据记录列数与表头不一致"),record.row); return false;
         }
+        if (const auto issue = sequence.readRow(record.cells, record.row, sourceLabel)) {
+            result = failure(issue->code, issue->message, record.row);
+            return false;
+        }
         if (++result.count>Reader::MaximumRows) { result=failure("ROW_LIMIT",QStringLiteral("点表超过 10000 条记录"),record.row); return false; }
         const auto cell=[&](const char *key) { return record.cells.value(request.columns.value(key).toInt(-1)); };
-        const auto name=cell("name").trimmed(); int address=0,type=request.defaultTypeId;
-        const bool validAddress=number(cell("address").trimmed(),16777215,&address);
-        const bool validType=request.defaultTypeId || number(cell("typeId").trimmed(),255,&type);
+        const auto name=cell("name").trimmed(); quint32 address=0,type=quint32(request.defaultTypeId);
+        const bool validAddress=Reader::parseDecimal(cell("address").trimmed(),16777215,&address);
+        const bool validType=request.defaultTypeId || Reader::parseDecimal(cell("typeId").trimmed(),255,&type);
         auto id=cell("id").trimmed();
         if (request.generateIds && validAddress && validType) {
             const auto source=request.channelId.toUtf8()+'\0'+QByteArray::number(address)+'\0'+QByteArray::number(type);
@@ -171,7 +174,7 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
         }
         ids.insert(id); addresses.insert(QString::number(address)+":"+QString::number(type));
         QJsonObject point{{"id",id},{"channelId",request.channelId},{"name",name},{"type",pointType(type)},
-                          {"address",address},{"typeId",type},{"enabled",true},{"sourceOrder",result.count},{"sourceSheet",request.sheetName},{"sourceSheetOrder",1}};
+                          {"address",int(address)},{"typeId",int(type)},{"enabled",true},{"sourceOrder",result.count},{"sourceSheet",request.sheetName},{"sourceSheetOrder",1}};
         if (request.columns.contains("unit")) point.insert("unit",cell("unit"));
         points.append(point); return true;
     };

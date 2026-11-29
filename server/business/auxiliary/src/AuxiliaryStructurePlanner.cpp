@@ -69,7 +69,7 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
      headerRow=header.row;
     }
     QStringList headers;QJsonArray samples;int nameColumn=-1,numberColumn=-1,contextColumn=-1,ordinalColumn=-1;bool seenHeader=false;int count=0;
-    EngineeringPointTableSequence sourceSequence;
+    powercomm::pointtable::PointTableSequence sourceSequence;
     auto consume=[&](const Import::Record &record){
      if(record.row<headerRow)return true;
      if(!seenHeader){seenHeader=true;headers=record.cells;

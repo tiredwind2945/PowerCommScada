@@ -389,7 +389,7 @@ struct Planner {
         const auto addressReview=sheetReview.value("address").toObject();
         bool headerSeen=false,pointNumberWarned=false,requiredSourceIoa=false;
         quint64 sequenceIndex=0;int excludedRows=0,ordinalColumn=-1,pointNumberColumn=-1,reportedNameColumn=-1;
-        EngineeringPointTableSequence sourceSequence;
+        powercomm::pointtable::PointTableSequence sourceSequence;
         auto consume=[&](const Import::Record &record) {
             if(++scanRows>11000){inputReadIncomplete=true;issue("FILE_ROW_LIMIT",QStringLiteral("单份点表超过 11000 记录扫描预算"),"mapping",channelId,fileId,record.row);return false;}
             if(record.row<headerRow)return true;

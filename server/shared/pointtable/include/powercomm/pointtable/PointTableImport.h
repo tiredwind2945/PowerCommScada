@@ -6,7 +6,9 @@
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 #include <functional>
+#include <optional>
 
 namespace powercomm::pointtable {
 
@@ -75,6 +77,7 @@ public:
         bool cancelled = false;
     };
     using Reader = std::function<ReadError(const std::function<bool(const Record &)> &)>;
+    static bool parseDecimal(QStringView text, quint32 maximum, quint32 *number);
     // Bounded format reader shared by the two hosts. No runtime model is built.
     static ReadError readRecords(const QByteArray &, QChar,
         const std::function<bool(const Record &)> &, const Callbacks & = {}, int maximumRecords = MaximumRows + 1);
@@ -87,4 +90,16 @@ public:
                                const Callbacks &callbacks = {});
 };
 
-} // namespace PowerCommForwarder
+// Independent of address mapping and recognition mode. One per import range.
+class PointTableSequence {
+public:
+    struct Issue { QString code; QString message; };
+    std::optional<Issue> readHeader(const QStringList &headers);
+    std::optional<Issue> readRow(const QStringList &cells, int row, const QString &label);
+    int ordinalColumn() const;
+private:
+    struct Column { int index; QString name; std::optional<quint32> previous; };
+    QVector<Column> columns_;
+};
+
+} // namespace powercomm::pointtable

@@ -54,7 +54,7 @@ bool inspectEngineeringInputSemantics(EngineeringInspectionTask &task,const QJso
             const auto format=file["format"].toString(),fileId=file["fileId"].toString();
             const int headerRow=file["headerRow"].toInt();
             QJsonObject mapping;QStringList headers;int rows=0;bool headerSeen=false,consistent=true;
-            EngineeringPointTableSequence sourceSequence;
+            powercomm::pointtable::PointTableSequence sourceSequence;
             auto consume=[&](const Import::Record &record) {
                 if(record.row>11000){consistent=false;return false;}
                 if(record.row<headerRow)return true;

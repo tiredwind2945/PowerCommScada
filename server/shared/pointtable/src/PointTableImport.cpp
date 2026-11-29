@@ -2,11 +2,23 @@
 
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringConverter>
 #include <QStringList>
 
 namespace powercomm::pointtable {
+bool PointTableImport::parseDecimal(QStringView text, quint32 maximum, quint32 *number)
+{
+    if (text.isEmpty()) return false;
+    for (const auto c : text) if (c < QChar('0') || c > QChar('9')) return false;
+    bool ok = false;
+    const auto parsed = text.toULongLong(&ok, 10);
+    if (!ok || parsed > maximum) return false;
+    *number = quint32(parsed);
+    return true;
+}
+
 PointTableImport::ReadError PointTableImport::readTextRecords(const QByteArray &bytes, int headerRow,
     const std::function<bool(const Record &)> &consume, const Callbacks &callbacks, int maximumRecords)
 {
@@ -175,18 +187,6 @@ bool jsonInteger(const QJsonValue &value, int minimum, int maximum)
         && value.toDouble() == double(value.toInt(-1));
 }
 
-bool decimal(const QString &text, quint32 maximum, quint32 *number)
-{
-    const QString input = text.trimmed();
-    if (input.isEmpty()) return false;
-    for (const auto c : input) if (c < QChar('0') || c > QChar('9')) return false;
-    bool ok = false;
-    const auto parsed = input.toULongLong(&ok, 10);
-    if (!ok || parsed > maximum) return false;
-    *number = quint32(parsed);
-    return true;
-}
-
 bool selectedChannel(const QJsonArray &channels, const QString &id, bool server)
 {
     int matches = 0;
@@ -347,9 +347,9 @@ PointTableImport::Result PointTableImport::buildRecords(const Request &request, 
         const QString id = value(QStringLiteral("id"));
         const QString name = value(QStringLiteral("name"));
         quint32 type = 0, inputIoa = 0, outputIoa = 0;
-        const bool typeValid = decimal(value(QStringLiteral("type")), 255, &type) && (type == 1 || type == 13);
-        const bool inputValid = decimal(value(QStringLiteral("inputIoa")), 16777215, &inputIoa);
-        const bool outputValid = decimal(value(QStringLiteral("outputIoa")), 16777215, &outputIoa);
+        const bool typeValid = parseDecimal(value(QStringLiteral("type")).trimmed(), 255, &type) && (type == 1 || type == 13);
+        const bool inputValid = parseDecimal(value(QStringLiteral("inputIoa")).trimmed(), 16777215, &inputIoa);
+        const bool outputValid = parseDecimal(value(QStringLiteral("outputIoa")).trimmed(), 16777215, &outputIoa);
         if (record.cells.size() != width) {
             error({}, QStringLiteral("ROW_COLUMN_COUNT"), QStringLiteral("数据记录列数与表头不一致"));
         } else {
@@ -421,5 +421,52 @@ PointTableImport::ReadError PointTableImport::readRecords(const QByteArray &byte
     if (exceeded) return {QStringLiteral("ROW_LIMIT_EXCEEDED"),
         maximumRecords == MaximumRows + 1 ? QStringLiteral("点表超过 10000 行") : QStringLiteral("点表超过 11000 记录扫描预算"), maximumRecords + 1, -1, false};
     return error;
+}
+
+std::optional<PointTableSequence::Issue> PointTableSequence::readHeader(const QStringList &headers) {
+    columns_.clear();
+    for (int index = 0; index < headers.size(); ++index) {
+        const auto name = QString(headers[index]).remove(QRegularExpression(QStringLiteral("\\s+")));
+        if (name != QStringLiteral("序号") && name != QStringLiteral("点号")) continue;
+        for (const auto &column : columns_)
+            if (column.name == name)
+                return Issue{"HEADER_AMBIGUOUS",QStringLiteral("%1列不唯一，请核对点表后重新导入").arg(name)};
+        columns_.append({index,name,std::nullopt});
+    }
+    return std::nullopt;
+}
+
+int PointTableSequence::ordinalColumn() const {
+    for (const auto &column : columns_)
+        if (column.name == QStringLiteral("序号")) return column.index;
+    return -1;
+}
+
+std::optional<PointTableSequence::Issue> PointTableSequence::readRow(
+    const QStringList &cells, int row, const QString &label) {
+    std::optional<Issue> result;
+    for (auto &column : columns_) {
+        const bool ordinal = column.name == QStringLiteral("序号");
+        quint32 value = 0;
+        const auto text = cells.value(column.index).trimmed();
+        if (text.size() > 10 || !PointTableImport::parseDecimal(text, ordinal ? 1000000 : 16777215, &value)) {
+            if (!result) result = Issue{ordinal ? "AUTO_ORDINAL_INVALID" : "POINT_NUMBER_INVALID",
+                QStringLiteral("%1 第 %2 行的%3为空或不是有效非负整数，请补全顺序后重新导入。")
+                    .arg(label).arg(row).arg(column.name)};
+            continue;
+        }
+        if (column.previous && value != *column.previous + 1 && !result) {
+            const quint32 expected = *column.previous + 1;
+            const auto missing = value > expected
+                ? QStringLiteral("，缺少 %1").arg(value == expected + 1 ? QString::number(expected)
+                    : QStringLiteral("%1～%2").arg(expected).arg(value - 1))
+                : QStringLiteral("，下一条应为 %1").arg(expected);
+            result = Issue{"POINT_NUMBER_SEQUENCE_GAP",
+                QStringLiteral("%1 第 %2 行的%3不连续：上一条为 %4，本条为 %5%6。请补全顺序后重新导入。")
+                    .arg(label).arg(row).arg(column.name).arg(*column.previous).arg(value).arg(missing)};
+        }
+        column.previous = value;
+    }
+    return result;
 }
 } // namespace powercomm::pointtable
