@@ -114,6 +114,8 @@ signals:
 
 private:
     bool startRecoveryReview(QString *error);
+    void startRuntimeJournals();
+    void stopServices();
     void stopNetworkJournal();
     bool registerModules(QString *error);
     void registerRoutes();
@@ -191,6 +193,7 @@ private:
     std::unique_ptr<RealtimePointWebSocketApi> m_realtimePointWebSocketApi;
     bool m_modulesRegistered = false;
     bool m_routesRegistered = false;
+    bool m_controlStartupReconciled = false;
     bool m_started = false;
     std::shared_ptr<RecoveryRuntimeState> m_recoveryRuntime;
     QStringList m_stopIssues;

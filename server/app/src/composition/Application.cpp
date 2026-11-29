@@ -125,6 +125,14 @@ public:
     }
 };
 
+AuthenticationHttpPolicy authenticationPolicy(const AppConfig::IdentitySettings &settings)
+{
+    AuthenticationHttpPolicy policy;
+    for (const QString &origin : settings.allowedOrigins)
+        policy.allowedOrigins.insert(origin);
+    return policy;
+}
+
 /// 所有业务接口统一挂在 /api/v1 之下（C-API-01）。
 const QString kHealthPath = QStringLiteral("/api/v1/health");
 const QString kLoginPath = QStringLiteral("/api/v1/auth/login");
@@ -304,9 +312,6 @@ bool Application::start(QString *error)
             if(error)*error=QStringLiteral("实例业务版本无法核验");return false;
         }
     }
-    const auto stopNodeTrustOnFailure=qScopeGuard([this] {
-        if(!m_started && m_nodeTrustRuntime)m_nodeTrustRuntime->stop();
-    });
     if(m_recoveryRuntime->fenced.load()){
         if(error)*error=QStringLiteral("应用已进入恢复维护，必须重建组合根后运行");
         return false;
@@ -317,7 +322,12 @@ bool Application::start(QString *error)
         return false;
     }
 
-    if (!m_config.recoveryReview.generationId.isEmpty()) return startRecoveryReview(error);
+    if (!m_config.recoveryReview.generationId.isEmpty()) {
+        if (startRecoveryReview(error))
+            return true;
+        stopServices();
+        return false;
+    }
 
     const auto profile = loadBusinessRuntimeProfile(m_config, error);
     if (!profile) return false;
@@ -338,17 +348,15 @@ bool Application::start(QString *error)
     if (!m_modules.startAll(error))
         return false;
 
+    auto rollback = qScopeGuard([this] { stopServices(); });
+
     if (m_config.identity.enabled) {
         if (!m_authentication) {
             m_authentication = createMySqlAuthenticationWorker(
                 m_config.identity, m_secrets, error);
         }
-        if (!m_authentication || !m_authentication->start(error)) {
-            if (m_authentication)
-                m_authentication->stop();
-            m_modules.stopAll();
+        if (!m_authentication || !m_authentication->start(error))
             return false;
-        }
         if (m_businessProfile.selected()) {
         if (!m_publicationPreparation) {
             QSet<QString> startupProjectIds;
@@ -362,12 +370,8 @@ bool Application::start(QString *error)
             m_publicationPreparation = createMySqlPublicationPreparationWorker(
                 m_config.identity, m_secrets, std::move(startupProjectIds), error,m_partitionBudget);
         }
-        if (!m_publicationPreparation || !m_publicationPreparation->start(error)) {
-            if (m_publicationPreparation) m_publicationPreparation->stop();
-            m_authentication->stop();
-            m_modules.stopAll();
+        if (!m_publicationPreparation || !m_publicationPreparation->start(error))
             return false;
-        }
         const auto recovered = m_publicationPreparation->recoverySummary();
         if (recovered.failedBeforeActivation
             || recovered.actualUnknownAfterActivation)
@@ -378,13 +382,8 @@ bool Application::start(QString *error)
         if (!m_draftArtifacts)
             m_draftArtifacts = createMySqlDraftArtifactWorker(
                 m_config.identity, m_secrets, m_partitionBudget);
-        if (!m_draftArtifacts || !m_draftArtifacts->start(error)) {
-            if (m_draftArtifacts) m_draftArtifacts->stop();
-            m_publicationPreparation->stop();
-            m_authentication->stop();
-            m_modules.stopAll();
+        if (!m_draftArtifacts || !m_draftArtifacts->start(error))
             return false;
-        }
         }
     }
 
@@ -397,7 +396,8 @@ bool Application::start(QString *error)
             qCCritical(lcApp)<<QStringLiteral("独占运行租约失效，关闭中心服务；需要显式重启并重新取得租约");
             stop();QCoreApplication::exit(4);
         });
-        if(!m_scopeRuntime->start(error)){m_authentication->stop();m_modules.stopAll();return false;}
+        if (!m_scopeRuntime->start(error))
+            return false;
         m_authentication->setAuthorizationMutationFence([scopes=m_scopeRuntime,gate=m_businessCommitGate]() -> std::shared_ptr<void> {
             struct Fence { std::unique_lock<std::mutex> lock;std::shared_ptr<void> scope;explicit Fence(std::mutex &m):lock(m,std::try_to_lock){} };
             auto fence=std::make_shared<Fence>(*gate);if(!fence->lock.owns_lock())return {};
@@ -436,17 +436,15 @@ bool Application::start(QString *error)
         if (m_config.forwardIngress.nodeTrustMode=="database_v1") {
             if (!m_authentication) {
                 if(error)*error=QStringLiteral("节点数据库信任需要身份服务");
-                m_modules.stopAll(); return false;
+                return false;
             }
             m_nodeTrustRuntime=createMySqlForwardNodeTrustRuntime(m_config.identity,m_secrets,
                 m_config.forwardIngress.registrations,m_authentication->authorizationLeaseProof());
             if (!m_nodeTrustRuntime || !m_nodeTrustRuntime->start(error)
                 || !m_forwardIngress->setNodeTrustGuardFactory([trust=m_nodeTrustRuntime](QStringView node) {
                     return trust->guard(node);
-                })) {
-                if(m_nodeTrustRuntime)m_nodeTrustRuntime->stop();
-                m_authentication->stop(); m_modules.stopAll(); return false;
-            }
+                }))
+                return false;
         }
         if(m_config.forwardIngress.partitionedPublication){
             const auto factory=createMySqlPublicationTaskRepositoryFactory(m_config.identity,m_secrets);
@@ -488,7 +486,8 @@ bool Application::start(QString *error)
                 [scope=m_scopeRuntime](QStringView project,QStringView,QStringView revision){return scope->guardCommittedRevision(project,revision);},
                 integration::forward_::SharedPartitionFrameBudget::extendedSnapshots(
                     qBound(qsizetype(1),m_config.forwardIngress.registrations.size(),qsizetype(16))))){
-                if(error)*error=QStringLiteral("分区发布运行装配失败");stop();return false;
+                if (error) *error = QStringLiteral("分区发布运行装配失败");
+                return false;
             }
         }
         QObject::disconnect(m_scopeBindingsConnection);
@@ -823,20 +822,11 @@ bool Application::start(QString *error)
             || !m_forwardIngress->setAlarmAnchorPersister(std::move(anchorPersister))
             || !m_forwardIngress->setSupportedOptionalCapabilities(std::move(supportedOptionalCapabilities))) {
             if (error) *error = QStringLiteral("Forward 宿主能力必须在停服时配置");
-            m_forwardIngress->stop();
-            stopNetworkJournal();
-            if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
-            if (m_alarmPipeline) { m_alarmPipeline->stop(); m_alarmPipeline.reset(); }
-            stopHistoryBatches();
-            stopPointCheckpoints();
-            if (m_publicationPreparation) m_publicationPreparation->stop();
-            if (m_draftArtifacts) m_draftArtifacts->stop();
-            if (m_authentication) m_authentication->stop();
-            m_modules.stopAll();
             return false;
         }
         if(m_partitionBudget&&!m_forwardIngress->setPartitionStartupTasks(m_publicationPreparation->startupPartitionTasks())){
-            if(error)*error=QStringLiteral("分区启动目录无效");stop();return false;
+            if (error) *error = QStringLiteral("分区启动目录无效");
+            return false;
         }
         if(m_businessProfile.fullScada()){
             if(!m_forwardIngress->setPointEvidenceConsumer([this](const auto &batch,const auto &before)->realtime::EvidenceAdmissionResult{
@@ -849,26 +839,18 @@ bool Application::start(QString *error)
                     [this](auto plan,auto commit){return m_automaticScenes->evidence(plan,commit);},
                     [this,policies](auto plan,auto commit){return !hasRealtimeHistoryInput(plan->observations,*policies)||m_historyBatchQueue->submitEvidence(plan,*policies,commit);}
                 });
-            })){if(error)*error=QStringLiteral("点覆盖业务分发必须在监听前装配");stop();return false;}
+            })) {
+                if (error) *error = QStringLiteral("点覆盖业务分发必须在监听前装配");
+                return false;
+            }
         }
         if (!m_forwardIngress->start(m_config.forwardIngress,
                                      activeRevisions, error,
                                      std::move(publishedBindings),
                                      std::move(checkpointLoader),
                                      m_pointCheckpointService.get(),
-                                     std::move(historyPoliciesLoader))) {
-            m_forwardIngress->stop();
-            stopNetworkJournal();
-            if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
-            if (m_alarmPipeline) { m_alarmPipeline->stop(); m_alarmPipeline.reset(); }
-            stopHistoryBatches();
-            stopPointCheckpoints();
-            if (m_publicationPreparation) m_publicationPreparation->stop();
-            if (m_draftArtifacts) m_draftArtifacts->stop();
-            if (m_authentication) m_authentication->stop();
-            m_modules.stopAll();
+                                     std::move(historyPoliciesLoader)))
             return false;
-        }
         if (m_authentication && m_publicationPreparation) {
             if (!m_publicationDispatch)
                 m_publicationDispatch = std::make_unique<PublicationDispatchService>(
@@ -878,6 +860,7 @@ bool Application::start(QString *error)
                 this,[this](const QString &project){m_scopeRuntime->closeProject(project);});
             m_publicationDispatch->resume();
             if(m_scopeRuntime){
+                m_publicationBatchHttpApi.reset();
                 m_publicationBatches=std::make_unique<PublicationBatchService>(*m_authentication,*m_publicationDispatch,
                     *m_forwardIngress,m_scopeRuntime,createMySqlPublicationBatchRepositoryFactory(m_config.identity,m_secrets,m_partitionBudget));
                 auto initialized=m_publicationBatches->initialize();initialized.waitForFinished();
@@ -886,13 +869,10 @@ bool Application::start(QString *error)
                 // pending heads synchronously before any runtime route opens.
                 if(!recoveredBatches||!m_scopeRuntime->start(error)){
                     if(!recoveredBatches&&error)*error=QStringLiteral("聚合发布中断状态核验失败，中心运行保持闭锁");
-                    m_publicationBatches->stop();m_publicationDispatch->stop();m_forwardIngress->stop();
-                    stopNetworkJournal();
-                    if(m_connectionJournal){m_connectionJournal->stop();m_connectionJournal.reset();}
-                    if(m_alarmPipeline){m_alarmPipeline->stop();m_alarmPipeline.reset();}
-                    stopHistoryBatches();stopPointCheckpoints();m_publicationPreparation->stop();
-                    if(m_draftArtifacts)m_draftArtifacts->stop();m_authentication->stop();m_modules.stopAll();return false;
+                    return false;
                 }
+                m_publicationBatchHttpApi = std::make_unique<PublicationBatchHttpApi>(
+                    *m_publicationBatches, *m_authentication, authenticationPolicy(m_config.identity));
             }
         }
     }
@@ -903,17 +883,18 @@ bool Application::start(QString *error)
         m_scopeRuntime->allowStartup();
     }
 
+    if (m_authentication)
+        startRuntimeJournals();
     if (!m_routesRegistered) {
         registerRoutes();
-        if (m_controlHttpApi && !m_controlHttpApi->reconcile(error)) {
-            if (m_forwardIngress) m_forwardIngress->stop();
-            stopNetworkJournal();
-            if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
-            if (m_authentication) m_authentication->stop();
-            return false;
-        }
         m_routesRegistered = true;
     }
+    if (m_controlHttpApi && !m_controlStartupReconciled) {
+        if (!m_controlHttpApi->reconcile(error))
+            return false;
+        m_controlStartupReconciled = true;
+    }
+    if (m_equipmentScopeHttpApi) m_equipmentScopeHttpApi->resume();
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->resume();
     if (m_systemInfoService) m_systemInfoService->start();
     if (m_reportHttpApi) m_reportHttpApi->resume();
@@ -948,45 +929,8 @@ bool Application::start(QString *error)
         if(m_calculationHttpApi)m_calculationHttpApi->setRuntimeReader(
             [this](QStringView project,QStringView point){return m_calculationRuntime?m_calculationRuntime->point(project,point):std::nullopt;},access);
     }
-    if (!m_transport->listen(m_config.http.listenAddress, m_config.http.port, error)) {
-        if(m_publicationBatches)m_publicationBatches->stop();
-        if (m_publicationDispatch) {
-            m_publicationDispatch->stop();
-        }
-        if (m_forwardIngress) m_forwardIngress->stop();
-        if (m_systemInfoService) m_systemInfoService->stop();
-        stopNetworkJournal();
-        if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
-        stopHistoryBatches();
-        if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
-    if (m_reportHttpApi) m_reportHttpApi->stop();
-        if (m_screenHttpApi) m_screenHttpApi->stop();
-        if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
-        if (m_engineeringHttpApi) m_engineeringHttpApi->stop();
-    if (m_businessSelectionHttpApi) m_businessSelectionHttpApi->stop();
-        if (m_controlFeedback) m_controlFeedback->stop();
-    if (m_automaticScenes) m_automaticScenes->stop();
-        if (m_controlHttpApi) m_controlHttpApi->stop();
-    if (m_forwardingHttpApi) m_forwardingHttpApi->stop();
-    if (m_observationRecoveryHttpApi) m_observationRecoveryHttpApi->stop();
-    if (m_calculationHttpApi) m_calculationHttpApi->stop();
-    if (m_derivedOutputs) m_derivedOutputs->stop();
-    if (m_calculationRuntime) m_calculationRuntime->stop();
-    if (m_calculationHistoryWriter) m_calculationHistoryWriter->stop();
-    if (m_calculatedAlarms) m_calculatedAlarms->stop();
-        if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->stop();
-        if (m_pointDiagnosticsHttpApi) m_pointDiagnosticsHttpApi->stop();
-        if (m_auditArchiveHttpApi) m_auditArchiveHttpApi->stop();
-        if (m_alarmHttpApi) m_alarmHttpApi->stop();
-        if (m_alarmPipeline) { m_alarmPipeline->stop(); m_alarmPipeline.reset(); }
-        stopPointCheckpoints();
-        if (m_publicationPreparation) m_publicationPreparation->stop();
-        if (m_draftArtifacts) m_draftArtifacts->stop();
-        if (m_authentication)
-            m_authentication->stop();
-        m_modules.stopAll();
+    if (!m_transport->listen(m_config.http.listenAddress, m_config.http.port, error))
         return false;
-    }
 
     if (m_config.identity.enabled && m_businessProfile.selected()) {
         if (!m_eventHistoryRecovery)
@@ -999,11 +943,38 @@ bool Application::start(QString *error)
         }
     }
     m_started = true;
+    rollback.dismiss();
 
     qCInfo(lcApp).noquote() << QStringLiteral("服务端已就绪：http://%1:%2/api/v1")
                                    .arg(m_config.http.listenAddress)
                                    .arg(m_transport->boundPort());
     return true;
+}
+
+void Application::startRuntimeJournals()
+{
+    const auto &settings = m_config.auditJournal;
+    if (settings.directory.isEmpty()) {
+        m_runtimeAuditJournal = std::make_unique<AuditJournal>(createMySqlAuditSinkFactory(m_config.identity, m_secrets));
+        m_performanceJournal = std::make_unique<AuditJournal>(
+            createMySqlAuditSinkFactory(m_config.identity, m_secrets), "performance", "performance.journal");
+    } else {
+        m_runtimeAuditJournal = std::make_unique<AuditJournal>(createMySqlReliableAuditSinkFactory(m_config.identity, m_secrets),
+            AuditSpool::Options{settings.directory + "/runtime", settings.instanceId, "runtime", settings.maximumBytes});
+        m_performanceJournal = std::make_unique<AuditJournal>(createMySqlReliableAuditSinkFactory(m_config.identity, m_secrets),
+            AuditSpool::Options{settings.directory + "/performance", settings.instanceId, "performance", settings.maximumBytes},
+            "performance", "performance.journal");
+    }
+    m_performanceTimer.setInterval(1000);
+    QObject::disconnect(&m_performanceTimer, nullptr, this, nullptr);
+    connect(&m_performanceTimer, &QTimer::timeout, this, [this, ticks = 0]() mutable {
+        const bool rotate = ++ticks >= 60;
+        if (rotate) ticks = 0;
+        if (m_performanceJournal)
+            for (auto &event : m_httpPerformance->take(rotate))
+                m_performanceJournal->append(std::move(event));
+    });
+    m_performanceTimer.start();
 }
 
 void Application::stopNetworkJournal()
@@ -1025,10 +996,16 @@ void Application::stop()
 {
     if (!m_started)
         return;
-    m_stopIssues.clear();
-
-    // 顺序要求：先停止接受外部请求，再停止内部模块，避免停机过程中继续受理新操作。
     qCInfo(lcApp) << "开始优雅停止";
+    stopServices();
+    m_started = false;
+    qCInfo(lcApp) << "服务端已停止";
+}
+
+void Application::stopServices()
+{
+    m_stopIssues.clear();
+    // 先关闭外部入口，再按依赖顺序排空队列并收集审计缺口。
     m_transport->stop();
     if (m_systemInfoService) m_systemInfoService->stop();
     m_performanceTimer.stop();
@@ -1117,8 +1094,6 @@ void Application::stop()
         m_performanceJournal.reset();
     }
     m_modules.stopAll();
-    m_started = false;
-    qCInfo(lcApp) << "服务端已停止";
 }
 
 std::shared_ptr<project::IPackageRecoveryRuntimeGuard> Application::stopForRecovery(QDeadlineTimer deadline,QString *error)
@@ -1391,30 +1366,12 @@ void Application::registerRoutes()
                           });
 
     if (m_config.identity.enabled && m_authentication) {
-        AuthenticationHttpPolicy policy;
-        for (const QString &origin : m_config.identity.allowedOrigins)
-            policy.allowedOrigins.insert(origin);
+        auto policy = authenticationPolicy(m_config.identity);
         const QSet<QString> allowedOrigins = policy.allowedOrigins;
-        if(m_config.auditJournal.directory.isEmpty())
-            m_runtimeAuditJournal=std::make_unique<AuditJournal>(createMySqlAuditSinkFactory(m_config.identity,m_secrets));
-        else m_runtimeAuditJournal=std::make_unique<AuditJournal>(createMySqlReliableAuditSinkFactory(m_config.identity,m_secrets),
-            AuditSpool::Options{m_config.auditJournal.directory+"/runtime",m_config.auditJournal.instanceId,"runtime",m_config.auditJournal.maximumBytes});
-        if(m_config.auditJournal.directory.isEmpty())m_performanceJournal=std::make_unique<AuditJournal>(
-            createMySqlAuditSinkFactory(m_config.identity,m_secrets),"performance","performance.journal");
-        else m_performanceJournal=std::make_unique<AuditJournal>(createMySqlReliableAuditSinkFactory(m_config.identity,m_secrets),
-            AuditSpool::Options{m_config.auditJournal.directory+"/performance",m_config.auditJournal.instanceId,"performance",m_config.auditJournal.maximumBytes},
-            "performance","performance.journal");
         m_health.addCheck("performance-log",[this]{
             if(!m_performanceJournal)return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("性能记录器未运行")};
             const auto stats=m_performanceJournal->stats();return HealthCheckResult{stats.healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),stats.description()};
         });
-        m_performanceTimer.setInterval(1000);
-        QObject::disconnect(&m_performanceTimer,nullptr,this,nullptr);
-        connect(&m_performanceTimer,&QTimer::timeout,this,[this,ticks=0]() mutable {
-            const bool rotate=++ticks>=60;if(rotate)ticks=0;
-            if(m_performanceJournal)for(auto &event:m_httpPerformance->take(rotate))m_performanceJournal->append(std::move(event));
-        });
-        m_performanceTimer.start();
         const identity::audit::AuditEventRecorder runtimeAudit=[this](identity::audit::AuditEvent event){
             return m_runtimeAuditJournal && m_runtimeAuditJournal->append(std::move(event));
         };
@@ -1837,8 +1794,7 @@ void Application::registerRoutes()
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_screenHttpApi->inFlight()).arg(m_screenHttpApi->rejectedCount())};
         });
         }
-        if(m_publicationBatches){
-            m_publicationBatchHttpApi=std::make_unique<PublicationBatchHttpApi>(*m_publicationBatches,*m_authentication,policy);
+        if (m_publicationBatchHttpApi) {
             m_transport->addAsyncRoute("GET","/api/v1/publication-batches/sources",[this](const auto &r){return m_publicationBatchHttpApi->sources(r);});
             m_transport->addAsyncRoute("POST","/api/v1/publication-batches",[this](const auto &r){return m_publicationBatchHttpApi->create(r);});
             m_transport->addAsyncRoute("GET","/api/v1/publication-batches",[this](const auto &r){return m_publicationBatchHttpApi->find(r);});

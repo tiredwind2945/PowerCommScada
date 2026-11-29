@@ -62,6 +62,7 @@ std::optional<QJsonObject> decodeCursor(QStringView value,const QByteArray &key)
 EquipmentScopeHttpApi::EquipmentScopeHttpApi(identity::BoundedAuthenticationWorker&a,AuthenticationHttpPolicy policy,AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider>secrets,std::shared_ptr<ScopeRuntime>runtime,std::function<bool(const project::PublicationTask &)> recoverInstallation)
     :m_auth(a),m_policy(std::move(policy)),m_settings(std::move(settings)),m_secrets(std::move(secrets)),m_runtime(std::move(runtime)),m_recoverInstallation(std::move(recoverInstallation)){m_pool.setMaxThreadCount(2);m_cursorKey.resize(32);for(int i=0;i<32;i+=4){const quint32 random=QRandomGenerator::system()->generate();for(int j=0;j<4;++j)m_cursorKey[i+j]=char((random>>(8*j))&255U);}}
 EquipmentScopeHttpApi::~EquipmentScopeHttpApi(){stop();}
+void EquipmentScopeHttpApi::resume(){QMutexLocker lock(&m_mutex);m_stopping=false;}
 void EquipmentScopeHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_pool.waitForDone();}
 QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::HttpRequest&request){
     const auto context=responseContext(request);const bool write=request.method!="GET";

@@ -15,6 +15,7 @@ public:
         std::function<bool(const project::PublicationTask &)> recoverInstallation = {});
     ~EquipmentScopeHttpApi();
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &);
+    void resume();
     void stop();
 private:
     identity::BoundedAuthenticationWorker &m_auth;
