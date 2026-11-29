@@ -11,7 +11,8 @@
 .pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]>#engineering-work-status,
 .pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]>.eg-review-notice,
 .pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]>#engineering-advanced-details{display:none}
-.pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]{padding-top:0}
+.pc-app-shell[data-business=auxiliary] #engineering-panel:has(> #engineering-layout > #engineering-main[data-auxiliary-equipment=true]){background:transparent}
+.pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]{padding-top:0;padding-inline-start:0}
 .pc-app-shell[data-business=auxiliary] .ae-workspace :is(input:not([type=checkbox]),select,textarea):is(:disabled,[readonly]){background:var(--ae-subtle);color:var(--ae-muted);border-color:var(--ae-line);opacity:.8}
 .pc-app-shell[data-business=auxiliary] .ae-workspace .ae-list-heading h2{font-size:14px;margin:0;line-height:1.4}
 .pc-app-shell[data-business=auxiliary] .ae-workspace .ae-device-heading h2{font-size:17px;margin:0;line-height:1.4}

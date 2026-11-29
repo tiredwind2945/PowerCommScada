@@ -82,7 +82,10 @@ export function createScadaViews(container) {
     update(context) { render("channel-management-root", ScadaChannels, context, `${context.epoch}:${context.projectId}`); },
     updatePoints(context) { render("point-management-root", ScadaPoints, context, `${context.epoch}:${context.projectId}`); },
     updateBindings(context) { render("binding-management-root", ScadaBindings, context, `${context.epoch}:${context.projectId}`); },
-    updateControl(context) { render("control-management-root", context.business==='auxiliary'?AuxiliaryControlEditor:ControlEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
+    updateControl(context) {
+      const footerActions = container.querySelector('.engineering-project-bar:not([hidden]) #engineering-control-footer-actions');
+      render("control-management-root", context.business==='auxiliary'?AuxiliaryControlEditor:ControlEditor, {...context, footerActions}, `${context.epoch}:${context.projectId}:${context.revisionId}`);
+    },
     updateControlRuntime(context) { render("control-runtime-root", ControlRuntime, context, context.epoch); },
     updateWorkspaceAlarmReminder(context) { render("workspace-alarm-reminder-root", WorkspaceAlarmReminder, context, `${context.epoch}:${context.projectId||""}`); },
   };

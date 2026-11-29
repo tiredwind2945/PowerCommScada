@@ -268,18 +268,33 @@
 .scada-workspace #engineering-back-button { border: 0; border-radius: 0; background: transparent; text-align: left; cursor: pointer; }
 .scada-workspace #engineering-panel :is(.engineering-module-view, #acquisition-management-root) { min-width: 0; }
 
-/* Draft actions remain available without a project-name header. */
-.scada-workspace #engineering-panel .eg-project-actions { position: relative; }
-.scada-workspace #engineering-panel #engineering-draft-selector { position: relative; margin: 0; padding: 0; border: 0; }
+/* Keep engineering actions at the bottom of the active content. */
+.scada-workspace #engineering-main > .engineering-project-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: auto;
+  border: 1px solid var(--pc-theme-line,#d7e2f2);
+  border-radius: 0 0 8px 8px;
+}
+.scada-workspace #engineering-main > .engineering-project-bar .eg-project-actions { gap: 8px; margin-inline-start: auto; }
+.scada-workspace #engineering-main > .engineering-project-bar .eg-project-actions .eg-button { min-height: 40px; padding: 0 16px; font-size: 13px; }
+.scada-workspace #engineering-main:has(> .engineering-project-bar:not([hidden])) :is(#engineering-alarms-view,#engineering-control-view) .pc-module-page > .pc-module-body:last-child {
+  border-bottom: 0;
+  border-radius: 0;
+}
+.scada-workspace #engineering-panel #engineering-draft-selector { margin: 0; padding: 0; border: 0; }
 .scada-workspace #engineering-panel #engineering-draft-selector > summary { display: inline-flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; }
 .scada-workspace #engineering-panel #engineering-draft-selector > summary::-webkit-details-marker { display: none; }
 .scada-workspace #engineering-panel #engineering-draft-selector > summary.eg-button-primary { color: #ffffff; background: #1768e8; border-color: #1768e8; }
 .scada-workspace #engineering-panel .eg-draft-popover {
   position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
+  bottom: calc(100% + 8px);
+  right: 12px;
   z-index: 25;
-  width: min(600px, calc(100vw - 48px));
+  width: min(600px, calc(100% - 24px));
   max-height: min(560px, calc(100dvh - 160px));
   padding: 20px;
   border: 1px solid #dce3ec;
@@ -398,12 +413,9 @@
 @media (max-width: 1100px) {
   .scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields):not(.eg-form-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 900px) {
-  .scada-workspace #engineering-panel .eg-draft-popover { right: auto; left: 0; }
-}
 @media (max-width: 600px) {
   .scada-workspace #engineering-panel .eg-config-main { flex: 1 1 auto; padding: var(--eg-main-padding,16px); scrollbar-gutter: auto; }
-  .scada-workspace #engineering-panel .eg-draft-popover { position: fixed; top: 132px; right: 16px; left: 16px; width: auto; max-height: calc(100dvh - 192px); padding: 16px; }
+  .scada-workspace #engineering-panel .eg-draft-popover { max-height: calc(100dvh - 192px); padding: 16px; }
   .scada-workspace #engineering-panel .publication-create-form { grid-template-columns: minmax(0, 1fr); }
   .scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields):not(.eg-form-grid) { grid-template-columns: minmax(0, 1fr); }
   .scada-workspace #engineering-panel .directory-controls :is(input, select) { flex-basis: 100%; width: 100%; }
@@ -419,7 +431,7 @@
 .scada-workspace #engineering-panel .eg-config-workbench { grid-template-columns: minmax(0, 1fr); }
 
 /* Everyday editing and publication keep technical identifiers in advanced views. */
-.scada-workspace #engineering-panel .engineering-work-status { margin: 12px 0 0; padding: 0 0 10px; border-bottom: 1px solid #dce3ec; color: #617087; font-size: 13px; line-height: 1.5; }
+.scada-workspace #engineering-panel .engineering-work-status { margin: 12px 0 0; color: var(--pc-theme-muted,#617087); font-size: 13px; line-height: 1.5; }
 .scada-workspace #engineering-panel .engineering-draft-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; min-width: 0; }
 .scada-workspace #engineering-panel .engineering-draft-options > button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left; }
 .scada-workspace #engineering-panel .engineering-draft-options > button:is(.is-selected, [aria-pressed="true"]) { border-color: #b6cef0; background: #edf4ff; color: #1768e8; }
@@ -489,7 +501,7 @@
 }
 
 /* The common configuration form owns the day-to-day workflow. */
-.pc-single-engineering .engineering-project-bar,
+.pc-single-engineering #engineering-main > .engineering-project-bar,
 .pc-single-engineering .eg-review-notice,
 .pc-single-engineering #engineering-work-status,
 .pc-single-engineering #engineering-draft-options {display:none;}
@@ -510,9 +522,23 @@
 
 /* The single-page workflow shares the outer page scroll with maintenance tabs. */
 .scada-workspace #engineering-panel.pc-single-engineering {display:block;flex:1;width:100%;height:auto;min-height:0;}
+.scada-workspace #engineering-panel.pc-single-engineering:has(#engineering-setup-root:not([hidden]) .ps-acquisition-header) {background:transparent;}
 .scada-workspace #engineering-panel.pc-single-engineering #engineering-layout {display:block;min-height:0;height:auto;}
 .scada-workspace #engineering-panel.pc-single-engineering #engineering-main {width:100%;height:auto;min-width:0;min-height:0;overflow:visible;max-width:none;margin:0;padding:0;box-sizing:border-box;scrollbar-gutter:auto;}
 .scada-workspace #engineering-panel.pc-single-engineering #engineering-setup-root {height:auto;min-height:0;overflow:visible;}
+
+@media (min-width:851px) {
+  #engineering-main .project-setup.pc-module-page > .ps-acquisition-content,
+  .project-setup--acquisition-fit > .ps-acquisition-content > form,
+  .project-setup--acquisition-fit .ps-forward-card {
+    display:flex;flex-direction:column;flex:1 1 0;min-height:0;
+  }
+  .project-setup--acquisition-fit .ps-forward-card {min-height:200px;}
+  .project-setup--central.project-setup--acquisition-fit .quick-forward {height:auto;flex:1 1 0;}
+  .project-setup.pc-module-page .ps-published-summary {flex:1 1 0;min-height:0;overflow:auto;}
+  .project-setup.pc-module-page > .ps-point-maintenance {flex:1 1 0;min-height:0;--ps-point-height:100%;}
+}
+
 .pc-single-engineering .ps-published-summary {margin:0;padding:24px;border-radius:12px;}
 .pc-single-engineering .ps-published-heading {display:flex;align-items:center;justify-content:space-between;gap:16px;}
 .pc-single-engineering .ps-published-heading h2 {margin:0;font-size:18px;}

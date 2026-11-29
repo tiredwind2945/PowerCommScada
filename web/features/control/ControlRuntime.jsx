@@ -20,6 +20,7 @@ const recordFilters=[['','最近记录'],['awaiting_approval','待审批'],['res
 
 export function ControlRuntime({context,linkage=false,equipmentId='',intent=null,sceneId='',sceneEquipmentIds}){
   const recordsOnly=!!context.recordsOnly;
+  const standalone=!linkage&&!equipmentId;
   const title=recordsOnly?'控制记录与审批':linkage?'联动方案与执行记录':'控制与操作';
   const initialMessage=recordsOnly||context.business==='central'?'':'选择工程后核对已发布控制目标与命令。';
   const [projectId,setProjectId]=useState(context.projectId || ''),[input,setInput]=useState(context.projectId || ''),[page,setPage]=useState(null),[selected,setSelected]=useState(''),[parameter,setParameter]=useState({type:'none',value:''});
@@ -127,8 +128,8 @@ export function ControlRuntime({context,linkage=false,equipmentId='',intent=null
   const projectFormDisabled=busy||!!pending||!!confirmation||preview;
   const emptyTitle=!projectId?'请选择工程':preview?'预览中无法读取控制记录':recordsState==='idle'?'正在读取控制记录…':recordsState==='error'?'读取控制记录失败':commandStatus==='awaiting_approval'?'暂无待审批命令':commandStatus==='result_unknown'?'暂无结果未知的命令':'暂无控制记录';
   const recordsEmpty=recordsOnly&&!visibleCommands.length;
-  return <section className={`pc-control-panel${recordsOnly?' pc-control-records':''}`} aria-label={recordsOnly||linkage?title:'运行控制与操作'}>
-    {recordsOnly?<header className="pc-control-records-header">
+  return <section className={`pc-control-panel${standalone?' pc-module-page':''}${recordsOnly?' pc-control-records':''}`} aria-label={recordsOnly||linkage?title:'运行控制与操作'}>
+    {recordsOnly?<header className="pc-control-records-header pc-module-header">
       <div>
         <div className="pc-control-records-title">
           <h2>{title}</h2>
@@ -148,11 +149,12 @@ export function ControlRuntime({context,linkage=false,equipmentId='',intent=null
           <ArrowClockwise size={16} aria-hidden="true"/>刷新
         </button>
       </div>
-    </header>:<>
-      <div className="pc-control-heading">
+    </header>:<div className={standalone?"pc-control-heading pc-module-header":"pc-control-heading"}>
         {context.business!=='central'&&<div><h2>{title}</h2><p>按已发布目标申请控制，查询命令全过程与未知结果。</p></div>}
         <button type="button" disabled={busy||!projectId||preview} onClick={()=>void refresh()}>刷新目标与命令</button>
-      </div>
+      </div>}
+    <div className={standalone?"pc-module-body pc-module-body--inset":"pc-module-content-inline"}>
+    {!recordsOnly&&<>
       <ControlNotice enabled={!!page?.enabled} simulationOnly={page?.simulationOnly!==false} preview={preview}/>
       {!linkage&&!equipmentId&&<form className="pc-control-query" onSubmit={chooseProject}><label><span>工程 ID</span><input aria-label="控制工程 ID" value={input} maxLength="64" disabled={busy||!!pending||!!confirmation} onChange={event=>setInput(event.target.value.trim())}/></label><button type="submit" disabled={projectFormDisabled}>读取工程</button></form>}
       {message&&<p role="status">{message}</p>}
@@ -201,5 +203,6 @@ export function ControlRuntime({context,linkage=false,equipmentId='',intent=null
       </div><span className="pc-control-badge" data-state={active.status}>{commandStatusLabel(active)}</span><dl className="pc-control-summary"><dt>设备 / 点位目标</dt><dd>{active.target.equipmentId || active.target.pointId}<small>{active.target.equipmentId?`逻辑点 ${active.target.pointId} · `:''}负责节点 {active.target.nodeId}</small></dd><dt>动作与参数</dt><dd>{actionLabels[active.target.action]} · {parameterText(active.parameter)}</dd><dt>发起者 / 审批者</dt><dd>{active.actor.actorId} / {active.approver.actorId || '尚无审批'}</dd><dt>期限（UTC）</dt><dd>{active.deadline}</dd><dt>结果</dt><dd>{resultLabel(active)}</dd></dl><details className="pc-control-advanced"><summary>高级查证</summary><dl className="pc-control-summary"><dt>命令 ID</dt><dd>{active.commandId}</dd><dt>完整目标 ID</dt><dd>{active.target.targetId}</dd><dt>目标绑定 ID</dt><dd>{active.target.targetBindingId}</dd><dt>运行修订 / 来源代次</dt><dd>{active.target.configRevision} / {active.target.sourceGeneration}</dd><dt>请求内容摘要</dt><dd>{active.requestSha256}</dd><dt>状态版本 / 执行代次</dt><dd>{active.rowVersion} / {active.executionGeneration}</dd><dt>原始原因码</dt><dd>{active.reasonCode || '—'}</dd></dl></details><div className="pc-control-actions"><button type="button" disabled={busy || preview} onClick={()=>void lookup(active.commandId)}>查证原命令</button><button type="button" disabled={busy || !!pending || !available.approve} onClick={()=>prepareAction('approve',active)}>核对并审批</button><button type="button" disabled={busy || !!pending || !available.cancel} onClick={()=>prepareAction('cancel',active)}>取消未发送命令</button></div><p className="pc-control-muted">进入发送准备后只能查证。协议回执与独立反馈分开；反馈匹配不证明命令与设备动作的因果。</p></div>}
     {active&&<ControlInvestigation key={active.commandId} context={{...context,projectId,visible,refreshVersion:JSON.stringify([context.refreshVersion,sceneRefresh])}} command={active} capabilities={page?.capabilities}/>}
     {confirmation && <ControlConfirmation title={confirmation.action==='create'?(shownTarget.executionMode==='protocol'?'确认发送协议控制':'确认模拟控制申请'):confirmation.action==='approve'?'确认审批此命令':'确认取消未发送命令'} busy={busy} onClose={()=>setConfirmation(null)} onConfirm={()=>void commit()} confirmLabel={confirmation.action==='create'?'确认申请':confirmation.action==='approve'?'确认审批':'确认取消'}><p>请核对以下完整内容。确认后由服务端重新检查权限、数据质量、版本和期限。</p><dl className="pc-control-summary"><dt>工程</dt><dd>{projectId}</dd><dt>设备 / 点位目标</dt><dd>{shownTarget.equipmentId || shownTarget.pointId}<small>逻辑点 {shownTarget.pointId} · 负责节点 {shownTarget.nodeId}</small></dd><dt>动作 / 类型化参数</dt><dd>{actionLabels[shownTarget.action]} / {parameterLabels[shownParameter.type]} / {parameterText(shownParameter)}</dd><dt>反馈策略</dt><dd>{feedbackPolicyLabel(shownTarget)}<small>{feedbackResultNotice(shownTarget)}</small></dd><dt>审批策略</dt><dd>{shownTarget.approvalRequired?'另一身份审批':'直接授权'}</dd><dt>已发布修订</dt><dd>{confirmation.request?.configRevision || shownTarget.configRevision}</dd><dt>来源代次</dt><dd>{confirmation.request?.sourceGeneration || shownTarget.sourceGeneration}</dd><dt>期限（UTC）</dt><dd>{confirmation.request?.deadline || confirmation.command.deadline}</dd><dt>执行环境</dt><dd>{shownTarget.executionMode==='protocol'?'IEC104 协议执行（将发送设备命令）':'模拟执行器'}</dd>{shownTarget.protocolControl&&<><dt>命令通道 / 公共地址 / IOA</dt><dd>{shownTarget.protocolControl.channelId} / {shownTarget.protocolControl.commonAddress} / {shownTarget.protocolControl.ioa}</dd><dt>命令电平</dt><dd>{shownTarget.protocolControl.close?'1 / 合':'0 / 分'}（选择后执行）</dd></>}{confirmation.command && <><dt>发起者</dt><dd>{confirmation.command.actor.actorId}</dd></>}</dl><details className="pc-control-advanced"><summary>高级确认信息</summary><dl className="pc-control-summary"><dt>目标 ID</dt><dd>{shownTarget.targetId}</dd><dt>目标绑定 ID</dt><dd>{shownTarget.targetBindingId}</dd><dt>命令 ID</dt><dd>{confirmation.request?.commandId || confirmation.command.commandId}</dd>{confirmation.command && <><dt>原请求摘要</dt><dd>{confirmation.command.requestSha256}</dd><dt>状态版本</dt><dd>{confirmation.command.rowVersion}</dd></>}</dl></details>{confirmation.action==='approve' && <p>审批绑定原命令内容；发起者与审批者必须不同。审批后尚未发送的命令仍会重新核权。</p>}</ControlConfirmation>}
+    </div>
   </section>;
 }

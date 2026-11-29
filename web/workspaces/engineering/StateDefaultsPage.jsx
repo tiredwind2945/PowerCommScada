@@ -19,7 +19,7 @@ export function StateDefaultsPage({value,onReset,onDirty,onSave,busy,unknown,onR
  const supported=!value || value.schemaVersion===1&&Array.isArray(value.rules)&&value.rules.every(rule=>defaults.some(item=>item.category===rule.category))&&new Set(value.rules.map(rule=>rule.category)).size===value.rules.length;
  const valid=supported&&rules.every(rule=>validStateSemantics({schemaVersion:1,falseText:rule.falseText,trueText:rule.trueText,origin:'default',ruleVersion:'1-'+ 'a'.repeat(62),category:rule.category}));
  const locked=busy||unknown||applyPending;
- return <section className="state-defaults-page" aria-label="状态含义预设">
+ return <section className="state-defaults-page pc-module-body pc-module-body--inset" aria-label="状态含义预设">
   <section className="ps-card ps-state-editor" aria-labelledby="state-defaults-rules-title">
    <div className="ps-state-card-header"><h2 id="state-defaults-rules-title">新点默认值</h2><details className="ps-state-help"><summary>使用说明</summary><p>为新导入的单点设置 0 和 1 的显示文字。分类无法确定、命中冲突或已有人工设置时保留原值。此处不改变采集值、告警或转发。</p></details></div>
    <p className="ps-state-note">默认预设待现场核对。保存到草稿并发布后生效，已有点不会自动覆盖。</p>

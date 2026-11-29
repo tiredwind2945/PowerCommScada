@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Lightbulb,Lightning} from '@phosphor-icons/react';
+import {createPortal} from 'react-dom';
+import {Lightbulb,Lightning,Plus} from '@phosphor-icons/react';
 import {ControlEditor} from '../../control/ControlEditor.jsx';
 import {createEquipmentClient} from '../../equipment/client.mjs';
 import {publishedLightingScenes} from '../../control/intent.mjs';
@@ -14,7 +15,7 @@ export function AuxiliaryControlEditor({context}){
  return <ControlEditor context={context} sceneOnly={lighting} navigation={navigation} SceneEditorComponent={lighting?LightingSceneEditor:undefined}/>;
 }
 
-export function LightingSceneEditor({context,revisionRowVersion,scenes,targets,onChange,editable}){
+export function LightingSceneEditor({context,revisionRowVersion,scenes,targets,onChange,editable,toolbar}){
  const [directory,setDirectory]=useState(null),[message,setMessage]=useState(''),[refresh,setRefresh]=useState(0),[selected,setSelected]=useState('');
  const serial=useRef(0);
  useEffect(()=>{
@@ -39,9 +40,9 @@ export function LightingSceneEditor({context,revisionRowVersion,scenes,targets,o
   patch({steps:target?[...other,{targetId:target.targetId,parameter:initialParameter(target)}]:other});
  }
  function add(){const scene={sceneId:`light-${crypto.randomUUID().slice(0,8)}`,name:'新照明场景',enabled:false,steps:[]};onChange([...scenes,scene]);setSelected(scene.sceneId);}
+ const actions=<><button type="button" className="pc-control" disabled={!context.visible||context.preview} onClick={()=>setRefresh(value=>value+1)}>刷新照明目录</button><button type="button" className="pc-control pc-control-primary" disabled={!editable||!directory||!lights.length||scenes.length>=16} onClick={add}><Plus size={16} aria-hidden="true"/>新增照明场景</button></>;
  return <section className="cfg-lighting-editor pc-lighting-scene-editor" aria-label="照明场景草稿">
-  <p>按回路指定开启、关闭或保持现状。保存为工程草稿，发布后才会出现在运行首页；新回路和未指定回路保持现状。</p>
-  <div className="pc-control-actions"><button type="button" className="button" disabled={!editable||!directory||!lights.length||scenes.length>=16} onClick={add}>新增照明场景</button><button type="button" className="button" disabled={!context.visible||context.preview} onClick={()=>setRefresh(value=>value+1)}>刷新照明目录</button></div>
+  {toolbar?createPortal(actions,toolbar):<div className="pc-control-actions">{actions}</div>}
   {message&&<p role="status">{message}</p>}{directory&&!lights.length&&<p>当前草稿没有照明回路，请先配置照明设备及其控制目标。</p>}
   <div className="cfg-field cfg-light-scene-picker"><label>选择场景<select value={scene?.sceneId||''} onChange={event=>setSelected(event.target.value)}><option value="">请选择照明场景</option>{lightingScenes.map(item=><option value={item.sceneId} key={item.sceneId}>{item.name} · {item.enabled?'启用':'停用'}</option>)}{scene&&!lightingScenes.includes(scene)&&<option value={scene.sceneId}>{scene.name} · 待配置</option>}</select></label></div>
   {scene&&<fieldset className="cfg-light-scene-form" disabled={!editable||!directory}><legend>{scene.name}</legend><div className="cfg-form"><div className="cfg-field is-wide"><label>场景名称<input value={scene.name} maxLength={80} onChange={event=>patch({name:event.target.value})}/></label></div><label className="cfg-check"><input type="checkbox" checked={scene.enabled} onChange={event=>patch({enabled:event.target.checked})}/>发布后允许此场景</label>

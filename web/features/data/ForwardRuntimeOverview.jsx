@@ -15,7 +15,9 @@ export function ForwardRuntimeOverview({channels, configuration, runtime, inputs
   function summary(title,items,available){
     return <section className="pc-forward-overview-summary"><h3>{title}</h3>{!available?<p>{title==='采集通道'&&loading?'正在读取通道…':'尚未取得已核验的通道目录'}</p>:<><p className="pc-forward-overview-total"><strong>{items.length}</strong> 个{partial&&title==='采集通道'?'（当前已读取）':''}</p><div className="pc-forward-overview-counts">{categories.map(([tone,label])=><span key={tone} data-tone={tone}>{label} <b>{items.filter(item=>item.observation.tone===tone).length}</b></span>)}</div></>}</section>;
   }
-  return <div className="pc-forward-overview" aria-label="运行总览">
+  return <div className="pc-forward-overview pc-module-page" aria-label="运行总览">
+    <header className="pc-module-header"><h2>运行总览</h2></header>
+    <div className="pc-module-body pc-module-body--inset">
     {error&&<p className="pc-forward-overview-notice" role="alert">采集通道目录读取失败：{error}</p>}
     {partial&&<p className="pc-forward-overview-notice" role="status">采集通道目录尚未读取完整，统计仅包含已读取通道。</p>}
     <div className="pc-forward-overview-grid">{summary('采集通道',sources,!!channels)}{summary('转发通道',outputs,!!configuration)}</div>
@@ -39,5 +41,6 @@ export function ForwardRuntimeOverview({channels, configuration, runtime, inputs
       </div>
     </section>
     <p className="pc-forward-overview-footnote">状态以有效观测为准；观测过期或缺失时显示待核验。转发运行状态不代表接收端已收到数据。</p>
+    </div>
   </div>;
 }

@@ -86,8 +86,9 @@
 .ps-identity-review p { line-height: 1.6; }
 .ps-identity-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .ps-point-maintenance{display:grid;grid-template-columns:200px minmax(0,1fr);gap:12px;align-items:start;min-width:0;container:point-maintenance / inline-size}
-.ps-point-maintenance>aside{display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px;box-sizing:border-box;height:var(--ps-point-height,max(400px,calc(100dvh - 152px)));padding:16px;background:var(--pc-theme-surface,#fff);border:1px solid var(--pc-theme-line,#dce3ec);border-radius:6px}
-.ps-point-maintenance>aside nav{display:grid;align-content:start;gap:3px;min-width:0;min-height:0;overflow:auto}
+.ps-point-maintenance>.pc-point-tree{height:var(--ps-point-height,max(400px,calc(100dvh - 152px)));border-width:0 1px 0 0;border-radius:0}
+.ps-point-maintenance>.ps-point-placeholder,
+.ps-point-maintenance>.eg-device-points:not(.ps-point-editing)>.ps-point-list{border-width:0 0 0 1px;border-radius:0}
 .ps-point-maintenance>.eg-device-points:not(.ps-point-editing){height:var(--ps-point-height,max(400px,calc(100dvh - 152px)));min-height:0}
 .ps-point-placeholder{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:var(--ps-point-height,max(400px,calc(100dvh - 152px)))}
 .project-setup--central .ps-point-maintenance{--ps-point-height:max(400px,calc(100dvh - 166px))}
@@ -95,8 +96,6 @@
 .ps-point-maintenance>.eg-device-points:not(.ps-point-editing)>.ps-point-list>.ps-point-table-wrap{flex:1 1 auto;min-height:0;max-height:none}
 .ps-point-maintenance>.eg-device-points:not(.ps-point-editing)>.ps-point-list>.eg-empty{flex:1 1 auto}
 .ps-point-list>.eg-pane-footnote:has(>p[hidden]:only-child){display:none}
-.ps-point-maintenance>aside nav>div{min-width:0}
-.ps-channel-group{display:block;padding:10px 8px 3px;color:var(--pc-theme-muted,#617087);font-size:12px}
 .ps-point-editing{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,360px);gap:12px;align-items:start;min-width:0}
 .ps-point-editor{min-width:0;border:1px solid var(--pc-theme-line,#dce3ec);border-radius:6px;background:var(--pc-theme-surface,#fff)}
 .ps-point-editor .eg-dialog-header{align-items:center;gap:8px;padding:12px 16px}
@@ -143,13 +142,15 @@
 }
 @container point-maintenance (max-width:760px){
   .ps-point-maintenance>aside,.ps-point-maintenance>.eg-device-points{grid-column:1/-1}
-  .ps-point-maintenance>aside{height:auto;max-height:260px}
-  .ps-point-maintenance>aside nav{display:flex;flex-wrap:wrap;gap:4px}
+  .ps-point-maintenance>.pc-point-tree{height:auto;max-height:260px;border-width:0 0 1px}
+  .ps-point-maintenance>.ps-point-placeholder,
+  .ps-point-maintenance>.eg-device-points:not(.ps-point-editing)>.ps-point-list{border-width:0}
+  .ps-point-maintenance>aside .pc-point-tree__list{display:flex;flex-wrap:wrap}
   .ps-point-maintenance>.eg-device-points:not(.ps-point-editing){height:auto}
   .ps-point-maintenance>.ps-point-placeholder{grid-column:1/-1;height:auto;min-height:200px}
   .ps-point-maintenance>.eg-device-points:not(.ps-point-editing)>.ps-point-list{height:auto}
   .ps-point-maintenance>.eg-device-points:not(.ps-point-editing)>.ps-point-list>.ps-point-table-wrap{max-height:min(60vh,720px)}
-  .ps-point-maintenance>aside nav>button,.ps-point-maintenance>aside nav>div{width:auto;max-width:100%}
+  .ps-point-maintenance>aside .pc-point-tree__list > .pc-point-tree__item{width:auto;max-width:100%}
   .ps-point-list .eg-pane-heading>div:first-child{flex-basis:100%}
   .ps-point-maintenance .ps-point-list .eg-data-toolbar{justify-content:flex-start}
   .ps-point-maintenance .ps-point-list .eg-data-toolbar .eg-search{max-width:none}

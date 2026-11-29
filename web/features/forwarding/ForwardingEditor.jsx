@@ -32,7 +32,6 @@ export function ForwardingEditor({context}) {
   const [sourceVersion, setSourceVersion] = useState(''), [pointSearch, setPointSearch] = useState(''), [sourceQuery, setSourceQuery] = useState({nodeId: '', q: ''}), [sourceTrail, setSourceTrail] = useState([]), [sourceAfter, setSourceAfter] = useState(''), [mappingPage, setMappingPage] = useState(0), [mappingSearch,setMappingSearch]=useState('');
   const [pointTypeFilter,setPointTypeFilter]=useState(''), [sourceChannelFilter,setSourceChannelFilter]=useState('');
   const [editorPending,setEditorPending]=useState(false),[editorReset,setEditorReset]=useState(0);
-  const [batchView,setBatchView]=useState(false);
   const [leaveAction, setLeaveAction] = useState(null);
   const leaveState = useRef(null), leaveAfterResolution = useRef(null);
   const latestFailure = useRef(null);
@@ -385,7 +384,7 @@ export function ForwardingEditor({context}) {
   if(sharedForwarding&&!detailed)return <>{leaveDialog}<SimpleForwarding
     context={context} page={page} configuration={configuration} selectedId={selectedId} baseline={baseline}
     nodes={nodes} sourceReady={sourceReady} editable={editable} busy={busy} conflict={conflict} unknown={unknown} rcdPending={rcdPending} accessBlocked={accessBlocked}
-    dirty={dirty} errors={[...errors,...conflictDetails]} message={message} runtimeTarget={runtimeTarget} selectionView={selectionView} batchView={batchView}
+    dirty={dirty} errors={[...errors,...conflictDetails]} message={message} runtimeTarget={runtimeTarget} selectionView={selectionView}
     onEditorPending={setEditorPending} editorPending={editorPending} editorReset={editorReset}
     onView={value=>{setNewSelectionId('');value?void selectPoints():setSelectionView(false);}} onSelect={id=>{setNewSelectionId('');setSelectedId(id);}} onAdvanced={context.localForward?undefined:()=>{setNewSelectionId('');setSelectionView(false);setDetailed(true);}}
     onCommitTarget={(candidate,creating)=>{update(next=>({...next,destinations:creating?[...next.destinations,candidate]:next.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item)}));setSelectedId(candidate.destinationId);setMessage('');if(creating){setNewSelectionId(candidate.destinationId);setPendingSelectId(candidate.destinationId);}}}
@@ -394,11 +393,11 @@ export function ForwardingEditor({context}) {
     onVerify={()=>void verify()} onCopy={()=>{const clipboard=globalThis.navigator?.clipboard;if(!clipboard?.writeText){setMessage('请选中操作 ID 复制后保留。');return;}void clipboard.writeText(unknown.operationId).then(()=>setMessage('原操作 ID 已复制。')).catch(()=>setMessage('请选中操作 ID 复制后保留。'));}}
     onDiscardBlocked={()=>{suspended.current=null;setAccessBlocked(false);setEditorPending(false);setEditorReset(value=>value+1);setMessage('已放弃受限的本地未保存配置。可重新读取，服务端仍将核验当前授权。');}}
   >{selected&&configuration?<ForwardPointSelection key={selectedId} initialTab={selectedId===newSelectionId?'sources':'selected'} selected={selected} mappings={mappings} client={client} page={page} visible={context.visible&&selectionView} editable={editable} busy={busy} rcdPending={rcdPending}
-    onEditorPending={setEditorPending} onBatchViewChange={setBatchView} localForward={context.localForward} editorReset={editorReset} onSourceError={failure} onFinishSelection={()=>setNewSelectionId('')}
+    onEditorPending={setEditorPending} localForward={context.localForward} editorReset={editorReset} onSourceError={failure} onFinishSelection={()=>setNewSelectionId('')}
     onAdd={addPoint} onAll={()=>void addAllCurrentPoints()} onApplyChannelBatch={applyChannelBatch} onAddPage={addPagePoints} onRemovePage={removePagePoints} onBatch={batchMappings} onInsert={insertForwardPoint} onApplyMapping={applyMapping} onRenumber={renumberMappings} ranges={configuration.iec104Ranges}
     renderAddress={(mapping,point,onPatch)=><ForwardingAddressFields mapping={mapping} sourcePoint={point} protocol={selected.protocol} patrol={selected.udpSender?.payloadProfileId==='ev8000.point.v1'} editable={editable} onPatch={onPatch}/>}/>:<div className="sf-empty">请先添加转发目标。</div>}</SimpleForwarding></>;
 
-  return <section className="pc-forwarding-panel" aria-label="中心转发草稿">
+  return <section className="pc-forwarding-panel pc-module-page" aria-label="中心转发草稿">
     {leaveDialog}
     <header className="pc-module-header"><div>{sharedForwarding&&<button type="button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={() => setDetailed(false)}>返回转发配置</button>}<h2>{context.business==='forward'?'转发配置':'中心转发配置'}</h2><p>{context.business==='forward'?'选择采集点和输出方式；发布会应用完整工程配置，采集连接可能短暂重连。':'由本工程统一配置采集后的输出，Forward 节点执行已发布的运行子集。'}</p></div><div className="pc-forwarding-actions"><button type="button" disabled={busy || dirty || !!unknown || rcdPending || accessBlocked || !context.revisionId} onClick={() => void load()}>刷新转发配置</button><button type="button" disabled={!editable || !dirty || rcdPending || accessBlocked} onClick={() => void save()}>保存转发草稿</button>{context.business==='forward'&&<button type="button" className="pc-forwarding-primary" disabled={!editable || !page || rcdPending || accessBlocked || context.publicationDenied || !!errors.length} onClick={() => void save(true)}>发布转发</button>}</div></header>
     <div className="pc-module-body pc-module-body--inset">

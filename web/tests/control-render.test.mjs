@@ -30,9 +30,9 @@ test('command reference restoration remains scoped to the original actor',()=>{
   Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:input=>input===key?JSON.stringify(reference):null}});
   try{assert.match(render(ControlRuntime,{context:{visible:true,projectId:'project-1',actorUserId:'actor-1'}}),/command-original/);assert.doesNotMatch(render(ControlRuntime,{context:{visible:true,projectId:'project-1',actorUserId:'another'}}),/command-original/);}finally{if(existing)Object.defineProperty(globalThis,'sessionStorage',existing);else delete globalThis.sessionStorage;}
 });
-test('engineering editor states draft and simulation boundaries without active controls',()=>{
+test('engineering editor groups draft actions without routine explanations or active controls',()=>{
   const markup=render(ControlEditor,{context:{visible:true,editable:true,projectId:'project-1',revisionId:'draft-1',actorUserId:'actor-1'}});
-  assert.match(markup,/控制目标草稿/);assert.match(markup,/保存目标草稿/);assert.match(markup,/导入、预览与发布配置均不产生控制命令/);assert.doesNotMatch(markup,/确认申请|已发布目标正常/);
+  assert.match(markup,/控制目标草稿/);assert.match(markup,/保存目标草稿/);assert.match(markup,/aria-label="控制策略工具"/);assert.doesNotMatch(markup,/控制默认关闭|导入、预览与发布配置均不产生控制命令|确认申请|已发布目标正常/);
 });
 test('confirmation has named modal and explicit review and submit actions',()=>{
   const markup=render(ControlConfirmation,{title:'确认模拟控制申请',children:React.createElement('p',null,'工程 p1 · 分闸 · 修订 r1'),busy:false,onClose:()=>{},onConfirm:()=>{}});
@@ -92,6 +92,6 @@ test('an auxiliary action intent is named explicitly while unavailable targets s
 });
 test('lighting-only configuration retains draft recovery and has a way to discard unsaved scene edits',()=>{
  const markup=render(ControlEditor,{sceneOnly:true,context:{visible:true,editable:true,projectId:'project-1',revisionId:'draft-1',actorUserId:'actor-1'}});
- assert.match(markup,/保存照明场景草稿/);assert.match(markup,/取消未保存改动/);assert.match(markup,/随工程版本发布/);
- assert.match(markup,/hidden=""[^>]*>新增目标/);
+ assert.match(markup,/保存照明场景草稿/);assert.match(markup,/取消未保存改动/);
+ assert.match(markup,/<button[^>]*hidden=""[^>]*>(?:(?!<\/button>)[\s\S])*新增目标<\/button>/);
 });

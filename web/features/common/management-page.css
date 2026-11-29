@@ -2,11 +2,13 @@
 .pc-app-shell .pc-module-header {
   box-sizing: border-box;
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
   margin: 0;
+  min-height: 56px;
   padding: 10px 12px;
   border: 1px solid var(--pc-theme-line,#d7e2f2);
   border-radius: 8px 8px 0 0;
@@ -16,6 +18,18 @@
 .pc-module-header > .pc-tabs { margin: 0; }
 .pc-app-shell .pc-module-header :is(h1,h2) { margin: 0; font-size: 16px; line-height: 24px; }
 .pc-module-header.pc-module-header--sticky { position: sticky; top: 0; z-index: 5; }
+.pc-module-header-actions {
+  --pc-field-size: var(--pc-compact-size);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.pc-module-header-actions > .pc-module-search { width: min(240px, 100%); }
 
 .pc-app-shell .pc-module-body {
   box-sizing: border-box;
@@ -31,27 +45,47 @@
 .pc-module-body--inset > :first-child { margin-block-start: 0; }
 .pc-module-body--inset > :last-child { margin-block-end: 0; }
 
-.pc-app-shell .ae-tabsbar.pc-module-header { display: grid; padding-block: 0; }
+.pc-app-shell .ae-tabsbar.pc-module-header { display: grid; }
 .pc-app-shell .ae-module-content { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .ae-module-content > .ae-body { border: 0; border-radius: inherit; }
 
-.pc-app-shell .ps-acquisition-header ~ .ps-point-maintenance,
-.pc-app-shell .sf-page--workspace > .sf-point-layout {
+.pc-app-shell .ps-acquisition-header ~ div > .ps-published-summary,
+.pc-app-shell .ps-acquisition-header ~ div .quick-forward:has(> .ps-acquisition-actions) {
   border: 1px solid var(--pc-theme-line,#d7e2f2);
   border-top: 0;
   border-radius: 0 0 8px 8px;
   background: var(--pc-theme-surface,#fff);
 }
 
-.ps-acquisition-header ~ div .ps-acquisition-channels :is(.ps-channel-table-wrap,.ps-channel-empty),
-.sf-page--workspace > .sf-region :is(.sf-target-table-wrap,.sf-empty--targets),
-.sf-page--workspace > .sf-empty {
+.ps-acquisition-header ~ div .ps-acquisition-channels :is(.ps-channel-table-wrap,.ps-channel-empty) {
   border-top: 0;
   border-radius: 0 0 8px 8px;
 }
 
-.pc-app-shell .pc-control-panel:has(> .pc-module-header),
-.pc-app-shell .pc-forwarding-panel:has(> .pc-module-header) {
+.ps-acquisition-header ~ div .quick-forward:has(> .ps-acquisition-actions) .ps-acquisition-channels :is(.ps-channel-table-wrap,.ps-channel-empty) {
+  border: 0;
+  border-radius: 0;
+}
+
+.pc-app-shell .pc-module-footer,
+.ps-acquisition-header ~ div .quick-forward > .ps-acquisition-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--pc-theme-line,#d7e2f2);
+  border-radius: inherit;
+  background: var(--pc-theme-surface,#fff);
+}
+
+.pc-app-shell .pc-module-body:has(+ .pc-module-footer) { border-bottom: 0; border-radius: 0; }
+.pc-app-shell .pc-module-page > .pc-module-footer { border: 1px solid var(--pc-theme-line,#d7e2f2); border-radius: 0 0 8px 8px; }
+
+.pc-app-shell :is(.pc-control-panel,.pc-forwarding-panel,.pc-alarm-panel,.pc-equipment-panel):has(> .pc-module-header) {
   padding: 0;
   border: 0;
   background: transparent;
@@ -60,3 +94,42 @@
 
 .pc-module-header > :is(.pc-iam-audit-filter,.pc-iam-toolbar) { margin: 0; width: 100%; }
 .pc-module-header > .pc-acquisition-navigation { margin: 0; }
+.pc-module-content-inline { display: contents; }
+
+.pc-app-shell .ae-foot.pc-module-footer { justify-content: flex-start; }
+.ae-foot .ae-save { margin-inline-start:auto; }
+.ae-foot .ae-save > button { margin:0; min-height:40px; }
+
+.pc-app-shell .pc-central-realtime .oc-realtime-overview.pc-module-header { display:block;top:0;margin:0;border-radius:8px 8px 0 0; }
+.pc-realtime-module-body { display:flex;flex-direction:column; }
+.pc-central-realtime .pc-realtime-module-body .pc-central-point-table { flex:1 1 auto;min-height:0;max-height:none;border:0;border-radius:0; }
+.pc-realtime-module-footer > .pc-table-pagination { width:100%;padding:0;border:0; }
+
+@media (min-width:851px) {
+  .pc-app-shell:has(> .pc-workspace-layout .pc-module-page:not([hidden],[hidden] *)) {
+    display:flex;flex-direction:column;height:100dvh;min-height:480px;
+  }
+  .pc-workspace-layout:has(.pc-module-page:not([hidden],[hidden] *)) {
+    flex:1 1 0;min-height:0;grid-template-rows:minmax(0,1fr);
+  }
+  .pc-workspace-main:has(.pc-module-page:not([hidden],[hidden] *)),
+  .pc-workspace-main :where(div,section,details[open]):not(.scada-native-surface,.pc-module-page *):has(.pc-module-page:not([hidden],[hidden] *)),
+  .scada-workspace #engineering-panel:has(.pc-module-page:not([hidden],[hidden] *)) :is(#engineering-layout,#engineering-main,#engineering-setup-root),
+  .pc-app-shell .pc-module-page:not(.pc-module-page .pc-module-page) {
+    display:flex;flex-direction:column;flex:1 1 0;min-height:0;
+  }
+  .pc-app-shell .pc-module-page {height:auto;}
+  .scada-workspace #engineering-panel:has(.pc-module-page:not([hidden],[hidden] *)) {display:flex;background:transparent;}
+  .scada-workspace #engineering-panel:has(.pc-module-page:not([hidden],[hidden] *)) #engineering-main {padding:0;overflow:auto;scrollbar-gutter:auto;}
+  .pc-workspace-main:has(.pc-module-page:not([hidden],[hidden] *)) {overflow:auto;}
+  .pc-app-shell .pc-module-page > .pc-module-body {flex:1 1 0;min-height:0;}
+  .pc-app-shell .pc-module-page > .pc-module-body--inset {overflow:auto;}
+  .pc-app-shell .pc-workspace-main .pc-module-page > .pc-module-header--sticky,
+  #engineering-panel #engineering-main .pc-module-page > .pc-module-header--sticky {top:0;}
+  #engineering-panel #engineering-main :is(#engineering-advanced-details,#engineering-point-details)[open]:has(#engineering-acquisition-view:not([hidden]) .pc-module-page) {display:contents;}
+  #ops-alarm-tools :is(#alarm-runtime-root,.pc-alarm-runtime) {display:flex;flex-direction:column;flex:1 1 0;min-height:0;}
+  #ops-alarm-tools .pc-alarm-view {flex:1 1 0;min-height:0;overflow:auto;}
+  #engineering-screens-view .sc-app > .sc-editor-body {display:flex;flex-direction:column;flex:1 1 0;min-height:0;overflow:auto;}
+  #engineering-screens-view .sc-editor-body > :not(.sc-workbench) {flex-shrink:0;}
+  #engineering-screens-view .sc-editor-body > :is(.sc-message,.sc-collector-entry,.sc-first-screen,.sc-editor-empty) {margin-inline:12px;}
+}

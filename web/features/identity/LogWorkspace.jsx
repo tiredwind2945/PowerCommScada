@@ -23,7 +23,7 @@ function LogRow({record}) {
 
 // Both log sources supply presentation records; this page has no storage or business branch.
 export function LogWorkspace({toolbar, notice, message, error, beforeTable, records, busy, loaded, footer}) {
-  return <section className="pc-iam-audit-panel pc-log-workspace" aria-label="日志与事件">
+  return <section className="pc-iam-audit-panel pc-log-workspace pc-module-page" aria-label="日志与事件">
     <header className="pc-log-toolbar pc-module-header pc-module-header--sticky">{toolbar}</header>
     <div className="pc-module-body pc-module-body--inset">
     {notice&&<p className="pc-iam-muted pc-log-source-notice" role="status">{notice}</p>}

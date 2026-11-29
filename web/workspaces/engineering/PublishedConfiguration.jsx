@@ -56,7 +56,7 @@ export function PublishedConfigurationContent({data, section = 'overview', onSec
   const recognitionRecords=useMemo(()=>data.points.map(point=>({name:point.name,pointId:point.id,channelId:point.inputs.length===1?point.inputs[0].channelId:undefined})),[data.points]);
   return <>{section === 'overview' ? <><div className="eg-published-stats">{[['采集通道', data.channels.length], ['逻辑点', data.pointCount ?? data.points.length], ...(business==='forward'?[]:[['业务设备', data.directory?.equipment.length ?? 0], ['站点', data.directory?.stations.length ?? 0]])].map(([label, count]) => <div className="eg-published-card" key={label}><strong>{count}</strong><span>{label}</span></div>)}</div><section className="eg-published-card"><h2>查看当前配置</h2><p>以下内容来自中心已发布修订，配置启用不代表设备在线或节点已实际生效。</p>{business==='auxiliary'&&<p>辅控模块：{data.directory?auxiliaryModules.filter(module=>enabledModulesFor(data.directory).includes(module.id)).map(module=>module.label).join('、')||'未启用业务模块':'未配置设备目录'}</p>}<div className="eg-published-actions"><button type="button" onClick={() => onSection?.('acquisition')}>查看采集配置与点表</button>{business!=='forward'&&<button type="button" onClick={() => onSection?.('equipment')}>查看站点与设备</button>}<button type="button" disabled={!onRuntime} onClick={onRuntime}>{business==='forward'?'查看实时数据':'进入运行监控'}</button></div></section><PointRecognitionPanel records={recognitionRecords} sourceLabel={paging?'本页逻辑点样例':'已发布逻辑点'}/></> : section === 'equipment' && business!=='forward' ? <EquipmentConfiguration data={data} openReference={openReference} paging={paging}/> : <ChannelConfiguration data={data} paging={paging}/>}</>;
 }
-export function PublishedConfiguration({context,pointMaintenance=false,onStartEditing}) {
+export function PublishedConfiguration({context}) {
   const callbacks = useRef(context);callbacks.current = context;
   const [result, setResult] = useState(null), [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [refresh, setRefresh] = useState(0);
   const [selection,setSelection]=useState(null);
@@ -91,14 +91,13 @@ export function PublishedConfiguration({context,pointMaintenance=false,onStartEd
   const paging={filter:current.filter,index:current.index,busy:busy||!matched,count:data?.points.length||0,total:data?.pointCount||0,nextAfterPointId:data?.nextAfterPointId,
     change,first:()=>setSelection({...current,index:0}),previous:()=>setSelection({...current,index:Math.max(0,current.index-1)}),
     next:()=>{if(data?.nextAfterPointId)setSelection({...current,cursors:[...current.cursors.slice(0,current.index+1),data.nextAfterPointId],index:current.index+1});}};
-  const title = pointMaintenance ? '采集点维护' : context.section === 'acquisition' ? '采集配置'
+  const title = context.section === 'acquisition' ? '采集配置'
     : context.section === 'equipment' && context.business!=='forward' ? '站点与设备' : '工程概况';
-  return <section className="eg-published" aria-label="已发布配置只读浏览">
+  return <section className="eg-published pc-module-page" aria-label="已发布配置只读浏览">
     <header className="eg-published-heading pc-module-header">
       <div><h1>{title}</h1><p>已发布配置 · 只读浏览</p></div>
       <div className="eg-published-actions">
         <button type="button" disabled={busy || !visible || !revisionId} onClick={() => {setResult(null);setRefresh(value => value + 1);callbacks.current.onRefreshProject?.();}}>刷新已发布配置</button>
-        {onStartEditing&&<button type="button" disabled={!visible || !revisionId || context.locked} onClick={onStartEditing}>开始编辑</button>}
       </div>
     </header>
     <div className="pc-module-body pc-module-body--inset">

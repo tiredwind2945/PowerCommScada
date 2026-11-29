@@ -32,7 +32,7 @@ function ReportWorkspace({context}){
  async function generate(valid){if(!fromDate||!throughDate||fromDate>throughDate||!Number.isInteger(Number(tolerance))||Number(tolerance)<1||Number(tolerance)>60){setMessage('请选择有效日期范围，并将前值容差设置为 1 至 60 分钟的整数。');return;}const operationId=crypto.randomUUID();localStorage.setItem(pendingKey,operationId);setUnknown(operationId);const result=await client.create({operationId,kind,fromDate,throughDate,pointIds:selected.map(p=>p.pointId),toleranceMinutes:Number(tolerance)});if(!valid())return;localStorage.removeItem(pendingKey);setUnknown('');setRows([]);setTask(result);setOffset(0);setRefresh(x=>x+1);}
  async function checkUnknown(valid){try{const result=await client.task(unknown);if(!valid())return;setRows([]);setTask(result);setOffset(0);localStorage.removeItem(pendingKey);setUnknown('');setRefresh(x=>x+1);}catch(e){if(e.status===404&&valid()){localStorage.removeItem(pendingKey);setUnknown('');setMessage('原号查询确认未创建任务，可重新生成。');}else throw e;}}
  async function print(valid){const r=await client.print(task.operationId);if(!valid())return;setPrintData(r);requestAnimationFrame(()=>requestAnimationFrame(()=>{if(valid()){document.body.classList.add('pc-report-printing');window.print();}}));}
- return <section className="pc-reports oc-page hr-page hr-report" aria-label="运行报表">
+ return <section className="pc-reports oc-page hr-page hr-report pc-module-page" aria-label="运行报表">
  <header className="pc-module-header">
   <nav className="pc-tabs" aria-label="选择报表类型">
    {Object.entries(reportKinds).map(([key,label])=>{

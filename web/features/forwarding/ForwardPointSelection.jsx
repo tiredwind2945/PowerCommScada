@@ -20,7 +20,7 @@ export function addressConflictIds(mappings) {
   return ids;
 }
 
-export function ForwardPointSelection({selected,mappings,client,page,visible,editable,busy,rcdPending,onSourceError,onAdd,onAll,onApplyChannelBatch,onAddPage,onRemovePage,onBatch,onInsert,renderAddress,onApplyMapping,onEditorPending,onBatchViewChange,localForward=false,editorReset,onFinishSelection,ranges=[],initialTab='selected'}) {
+export function ForwardPointSelection({selected,mappings,client,page,visible,editable,busy,rcdPending,onSourceError,onAdd,onAll,onApplyChannelBatch,onAddPage,onRemovePage,onBatch,onInsert,renderAddress,onApplyMapping,onEditorPending,localForward=false,editorReset,onFinishSelection,ranges=[],initialTab='selected'}) {
   const [tab,setTab]=useState(initialTab),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[channel,setChannel]=useState(''),[type,setType]=useState(initialTab==='sources'?'':'signal'),[conflictsOnly,setConflictsOnly]=useState(false);
   const [pageNumber,setPageNumber]=useState(1),[pageSize,setPageSize]=useState(50),[result,setResult]=useState(null),[loading,setLoading]=useState(false),[failure,setFailure]=useState(''),[retry,setRetry]=useState(0);
   const [remove,setRemove]=useState(null),[editor,setEditor]=useState(null),[insert,setInsert]=useState(null),[editError,setEditError]=useState('');
@@ -37,8 +37,6 @@ export function ForwardPointSelection({selected,mappings,client,page,visible,edi
   const selectedKey=tab==='selected'?JSON.stringify(selectedEntries.map(mapping=>[mapping.mappingId,mapping.sourcePointId])):'';
   useEffect(()=>{setEditor(null);setRemove(null);setInsert(null);setEditError('');},[editorReset]);
   useEffect(()=>{onEditorPending?.(!!editor||!!insert||batchPending);return()=>onEditorPending?.(false);},[!!editor,!!insert,batchPending,onEditorPending]);
-  const batchView=visible&&tab==='sources'&&selected.protocol==='iec104Server'&&!manualSelection;
-  useEffect(()=>{onBatchViewChange?.(batchView);return()=>onBatchViewChange?.(false);},[batchView,onBatchViewChange]);
   useEffect(()=>{
     const n=++serial.current,abort=new AbortController();
     if(!visible||!page||busy)return()=>abort.abort();
@@ -89,7 +87,7 @@ export function ForwardPointSelection({selected,mappings,client,page,visible,edi
       </div>
     </div>
     {insert&&<ForwardPointInsert reference={insert} selected={selected} mappings={mappings} client={client} page={page} busy={busy||rcdPending} editable={editable} localForward={localForward} onSourceError={onSourceError} onClose={()=>setInsert(null)} onInsert={onInsert}/>}
-    {editor&&<Dialog title="编辑输出地址" busy={busy||rcdPending} onClose={()=>setEditor(null)} footer={<><span className="sf-apply-note">确定后请在转发配置中保存并生效。</span><button type="button" disabled={busy||rcdPending} onClick={()=>setEditor(null)}>取消</button><button type="button" className="eg-button primary" disabled={!editable||rcdPending} onClick={apply}>确定</button></>}><p className="fps-edit-name">{editor.point.name}</p><div className="fps-address-form">{renderAddress(editor.mapping,editor.point,(key,values)=>{setEditor(current=>({...current,mapping:{...current.mapping,[key]:{...current.mapping[key],...values}}}));setEditError('');})}</div>{editError&&<p className="sf-error" role="alert">{editError}</p>}</Dialog>}
+    {editor&&<Dialog title="编辑输出地址" busy={busy||rcdPending} onClose={()=>setEditor(null)} footer={<><button type="button" disabled={busy||rcdPending} onClick={()=>setEditor(null)}>取消</button><button type="button" className="eg-button primary" disabled={!editable||rcdPending} onClick={apply}>确定</button></>}><p className="fps-edit-name">{editor.point.name}</p><div className="fps-address-form">{renderAddress(editor.mapping,editor.point,(key,values)=>{setEditor(current=>({...current,mapping:{...current.mapping,[key]:{...current.mapping[key],...values}}}));setEditError('');})}</div>{editError&&<p className="sf-error" role="alert">{editError}</p>}</Dialog>}
     {remove&&<Dialog title="移除转发点" onClose={()=>setRemove(null)} busy={busy||rcdPending} footer={<><button type="button" disabled={busy||rcdPending} onClick={()=>setRemove(null)}>取消</button><button type="button" className="eg-button danger" disabled={!editable||rcdPending} onClick={()=>{onBatch(remove.map(item=>item.mappingId),'remove');setRemove(null);}}>确认移除</button></>}><p>从“{selected.name}”移除 {remove.length} 个转发点？原采集点保持不变。</p></Dialog>}
   </section>;
 }

@@ -111,7 +111,6 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']):has(.pc-workspace-layout:not([hidden]) #engineering-panel:not([hidden]) .project-setup--central) .ps-acquisition-header {top:60px}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-setup-root:has(.project-setup--central) {height:auto;overflow:visible}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .sf-page--workspace .sf-workspace-bar {top:60px}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-system-toolbar,.pc-log-toolbar).pc-module-header--sticky {top:60px}
 @media(min-width:851px) and (max-width:1200px) {
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-workspace-layout {grid-template-columns:170px minmax(0,1fr)}
 }
@@ -120,6 +119,7 @@
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot {margin-left:12px}
 }
 @media(max-width:850px) {
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-system-toolbar,.pc-log-toolbar).pc-module-header--sticky {top:60px}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs button,
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation button {width:auto;white-space:nowrap}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand-bar {position:relative;z-index:11;min-height:60px;padding:0 15px;gap:10px;flex-wrap:nowrap}

@@ -1,10 +1,5 @@
 /* Engineering lists follow the central review prototype while retaining the real editors. */
 .pc-app-shell[data-business='central'] :is(.pc-engineering-alarm,.pc-engineering-control){padding:0;border:0;background:transparent;box-shadow:none}
-.pc-app-shell[data-business='central'] :is(.pc-engineering-alarm .pc-alarm-heading p,.pc-engineering-control .pc-control-heading p){margin:0;color:var(--pc-theme-muted,#60718a);font-size:13px}
-.pc-app-shell[data-business='central'] :is(.pc-engineering-alarm .pc-alarm-heading,.pc-engineering-control .pc-control-heading) button{box-sizing:border-box;min-height:34px;margin:0;padding:0 12px;border-radius:6px;font-size:13px;font-weight:400}
-.pc-app-shell[data-business='central'] :is(.pc-engineering-alarm .pc-alarm-heading,.pc-engineering-control .pc-control-heading)>div:last-child{display:flex;flex-wrap:wrap;gap:8px}
-.pc-app-shell[data-business='central'] .central-engineering-toolbar{margin:0 0 12px}
-.pc-app-shell[data-business='central'] .central-engineering-toolbar input{width:min(300px,100%);box-sizing:border-box;height:34px;padding:0 10px;border:1px solid var(--pc-theme-line,#748aa7);border-radius:6px;background:var(--pc-theme-surface,#fff);color:var(--pc-theme-ink,#102e57);font:inherit;font-size:13px;line-height:20px}
 .pc-app-shell[data-business='central'] :is(.central-engineering-table,.pc-central-equipment-table){margin:0 0 12px;overflow:auto;border:1px solid var(--pc-theme-line,#d7e2f2);border-radius:8px;background:var(--pc-theme-surface,#fff)}
 .pc-app-shell[data-business='central'] :is(.central-engineering-table,.pc-central-equipment-table) table{width:100%;min-width:700px;border-collapse:collapse;text-align:left}
 .pc-app-shell[data-business='central'] :is(.central-engineering-table,.pc-central-equipment-table) :is(th,td){padding:9px 12px;vertical-align:middle;border-bottom:1px solid var(--pc-theme-line,#d7e2f2)}
@@ -13,7 +8,6 @@
 .pc-app-shell[data-business='central'] :is(.central-engineering-table,.pc-central-equipment-table) tr:last-child td{border-bottom:0}
 .pc-app-shell[data-business='central'] :is(.central-engineering-table,.pc-central-equipment-table) td button{margin:0;padding:4px 0;border:0;background:transparent;color:var(--pc-theme-link,#285fc5);font-size:13px}
 .pc-app-shell[data-business='central'] .central-engineering-empty{padding:20px 12px;margin:0;text-align:center;color:var(--pc-theme-muted,#60718a);font-size:13px}
-.pc-app-shell[data-business='central'] .central-engineering-extra{margin:12px 0;padding:8px 12px;border:1px solid var(--pc-theme-line,#d7e2f2);border-radius:8px;background:var(--pc-theme-surface,#fff)}
-.pc-app-shell[data-business='central'] .central-engineering-extra>summary{cursor:pointer;color:var(--pc-theme-muted,#60718a);font-size:13px;font-weight:600}
+.pc-app-shell .central-engineering-extra{margin:12px 0;padding:8px 12px;border:1px solid var(--pc-theme-line,#d7e2f2);border-radius:8px;background:var(--pc-theme-surface,#fff)}
+.pc-app-shell .central-engineering-extra>summary{cursor:pointer;color:var(--pc-theme-muted,#60718a);font-size:13px;font-weight:600}
 .pc-app-shell[data-business='central'] .pc-control-detail:not(:empty),.pc-app-shell[data-business='central'] .pc-engineering-alarm .pc-alarm-editor{margin-top:16px}
-@media(max-width:800px){.pc-app-shell[data-business='central'] :is(.pc-engineering-alarm .pc-alarm-heading,.pc-engineering-control .pc-control-heading){align-items:flex-start;flex-wrap:wrap}}

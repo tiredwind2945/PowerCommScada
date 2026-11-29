@@ -399,10 +399,7 @@ function reportAuxiliaryFrame(){
  });
 }
 function updateWorkspaceTheme() {
-  const specialized = callbacks.context?.business === 'central' && (
-    (currentPath === '/engineering' && ['equipment', 'screens'].includes(state.engineering.view)) ||
-    (currentPath === '/ops' && ['equipment', 'screen'].includes(state.opsView))
-  );
+  const specialized = callbacks.context?.business === 'central' && currentPath === '/ops' && state.opsView === 'screen';
   container.toggleAttribute('data-central-specialized', specialized);
 }
 
@@ -413,12 +410,16 @@ function renderEngineeringView() {
   const view = state.engineering.view;
   const single = singlePageEngineering() && (sharedEngineeringView(view) || view === 'backup');
   const setupRoot = dom.querySelector("#engineering-setup-root");
+  const projectBar = dom.querySelector('.engineering-project-bar');
+  const {flow, projects} = state.engineering;
+  projectBar.hidden = flow.inline&&!!(flow.inputProgress||flow.partitionProgress||flow.task)
+    || view === 'users' || callbacks.context?.business === 'central' && !projects.length;
   const separateForwarding = view === 'forwarding';
   dom.querySelector('#engineering-panel').dataset.forwardingView=String(separateForwarding);
   dom.querySelector('#engineering-main').dataset.auxiliaryEquipment=String(callbacks.context?.business==='auxiliary'&&view==='equipment');
   const forwardingView = dom.querySelector('#engineering-forwarding-view');
   const forwardingParent = dom.querySelector('#engineering-forward-details');
-  if (separateForwarding && forwardingView.parentNode !== dom.querySelector('#engineering-main')) dom.querySelector('#engineering-main').append(forwardingView);
+  if (separateForwarding && forwardingView.parentNode !== dom.querySelector('#engineering-main')) projectBar.before(forwardingView);
   if (!separateForwarding && forwardingView.parentNode !== forwardingParent) forwardingParent.append(forwardingView);
   if (single && setupRoot.parentNode !== dom.querySelector("#engineering-main"))
     dom.querySelector("#engineering-main").insertBefore(setupRoot, dom.querySelector("#engineering-advanced-details"));
@@ -2055,7 +2056,6 @@ function renderSimpleEngineering() {
   const central = callbacks.context?.business === 'central';
   const locked = simpleFlowLocked(data) || data.creatingDraft || data.discoveringDrafts;
   const start = dom.querySelector("#engineering-start-edit");
-  dom.querySelector('.engineering-project-bar').hidden = flow.inline&&!!(flow.inputProgress||flow.partitionProgress||flow.task)||data.view === 'users' || central && !data.projects.length && !project;
   dom.querySelector('#engineering-project-stage').hidden = callbacks.context?.business === 'central' && data.view === 'screens' && data.browsingPublished;
   start.hidden = (!!data.channelRevisionId && !data.browsingPublished) || !project || central && ['screens','acquisition'].includes(data.view);
   start.disabled = !!data.pendingEdits || locked || !["active", "pending_activation"].includes(project?.status);
@@ -2071,14 +2071,14 @@ function renderSimpleEngineering() {
           : ["error", "review_error"].includes(flow.phase) ? flow.task ? "发布未完成" : "检查未通过"
             : data.channelRevisionId ? "待发布" : project?.activeRevisionId ? "已发布" : "待配置";
   const workStatus = dom.querySelector("#engineering-work-status");
-  workStatus.textContent = data.pendingEdits ? "正在编辑，请保存或取消当前修改。"
+  let statusMessage = data.pendingEdits ? "正在编辑，请保存或取消当前修改。"
     : !data.channelRevisionId && (data.draftCandidates.length || data.draftNext) && ["completed", "idle"].includes(flow.phase)
       ? "已有保存的编辑版本，请选择后继续编辑。"
     : flow.phase !== "idle" && flow.message ? flow.message : data.editingMessage
       || (data.channelRevisionId ? "修改已保存，发布后生效。" : project?.activeRevisionId ? "当前使用已发布配置，点击开始编辑修改。" : "点击开始编辑，系统会准备编辑版本。");
   if (data.browsingPublished && flow.phase === 'idle') {
     dom.querySelector('#engineering-project-stage').textContent = '只读浏览';
-    dom.querySelector('#engineering-work-status').textContent = '正在查看中心已发布配置；修改配置请点击开始编辑。';
+    statusMessage = '正在查看中心已发布配置；修改配置请点击开始编辑。';
   }
   const routineStatus = [
     '正在编辑，请保存或取消当前修改。',
@@ -2090,8 +2090,9 @@ function renderSimpleEngineering() {
     '当前使用已发布配置，点击开始编辑修改。',
     '点击开始编辑，系统会准备编辑版本。',
     '正在查看中心已发布配置；修改配置请点击开始编辑。',
-  ].includes(workStatus.textContent);
-  workStatus.hidden = routineStatus && (data.view === 'forwarding' || callbacks.context?.business === 'central');
+  ].includes(statusMessage);
+  workStatus.hidden = routineStatus;
+  workStatus.textContent = routineStatus ? '' : statusMessage;
   const choices = dom.querySelector("#engineering-draft-options");
   choices.hidden = data.browsingPublished || !!data.channelRevisionId || (!data.draftCandidates.length && !data.draftNext);
   choices.replaceChildren();

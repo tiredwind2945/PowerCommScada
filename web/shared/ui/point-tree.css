@@ -1,10 +1,10 @@
 /* Shared navigation for acquisition and forwarding point maintenance. */
+.pc-point-tree{display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px;box-sizing:border-box;min-height:0;padding:12px;background:var(--pc-theme-surface,#fff);border:1px solid var(--pc-theme-line,#dce3ec);border-radius:6px}
 .pc-point-tree__heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:0 2px 10px;border-bottom:1px solid var(--pc-border,#d7e2f2);color:var(--pc-ink,#102e57);font-size:13px}
 .pc-point-tree__heading strong{font-weight:600}
 .pc-point-tree__heading span{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:22px;padding:0 6px;box-sizing:border-box;border-radius:11px;background:var(--pc-surface-subtle,#f6f8fb);color:var(--pc-muted,#60718a);font-size:12px;font-variant-numeric:tabular-nums}
-.pc-point-tree__list{padding:4px 0 4px 8px}
-.project-setup .pc-point-tree__list .pc-point-tree__item,.sf-page .pc-point-tree__list .pc-point-tree__item{display:block;width:100%;height:36px;min-height:36px;margin:2px 0;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--pc-ink,#102e57);font:400 13px/20px var(--pc-font);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
-.project-setup .pc-point-tree__list .pc-point-tree__item:not(:disabled):hover,.sf-page .pc-point-tree__list .pc-point-tree__item:not(:disabled):hover{background:var(--pc-accent-soft,#e9f0ff)}
-.project-setup .pc-point-tree__list .pc-point-tree__item[aria-pressed=true],.sf-page .pc-point-tree__list .pc-point-tree__item[aria-pressed=true]{background:var(--pc-accent-soft,#e9f0ff);color:var(--pc-accent,#285fc5);font-weight:600;box-shadow:inset 3px 0 var(--pc-accent,#285fc5)}
+.pc-point-tree__list{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:4px;min-width:0;min-height:0;overflow:auto}
+.project-setup .pc-point-tree__list .pc-point-tree__item,.sf-page .pc-point-tree__list .pc-point-tree__item{display:block;width:100%;min-width:0;height:36px;min-height:36px;margin:0;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--pc-ink,#102e57);font:400 13px/20px var(--pc-font);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.project-setup .pc-point-tree__list .pc-point-tree__item:is(:not(:disabled):hover,[aria-pressed=true]),.sf-page .pc-point-tree__list .pc-point-tree__item:is(:not(:disabled):hover,[aria-pressed=true]){background:var(--pc-accent-soft,#e9f0ff)}
 .project-setup .pc-point-tree__list .pc-point-tree__item:focus-visible,.sf-page .pc-point-tree__list .pc-point-tree__item:focus-visible{outline:2px solid var(--pc-focus,#4186f4);outline-offset:-2px}
 .project-setup .pc-point-tree__list .pc-point-tree__item:disabled,.sf-page .pc-point-tree__list .pc-point-tree__item:disabled{cursor:default;opacity:.65}

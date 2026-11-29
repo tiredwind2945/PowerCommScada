@@ -65,18 +65,14 @@ test('central compact view retains forwarding errors and publication warning', (
   assert.match(forward, /sf-page--central/);
   assert.doesNotMatch(forward, /每个目标单独设置连接和转发点/);
 });
-test('all business point maintenance directs edits to the single shared apply entry', () => {
-  const context = {business:'forward', revisionId:'draft-1', localForward:true};
-  for (const batchView of [false, true]) {
-    const markup = render(SimpleForwarding, {...simpleProps, context, selectionView:true, batchView, dirty:true});
-    assert.doesNotMatch(markup, /<button[^>]*>保存并生效<\/button>/);
-    if (!batchView) assert.match(markup, /修改尚未生效，请在转发配置中保存并生效。/);
+test('forwarding point maintenance omits the save reminder and keeps the shared apply entry in configuration', () => {
+  for (const business of ['forward', 'auxiliary', 'central']) {
+    const context = {business, revisionId:'draft-1', localForward:business==='forward'};
+    const markup = render(SimpleForwarding, {...simpleProps, context, selectionView:true, dirty:true});
+    assert.doesNotMatch(markup, /<button[^>]*>(保存并生效|保存草稿|检查与发布)<\/button>|修改尚未生效，请在转发配置中保存并生效。/);
+    const configuration = render(SimpleForwarding, {...simpleProps, context, dirty:true});
+    assert.match(configuration, /<button[^>]*>保存并生效<\/button>/);
   }
-  const configuration = render(SimpleForwarding, {...simpleProps, context, dirty:true});
-  assert.match(configuration, /<button[^>]*>保存并生效<\/button>/);
-  const central = render(SimpleForwarding, {...simpleProps, context:{business:'central', revisionId:'draft-1'}, selectionView:true, dirty:true});
-  assert.doesNotMatch(central, /<button[^>]*>(保存并生效|保存草稿|检查与发布)<\/button>/);
-  assert.match(central, /修改尚未生效，请在转发配置中保存并生效。/);
 });
 test('forward, auxiliary and central use the same workspace markup with one apply button', () => {
   const views = ['forward','auxiliary','central'].map(business => render(SimpleForwarding, {...simpleProps, dirty:true, context:{business, revisionId:'draft-1', localForward:business==='forward'}}));

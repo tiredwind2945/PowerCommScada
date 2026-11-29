@@ -26,7 +26,16 @@
 .sf-more summary{display:flex;align-items:center;justify-content:center;min-height:34px;padding:0 10px;color:var(--pc-theme-muted,#526b84);cursor:pointer;list-style:none}
 .sf-more[open]>button{position:absolute;top:100%;right:0;box-shadow:0 5px 18px #22364b1c;white-space:nowrap}
 .sf-region,.sf-point-context{min-width:0}
-.sf-page>:is(.sf-point-layout,.sf-region){flex:1 1 auto;min-height:0}
+.sf-workspace-body{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:clip}
+.sf-workspace-notices:not(:empty){display:grid;flex:none;gap:8px;padding:12px}
+.sf-workspace-notices>button{justify-self:start}
+.sf-workspace-notices>:is(.sf-message,.sf-error,.pc-forwarding-warning){margin:0}
+.sf-workspace-body>:is(.sf-point-layout,.sf-region){flex:1 1 auto;min-height:0}
+.sf-workspace-body>.sf-empty,
+.sf-workspace-body .sf-region>:is(.sf-target-table-wrap,.sf-empty--targets),
+.sf-workspace-body .sf-point-content>.sf-empty{border:0;border-radius:0}
+.sf-workspace-body .sf-point-layout>aside{border-width:0 1px 0 0;border-radius:0}
+.sf-workspace-body .sf-point-content>.fps-page>.fps-card{border-width:0 0 0 1px;border-radius:0}
 .sf-region{display:flex;flex-direction:column}
 .sf-target-table-wrap{flex:1 1 auto;min-height:0;overflow:auto;border:1px solid var(--pc-border,#d7e2f2);border-radius:6px;background:var(--pc-surface,#fff)}
 .sf-target-table{width:100%;min-width:960px;table-layout:fixed;border-collapse:collapse;text-align:left;font:400 13px/20px var(--pc-font)}
@@ -77,16 +86,14 @@ dialog.eg-dialog.sf-target-dialog .eg-dialog-body{flex:1 1 auto;min-height:0;ove
 .sf-page .sf-point-context label{white-space:nowrap;flex:0 1 330px}
 .sf-page .sf-point-context select{min-width:180px;flex:1}
 .sf-point-layout{display:grid;grid-template-columns:200px minmax(0,1fr);gap:12px;align-items:stretch;min-width:0}
-.sf-point-layout>aside{display:grid;gap:8px;align-content:start;box-sizing:border-box;min-height:0;grid-template-rows:auto minmax(0,1fr);padding:16px;background:var(--pc-theme-surface,#fff);border:1px solid var(--pc-theme-line,#dce3ec);border-radius:6px}
-.sf-point-layout>aside strong{font-size:13px}.sf-point-layout>aside nav{display:grid;align-content:start;gap:3px;min-height:0;overflow:auto}
 .sf-point-content{min-width:0;min-height:0}
-@media(max-width:760px){.sf-point-layout{grid-template-columns:minmax(0,1fr)}.sf-point-layout>aside{min-height:0}.sf-point-layout>aside nav{display:flex;flex-wrap:wrap}.sf-page .sf-point-layout>aside nav button{width:auto;max-width:100%}}
+@media(max-width:760px){.sf-point-layout{grid-template-columns:minmax(0,1fr)}.sf-point-layout .pc-point-tree__list{display:flex;flex-wrap:wrap}.sf-page .sf-point-layout>aside nav button{width:auto;max-width:100%}}
 @media(max-width:720px){.sf-page .sf-point-context label{flex:1 1 100%}.sf-page .sf-point-context select{min-width:0}}
 .sf-page .eg-dialog-footer{box-sizing:border-box;min-width:0;flex-wrap:wrap}
 .sf-page .pc-forwarding-warning{min-width:0;overflow-wrap:anywhere}
 .sf-page .pc-forwarding-warning code{overflow-wrap:anywhere}
 
 /* Shared configuration footer for every business and persistence adapter. */
-.sf-apply-actions{position:sticky;bottom:0;z-index:1;display:flex;flex:none;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px;padding:12px 0;background:var(--pc-canvas,#f3f6fa)}
+.sf-apply-actions{border-radius:inherit}
 .sf-apply-actions .sf-publication-note{margin:0;color:var(--pc-muted,#60718a);font-size:12px}
-.sf-page .sf-apply-actions>button{height:42px;min-height:42px;padding:0 22px;white-space:nowrap}
+.sf-page .sf-apply-actions>button{height:40px;min-height:40px;padding:0 22px;white-space:nowrap}

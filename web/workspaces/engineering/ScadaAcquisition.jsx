@@ -30,13 +30,13 @@ export function ScadaAcquisition({context}) {
   useEffect(() => () => context.onPendingChange?.(false), [context.onPendingChange]);
   if (context.visible===false&&!pending) return null;
   if (context.point.business==='central') return context.historyVisible && context.point.revisionId
-    ? <section aria-label="采集点配置"><header className="pc-module-header"><nav className="pc-tabs" aria-label="采集点配置类型">
+    ? <section className="pc-module-page" aria-label="采集点配置"><header className="pc-module-header"><nav className="pc-tabs" aria-label="采集点配置类型">
         <button type="button" className="pc-tab" aria-pressed={centralTab==='history'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('history')}><ClockCounterClockwise aria-hidden="true"/>历史记录</button>
         <button type="button" className="pc-tab" aria-pressed={centralTab==='states'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('states')}><ListChecks aria-hidden="true"/>点位状态配置</button>
       </nav></header><div className="pc-module-body pc-module-body--inset">{centralTab==='history'
         ? <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={context.point} onPendingChange={setHistoryPending}/>
         : <ScadaPoints context={{...context.point,editable:context.point.editable&&!context.inlineLocked}} embedded onEditorChange={setPointEditing}/>}</div></section>
-    : <section aria-label="历史采集配置"><header className="pc-module-header"><h2>历史采集配置</h2></header>
+    : <section className="pc-module-page" aria-label="历史采集配置"><header className="pc-module-header"><h2>历史采集配置</h2></header>
         <div className="pc-module-body pc-module-body--inset">
           <p role="status">{context.entryLoading?'正在准备编辑版本…':context.chooseDraft?'请选择上方要继续的编辑版本。':!context.point.projectId?'请先选择工程。':context.onStartEditing?'进入工程编辑后可配置留史点和点位状态。':'请核对工程编辑权限或处理当前操作后重试。'}</p>
           {!context.entryLoading&&!context.chooseDraft&&context.onStartEditing&&<button type="button" className="eg-button eg-button-primary" onClick={context.onStartEditing}>开始编辑</button>}

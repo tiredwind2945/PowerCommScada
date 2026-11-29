@@ -16,7 +16,7 @@
           <div id="ops-control-pane" role="tabpanel" aria-labelledby="ops-tab-control" hidden><div id="control-runtime-root"></div></div>
           <div id="ops-equipment-pane" role="tabpanel" aria-labelledby="ops-tab-equipment" hidden><div id="equipment-runtime-root"></div></div>
           <div id="ops-data-pane" role="tabpanel" aria-labelledby="ops-tab-realtime"><div id="data-browser-root"></div></div>
-          <div id="ops-alarm-tools" role="tabpanel" aria-labelledby="ops-tab-alarms" hidden>
+          <div id="ops-alarm-tools" class="pc-module-page" role="tabpanel" aria-labelledby="ops-tab-alarms" hidden>
             <div class="pc-module-header pc-alarm-view-bar">
               <div id="ops-alarm-view-tabs"></div>
               <div id="ops-alarm-reminder-settings"></div>
@@ -113,41 +113,9 @@
               <button id="engineering-back-button" class="eg-sidebar-back" type="button"><img id="engineering-icon-back" class="eg-icon" src="/assets/home/arrow-right.svg" alt="" width="18" height="18">返回工作区</button>
             </aside>
             <div id="engineering-main" class="engineering-content eg-main eg-config-main">
-              <div class="engineering-project-bar eg-projectbar">
-                <div class="eg-project-name">
-                  <div hidden aria-hidden="true"><select id="project-select" tabindex="-1" aria-label="内部工程上下文"></select></div>
-                  <span id="engineering-project-stage" class="eg-badge eg-badge-blue">待编辑</span>
-                </div>
-                <div class="eg-project-actions">
-                  <button id="engineering-start-edit" class="eg-button eg-button-primary" type="button" disabled hidden>开始编辑</button>
-                  <details id="engineering-draft-selector" class="engineering-draft-create">
-                    <summary id="draft-create-title" class="eg-button eg-button-secondary">高级草稿</summary>
-                    <div class="eg-draft-popover">
-                      <div class="eg-draft-heading"><h2>高级草稿</h2><button id="engineering-draft-close" class="eg-icon-button" type="button" aria-label="关闭高级草稿"><img id="engineering-icon-draft-close" class="eg-icon" src="/assets/home/info.svg" alt="" width="18" height="18"></button></div>
-                      <p>按修订 ID 查找或创建指定草稿。常规编辑可直接使用“开始编辑”。</p>
-                      <form id="draft-create-form" class="publication-create-form">
-                        <label for="draft-create-id">草稿修订 ID<input id="draft-create-id" type="text" maxlength="64" autocomplete="off" required></label>
-                        <label for="draft-create-note">变更说明<input id="draft-create-note" type="text" maxlength="500" autocomplete="off"></label>
-                        <button id="draft-create-button" class="secondary-button" type="submit">创建指定草稿</button>
-                        <button id="draft-find-button" class="secondary-button" type="button">按 ID 核验草稿</button>
-                      </form>
-                      <p id="draft-create-message" class="directory-message" role="status" aria-live="polite"></p>
-                      <details class="eg-advanced engineering-version-details">
-                        <summary>高级详情</summary>
-                        <div class="engineering-version-strip eg-version-strip" aria-label="工程配置版本">
-                          <span>草稿：<strong id="engineering-draft-revision">未选择</strong></span>
-                          <span>已发布：<strong id="engineering-active-revision">尚未发布</strong></span>
-                          <span>节点生效：<strong id="engineering-node-status">待核验</strong></span>
-                        </div>
-                      </details>
-                    </div>
-                  </details>
-                  <button id="engineering-open-publication" class="eg-button eg-button-primary" type="button">发布配置</button>
-                </div>
-              </div>
               <p id="project-directory-message" class="directory-message" role="status" aria-live="polite"></p>
               <button id="load-more-projects" class="eg-button eg-button-secondary" type="button" hidden>重新读取工程状态</button>
-              <p id="engineering-work-status" class="engineering-work-status" role="status" aria-live="polite">尚未开始编辑。</p>
+              <p id="engineering-work-status" class="engineering-work-status" role="status" aria-live="polite" hidden></p>
               <div id="engineering-draft-options" class="engineering-draft-options" role="group" aria-label="选择已保存草稿" hidden></div>
               <div class="eg-review-notice"><img id="engineering-icon-notice" class="eg-icon" src="/assets/home/info.svg" alt="" width="16" height="16"><span>保存草稿只保留修改；点击发布会自动检查并应用到节点。</span></div>
               <details id="engineering-advanced-details" class="engineering-advanced-details"><summary>高级配置与核查</summary>
@@ -167,7 +135,7 @@
               <section id="engineering-equipment-view" class="engineering-module-view" hidden aria-label="站点与设备"><div id="equipment-management-root"></div></section>
               <section id="engineering-placement-view" class="engineering-module-view" hidden aria-label="设备位置"><div id="equipment-placement-root"></div></section>
               <section id="engineering-screens-view" class="engineering-module-view" hidden aria-label="监控图与接线图"><div id="screen-management-root"></div></section>
-              <section id="engineering-publication-view" class="engineering-module-view" hidden aria-label="检查与发布">
+              <section id="engineering-publication-view" class="engineering-module-view pc-module-page" hidden aria-label="检查与发布">
                 <header class="eg-page-heading pc-module-header">
                   <div><h1 id="publication-flow-title">发布配置</h1><p id="publication-flow-description">检查通过后自动发布，完成后进入实时数据。</p></div>
                 </header>
@@ -241,6 +209,39 @@
                 </div>
               </section>
               <section id="engineering-users-view" class="engineering-module-view" hidden aria-label="用户与权限"><div id="identity-management-root"></div></section>
+              <footer class="engineering-project-bar eg-projectbar pc-module-footer" aria-label="工程配置操作">
+                <div class="eg-project-name">
+                  <div hidden aria-hidden="true"><select id="project-select" tabindex="-1" aria-label="内部工程上下文"></select></div>
+                  <span id="engineering-project-stage" class="eg-badge eg-badge-blue">待编辑</span>
+                </div>
+                <div class="eg-project-actions">
+                  <button id="engineering-start-edit" class="eg-button eg-button-primary" type="button" disabled hidden>开始编辑</button>
+                  <details id="engineering-draft-selector" class="engineering-draft-create">
+                    <summary id="draft-create-title" class="eg-button eg-button-secondary">高级草稿</summary>
+                    <div class="eg-draft-popover">
+                      <div class="eg-draft-heading"><h2>高级草稿</h2><button id="engineering-draft-close" class="eg-icon-button" type="button" aria-label="关闭高级草稿"><img id="engineering-icon-draft-close" class="eg-icon" src="/assets/home/info.svg" alt="" width="18" height="18"></button></div>
+                      <p>按修订 ID 查找或创建指定草稿。常规编辑可直接使用“开始编辑”。</p>
+                      <form id="draft-create-form" class="publication-create-form">
+                        <label for="draft-create-id">草稿修订 ID<input id="draft-create-id" type="text" maxlength="64" autocomplete="off" required></label>
+                        <label for="draft-create-note">变更说明<input id="draft-create-note" type="text" maxlength="500" autocomplete="off"></label>
+                        <button id="draft-create-button" class="secondary-button" type="submit">创建指定草稿</button>
+                        <button id="draft-find-button" class="secondary-button" type="button">按 ID 核验草稿</button>
+                      </form>
+                      <p id="draft-create-message" class="directory-message" role="status" aria-live="polite"></p>
+                      <details class="eg-advanced engineering-version-details">
+                        <summary>高级详情</summary>
+                        <div class="engineering-version-strip eg-version-strip" aria-label="工程配置版本">
+                          <span>草稿：<strong id="engineering-draft-revision">未选择</strong></span>
+                          <span>已发布：<strong id="engineering-active-revision">尚未发布</strong></span>
+                          <span>节点生效：<strong id="engineering-node-status">待核验</strong></span>
+                        </div>
+                      </details>
+                    </div>
+                  </details>
+                  <div id="engineering-control-footer-actions" class="pc-module-content-inline"></div>
+                  <button id="engineering-open-publication" class="eg-button eg-button-primary" type="button">发布配置</button>
+                </div>
+              </footer>
             </div>
           </div>
         </section>
