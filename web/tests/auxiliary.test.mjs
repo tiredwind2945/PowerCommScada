@@ -32,7 +32,7 @@ test('visible metadata is resolved only through the granted catalog with bounded
   const result=await resolveVisiblePoints('project','r',ids,new AbortController().signal,fetcher);
   assert.equal(result.length,12);assert.ok(maximum<=4);assert.ok(calls.every(query=>query.get('projectId')==='project'&&query.get('limit')==='1'));
   await assert.rejects(resolveVisiblePoints('project','new',ids.slice(0,1),new AbortController().signal,fetcher),{status:502});
-  await assert.rejects(resolveVisiblePoints('project','r',Array.from({length:1025},(_,i)=>'p'+i),null,fetcher),/1024/);
+  await assert.rejects(resolveVisiblePoints('project','r',Array.from({length:2001},(_,i)=>'p'+i),null,fetcher),/2000/);
   await assert.rejects(resolveVisiblePoints('project','r',['p0'],null,async()=>new Response(JSON.stringify({code:'DENIED',message:'denied'}),{status:403})),{status:403});
 });
 test('large view resolves 581 authorized points with six bounded catalog pages instead of 581 full snapshots',async()=>{

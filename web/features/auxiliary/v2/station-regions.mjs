@@ -1,6 +1,6 @@
 // Review-only spatial projection. Geometry follows the existing 960×560 floor
 // illustrations; it is not surveyed geometry or a second engineering authority.
-import {dataQuality,measurementInsight,sourceTimeText} from './measurement-presentation.mjs';
+import {dataQuality,latestSourceTimeText,measurementInsight} from './measurement-presentation.mjs';
 import {rankIncidentAlarms} from './incident-workflow.mjs';
 import {isPendingAlarm} from '../alarm-summary.mjs';
 
@@ -73,10 +73,9 @@ export function summarizeStationRegion(definition,devices,alarms,{statusOf,quali
   const valid=known(device)&&numberValue(device)!==null,insight=measurementInsight(device,'value',!valid);
   metrics.push({key:device.id,label:objectMetric?(device.id==='oil1'?'主变油温':'局部放电'):kind==='sf6'?'关联 SF₆':'氧气浓度',value:valid?device.value:'—',unit:valid?device.unit||'':'',detail:device.id==='sf6'?'GIS室监测点 · 采集于继保室':insight.available?insight.label:'数据待同步',tone:insight.available&&insight.excess>0?'warning':''});
  }
- const latest=unique.filter(known).filter(device=>Number.isFinite(Date.parse(device.sourceTime))).sort((a,b)=>Date.parse(b.sourceTime)-Date.parse(a.sourceTime))[0];
  return {...definition,devices:unique,total:unique.length,unknown,knownCount:unique.length-unknown.length,records,active,pending,recoveredPending,businessAlarms,severity,tone,headline,primary,lastAlarm,metrics,
   sensors:sensors.length,validSensors:temperatures.length,peak:peak?.insight||null,humidityRange,wet,
-  unplaced:unique.filter(device=>device.placed===false||!roomPosition(device.floor,device.room)),sourceTime:latest?sourceTimeText(latest):'待同步'};
+  unplaced:unique.filter(device=>device.placed===false||!roomPosition(device.floor,device.room)),sourceTime:latestSourceTimeText(unique.filter(known))};
 }
 
 export function buildStationRegions(devices,alarms,options={}){

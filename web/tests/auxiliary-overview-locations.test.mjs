@@ -30,7 +30,7 @@ test('an equipment floor can cover all 581 points using the existing bounded aux
 test('unrecognized drawings retain their real names; over-budget input and overview groups do not invent accessible floors',()=>{
   const groups=overviewLocations(catalog,devices,context,()=>null);assert.deepEqual(groups.map(group=>group.id),['scene:fire','scene:sensor','scene:upper']);
   assert.equal(overviewLocations(catalog.map(entry=>({...entry,overBudget:true})),devices,context,artwork).length,0);
-  const huge=devices.map(device=>({...device,pointBindings:Array.from({length:1025},(_,i)=>({pointId:device.equipmentId+i}))}));
+  const huge=devices.map(device=>({...device,pointBindings:Array.from({length:2001},(_,i)=>({pointId:device.equipmentId+i}))}));
   assert.equal(overviewLocations(catalog,huge,context,artwork)[0].overBudget,true);
 });
 test('opening a floor reauthorizes every actual source scene at bounded concurrency and rejects denied or changed versions',async()=>{

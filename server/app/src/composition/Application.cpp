@@ -1572,6 +1572,8 @@ void Application::registerRoutes()
             QStringLiteral("rejected=%1").arg(m_calculationRuntime?m_calculationRuntime->rejectedCount():0)};});
         m_transport->addAsyncRoute("GET", "/api/v1/calculations/point",
             [this](const auto &request) { return m_calculationHttpApi->latest(request); });
+        m_transport->addAsyncRoute("GET", "/api/v1/calculations/points/availability",
+            [this](const auto &request) { return m_calculationHttpApi->availability(request); });
         m_transport->addAsyncRoute("GET", "/api/v1/calculations/draft",
             [this](const auto &request) { return m_calculationHttpApi->draft(request); });
         m_transport->addAsyncRoute("PUT", "/api/v1/calculations/draft",

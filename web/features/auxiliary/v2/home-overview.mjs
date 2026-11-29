@@ -1,5 +1,5 @@
 import {auxiliarySections,sectionDevices} from './navigation.mjs';
-import {overviewInventory} from '../overview-v2.mjs';
+import {overviewAbnormalCount,overviewInventory} from '../overview-v2.mjs';
 import {homeDiagramKinds} from './home-diagrams.mjs';
 
 // Layout follows powercommassets/auxiliary-control-center. Data and routes remain owned here.
@@ -9,7 +9,7 @@ export function homeSystems(devices,snapshot,enabledModules){
  return homeSystemDefinitions.map(definition=>{
   const members=definition.deferred?[]:sectionDevices(devices,definition.id,enabledModules);
   const inventory=overviewInventory(members,snapshot);
-  const abnormal=members.filter(device=>device.activeAlarm||['warning','danger'].includes(device.status)).length;
+  const abnormal=overviewAbnormalCount(members);
   const tone=definition.deferred||!inventory.total?'empty':!inventory.alarmsKnown?'unknown':abnormal?'warning':inventory.unknown?'unknown':'normal';
   const status=definition.deferred?'尚未接入':!inventory.total?'尚未配置':!inventory.alarmsKnown?'告警待同步':abnormal?`${abnormal} 台异常`:inventory.unknown?`${inventory.unknown} 台数据未知`:'数据可用';
   return {...definition,...inventory,abnormal:inventory.alarmsKnown?abnormal:null,tone,status};

@@ -272,8 +272,37 @@ QFuture<transport::HttpResponse> CalculationHttpApi::latest(const transport::Htt
     });
 }
 
+QFuture<transport::HttpResponse> CalculationHttpApi::availability(const transport::HttpRequest &request) {
+    const auto invalid = [&] {
+        return ready(publicError(responseContext(request), 400, "CALCULATION_INVALID", QStringLiteral("计算点集查询无效")));
+    };
+    if (!request.body.isEmpty() || request.query.size() > 16384) return invalid();
+    const auto fields = QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);
+    if (fields.size() != 3) return invalid();
+    QHash<QString, QString> arguments;
+    for (const auto &field : fields) {
+        if (arguments.contains(field.first)) return invalid();
+        arguments.insert(field.first, field.second);
+    }
+    const auto projectId = arguments.value("projectId");
+    const auto revisionId = arguments.value("revisionId");
+    if (!project::isCalculationIdentifier(projectId) || !project::isCalculationIdentifier(revisionId)) return invalid();
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(arguments.value("pointIds").toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isArray()) return invalid();
+    const auto array = document.array();
+    if (array.isEmpty() || array.size() > 100) return invalid();
+    QStringList points;
+    for (const auto &entry : array) {
+        if (!entry.isString()) return invalid();
+        points.append(entry.toString());
+    }
+    return latestSet(request, projectId, points, revisionId);
+}
+
 QFuture<transport::HttpResponse> CalculationHttpApi::latestSet(const transport::HttpRequest &request,
-                                                               const QString &projectId, const QStringList &points) {
+                                                               const QString &projectId, const QStringList &points,
+                                                               const QString &expectedRevision) {
     const auto context=responseContext(request);
     QSet<QString> unique;
     if(!project::isCalculationIdentifier(projectId)||points.isEmpty()||points.size()>100)
@@ -287,7 +316,7 @@ QFuture<transport::HttpResponse> CalculationHttpApi::latestSet(const transport::
     if(raw.state!=CookieState::Found||!canonicalToken(raw.value)){wipe(raw.value);return ready(publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效")));}
     auto submitted=m_auth.submit(identity::CurrentSessionRequest{QString::fromLatin1(raw.value),{},false});wipe(raw.value);
     if(!submitted.accepted())return ready(unavailableResponse(context,false));
-    return submitted.result.then(this,[this,context,projectId,points](identity::CurrentSessionResult session){
+    return submitted.result.then(this,[this,context,projectId,points,expectedRevision](identity::CurrentSessionResult session){
         {QMutexLocker lock(&m_mutex);if(m_stopping)return unavailableResponse(context,false);}
         const auto deny=[&]{return publicError(context,403,"CALCULATION_ACCESS_DENIED",QStringLiteral("计算点或其依赖无权读取"));};
         if(!sessionValid(session))return publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));
@@ -296,11 +325,19 @@ QFuture<transport::HttpResponse> CalculationHttpApi::latestSet(const transport::
         for(const auto &point:points)
             if(!m_scopeAccess.allows(session.success->user.userId,session.success->authorization.bindings,
                                      u"point.read",projectId,point,session.evaluatedAtUtc))return deny();
+        const auto revisionChanged = [&] {
+            return publicError(context, 409, "REALTIME_ROUTE_CHANGED", QStringLiteral("计算运行版本已变化，请重新读取"));
+        };
+        const bool availabilityOnly = !expectedRevision.isEmpty();
+        if (availabilityOnly && (stamps.size() != 1 || stamps.first().revisionId != expectedRevision))
+            return revisionChanged();
         QJsonArray result;
         for(const auto &point:points) {
             const auto view=m_runtime?m_runtime(projectId,point):std::nullopt;
             bool allowed=false;
             for(const auto &binding:session.success->authorization.bindings) {
+                if (availabilityOnly && !view && !m_scopeAccess.allows(session.success->user.userId, {binding},
+                        u"point.read", projectId, point, session.evaluatedAtUtc)) continue;
                 bool complete=true;
                 if(view) for(const auto &dependency:view->result.dependencies)
                     complete=complete&&m_scopeAccess.allows(session.success->user.userId,{binding},u"point.read",projectId,dependency,session.evaluatedAtUtc);
@@ -312,9 +349,22 @@ QFuture<transport::HttpResponse> CalculationHttpApi::latestSet(const transport::
             if(!allowed)return deny();
             if(view && (view->projectId!=projectId || view->result.pointId!=point))
                 return unavailableResponse(context,false);
-            result.append(QJsonObject{{"pointId",point},{"point",view?QJsonValue(calculatedPointSummaryJson(*view)):QJsonValue(QJsonValue::Null)}});
+            if (availabilityOnly) {
+                if (view && view->revisionId != expectedRevision) return revisionChanged();
+                bool current = false;
+                if (view) {
+                    const auto &quality = view->result.quality;
+                    current = view->result.succeeded() && quality.validity == realtime::Validity::Good
+                        && quality.freshness == realtime::Freshness::Fresh && !quality.test && !quality.substituted;
+                }
+                result.append(QJsonObject{{"pointId", point}, {"current", current}});
+            } else {
+                result.append(QJsonObject{{"pointId",point},{"point",view?QJsonValue(calculatedPointSummaryJson(*view)):QJsonValue(QJsonValue::Null)}});
+            }
         }
-        auto response=transport::HttpResponse::json({{"schemaVersion",1},{"projectId",projectId},{"points",result}});
+        QJsonObject body{{"schemaVersion", 1}, {"projectId", projectId}, {"points", result}};
+        if (availabilityOnly) body.insert("configRevision", expectedRevision);
+        auto response=transport::HttpResponse::json(body);
         if(response.body.size()>512*1024)return publicError(context,503,"CALCULATION_RESPONSE_LIMIT",QStringLiteral("计算点集响应超出上限"));
         disableCaching(&response);if(!m_scopeAccess.protect(response,session,stamps))return deny();return response;
     });

@@ -103,11 +103,11 @@ function feedbackState(device,{card,role,profile,profileRole,label}){
  const specialized=device.specialized;
  if(profile&&specialized?.profileId===profile){
   const signal=specialized.roles.find(item=>item.id===profileRole);
-  return {key:signal?.pointId||device.id,active:signal?.current?signal.active:null};
+  return {key:signal?.pointId||device.id,pointId:signal?.pointId,active:signal?.current?signal.active:null};
  }
  if(typed?.id===card){
   const signal=typed.roles.find(item=>item.id===role);
-  return {key:signal?.pointId||device.id,active:signal?.current?device.card.sample.values[role]:null};
+  return {key:signal?.pointId||device.id,pointId:signal?.pointId,active:signal?.current?device.card.sample.values[role]:null};
  }
  if(specialized||(typed&&typed.id!=='generic'))return null;
  if(card==='pump'&&recognizePointName({name:device.name}).device.id!=='pump')return null;
@@ -117,7 +117,7 @@ function feedbackState(device,{card,role,profile,profileRole,label}){
  if(points.size>1)return {key:device.id,active:null};
  const row=points.values().next().value;
  const active=row.current&&row.valueKind==='singlePoint'?(row.typedValue?.value??(row.value==='true'?true:row.value==='false'?false:null)):null;
- return {key:row.pointId,active};
+ return {key:row.pointId,pointId:row.pointId,active};
 }
 
 function areaFeedbackStates(devices,feedback){
@@ -138,13 +138,16 @@ function countMetric(label,unit,states,active=true){
   detail:pending?`${pending} ${unit}待同步`:states.length?'':'暂无反馈'};
 }
 
+function levelRows(device){
+ const levelRole=({level:'level',levelMm:'level',pump:'associatedLevel'})[device.card?.type?.id];
+ const pointId=levelRole&&device.card.type.roles.find(role=>role.id===levelRole)?.pointId;
+ return (device.readings||[]).filter(row=>pointId?row.pointId===pointId:signalMatches(device,row,levelSignal));
+}
+
 function levelMetric(devices){
  const readings=new Map();
  for(const device of devices){
-  const levelRole=({level:'level',levelMm:'level',pump:'associatedLevel'})[device.card?.type?.id];
-  const pointId=levelRole&&device.card.type.roles.find(role=>role.id===levelRole)?.pointId;
-  const rows=(device.readings||[]).filter(row=>pointId?row.pointId===pointId:signalMatches(device,row,levelSignal));
-  for(const reading of keyMeasurements(device,rows)){
+  for(const reading of keyMeasurements(device,levelRows(device))){
    const key=reading.pointId||device.id;
    if(!readings.has(key))readings.set(key,{...reading,name:device.displayName||device.name});
   }
@@ -156,6 +159,20 @@ function levelMetric(devices){
  const reading=canCompare?levels.reduce((highest,level)=>height(level)>height(highest)?level:highest):levels[0];
  return {label:canCompare?'最高液位':'液位',unit:reading.unit,value:measurementValue(reading),detail:reading.limitText,
   hint:[reading.name,reading.label,`${reading.value} ${reading.unit}`.trim()].filter(Boolean).join(' · '),abnormal:!!reading.limitText};
+}
+
+export function stationBirdseyeRealtimePoints(model){
+ const areas=new Map((model?.areas||[]).map(area=>[area.id,area.members]));
+ const members=id=>areas.get(id)||[];
+ const transformers=members('transformers').filter(device=>device.module==='monitoring');
+ const water=members('drainage').filter(device=>device.module==='water');
+ const security=members('perimeter').filter(device=>device.module==='security');
+ return [
+  ...transformers.flatMap(device=>(device.readings||[]).filter(row=>row.analog).map(row=>row.pointId)),
+  ...water.flatMap(device=>[feedbackState(device,areaFeedback.pump)?.pointId,...levelRows(device).map(row=>row.pointId)]),
+  ...security.flatMap(device=>[feedbackState(device,areaFeedback.intrusion)?.pointId,feedbackState(device,areaFeedback.door)?.pointId]),
+  ...members('lighting').map(device=>feedbackState(device,areaFeedback.light)?.pointId),
+ ].filter(Boolean);
 }
 
 function stationAreaMetrics(id,members){

@@ -30,7 +30,7 @@ test('scope cleanup stops all groups and synchronous denial cannot open later gr
   let count=0,closed=0;
   subscribeAuxiliaryPoints({points:Array(98).fill({})},()=>{},()=>{},(_context,_update,error)=>{count++;error({status:401});return ()=>closed++;});
   assert.equal(count,1);assert.equal(closed,1);
-  let overLimit=false;subscribeAuxiliaryPoints({points:Array(1025).fill({})},()=>{},()=>{overLimit=true;},()=>assert.fail('over budget opened a socket'));assert.ok(overLimit);
+  let overLimit=false;subscribeAuxiliaryPoints({points:Array(2001).fill({})},()=>{},()=>{overLimit=true;},()=>assert.fail('over budget opened a socket'));assert.ok(overLimit);
 });
 test('581-point station subscribes every point in bounded groups and later-group revocation stops all groups',()=>{
  const points=Array.from({length:581},(_,i)=>({pointId:'p'+i})),subscriptions=[],updates=[];

@@ -55,8 +55,10 @@ public:
     void setPreviewReader(PreviewReader reader){m_preview=std::move(reader);}
     QFuture<transport::HttpResponse> preview(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> latest(const transport::HttpRequest &);
-    // Internal WebSocket read: one session check, per-output and dependency authorization.
-    QFuture<transport::HttpResponse> latestSet(const transport::HttpRequest &, const QString &, const QStringList &);
+    QFuture<transport::HttpResponse> availability(const transport::HttpRequest &);
+    // Shared point-set read. A revision is required for availability-only responses.
+    QFuture<transport::HttpResponse> latestSet(const transport::HttpRequest &, const QString &, const QStringList &,
+                                               const QString &expectedRevision = {});
     void resume();
     void stop();
     qsizetype inFlight() const;

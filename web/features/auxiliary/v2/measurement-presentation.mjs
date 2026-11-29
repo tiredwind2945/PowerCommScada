@@ -1,4 +1,6 @@
 // Standalone review presentation; no device or service calls.
+import {formatPointTime,validTime} from '../../data/model.mjs';
+
 export const DEVICE_TYPE_LABELS={sensor:'温湿度传感器',air:'空调',fan:'排风机',water:'水浸探测器',smoke:'烟雾探测器',manual:'手动报警信号',door:'门禁',infrared:'红外探测器',ups:'不间断电源',quantity:'量测设备',light:'照明回路',pump:'排水泵'};
 
 export function dataQuality(device,disconnected=false){
@@ -28,7 +30,23 @@ export function sourceTimeText(device){
 }
 
 export function latestSourceTimeText(devices){
- const current=devices.filter(device=>dataQuality(device).valid&&Number.isFinite(Date.parse(device.sourceTime)));
- const latest=current.reduce((latest,device)=>!latest||Date.parse(device.sourceTime)>Date.parse(latest.sourceTime)?device:latest,null);
- return latest?sourceTimeText(latest):'待同步';
+ let latest=null,latestStamp=null,demoLatest=null,demoStamp=-Infinity;
+ for(const device of devices){
+  if(!Array.isArray(device.readings)){
+   const stamp=Date.parse(device.sourceTime);
+   if(dataQuality(device).valid&&Number.isFinite(stamp)&&stamp>demoStamp){demoLatest=device;demoStamp=stamp;}
+   continue;
+  }
+  for(const row of device.readings){
+   const time=row.sourceInstant;
+   if(!row.current||!validTime(time)||time.trust==='untrusted')continue;
+   const stamp=BigInt(time.seconds)*1000000000n+BigInt(time.nanos);
+   if(latestStamp===null||stamp>latestStamp){latest=time;latestStamp=stamp;}
+  }
+ }
+ if(latest){
+  const text=formatPointTime(latest).match(/\d{2}:\d{2}:\d{2}/)?.[0];
+  return text?`${text} UTC`:'待同步';
+ }
+ return demoLatest?sourceTimeText(demoLatest):'待同步';
 }

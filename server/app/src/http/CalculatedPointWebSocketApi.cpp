@@ -14,7 +14,7 @@ std::optional<QPair<QString,QString>> query(const transport::HttpRequest &r){
     if(project.isEmpty()||point.isEmpty())return {};return QPair<QString,QString>{project,point};
 }
 std::optional<QPair<QString,QStringList>> setQuery(const transport::HttpRequest &r){
-    if(!r.body.isEmpty()||r.query.size()>8192)return {};
+    if(!r.body.isEmpty()||r.query.size()>16384)return {};
     const auto fields=QUrlQuery(r.query).queryItems(QUrl::FullyDecoded);if(fields.size()!=2)return {};
     QString project,encoded;bool hasProject=false,hasPoints=false;
     for(const auto &field:fields){

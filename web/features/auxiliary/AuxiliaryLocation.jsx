@@ -124,7 +124,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
       const catalogEntry=catalog.find(item=>item.screenId===selected&&item.rowVersion===body.rowVersion);
       if(!entry||!scopedLocations([catalogEntry||entry],context).length)throw new Error('此画面没有当前设备的位置关联。');
       if(entry.overBudget)throw new Error('此位置图超过32个实时点，请拆分位置图。');
-      const pointIds=locationPointIds(body.scene,devices);if(pointIds.length>auxiliaryPointBudget)throw new Error('此位置图超过1024个设备点，请缩小筛选范围。');
+      const pointIds=locationPointIds(body.scene,devices);if(pointIds.length>auxiliaryPointBudget)throw new Error(`此位置图超过 ${auxiliaryPointBudget} 个设备点，请缩小筛选范围。`);
       setScene(body.scene);setMessage('已打开对应设备平面图，点击设备查看详情。');
       callbacks.current.onPoints?.(pointIds);
     }).catch(error=>{if(!stopped){setMessage(error.message);callbacks.current.onPoints?.([]);if(error.status===401)callbacks.current.onSessionExpired?.();}});
