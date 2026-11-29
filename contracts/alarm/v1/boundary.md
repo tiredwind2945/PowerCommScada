@@ -27,4 +27,4 @@ SCADA 只接受当前认证会话、当前认可修订、已协商能力、刚�
 
 查询外壳保持 `schemaVersion:1`；每条 `anchor` 原样保留实际 wire 版本，可以是上述严格 v1，或已协商单调观测后的[严格 v2](../../forward/v2/alarm-recovery-anchor.schema.json)。v2 必需增加 `observationBoundaryId` 与六字段 `observationCursor`，不允许未知字段；cursor 的五字段 context 中 `projectId/nodeId/configRevision/captureId` 须逐字段等于原 anchor，`monotonicEpoch`、原始流和边界 ID 均须合法，所有位置须为规范 uint64 字符串，`nextSequence>0`，且 `storeThroughSequence===lastStoreSequence`。缺少、错配或损坏的 v2 证据应拒绝，不能删除新增字段后按 v1 接受。两版本都保持 `coverage=soeOnly`；读取到 v2 不使本查询完整、不授予隔离状态安装资格，恢复仍由独立观测区间接口核验。
 
-完整备份增加 `alarm.recoveryAnchors`，保存边界、快照和原规则映射；普通工程导入/克隆验证后丢弃运行资格，备份仍保持陈旧历史证据，不能恢复会话、源可用性、告警活动执行或控制资格。三库迁移输入同步提供，实库结果只按测试声明。尚无全输入覆盖、隔离状态安装或 `targetCommitted`。
+完整备份增加 `alarm.recoveryAnchors`，保存边界、快照和原规则映射；普通工程导入/克隆验证后丢弃运行资格，备份仍保持陈旧历史证据，不能恢复会话、源可用性、告警活动执行或控制资格。MySQL 迁移同步提供，实库结果只按测试声明。尚无全输入覆盖、隔离状态安装或 `targetCommitted`。

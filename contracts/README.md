@@ -306,7 +306,7 @@ D3 尚未关闭，Forward 尚未完成联调。
 | 外部系统控制 | 与 Forward 机器身份分离的系统主体、受信通道绑定、原始请求关联、受限角色范围、授权版本和命令幂等范围；不得信任上级自报管理员身份 | W5 控制契约 |
 | 人工审批 | 审批绑定 commandId、目标、类型化参数摘要、配置版本、来源代次、发起者、审批者和期限；变化使审批失效，发送前重新授权 | W5 控制契约 |
 | 新增动作/API | project.activate、iam.system.manage、alarm.export、event.export；审批沿用 control.approve，历史导出沿用 history.export。需求 C3 的激活、系统主体、审批和三类查询导出路由须形成 schema 和授权测试 | W2/W5/W7 对应增量 |
-| 新增持久化对象 | 系统主体/信任绑定、主体角色范围、审批记录及处理检查点同步 Repository、三库迁移、包参与器和克隆引用重写；审批只恢复历史记录 | 各实体实现与 W7a |
+| 新增持久化对象 | 系统主体/信任绑定、主体角色范围、审批记录及处理检查点同步 Repository、MySQL 迁移、包参与器和克隆引用重写；审批只恢复历史记录 | 各实体实现与 W7a |
 
 以上字段语义在 schema 冻结时统一命名和编码，并携带 schemaVersion/protocolVersion。新增必需语义必须协商能力；不支持时拒绝对应功能，不把旧消息缺省为已授权、实时数据或允许自动激活。
 
@@ -339,7 +339,7 @@ Prepare 只校验；Activate 对同一工程全量停启，无无缝热更新承
 | `event.consumerCheckpoints` | v18 持久消费者行版本/连续进度/选择基线；完整备份记录恢复时重置进度并从原输入重建 |
 | `history.eventSamples` | v18 稳定事件键幂等历史结果；仅完整备份保留，导入与克隆丢弃 |
 
-恢复按事件原 `effectiveConfigRevision` 读取已发布策略，先幂等提交历史目标后推进消费者检查点。历史保留原类型、源/接收时标与质量，不复制同点实时增量历史，不触发控制或通知。输入持久确认仍是 `locallyPersisted`；告警/通知消费者未装配，不声明 `targetCommitted`。MySQL 实测结果以本轮测试记录为准，KingbaseES/达梦仍仅迁移输入；记录参与器不等于完整备份任务编排。
+恢复按事件原 `effectiveConfigRevision` 读取已发布策略，先幂等提交历史目标后推进消费者检查点。历史保留原类型、源/接收时标与质量，不复制同点实时增量历史，不触发控制或通知。输入持久确认仍是 `locallyPersisted`；告警/通知消费者未装配，不声明 `targetCommitted`。MySQL 实测结果以本轮测试记录为准；记录参与器不等于完整备份任务编排。
 
 ## 发布实际状态核查增量（2026-09-27）
 
@@ -376,7 +376,7 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 `package/v1/alarm-rule.schema.json` 的 `alarm.rules` v1 覆盖 FullProject/FullBackup；`alarm-runtime-state.schema.json` 与 `alarm-transition.schema.json` 分别对应仅 FullBackup 的 `alarm.runtimeStates` 和 `alarm.transitions`。定义克隆重写稳定引用并禁用/清物理节点，运行记录不随普通导入或克隆获得活动资格。点模板会移除来源绑定，因此告警 SanitizedTemplate 参与尚未交付，不输出悬空来源引用。记录参与器不表示完整包任务已实现。
 
-运行消费只接收认证且连续的当前点流，失败不推进状态，快照不补造离线告警；没有新增 Forward 线消息、告警 WebSocket 订阅或 targetCommitted。迁移 v20/v21 同步三库输入，只有相应真实 MySQL 测试能作为当前仓储验证证据，国产库不以迁移文件声明适配可用。实现、预算与验证见 [告警运行切片记录](../docs/verification/SCADA告警运行切片验证记录.md)。
+运行消费只接收认证且连续的当前点流，失败不推进状态，快照不补造离线告警；没有新增 Forward 线消息、告警 WebSocket 订阅或 targetCommitted。MySQL 迁移 v20/v21 分别提供规则和运行状态表，仓储验证范围以实库测试为准。实现、预算与验证见 [告警运行切片记录](../docs/verification/SCADA告警运行切片验证记录.md)。
 
 ## 2026-10-12 告警隔离历史重建
 
@@ -384,7 +384,7 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 `GET /api/v1/alarms/recovery` 必填 `projectId` 与稳定 `pointId`，按 ordinal 有界分页跨保留修订查询，查询前及返回前重新核验同一角色绑定的 `alarm.read` 与点范围。响应不缓存，不返回其他点的计数，不提供历史确认或执行入口。
 
-`package/v1/alarm-recovery-record.schema.json` 对应仅 FullBackup 的 `alarm.recoveryRecords`。`event.consumerCheckpoints` 接受 `history-events-v1` 与 `alarm-events-v1`；完整恢复仍从原始输入起点重新验证，重复证据保留首次处理时间，普通导入/克隆丢弃运行记录。v22 同步三库迁移输入，实际证据与未完成边界见 [隔离重建记录](../docs/verification/SCADA告警隔离重建验证记录.md)。当前运行状态与人工确认保持独立，原事件确认仍为 `locallyPersisted`，没有新增 Forward 线消息、RecoveryBoundary、告警 `targetCommitted` 或通知动作。
+`package/v1/alarm-recovery-record.schema.json` 对应仅 FullBackup 的 `alarm.recoveryRecords`。`event.consumerCheckpoints` 接受 `history-events-v1` 与 `alarm-events-v1`；完整恢复仍从原始输入起点重新验证，重复证据保留首次处理时间，普通导入/克隆丢弃运行记录。v22 同步 MySQL 迁移，实际证据与未完成边界见 [隔离重建记录](../docs/verification/SCADA告警隔离重建验证记录.md)。当前运行状态与人工确认保持独立，原事件确认仍为 `locallyPersisted`，没有新增 Forward 线消息、RecoveryBoundary、告警 `targetCommitted` 或通知动作。
 
 ## 2026-10-12 告警恢复快照与输入游标映射
 
@@ -392,7 +392,7 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 `GET /api/v1/alarms/anchors` 在读前和返回前按同一 `alarm.read` 绑定的点范围授权，按点索引返回快照证据、原规则指纹及各自输入/消费水位。`pending/covered/gap` 与 `complete=false` 分开表达，不将输入入库当作告警完成。原始 `RecoveryBoundary` v1 及点流续传语义不变。
 
-`package/v1/alarm-recovery-anchor.schema.json` 对应仅 FullBackup 的 `alarm.recoveryAnchors`，普通导入/克隆丢弃，备份解码始终陈旧，不能恢复会话或当前活动执行。v23 同步三库父表和点索引迁移输入；实现及实际验证见 [恢复边界记录](../docs/verification/SCADA告警恢复边界验证记录.md)。隔离状态安装、全输入覆盖和 `targetCommitted` 仍待后续。
+`package/v1/alarm-recovery-anchor.schema.json` 对应仅 FullBackup 的 `alarm.recoveryAnchors`，普通导入/克隆丢弃，备份解码始终陈旧，不能恢复会话或当前活动执行。v23 同步MySQL 父表和点索引迁移；实现及实际验证见 [恢复边界记录](../docs/verification/SCADA告警恢复边界验证记录.md)。隔离状态安装、全输入覆盖和 `targetCommitted` 仍待后续。
 
 [双边界核对契约](alarm/v1/anchor-replay.md) 与 [响应 schema](alarm/v1/anchor-replay.schema.json) 登记按点只读 `GET /api/v1/alarms/anchor-replay`。从起始原快照重算两个同捕获/事件流/原修订边界之间的 SOE，核对终点原快照；实例可随 TLS 重连变化。返回原规则、候选证据、稳定隔离转换与缺口，始终 `soeOnly / complete=false / installable=false`；同一 `alarm.read` 绑定在查询前、返回前核验，不推进消费者或改写当前确认。复用 v23 归档和原输入，没有新增持久实体，限额及实测见 [双边界隔离核对记录](../docs/verification/SCADA双边界隔离核对验证记录.md)。
 
@@ -410,7 +410,7 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 
 [历史查询契约](alarm/v1/history.md) 及 [查询](alarm/v1/history-query.schema.json)/[响应](alarm/v1/history-response.schema.json) 登记独立 `GET /api/v1/alarms/history`：按稳定逻辑点跨原已发布修订/规则检索真实激活、恢复及确认。明确选择处理时间或原输入接收时间，可限定原修订、规则和转换类型；逐次核验同一 `alarm.read` 绑定与点范围，保留完整原规则和三种时标，不依赖当前活动修订。
 
-分页按不可变 ordinal 有界扫描，公开扫描计数只涉及授权点；过滤后的空页可有继续游标，不提供总数或跨页快照声明。v25 只增加三库工程/ordinal 索引输入，不改变原转换格式或 FullBackup 参与器。当前状态提供活动、确认、判定三条件显示筛选，非同步视为不确定，未确认包含正常无发生记录。实现、预算和实测见 [查询筛选记录](../docs/verification/SCADA告警查询筛选验证记录.md)。
+分页按不可变 ordinal 有界扫描，公开扫描计数只涉及授权点；过滤后的空页可有继续游标，不提供总数或跨页快照声明。v25 只增加 MySQL 工程/ordinal 索引，不改变原转换格式或 FullBackup 参与器。当前状态提供活动、确认、判定三条件显示筛选，非同步视为不确定，未确认包含正常无发生记录。实现、预算和实测见 [查询筛选记录](../docs/verification/SCADA告警查询筛选验证记录.md)。
 
 ## 2026-10-12 通道点表与历史入口
 
@@ -426,7 +426,7 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 
 [中心转发 v1](project/forwarding/v1/README.md) 登记目标连接、稳定源点映射、输出地址与发送策略，以及草稿/已发布读取、双 CAS 保存、原操作查证和专用只读源点查询。新增 `forwarding.read`，写入复用 `forwarding.edit`；工作区入口与工程范围由同一绑定同时满足，返回前和提交前重核授权。浏览器不直连纳管节点管理 API，保存不修改 activeRevision。
 
-类型化配置投影为 Framework 原生输出与映射规则，高级工件保存和发布再次核对中心权威。v28 三库迁移输入与记录级包参与器同步，配置导入禁用并清节点，操作只作备份证据；完整工程包任务仍未完成。实际协议能力、资源预算和结果未知语义见 [接口说明](../docs/interfaces/中心转发配置接口.md)。
+类型化配置投影为 Framework 原生输出与映射规则，高级工件保存和发布再次核对中心权威。v28 MySQL 迁移与记录级包参与器同步，配置导入禁用并清节点，操作只作备份证据；完整工程包任务仍未完成。实际协议能力、资源预算和结果未知语义见 [接口说明](../docs/interfaces/中心转发配置接口.md)。
 
 ## 2026-10-13 控制与运行操作首切片
 

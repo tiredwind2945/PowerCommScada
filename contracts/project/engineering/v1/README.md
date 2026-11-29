@@ -56,7 +56,7 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 
 首次生成遇到同 ID 的已有人工通道、点、设备或画面时，报告 `UNOWNED_COLLISION`，其 `resolutionKey` 为 `对象类型.对象ID`（类型为 channel / point / equipment / screen）。必须明确选择 `keep_manual` 保留当前对象，或 `use_source` 采用本次来源对象；未选择或使用其他处理值仍阻断生成。选择仅处理对应对象，不放宽类型、来源唯一性、引用和当前授权校验。生成成功后仍以本次来源候选作为生成基线，使保留的人工值在后续重导入中继续受三方差异检查保护。
 
-新表 `project_engineering_setups` 存输入、附件和生成来源，`project_engineering_operations` 存不可复用授权的幂等查证凭证；MySQL 真实仓储，三库迁移输入。草稿复制、完整工程包/完整备份、校验与引用重写同步参加。初始化、输入保存、生成及审计分别在自身事务中提交；提交结果未知按 operationId 查证，不自动重复写。
+新表 `project_engineering_setups` 存输入、附件和生成来源，`project_engineering_operations` 存不可复用授权的幂等查证凭证；使用 MySQL 仓储和版本化迁移。草稿复制、完整工程包/完整备份、校验与引用重写同步参加。初始化、输入保存、生成及审计分别在自身事务中提交；提交结果未知按 operationId 查证，不自动重复写。
 
 生成后仍为草稿，不修改 activeRevision、不连接现场。实际配置校验、工件生成、待授权激活/发布任务、显式派发与节点实际生效继续使用既有接口。只有持久任务完成且当前生效版本核验一致后，才进入真实运行工作区；多节点分别核验，部分失败或 actual_unknown 不报告工程已启用。原型中的“模拟启用”不进入正式代码。
 
@@ -90,7 +90,7 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 - POST `inspection/step?projectId=…` 或 `inspection/cancel?projectId=…`：`schemaVersion:"1",projectId,taskId,expectedTaskRowVersion`。step最多检查一份原件；CAS竞争409；未知结果先GET原任务，不自动重提写入。
 - 响应 `{schemaVersion:"1",projectId,task:<inspection-task.schema.json>}`，任务永久明确 `generationEligible:false`。completed仅表示所有文件均检查过，须结合errorCount和每文件complete判断结构问题。检查编码、表头、记录列宽/格式及总行数，不验证104类型/地址/全局来源唯一性，不生成点或发布。多工作表须选择；autoRecognize多表模式本阶段明确拒绝，不悄悄少读工作表。
 - 每工程最多32任务，每任务至多200份报告、每报告20条问题、持久正文512KiB；原件沿现有2MiB/8MiB预算，单次扫描最多11000记录、任务最多100000数据行。持久任务包含版本/摘要绑定和检查结果，不重复存原件或全部行。每步重核当前输入与草稿基线，变更返回409；GET仍可查旧证据。客户端暂停只停止请求下一步，已完成一步保留；服务端无后台自动执行。
-- 新表与三库迁移47同步，FullBackup参与器 `project.engineeringInspections` 保留任务证据；FullProject/克隆不导入旧主体任务，不赋予继续执行资格。新增动作使用既有 `project.import` 等同条绑定权限，不新增权限或现场能力。
+- 新表由 MySQL 迁移 47 创建，FullBackup参与器 `project.engineeringInspections` 保留任务证据；FullProject/克隆不导入旧主体任务，不赋予继续执行资格。新增动作使用既有 `project.import` 等同条绑定权限，不新增权限或现场能力。
 
 
 ### 104输入语义检查增量

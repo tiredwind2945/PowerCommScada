@@ -6,7 +6,7 @@
 
 计划绑定 `jobId + jobRowVersion`、当前服务端派生的 actor/session/authzVersion 与实例 grant，以及源工件、包 ID、部署/身份域、迁移版本和密文/清单/验证/暂存/目录摘要。工件 ID 是受保护暂存服务的 opaque ID，不是路径或访问凭证。目标实例、部署和身份域来自固定可信部署绑定；目标 inventory、配置、身份及授权版本向量摘要来自同一只读一致性快照，不用多条独立连接凑出一个状态。
 
-source schema 允许 30、31、32，分别保留 31、32、33 个完整备份参与器；source 32 增加 recovery generation 档案，即使为空也完整声明。当前生产目标为 schema 32；输出合同保留 target 31，仅兼容历史报告和纯 fixture，不表示旧库可写隔离或执行恢复。相同迁移版本不证明跨数据库兼容，不能由此宣称国产库或九种源目标组合已验收。
+source schema 允许 30、31、32，分别保留 31、32、33 个完整备份参与器；source 32 增加 recovery generation 档案，即使为空也完整声明。当前生产目标为 schema 32；输出合同保留 target 31，仅兼容历史报告和纯 fixture，不表示旧库可写隔离或执行恢复。MySQL 恢复兼容范围以实库验证记录为准。
 
 EntityKey 使用 `kind / projectId / revisionId / localId / containerId`，名称不是对象身份。kind 最多 48 字符，ID 部分最多 64 字符；上下文可为空，localId 必须非空。历史模块的聚合归档键使用 `kind=archive_dataset, localId=archive`，以 containerId 区分参与器；不能把任意路径、用户名或整个 payload 放入键。目录保存类型化元数据、原始载荷计数/摘要和有界去重引用，不按每条历史记录生成海量恢复决策。
 

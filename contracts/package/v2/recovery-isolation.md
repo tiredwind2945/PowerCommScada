@@ -39,7 +39,7 @@ expectedRecords/expectedPayloadBytes 必须与 sourceManifest.entries 的 sum(re
 
 来源清单的 participantId 不得重复；每块的 participantId 必须已声明。逐参与器核对原记录数与 payload 字节数，开始一条记录时其完整长度及已完成记录数必须仍在该参与器边界内。部分 generation 不得超出任一参与器边界；保留完整封存摘要时，每个参与器的计数与字节数都须精确匹配，不能只依赖全局合计。
 
-Source 30 保留原 31 个参与器，source 31 保留 32 个，source 32 增至 33 个并完整声明 generation header/chunk 及零条目；source 33～35 均为 35 个参与器，35 只扩大既有 SQL CHECK，没有新增实体或参与器。source 36 增加只保留历史证据的 `control.recovery`，共 36 个参与器；资源 guard 不作为可恢复占用载荷。当前生产目标为 schema 36，v35 以新迁移扩充原记录/块数约束，v32 原脚本及其摘要保留。历史报告/纯 fixture 的 target 31 兼容不表示旧库能写隔离数据，也不代表 Kingbase/DM 或九种跨库组合通过实库验收。source30～35 的旧包继续按原参与器范围读取；source36 的原清单与封存 AAD 保持版本绑定，未知 source37 及以上仍拒绝。新增持久实体同步三库迁移、包参与器和往返检查，不以路径迁移或状态枚举提升能力声明。
+Source 30 保留原 31 个参与器，source 31 保留 32 个，source 32 增至 33 个并完整声明 generation header/chunk 及零条目；source 33～35 均为 35 个参与器，35 只扩大既有 SQL CHECK，没有新增实体或参与器。source 36 增加只保留历史证据的 `control.recovery`，共 36 个参与器；资源 guard 不作为可恢复占用载荷。当前生产目标为 schema 36，v35 以新迁移扩充原记录/块数约束，v32 原脚本及其摘要保留。历史报告/纯 fixture 的 target 31 兼容不表示旧库能写隔离数据。source30～35 的旧包继续按原参与器范围读取；source36 的原清单与封存 AAD 保持版本绑定，未知 source37 及以上仍拒绝。新增持久实体同步 MySQL 迁移、包参与器和往返检查，不以路径迁移或状态枚举提升能力声明。
 
 ## 独立检查
 

@@ -236,15 +236,14 @@ class ArchiveEvidence:
 class IsolationContractTests(unittest.TestCase):
     def reject(self, value, response=False): self.assertFalse((RESPONSE_VALIDATOR if response else ARCHIVE_VALIDATOR).is_valid(value))
     def test_capacity_upgrade_preserves_legacy_ddl_and_packet_size(self):
-        for vendor in ("mysql", "kingbase", "dameng"):
-            directory = ROOT / "server/persistence/migrations" / vendor
-            legacy = (directory / "0032_04_recovery_chunks.sql").read_text(encoding="utf-8")
-            upgrade = (directory / "0035_01_recovery_record_capacity.sql").read_text(encoding="utf-8")
-            self.assertIn("record_bytes BETWEEN 1 AND 16777216", legacy)
-            self.assertIn("chunk_count BETWEEN 1 AND 16", legacy)
-            self.assertIn("record_bytes BETWEEN 1 AND 201326592", upgrade)
-            self.assertIn("chunk_count BETWEEN 1 AND 192 AND chunk_index BETWEEN 1 AND chunk_count", upgrade)
-            self.assertNotIn("ciphertext", upgrade)
+        directory = ROOT / "server/persistence/migrations/mysql"
+        legacy = (directory / "0032_04_recovery_chunks.sql").read_text(encoding="utf-8")
+        upgrade = (directory / "0035_01_recovery_record_capacity.sql").read_text(encoding="utf-8")
+        self.assertIn("record_bytes BETWEEN 1 AND 16777216", legacy)
+        self.assertIn("chunk_count BETWEEN 1 AND 16", legacy)
+        self.assertIn("record_bytes BETWEEN 1 AND 201326592", upgrade)
+        self.assertIn("chunk_count BETWEEN 1 AND 192 AND chunk_index BETWEEN 1 AND chunk_count", upgrade)
+        self.assertNotIn("ciphertext", upgrade)
     def test_examples_and_exact_output_layers(self):
         check_frame(header_example()); check_frame(chunk_example()); check_response(response_example())
         self.assertEqual(len(response_example()), 9)

@@ -1,1 +1,0 @@
-ALTER TABLE package_jobs DROP CONSTRAINT chk_package_job_state, ADD CONSTRAINT chk_package_job_state CHECK (job_state IN ('uploaded','validating','staged','isolating','isolated','committing','pending_activation','rejected','cancelled','interrupted'))

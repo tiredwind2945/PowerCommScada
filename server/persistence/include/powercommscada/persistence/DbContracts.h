@@ -12,8 +12,6 @@ namespace powercommscada::persistence {
 enum class DatabaseEngine
 {
     MySql,
-    KingbaseEs,
-    Dameng,
 };
 
 /// 实际探测到的运行环境，发布支持矩阵不能仅由 DatabaseEngine 推断。

@@ -167,8 +167,8 @@ class Acceptance:
                        "selectionMode": "skip-browser" if args.skip_browser else "explicit" if getattr(args, "cases", None) is not None else "all",
                        "cases": {name: {"required": True, "status": "pending" if name in self.selected_cases else "not_selected"}
                                  for name in REQUIRED_CASES},
-                       "notValidated": ["Windows deployment", "KingbaseES/DM real database and nine migration combinations",
-                           "real systemd service control", "field devices", "target capacity and 72-hour stability",
+                       "notValidated": ["Windows deployment", "real systemd service control", "field devices",
+                           "target capacity and 72-hour stability",
                            "full-instance live restore and separate activation", "MMS/central-calculation/cross-node complete offline recovery"]}
         self.flush()
 

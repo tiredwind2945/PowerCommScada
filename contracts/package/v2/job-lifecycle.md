@@ -26,4 +26,4 @@ CAS 同时核对创建者、旧状态与 `rowVersion`，成功版本递增。来
 
 完整备份参与器 `project.packageJobs` 自源数据库迁移 v31 起必需，仅 FullBackup；当前 schemaVersion=2，解码兼容旧 schemaVersion=1。legacy1 不得携带 isolating/isolated，未知 schema3 拒绝。旧 format2/sourceSchemaVersion<=30 完整备份不要求此参与器。v31/v32 来源即使无任务也必须声明零条目；source32 另完整声明 project.recoveryGenerations。导出只产生 `packageJobArchive`：保存历史任务 ID、幂等键、创建者、原状态、来源域及摘要/时间/错误码，省略工件 ID、路径、密钥和执行令牌。解码返回单独的归档值类型，不能作为活跃任务使用；普通工程导入/克隆忽略归档记录。源主体和 sourceIdentityDomainId 只作为历史证据，不映射为目标授权。
 
-本切片提供任务持久化、CAS、中断收口及归档参与器，不宣称完整领域恢复、在线同 ID 替换或自动激活已完成。MySQL 生产适配与真实 MySQL 回归单独验证；Kingbase/DM 仅提供对应迁移输入。
+本切片提供任务持久化、CAS、中断收口及归档参与器，不宣称完整领域恢复、在线同 ID 替换或自动激活已完成。MySQL 生产适配与真实 MySQL 回归单独验证。

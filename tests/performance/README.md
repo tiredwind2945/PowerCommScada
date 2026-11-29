@@ -55,7 +55,7 @@ python3 tests/acceptance/run_capacity_mysql.py \
 
 ## 演进门槛
 
-先用以上结果定位CPU、快照复制/析构、分配和SQL往返，再扩展到完整服务的N/U/Upeak/E/H/C/S/F/R矩阵、实际磁盘开销与72小时长稳。MySQL结果不替代KingbaseES/DM实库与跨库验证。
+先用以上结果定位CPU、快照复制/析构、分配和SQL往返，再扩展到完整服务的N/U/Upeak/E/H/C/S/F/R矩阵、实际磁盘开销与72小时长稳。
 
 运行分区见[集控组态与报表](../../docs/modules/集控组态与报表.md#分区运行)。本记录只覆盖进程内存视图和对应负载。
 

@@ -1,1 +1,0 @@
-CREATE INDEX ix_iam_audit_project_sequence ON iam_administration_audit (project_id, audit_sequence)

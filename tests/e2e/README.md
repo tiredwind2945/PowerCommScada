@@ -19,7 +19,7 @@ python3 tests/acceptance/run_scada_baseline.py --output-dir /tmp/powercommscada-
 
 联合浏览器新增 `--cad`（同时启用 `--screens`）：从正式 Qt 页面加载独立 Worker、读取 ASCII DXF 图层/几何、生成未保存场景、MySQL 草稿往返和授权发布。多个画面必须明确选择，原单画面自动选择断言保留。已受理的高级发布任务由公共流程接管，恢复核查使用正常“核查节点状态”操作，不能点击被防并发机制禁用的旧高级按钮。不能删除实际未知、无 CSRF、失败恢复或撤权断言来追求通过。
 
-独立运行目录实库专项可用 `python3 tests/acceptance/run_runtime_catalog_mysql.py --build-dir .build/linux`。已有实测范围见[专项验收](../../docs/verification/README.md)。开发基线通过不关闭完整工程包、完整恢复、现场设备、容量、国产库或正式发布验收。
+独立运行目录实库专项可用 `python3 tests/acceptance/run_runtime_catalog_mysql.py --build-dir .build/linux`。已有实测范围见[专项验收](../../docs/verification/README.md)。开发基线通过不关闭完整工程包、完整恢复、现场设备、容量或正式发布验收。
 
 中心转发配置在同一真实链路追加验收：
 
@@ -51,7 +51,7 @@ python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
 python3 tests/acceptance/run_equipment_mysql.py --build-dir .build/linux
 ```
 
-`--equipment` 从实际页面创建站点、区域、手工设备和无损属性，选择真实草稿点位并保存；读取持久操作回执，确认保存不安装运行目录，再经授权发布验证设备详情及既有实时点浏览。截图位于 `/tmp/powercommscada-equipment-browser/`；可选响应文件只记录设备业务载荷，不含会话/CSRF。独立 MySQL 用例验证 CAS、回滚、结果未知、引用保护及重启查证。当前只支持工程范围设备授权，模板、主归属、祖先授权、完整包任务和国产库仍待建设，详见 [设备接口](../../docs/interfaces/设备目录与手工设备接口.md)。
+`--equipment` 从实际页面创建站点、区域、手工设备和无损属性，选择真实草稿点位并保存；读取持久操作回执，确认保存不安装运行目录，再经授权发布验证设备详情及既有实时点浏览。截图位于 `/tmp/powercommscada-equipment-browser/`；可选响应文件只记录设备业务载荷，不含会话/CSRF。独立 MySQL 用例验证 CAS、回滚、结果未知、引用保护及重启查证。当前只支持工程范围设备授权，模板、主归属、祖先授权、完整包任务仍待建设，详见 [设备接口](../../docs/interfaces/设备目录与手工设备接口.md)。
 
 此测试通过真实 Chromium 页面操作完成：登录 → 选择工程 → 草稿 → IEC104 通道与逻辑点 → 生成工件 → 首次激活任务 → 授权派发 → 运行监视与历史查询 → 克隆草稿新增点位 → 二次发布及失败恢复。
 
@@ -148,7 +148,7 @@ python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
 python3 tests/acceptance/run_screen_scene_mysql.py --build-dir .build/linux
 ```
 
-`--screens` 在原真实链路中从页面创建接线图、选择授权点位、保存草稿、验证预览与草稿/运行隔离，随后经授权激活读取运行图及真实点流，并检查画面继承和二次发布。测试不拦截接口，不注入页面状态。截图默认在 `/tmp/powercommscada-screen-browser/`，可通过 `POWERCOMMSCADA_SCREEN_ARTIFACT_DIR` 指定输出目录。第二条命令是独立真实 MySQL 场景仓储/CAS/引用保护与资源继承验证。两者均只创建一次性本地测试库和模拟进程；国产库、现场设备及完整工程包验收范围见 [图形功能实现记录](../../docs/verification/图形功能实现记录.md)。
+`--screens` 在原真实链路中从页面创建接线图、选择授权点位、保存草稿、验证预览与草稿/运行隔离，随后经授权激活读取运行图及真实点流，并检查画面继承和二次发布。测试不拦截接口，不注入页面状态。截图默认在 `/tmp/powercommscada-screen-browser/`，可通过 `POWERCOMMSCADA_SCREEN_ARTIFACT_DIR` 指定输出目录。第二条命令是独立真实 MySQL 场景仓储/CAS/引用保护与资源继承验证。两者均只创建一次性本地测试库和模拟进程；现场设备及完整工程包验收范围见 [图形功能实现记录](../../docs/verification/图形功能实现记录.md)。
 
 ## 告警规则与运行确认闭环（2026-10-12）
 
@@ -158,7 +158,7 @@ python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
 python3 tests/acceptance/run_alarm_rule_mysql.py --build-dir .build/linux --runtime-test
 ```
 
-`--alarms` 从工程页面创建布尔告警规则，验证精确绑定及草稿保存不生效；授权发布后用唯一 Forward 的模拟 IEC104 点流触发激活，从运行页面确认，再恢复点值并核对活动态、确认保留和三条转换。二次发布验证规则继承，进程重启验证持久状态显示为陈旧。页面操作正常展开工程和运行工具，不操作隐藏控件；未拦截 API、注入运行状态或预置发布版本。第二条命令在两个独立临时 MySQL 8 库验证规则与运行仓储，包括 CAS、引用保护、容量、原子回滚、摘要重试、转换关联和无游标首屏。实际结果及未完成范围见 [告警运行切片验证记录](../../docs/verification/SCADA告警运行切片验证记录.md)；不构成告警补发重建、通知、国产库或完整工程包验收。
+`--alarms` 从工程页面创建布尔告警规则，验证精确绑定及草稿保存不生效；授权发布后用唯一 Forward 的模拟 IEC104 点流触发激活，从运行页面确认，再恢复点值并核对活动态、确认保留和三条转换。二次发布验证规则继承，进程重启验证持久状态显示为陈旧。页面操作正常展开工程和运行工具，不操作隐藏控件；未拦截 API、注入运行状态或预置发布版本。第二条命令在两个独立临时 MySQL 8 库验证规则与运行仓储，包括 CAS、引用保护、容量、原子回滚、摘要重试、转换关联和无游标首屏。实际结果及未完成范围见 [告警运行切片验证记录](../../docs/verification/SCADA告警运行切片验证记录.md)；不构成告警补发重建、通知或完整工程包验收。
 
 告警隔离历史增量组合运行：
 
@@ -244,7 +244,7 @@ python3 tests/acceptance/run_point_diagnostics_loop.py --build-dir .build/linux 
 python3 tests/contracts/validate_point_diagnostics.py /tmp/powercommscada-diagnostics-browser/evidence.json
 ```
 
-复用隔离 MySQL、独立 SCADA/Forward、回环 IEC104 模拟器与正式发布闭环。`point_diagnostics_scenario.cjs` 验证正式 `/diagnostics` 页面查询、四种版本证据、质量/两种时标及无点值响应，缺点后清除旧结果，Forward 失联保留陈旧快照，发布换版后重新核对和服务重启后的退出会话拒绝。截图和无凭据响应可通过 `POWERCOMMSCADA_DIAGNOSTICS_ARTIFACT_DIR` 指定绝对目录。HTTP 单测另外覆盖同绑定授权及读取/观测/基线核对期间撤权；浏览器模拟链路不等于现场设备或国产库验收。
+复用隔离 MySQL、独立 SCADA/Forward、回环 IEC104 模拟器与正式发布闭环。`point_diagnostics_scenario.cjs` 验证正式 `/diagnostics` 页面查询、四种版本证据、质量/两种时标及无点值响应，缺点后清除旧结果，Forward 失联保留陈旧快照，发布换版后重新核对和服务重启后的退出会话拒绝。截图和无凭据响应可通过 `POWERCOMMSCADA_DIAGNOSTICS_ARTIFACT_DIR` 指定绝对目录。HTTP 单测另外覆盖同绑定授权及读取/观测/基线核对期间撤权；浏览器模拟链路不等于现场设备验收。
 
 ## 历史读取授权修复回归
 

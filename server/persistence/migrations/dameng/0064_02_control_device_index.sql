@@ -1,1 +1,0 @@
-CREATE INDEX ix_ctrl_items_device ON project_control_items(revision_id,item_kind,equipment_id,item_id)

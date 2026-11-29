@@ -111,16 +111,19 @@ class EngineeringContracts(unittest.TestCase):
         for patch in [dict(generationEligible=True),dict(approved=True),dict(pointCount=200001)]:self.assertFalse(v.is_valid({**plan,**patch}))
         schema=json.loads((PATH/'staging-decision.schema.json').read_text());v=Draft202012Validator(schema);v.validate(dict(schemaVersion=1,choice='keep_current',ownerEquipmentId='',actorUserId='u',taskRowVersion='3',decidedAt='2026-11-03T00:00:00.000Z'))
 
-    def test_staging_contract_is_bounded_non_executable_and_backed_in_all_dialects(self):
+    def test_staging_contract_is_bounded_non_executable_and_backed_by_mysql(self):
         schema=json.loads((PATH/'staging-task.schema.json').read_text());Draft202012Validator.check_schema(schema);v=Draft202012Validator(schema)
         task=dict(schemaVersion=1,recordType='engineeringStaging',projectId='p',revisionId='r',taskId='t',inspectionId='i',actorUserId='u',inputSha256='a'*64,setupRowVersion='1',revisionRowVersion='1',rowVersion='1',state='parsing',fileIndex=0,afterSourceRow=0,afterPointId='',rowCount=0,counts={k:0 for k in ['added','modified','unchanged','conflict','source_removed']},generationEligible=False,createdAt='2026-11-02T00:00:00.000Z',updatedAt='2026-11-02T00:00:00.000Z')
         v.validate(task)
         for patch in [dict(generationEligible=True),dict(state='published'),dict(rowCount=200001),dict(fileIndex=201),dict(approved=True)]:self.assertFalse(v.is_valid({**task,**patch}))
         row=json.loads((PATH/'staged-row.schema.json').read_text());page=json.loads((PATH/'staging-page.schema.json').read_text());Draft202012Validator.check_schema(row);Draft202012Validator.check_schema(page)
         self.assertEqual(page['properties']['rows']['maxItems'],100)
-        for dialect in ('mysql','kingbase','dameng'):
-            tasksql=(ROOT/'server/persistence/migrations'/dialect/'0049_01_engineering_staging_tasks.sql').read_text();rowsql=(ROOT/'server/persistence/migrations'/dialect/'0049_02_engineering_staged_rows.sql').read_text()
-            self.assertIn('PRIMARY KEY (project_id, task_id)',tasksql);self.assertIn('UNIQUE (project_id, task_id, point_id)',rowsql);self.assertIn('REFERENCES project_engineering_staging_tasks',rowsql)
+        migrations = ROOT / 'server/persistence/migrations/mysql'
+        task_sql = (migrations / '0049_01_engineering_staging_tasks.sql').read_text(encoding='utf-8')
+        row_sql = (migrations / '0049_02_engineering_staged_rows.sql').read_text(encoding='utf-8')
+        self.assertIn('PRIMARY KEY (project_id, task_id)', task_sql)
+        self.assertIn('UNIQUE (project_id, task_id, point_id)', row_sql)
+        self.assertIn('REFERENCES project_engineering_staging_tasks', row_sql)
 
     def test_inspection_task_never_grants_generation_and_has_bounded_reports(self):
         schema=json.loads((PATH/'inspection-task.schema.json').read_text());v=Draft202012Validator(schema)
@@ -129,9 +132,9 @@ class EngineeringContracts(unittest.TestCase):
         v.validate({**task,'validation':dict(profile='iec104-input-v1',completed=False)})
         for invalid in [None,dict(profile='unknown',completed=False),dict(profile='iec104-input-v1',completed=1),dict(profile='iec104-input-v1',completed=False,approved=True)]:self.assertFalse(v.is_valid({**task,'validation':invalid}))
         for patch in [dict(generationEligible=True),dict(totalFiles=201),dict(state='published'),dict(rowCount=100002),dict(approved=True)]:self.assertFalse(v.is_valid({**task,**patch}))
-        for dialect in ('mysql','kingbase','dameng'):
-            sql=(ROOT/'server/persistence/migrations'/dialect/'0047_engineering_inspections.sql').read_text()
-            self.assertIn('PRIMARY KEY (project_id, task_id)',sql);self.assertIn('record_json',sql)
+        sql = (ROOT / 'server/persistence/migrations/mysql/0047_engineering_inspections.sql').read_text(encoding='utf-8')
+        self.assertIn('PRIMARY KEY (project_id, task_id)', sql)
+        self.assertIn('record_json', sql)
 
     def test_forward_and_central_100_source_input_keeps_auxiliary_limit(self):
         value=setup();value['scheme']='central'

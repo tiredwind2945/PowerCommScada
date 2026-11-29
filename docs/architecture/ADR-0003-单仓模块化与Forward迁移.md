@@ -32,7 +32,7 @@ SCADA 停止、升级或重启不得停止已经独立运行的 Forward 原始�
 
 完整 `SCADA` 构建包含两个独立进程，通过 `Forward` / `Scada` 安装组件选择节点或中心安装树，支持分机部署；构建产品形态与部署位置分别决定，不另维护仅中心后端产品预设。初迁期间曾验证的第三预设已移除，其原执行证据只保留在迁移验证记录，不作为现行构建入口。
 
-`FORWARD` 不配置、不编译、不链接 SCADA 的 `server/app`、身份、工程、告警、历史、画面等业务目标，不要求 MySQL/KingbaseES/DM 作为独立转发运行前提。它仍保留自身配置归属、SQLite、审计、有限队列、鉴权与管理 API；产品裁剪不能通过关闭必要约束获得。
+`FORWARD` 不配置、不编译、不链接 SCADA 的 `server/app`、身份、工程、告警、历史、画面等业务目标。独立转发使用本机 SQLite，并保有自身配置归属、审计、有限队列、鉴权与管理 API；产品裁剪不能通过关闭必要约束获得。
 
 本次产品级裁剪采用明确组合预设，未增加任意业务模块排列组合的支持承诺。未构建的服务不会安装其可执行文件或静态资源；服务内后续裁剪仍需能力注册、API/工作区装配、权限和对应测试，不能仅隐藏菜单。
 
@@ -67,7 +67,7 @@ Forward 原单一编译目标拆为 `powercommforwarder_storage`、`powercommfor
 
 草稿、已发布版本与节点实际生效版本分别记录。SOE、普通转发队列、点值、质量、源时标与接收时间的语义保留；`received`、`locallyPersisted`、`targetCommitted` 继续区分，不能因合仓升级持久确认结论。CLI 名称、管理 API、运行模型 schema、SQLite schema 和内部线格式在此次路径迁移中不主动破坏兼容；后续变更仍按 contracts 先行和版本化迁移要求实施。
 
-SCADA 业务持久化继续经过 Repository/UnitOfWork 和三库适配边界；Forward 保留其专用 SQLite 持久化模块，不把运行队列改接 SCADA 业务库或向 Web 泄漏数据库句柄。此次必要模块化将管理 SQL、连接和事务抽至 `server/forward/infrastructure/repositories`，ManagementService 与自动维护用例依赖领域值和仓储操作，不持有数据库句柄；不以路径迁移为由保留应用层 SQL 耦合。新增 SCADA 业务实体仍需三库迁移和工程包参与器；Forward 队列 schema 的升级需自身迁移、恢复及故障测试。
+SCADA 业务持久化继续经过 Repository/UnitOfWork 和 MySQL 适配边界；Forward 保留其专用 SQLite 持久化模块，不把运行队列改接 SCADA 业务库或向 Web 泄漏数据库句柄。此次必要模块化将管理 SQL、连接和事务抽至 `server/forward/infrastructure/repositories`，ManagementService 与自动维护用例依赖领域值和仓储操作，不持有数据库句柄；不以路径迁移为由保留应用层 SQL 耦合。新增 SCADA 业务实体仍需 MySQL 迁移和工程包参与器；Forward 队列 schema 的升级需自身迁移、恢复及故障测试。
 
 ## 迁移来源、兼容与验证
 

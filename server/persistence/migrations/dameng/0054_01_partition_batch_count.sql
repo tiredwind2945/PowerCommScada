@@ -1,1 +1,0 @@
-ALTER TABLE project_publication_batch_nodes MODIFY input_count BIGINT NULL

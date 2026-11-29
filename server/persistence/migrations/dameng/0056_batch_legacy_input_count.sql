@@ -1,3 +1,0 @@
--- Future DM adapter input. The generated name of the old unnamed 4096 check
--- must be resolved from the target database before replacing it with a check
--- of input_count <= 100000; no DM migration is executed by the MySQL adapter.

@@ -1,1 +1,0 @@
-CREATE INDEX ix_equipment_operation_revision ON project_equipment_operations(revision_id, created_at)

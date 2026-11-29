@@ -1,1 +1,0 @@
-CREATE INDEX idx_retention_task_project ON history_retention_tasks(project_id,task_state,next_eligible_at)

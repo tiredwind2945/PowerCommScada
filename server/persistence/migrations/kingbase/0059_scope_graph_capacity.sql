@@ -1,2 +1,0 @@
--- KingbaseES migration input: graph_json and plan_json are already BYTEA.
--- No type change is necessary; target database verification remains required.

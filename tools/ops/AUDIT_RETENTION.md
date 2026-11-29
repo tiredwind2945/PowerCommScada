@@ -8,7 +8,7 @@
 
 归档包含 canonical NDJSON 与 manifest：记录数、首尾/通过序号、工程范围、记录文件 SHA-256、无原存储摘要的 legacy 数量、捕获时间。`python3 tools/ops/audit_archive.py verify <directory> --expected-manifest-sha256 <independently-pinned-digest>` 核验文件摘要、逐条安全载荷摘要、顺序/稳定 ID、边界、计数与 legacy 缺口。续块可加 `--previous-archive <previous-directory>` 校验工程、高水位及游标连续，不允许重叠；新块的外部 manifest 摘要也应独立固定。旧 v27 记录没有可信存储摘要，归档必须报告 `legacyUnverifiedCount`，不能通过现场重算就宣称历史可信。
 
-SHA-256 用于检测偶然损坏、保存后改动和对独立固定摘要的替换；拥有 DBA 权限的人仍能修改数据库并重算摘要，故这不是不可篡改存储证明。需要更强证据时，按部署策略把 manifest 摘要或签名交给独立留存系统。本轮不实现或宣称签名密钥托管、WORM、SIEM 保留、长期容量/清理 SLA，也不自动删除未归档的记录。国产库迁移只是输入，实库与跨库恢复仍须验证。
+SHA-256 用于检测偶然损坏、保存后改动和对独立固定摘要的替换；拥有 DBA 权限的人仍能修改数据库并重算摘要，故这不是不可篡改存储证明。需要更强证据时，按部署策略把 manifest 摘要或签名交给独立留存系统。本轮不实现或宣称签名密钥托管、WORM、SIEM 保留、长期容量/清理 SLA，也不自动删除未归档的记录。
 
 ## 异步日志的本地投递副本
 
