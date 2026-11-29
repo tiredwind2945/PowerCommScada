@@ -1,9 +1,0 @@
-{
-  "oldPackageId": "0.1.0-de99f2e82d4f-20261125T154726Z",
-  "newPackageId": "0.1.0-de99f2e82d4f-20261125T160926Z",
-  "changedFiles": [
-    "bin/powercommscada-server"
-  ],
-  "sourceManifestSha256": "4a49033b7cad9eed3093b60781f1ee01f3513ef9115c526e77aad2188bfaaf6d",
-  "productVersion": "0.1.0"
-}

@@ -1,13 +1,21 @@
-# 文档导航
+# 项目文档
 
-- [需求基线](PowerCommSCADA_需求设计_完整合订版_v1.0.md)：产品范围与验收要求。
-- [architecture](architecture/README.md)：当前架构与 ADR，回答职责和设计决定。
-- [统一 Web 界面设计规范](architecture/统一Web界面设计规范.md)：页面布局、组件和交互的一致性要求。
-- [plans](plans/README.md)：实施顺序、范围冻结和验收追溯。
-- [verification](verification/README.md)：每轮实施、评审、测试证据和明确待验边界。
-- `interfaces`：接口语义与交互时序，与根 `contracts` 对齐。
-- `forward`：Forward 专项设计、配置归属和迁入前的历史验收。
-- `images`：静态资源；旧 PNG 不替代当前架构说明。
-- `标准规范`：外部规范原文，只读。
+[根 README](../README.md) 提供产品概览、截图、构建和安装入口。
 
-优先查看当前计划和最近专项证据。历史记录中的命令、版本与环境保留当时语境，不能因文件搬迁视作重新验收；当前可执行路径以根 README、各工具和测试目录说明为准。
+## 模块说明
+
+| 模块 | 内容 |
+| --- | --- |
+| [采集与转发](modules/采集与转发.md) | 通道、点表检查、MMS、转发映射和实际状态 |
+| [辅控建站与监控](modules/辅控建站与监控.md) | 五步建站、设备匹配、PDF 楼层和运行操作 |
+| [集控组态与报表](modules/集控组态与报表.md) | 画面、接线图、留史和运行分区 |
+| [工程配置与备份](modules/工程配置与备份.md) | 草稿、发布、回执核查和 ZIP 还原 |
+| [运行数据与业务规则](modules/运行数据与业务规则.md) | 实时、SOE、历史、告警、计算、控制和审计 |
+| [部署与维护](modules/部署与维护.md) | 新安装、原地更新、场景部署和 PDF 依赖 |
+
+## 设计与接口
+
+- [架构视图](architecture/架构视图.md)、[架构决策](architecture/README.md)与[统一 Web 界面设计规范](architecture/统一Web界面设计规范.md)。
+- [接口索引](interfaces/README.md)、[版本化契约](../contracts/README.md)与[Forward 服务](forward/README.md)。
+- [需求设计基线](PowerCommSCADA_需求设计_完整合订版_v1.0.md)记录设计要求及验收指标。现行部署和操作流程见上方模块说明。
+- [专项验收](verification/README.md)记录已有验证范围。外部参考规范原件在 [标准规范](标准规范/)。

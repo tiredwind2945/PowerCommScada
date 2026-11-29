@@ -19,7 +19,7 @@ python3 tests/acceptance/run_scada_baseline.py --output-dir /tmp/powercommscada-
 
 联合浏览器新增 `--cad`（同时启用 `--screens`）：从正式 Qt 页面加载独立 Worker、读取 ASCII DXF 图层/几何、生成未保存场景、MySQL 草稿往返和授权发布。多个画面必须明确选择，原单画面自动选择断言保留。已受理的高级发布任务由公共流程接管，恢复核查使用正常“核查节点状态”操作，不能点击被防并发机制禁用的旧高级按钮。不能删除实际未知、无 CSRF、失败恢复或撤权断言来追求通过。
 
-独立运行目录实库专项可用 `python3 tests/acceptance/run_runtime_catalog_mysql.py --build-dir .build/linux`。本轮实际结果、首次失败与针对性复验及范围见[实施收口顺序与联合验收](../../docs/plans/实施收口顺序与联合验收.md)。开发基线通过不关闭完整工程包、完整恢复、现场设备、容量、国产库或正式发布验收。
+独立运行目录实库专项可用 `python3 tests/acceptance/run_runtime_catalog_mysql.py --build-dir .build/linux`。已有实测范围见[专项验收](../../docs/verification/README.md)。开发基线通过不关闭完整工程包、完整恢复、现场设备、容量、国产库或正式发布验收。
 
 中心转发配置在同一真实链路追加验收：
 

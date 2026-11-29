@@ -10,7 +10,7 @@ PowerCommSCADA 面向变电站采集转发、电力辅控和集控。三种业�
 | 电力辅控 `auxiliary` | 五步建站、设备配置与位置、站区和楼层监控、告警及控制记录 | 实例专属 MySQL |
 | 集控 `central` | 采集配置、图形组态与运行画面、实时点表、告警和历史 | 实例专属 MySQL |
 
-辅控从「设置本站」进入建站，依次导入点表、配置设备、导入图纸，再「检查并启用」。设备配置和位置共用工作区，支持从 PDF 生成楼层底图与待复核的设备位置。运行时在站区总览和子系统位置视图中查看设备状态。实际设备操作须满足服务端启用、权限和控制许可条件。 [辅控建站](docs/verification/建站下一步合并保存草稿-2026-11-28.md) · [设备位置与 PDF](docs/verification/设备位置接入PDF快速生成-2026-11-27.md) · [控制启用条件](docs/interfaces/协议控制显式启用.md)
+辅控从「设置本站」进入建站，依次导入点表、配置设备、导入图纸，再「检查并启用」。设备配置和位置共用工作区，支持从 PDF 生成楼层底图与待复核的设备位置。运行时在站区总览和子系统位置视图中查看设备状态。实际设备操作须满足服务端启用、权限和控制许可条件。 [辅控建站与 PDF](docs/modules/辅控建站与监控.md) · [控制启用条件](docs/interfaces/协议控制显式启用.md)
 
 受管采集节点可同时接入 IEC 104 和 IEC 61850 MMS。MMS 通道使用站级 SCL 选择接入点、报告实例和测点，点值保留可用的源时标和品质。节点可按工程配置向上级系统转发 IEC 104 数据。 [MMS 纳管契约](docs/interfaces/IEC61850纳管契约.md) · [协议验证记录](docs/verification/IEC61850采集接入-2026-11-27.md)
 
@@ -109,7 +109,7 @@ python3 .build/delivery-artifacts/powercommscada-linux-dev.pyz \
 
 服务管理、日志和临时进程模式见[运行维护](packaging/product/ONE-CLICK.md#运行维护)和[本机运维工具](tools/ops/README.md)。中心与节点分机部署使用独立的[场景部署流程](packaging/product/README.md)。
 
-- **辅控工程备份**在左侧「工程配置」的最后一项「工程备份与还原」中导出已保存草稿或已发布版本。导入 ZIP 后在目标工程创建新草稿，检查并发布后生效。 [工程备份与还原](docs/verification/辅控工程轻量备份与还原-2026-11-27.md)
+- **辅控工程备份**在左侧「工程配置」的最后一项「工程备份与还原」中导出已保存草稿或已发布版本。导入 ZIP 后在目标工程创建新草稿，检查并发布后生效。 [工程备份与还原](docs/modules/工程配置与备份.md#辅控工程-zip)
 - **实例级维护备份**按适用环境执行，可将副本恢复到待启用核查状态。 [实例备份与恢复核查](docs/interfaces/普通ZIP备份恢复最小操作说明.md)
 
 ## 构建与测试
@@ -157,10 +157,10 @@ npm --prefix web run verify:build
 | `contracts`、`config` | 版本化接口和数据格式、示例配置 |
 | `install/bin`、`packaging` | 普通安装入口、打包及部署实现 |
 | `tools`、`tests` | 开发运维工具与单元、集成、浏览器和验收测试 |
-| `docs` | 架构决策、接口、实施计划和验证记录 |
+| `docs` | 模块说明、架构决策、接口和专项验收 |
 
-## 设计与验证依据
+## 文档
 
-- 产品范围与实施顺序见[需求基线](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)和[实施计划](docs/plans/README.md)。
+- 当前业务和操作流程见[模块文档](docs/README.md)。产品设计要求见[需求基线](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)。
 - 服务边界和设计决定见[架构视图](docs/architecture/架构视图.md)、[持久化说明](server/persistence/README.md)和 [ADR 索引](docs/architecture/README.md)。
-- 现场设备、数据库、平台与容量的实际验收范围见[专项验证记录](docs/verification/README.md)。其他说明见[文档导航](docs/README.md)和[协作约定](AGENTS.md)。
+- 现场设备、数据库、平台与容量的实际验收范围见[专项验证记录](docs/verification/README.md)。仓库协作规则见[AGENTS.md](AGENTS.md)。

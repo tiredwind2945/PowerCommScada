@@ -1,8 +1,0 @@
-{
-  "passed": true,
-  "deploymentVersion": 4,
-  "missingPlatformInputs": true,
-  "selectedBusiness": "forward",
-  "login": 200,
-  "mysqlLibrariesLoaded": false
-}

@@ -1,8 +1,0 @@
-{
-  "unifiedEngineering": true,
-  "prototypeOnlyOnMonitoring": true,
-  "returnToUnifiedEngineering": true,
-  "unifiedSystemInfo": true,
-  "finalUrl": "http://127.0.0.1:18080/engineering",
-  "consoleErrors": []
-}
