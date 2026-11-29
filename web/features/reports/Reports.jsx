@@ -1,12 +1,13 @@
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {FileArrowDown,FileText,Printer} from '@phosphor-icons/react';
+import {Bell,ChartLine,ClockCounterClockwise,FileArrowDown,FileText,Printer} from '@phosphor-icons/react';
 import {createReportClient,reportKinds,reportStates,reportValue,supportsReports} from './client.mjs';
 import './reports.css';
 import './report-prototype.css';
 import {subscribeAuthorityInvalidation} from '../../shared/lifecycle/authority-events.mjs';
 const displayTime=value=>value?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(value)):'尚未开始';
 const today=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+const reportTabIcons={hourly:FileText,statistics:ChartLine,alarms:Bell,soe:ClockCounterClockwise};
 const statuses={valid:'有效',missing:'缺数',expired:'前值已超时',badQuality:'质量不合格',historyDisabled:'未启用历史',retainedGap:'历史已清理',live:'实时事件',replay:'恢复补发',activated:'告警发生',recovered:'告警恢复',acknowledged:'告警确认',recoveryGap:'恢复缺口',runtime:'既有运行记录',nonNumeric:'非数值量，不计算均值'};
 const errors={REPORT_TIME_BUDGET:'生成超过120秒，请缩小日期或点位范围',REPORT_SCAN_ROWS_LIMIT:'扫描超过500万行，请缩小范围',REPORT_SCAN_BYTES_LIMIT:'累计读取超过2GiB，请缩小范围',REPORT_RESULT_BUDGET:'结果超过行数或内存预算，请缩小范围',REPORT_FILE_BUDGET:'Excel超过文件或单元格预算，请缩小范围',REPORT_PERMISSION_CHANGED:'所选点位或计算依赖的读取权限已变化',REPORT_CANCELLED_OR_REVOKED:'任务已取消或读取范围发生变化',REPORT_REVISION_CHANGED:'已发布版本变化，请重新生成',REPORT_RESTORE_INTERRUPTED:'恢复后的未完成任务已中断，请重新生成'};
 function qualitySummary(row){const counts={};for(const h of row.evidence?.hours||[])counts[h.status]=(counts[h.status]||0)+1;return Object.entries(counts).map(([k,n])=>`${statuses[k]||k} ${n}格`).join('，');}
@@ -34,7 +35,10 @@ function ReportWorkspace({context}){
  return <section className="pc-reports oc-page hr-page hr-report" aria-label="运行报表">
  <header className="pc-module-header">
   <nav className="pc-tabs" aria-label="选择报表类型">
-   {Object.entries(reportKinds).map(([key,label])=><button type="button" key={key} aria-pressed={kind===key} className="pc-tab" onClick={()=>{setAfter('');setKind(key);}}>{label}</button>)}
+   {Object.entries(reportKinds).map(([key,label])=>{
+    const TabIcon=reportTabIcons[key];
+    return <button type="button" key={key} aria-pressed={kind===key} className="pc-tab" onClick={()=>{setAfter('');setKind(key);}}><TabIcon aria-hidden="true"/>{label}</button>;
+   })}
   </nav>
  </header>
  <div className="pc-module-body pc-module-body--inset">

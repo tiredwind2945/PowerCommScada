@@ -1,11 +1,12 @@
 import React,{useState} from 'react';
+import {ListChecks,Plugs} from '@phosphor-icons/react';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 import {HelpTooltip} from '../../shared/ui/Tooltip.jsx';
 
 export function AcquisitionHeader({page,blocked,pointsDisabled,onAcquisition,onPoints,actions}) {
   return <div className="ps-acquisition-header pc-module-header pc-module-header--sticky"><nav className="ps-point-tabs pc-tabs" aria-label="采集配置内容">
-    <button className="pc-tab" type="button" aria-pressed={page==='acquisition'} disabled={blocked} onClick={onAcquisition}>采集配置</button>
-    <button className="pc-tab" type="button" aria-pressed={page==='points'} disabled={pointsDisabled} onClick={onPoints}>采集点维护</button>
+    <button className="pc-tab" type="button" aria-pressed={page==='acquisition'} disabled={blocked} onClick={onAcquisition}><Plugs aria-hidden="true"/>采集配置</button>
+    <button className="pc-tab" type="button" aria-pressed={page==='points'} disabled={pointsDisabled} onClick={onPoints}><ListChecks aria-hidden="true"/>采集点维护</button>
   </nav><div hidden={page!=='acquisition'}>{actions}</div></div>;
 }
 

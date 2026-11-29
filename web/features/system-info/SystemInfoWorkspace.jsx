@@ -1,9 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowClockwise, Cpu, HardDrives, Memory, Network} from '@phosphor-icons/react';
+import {ArrowClockwise, Cpu, DesktopTower, Gauge, HardDrives, Memory, Network} from '@phosphor-icons/react';
 import {bytes, speed, percent, number, time, duration, buildSegments, createSystemInfoPoller} from './system-info.mjs';
 import './system-info.css';
 
-const tabs = ['资源概况', '硬件与系统', '磁盘与网络'];
+const tabs = [['资源概况', Gauge], ['硬件与系统', DesktopTower], ['磁盘与网络', HardDrives]];
 const environments = {physical: '物理机', virtual: '虚拟机', container: '容器', unknown: '未知'};
 const text = value => value === null || value === undefined || value === '' ? '不可用' : String(value);
 function Table({label, heads, children}) { return <div className="pc-system-table"><table aria-label={label}><thead><tr>{heads.map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>; }
@@ -46,7 +46,7 @@ export function SystemInfoWorkspace({onSessionExpired, context = {}}) {
   const networks=latest?.networks?.filter(n=>all||!n.loopback)||[];
   const handleTabKey=event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?2:(tab+(event.key==='ArrowLeft'?2:1))%3;setTab(next);event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next].focus();};
   return <section className="pc-system-info pc-maintenance" aria-label="系统信息">
-    <header className="pc-system-toolbar pc-module-header pc-module-header--sticky"><div className="pc-tabs" role="tablist" aria-label="系统信息分类">{tabs.map((label,i)=><button key={label} className="pc-tab" role="tab" id={`system-tab-${i}`} aria-controls={`system-panel-${i}`} aria-selected={i===tab} tabIndex={i===tab?0:-1} onKeyDown={handleTabKey} onClick={()=>setTab(i)}>{label}</button>)}</div><div className="pc-system-tools"><time title="北京时间 · UTC+8">{lastTime?time(lastTime):'等待采样'}</time><label><input type="checkbox" checked={automatic} onChange={e=>{setAutomatic(e.target.checked);poller.current?.automatic(e.target.checked);}}/>自动刷新</label><button className="pc-system-refresh" aria-label="刷新系统信息" title="刷新系统信息" disabled={state.busy} onClick={()=>poller.current?.refresh()}><ArrowClockwise size={18} aria-hidden="true"/></button></div></header>
+    <header className="pc-system-toolbar pc-module-header pc-module-header--sticky"><div className="pc-tabs" role="tablist" aria-label="系统信息分类">{tabs.map(([label,TabIcon],i)=><button key={label} className="pc-tab" role="tab" id={`system-tab-${i}`} aria-controls={`system-panel-${i}`} aria-selected={i===tab} tabIndex={i===tab?0:-1} onKeyDown={handleTabKey} onClick={()=>setTab(i)}><TabIcon aria-hidden="true"/>{label}</button>)}</div><div className="pc-system-tools"><time title="北京时间 · UTC+8">{lastTime?time(lastTime):'等待采样'}</time><label><input type="checkbox" checked={automatic} onChange={e=>{setAutomatic(e.target.checked);poller.current?.automatic(e.target.checked);}}/>自动刷新</label><button className="pc-system-refresh" aria-label="刷新系统信息" title="刷新系统信息" disabled={state.busy} onClick={()=>poller.current?.refresh()}><ArrowClockwise size={18} aria-hidden="true"/></button></div></header>
     <div className="pc-module-body pc-module-body--inset">
     {state.error&&<p role="alert" className="pc-system-notice">{state.error}<button disabled={state.busy} onClick={()=>poller.current?.refresh()}>重试</button></p>}
     {metrics?.reason&&<p role="status" className="pc-system-notice">{metrics.reason}</p>}

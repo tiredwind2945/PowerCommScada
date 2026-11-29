@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {Lightbulb,Lightning} from '@phosphor-icons/react';
 import {ControlEditor} from '../../control/ControlEditor.jsx';
 import {createEquipmentClient} from '../../equipment/client.mjs';
 import {publishedLightingScenes} from '../../control/intent.mjs';
@@ -9,7 +10,7 @@ import '../../control/lighting-scene-editor.css';
 // Saving, CAS, original-operation recovery and publication remain in ControlEditor.
 export function AuxiliaryControlEditor({context}){
  const lighting=context.controlSection==='lighting';
- const navigation=<div className="pc-tabs" role="tablist" aria-label="控制配置内容">{[['actions','动作与联动'],['lighting','照明场景']].map(([id,label])=><button key={id} type="button" className="pc-tab" role="tab" aria-selected={lighting===(id==='lighting')} disabled={!!context.controlSectionLocked} onClick={()=>context.onControlSectionChanged?.(id)}>{label}</button>)}</div>;
+ const navigation=<div className="pc-tabs" role="tablist" aria-label="控制配置内容">{[['actions','动作与联动',Lightning],['lighting','照明场景',Lightbulb]].map(([id,label,Icon])=><button key={id} type="button" className="pc-tab" role="tab" aria-selected={lighting===(id==='lighting')} disabled={!!context.controlSectionLocked} onClick={()=>context.onControlSectionChanged?.(id)}><Icon aria-hidden="true"/>{label}</button>)}</div>;
  return <ControlEditor context={context} sceneOnly={lighting} navigation={navigation} SceneEditorComponent={lighting?LightingSceneEditor:undefined}/>;
 }
 

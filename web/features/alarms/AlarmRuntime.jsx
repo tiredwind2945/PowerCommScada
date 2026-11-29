@@ -12,7 +12,7 @@ import {alarmConditionSummary} from './summary.mjs';
 import {createCurrentReminder} from './reminder.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {MagnifyingGlass,ArrowClockwise,Bell,BellSlash,CaretDown,PauseCircle,Wrench} from '@phosphor-icons/react';
+import {MagnifyingGlass,ArrowClockwise,Bell,BellSlash,CaretDown,ClockCounterClockwise,PauseCircle,Wrench} from '@phosphor-icons/react';
 import {Tooltip,IconButton} from '../../shared/ui/Tooltip.jsx';
 import {createAlarmClient} from './client.mjs';
 import {createDataClient} from '../data/client.mjs';
@@ -53,7 +53,7 @@ function ConnectionProof({evidence}){
 const connectionText=e=>e.channel?channelStateNames[e.channel.channel.state]:e.connected?'节点重新连接':'节点连接中断';
 const transitionReceived=transition=>transition.calculationEvidence?.calculatedAt||(transition.composite?transition.composite.inputs.find(input=>input.rule.ruleId===transition.composite.triggerRuleId)?.state.lastPoint?.receivedTime:transition.connection?.observedTime||transition.point?.receivedTime);
 const initialFilters = {activity:'all',confirmation:'all',certainty:'all'};
-const alarmViews = [['alarm-current-view','当前告警'],['alarm-history-view','历史与恢复']];
+const alarmViews = [['alarm-current-view','当前告警',Bell],['alarm-history-view','历史与恢复',ClockCounterClockwise]];
 const alarmTools = [
   ['alarm-history-root','保留告警历史'],
   ['alarm-recovery-root','隔离历史重建'],
@@ -62,7 +62,7 @@ const alarmTools = [
 ];
 function AlarmTabs({items,value,onChange,label,className}) {
   return <div className={className} role="tablist" aria-label={label}>
-    {items.map(([id,text],index)=><button key={id} type="button" role="tab" className="pc-tab" id={`${id}-tab`}
+    {items.map(([id,text,Icon],index)=><button key={id} type="button" role="tab" className="pc-tab" id={`${id}-tab`}
       aria-controls={id} aria-selected={value===id} tabIndex={value===id?0:-1}
       onClick={()=>onChange(id)} onKeyDown={event=>{
         const last=items.length-1;
@@ -71,7 +71,7 @@ function AlarmTabs({items,value,onChange,label,className}) {
         event.preventDefault();
         onChange(items[next][0]);
         event.currentTarget.parentElement.children[next]?.focus();
-      }}>{text}</button>)}
+      }}>{Icon&&<Icon aria-hidden="true"/>}{text}</button>)}
   </div>;
 }
 export function AlarmRuntime({context}) {

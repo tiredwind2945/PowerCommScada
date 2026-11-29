@@ -11,6 +11,7 @@ import {ForwardRuntimeOverview} from './ForwardRuntimeOverview.jsx';
 import {createPortal} from 'react-dom';
 import {CalculatedValue} from '../calculations/CalculatedValue.jsx';
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
+import {Broadcast,ChartLine,GridFour,ListBullets} from '@phosphor-icons/react';
 import {Icon} from '../screens/ScreenUI.jsx';
 import {createDataClient} from './client.mjs';
 import {createLocalDataClient,localDestinationChannelId} from './local-client.mjs';
@@ -35,10 +36,10 @@ export function SimulationDataNotice({simulation, projectId, selectedProjectId, 
 }
 
 function PointTypeTabs({types, value, onChange, id}) {
-  return <div className="pc-data-type-tabs pc-tabs" role="tablist" aria-label="点位类型">{types.map(([kind, label], index) => <button className="pc-tab" key={kind} id={`${id}-${kind || 'all'}`} type="button" role="tab" aria-selected={value === kind} aria-controls={`${id}-panel`} tabIndex={value === kind ? 0 : -1} onClick={() => {onChange(kind);}} onKeyDown={event => {
+  return <div className="pc-data-type-tabs pc-tabs" role="tablist" aria-label="点位类型">{types.map(([kind, label, TabIcon], index) => <button className="pc-tab" key={kind} id={`${id}-${kind || 'all'}`} type="button" role="tab" aria-selected={value === kind} aria-controls={`${id}-panel`} tabIndex={value === kind ? 0 : -1} onClick={() => {onChange(kind);}} onKeyDown={event => {
           const next = event.key === 'ArrowRight' ? (index + 1) % types.length : event.key === 'ArrowLeft' ? (index + types.length - 1) % types.length : event.key === 'Home' ? 0 : event.key === 'End' ? types.length - 1 : null;
           if (next === null) return;event.preventDefault();onChange(types[next][0]);event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next]?.focus();
-        }}>{label}</button>)}</div>;
+        }}><TabIcon aria-hidden="true"/>{label}</button>)}</div>;
 }
 
 function SortHeader({label, field, sort, onSort, className}) {
@@ -191,7 +192,7 @@ function HistoryDirectory({enabled,hidden,children}) {
 
 export function DataBrowser({context}) {
   const typeTabsId = useId();
-  const pointTypes = [['', '全部'], ['signal', '遥信'], ['measurement', '遥测'], ['other', '其他']];
+  const pointTypes = [['', '全部', GridFour], ['signal', '遥信', Broadcast], ['measurement', '遥测', ChartLine], ['other', '其他', ListBullets]];
   const purpose = context.mode === 'history' ? 'history' : 'realtime';
   const sharedRealtime = ['forward','auxiliary','central'].includes(context.business) && purpose === 'realtime';
   const pagedRealtime = sharedRealtime;

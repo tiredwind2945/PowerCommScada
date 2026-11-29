@@ -41,7 +41,7 @@ html:has(.pc-app-shell:is([data-business=forward],[data-business=auxiliary],[dat
 
 /* Segmented tabs and search fields inherit the workspace palette. */
 .pc-app-shell:is([data-business=forward],[data-business=auxiliary],[data-business=central]):not(:where(:has(.scada-workspace[data-central-specialized]:not([hidden])))) .pc-tabs>.pc-tab:is([aria-selected=true],[aria-pressed=true],[aria-current=page]) {
- background:var(--pc-theme-accent-soft);border-color:var(--pc-theme-link);color:var(--pc-theme-link);box-shadow:none;
+ background:var(--pc-theme-accent-soft);color:var(--pc-theme-link);box-shadow:none;
 }
 .pc-app-shell:is([data-business=forward],[data-business=auxiliary],[data-business=central]):not(:where(:has(.scada-workspace[data-central-specialized]:not([hidden])))) :is(.oc-search,.pc-data-search):focus-within {
  border-color:var(--pc-theme-link);outline:2px solid var(--pc-theme-link);outline-offset:2px;

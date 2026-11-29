@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {ClipboardText,DesktopTower,Network,ShieldCheck,Users} from '@phosphor-icons/react';
 import {createIdentityClient} from './client.mjs';
 import {sections, readActions, scopeNames, subjectNames, freshEntity, entityPayload, recordId, fromUtc, toUtc, validId, canAction} from './model.mjs';
 import {permissionLabel} from './labels.mjs';
@@ -11,6 +12,7 @@ import {ScopeConfirmation} from '../equipment/ScopeConfirmation.jsx';
 import './identity.css';
 import '../../shared/ui/controls.css';
 const labels = {users: '账号', roles: '角色', bindings: '角色与范围', systems: '系统主体'};
+const sectionIcons = {users:Users,roles:ShieldCheck,bindings:Network,systems:DesktopTower,audit:ClipboardText};
 const writes = {users: ['createUser', 'updateUser'], roles: ['createRole', 'updateRole'], bindings: ['createBinding', 'updateBinding'], systems: ['createSystem', 'updateSystem']};
 const columns = {users: ['用户名 / 显示名称', '全局状态', '核对详情', '操作'], roles: ['角色名称', '执行 / 可授予动作', '状态', '操作'], bindings: ['主体', '角色', '数据范围 / 期限', '状态', '操作'], systems: ['系统名称', '身份登记', '状态', '操作']};
 export function IdentityAdmin({context}) {
@@ -92,7 +94,7 @@ export function IdentityAdmin({context}) {
     return <><td><strong>{row.displayName}</strong><TechnicalDetails id={row.systemId} record={row}><p>节点 {row.nodeId || '—'} · 通道 {row.channelId || '—'}</p><p>对端 {row.peerIdentity || '未登记'}</p></TechnicalDetails></td><td>{row.trustMode === 'internal_rules'?'SCADA 内部规则':row.trustMode === 'unverified' ? '待核验身份' : '证书 SHA-256 登记'}<small>控制默认关闭</small></td><td><StatusBadge enabled={row.enabled}/></td><td>{editButton(row)}</td></>;
   }
   return <section className="pc-iam-panel" aria-label={context.auditOnly ? '审计查询' : '用户与权限管理'}>
-    {!context.auditOnly && <header className="pc-iam-toolbar pc-module-header">{tabs.length ? <nav className="pc-iam-tabs pc-tabs" aria-label="用户管理页面">{tabs.map(([key, title]) => <button className="pc-tab" type="button" key={key} aria-current={section === key ? 'page' : undefined} disabled={busy} onClick={() => switchSection(key)}>{title}</button>)}</nav> : <h2>用户与权限</h2>}<div className="pc-iam-actions"><button type="button" disabled={busy || dirty || !context.projectId} onClick={() => void discover()}>刷新授权与数据</button>{writes[section] && canAction(actions, writes[section][0]) && <button className="pc-iam-primary" type="button" disabled={busy || dirty} onClick={() => void create()}>新建{labels[section]}</button>}</div></header>}
+    {!context.auditOnly && <header className="pc-iam-toolbar pc-module-header">{tabs.length ? <nav className="pc-iam-tabs pc-tabs" aria-label="用户管理页面">{tabs.map(([key, title]) => {const TabIcon=sectionIcons[key];return <button className="pc-tab" type="button" key={key} aria-current={section === key ? 'page' : undefined} disabled={busy} onClick={() => switchSection(key)}><TabIcon aria-hidden="true"/>{title}</button>;})}</nav> : <h2>用户与权限</h2>}<div className="pc-iam-actions"><button type="button" disabled={busy || dirty || !context.projectId} onClick={() => void discover()}>刷新授权与数据</button>{writes[section] && canAction(actions, writes[section][0]) && <button className="pc-iam-primary" type="button" disabled={busy || dirty} onClick={() => void create()}>新建{labels[section]}</button>}</div></header>}
     <div className={context.auditOnly?undefined:"pc-module-body pc-module-body--inset"}>
     {(message || !context.projectId) && <Message error={error}>{context.projectId ? message : '工程上下文未就绪，请重新读取工程状态。'}</Message>}
     {context.auditOnly && !(section === 'audit' && ready && (canAction(actions, 'listAudit') || canAction(actions, 'listInstanceAudit'))) && <div className="pc-iam-actions pc-iam-refresh-recovery"><AuditRefresh disabled={busy || !context.projectId} onRefresh={() => void discover()}/></div>}

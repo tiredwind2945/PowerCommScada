@@ -36,8 +36,6 @@
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-view-switch {display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:4px 10px;border-bottom:1px solid var(--line-soft);}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-view-switch .overview-viewbar {display:block;margin:0;min-width:0;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-view-switch .overview-viewbar>.small {display:none;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-view-switch .overview-tabs {gap:4px;border:0;padding:0;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-view-switch .overview-tabs button {min-height:32px;height:32px;padding:5px 10px;font-size:13px;border-radius:4px;white-space:nowrap;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-station-tools {display:flex;align-items:center;gap:10px;flex:none;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-station-tools .station-scopes {position:static;transform:none;height:32px;min-height:32px;padding:2px;margin:0;gap:0;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-station-tools>.button {height:30px;min-height:30px;padding:4px 8px;font-size:12px;}

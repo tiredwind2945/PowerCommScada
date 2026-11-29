@@ -343,8 +343,8 @@ function renderBottomNav(){
 function overviewSwitch(){
  const cards=!state.homeDiagram&&state.overviewLayout==='cards',station=!state.homeDiagram&&state.overviewLayout==='station';
  return `<div class="overview-viewbar"><div class="tabs overview-tabs" role="group" aria-label="全站总览视图">
-  <button type="button" data-overview-layout="cards" class="${cards?'active':''}" aria-pressed="${cards}">${icon('grid')}分系统总览</button>
-  <button type="button" data-overview-layout="station" class="${station?'active':''}" aria-pressed="${station}">${icon('pin')}站区鸟瞰</button>
+  <button type="button" data-overview-layout="cards" class="${cards?'active':''}" aria-pressed="${cards}">分系统总览</button>
+  <button type="button" data-overview-layout="station" class="${station?'active':''}" aria-pressed="${station}">站区鸟瞰</button>
  </div><span class="small muted">${state.overviewLayout==='cards'?'按子系统比较状态与异常':'以现场位置为中心，快速定位异常设备'}</span></div>`;
 }
 function renderContent(){if(production&&state.view==='linkage')return `<section class="panel aux-module-empty" aria-label="联动接入状态"><div class="panel-head"><h2>联动方案与执行记录</h2>${badge('尚未接入','neutral')}</div><div class="empty"><p>本工程尚未接入联动方案与执行记录。</p><p>接入后可在这里查看触发条件、执行动作和结果。</p></div></section>`;if(state.view==='overview')return overview();if(isModuleView())return moduleDeviceList();return overview();}

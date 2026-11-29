@@ -31,15 +31,12 @@
     margin:0;
   }
   html[data-theme] .main:has(.overview-viewbar) .overview-viewbar,
-  html[data-theme] .main:has(.overview-viewbar) .overview-tabs,
   html[data-theme] .main:has(.overview-viewbar) .heading-actions>.site-select,
   html[data-theme] .main:has(.overview-viewbar) .heading-actions>.button {
     height:var(--overview-control-height);
     min-height:var(--overview-control-height);
     margin:0;
   }
-  html[data-theme] .main:has(.overview-viewbar) .overview-tabs {display:flex;align-items:stretch;padding:0;overflow:hidden}
-  html[data-theme] .main:has(.overview-viewbar) .overview-tabs button {display:flex;align-items:center;justify-content:center;height:100%;padding:0 12px;line-height:1.3}
   html[data-theme] .main:has(.overview-viewbar) .heading-actions>.site-select {padding-top:0;padding-bottom:0}
   html[data-theme] .main:has(.overview-viewbar) .heading-actions>.button {padding-top:0;padding-bottom:0}
 }

@@ -1,5 +1,6 @@
 import {CalculationEditor} from '../../features/calculations/CalculationEditor.jsx';
 import React, {useEffect, useState} from 'react';
+import {ClockCounterClockwise,ListChecks} from '@phosphor-icons/react';
 import {ScadaChannels} from '../../features/channels/ScadaChannels.jsx';
 import {ScadaPoints} from '../../features/points/ScadaPoints.jsx';
 import {HistorySelectionPage} from '../../features/points/HistorySelectionPage.jsx';
@@ -30,8 +31,8 @@ export function ScadaAcquisition({context}) {
   if (context.visible===false&&!pending) return null;
   if (context.point.business==='central') return context.historyVisible && context.point.revisionId
     ? <section aria-label="采集点配置"><header className="pc-module-header"><nav className="pc-tabs" aria-label="采集点配置类型">
-        <button type="button" className="pc-tab" aria-pressed={centralTab==='history'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('history')}>历史记录</button>
-        <button type="button" className="pc-tab" aria-pressed={centralTab==='states'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('states')}>点位状态配置</button>
+        <button type="button" className="pc-tab" aria-pressed={centralTab==='history'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('history')}><ClockCounterClockwise aria-hidden="true"/>历史记录</button>
+        <button type="button" className="pc-tab" aria-pressed={centralTab==='states'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('states')}><ListChecks aria-hidden="true"/>点位状态配置</button>
       </nav></header><div className="pc-module-body pc-module-body--inset">{centralTab==='history'
         ? <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={context.point} onPendingChange={setHistoryPending}/>
         : <ScadaPoints context={{...context.point,editable:context.point.editable&&!context.inlineLocked}} embedded onEditorChange={setPointEditing}/>}</div></section>

@@ -46,18 +46,6 @@
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-tree-children button {font-size:16px;min-height:38px;gap:12px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-center {border:0;border-radius:0;background:transparent;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch {border:0;min-height:46px;padding-block:0;padding-inline:0 10px;}
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs {
- display:inline-grid;grid-template-columns:repeat(2,minmax(126px,1fr));gap:3px;padding:3px;
- border:1px solid var(--line-soft);border-radius:8px;background:#062449;
-}
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs button {
- display:flex;align-items:center;justify-content:center;gap:7px;height:36px;min-height:36px;padding:0 12px;
- border:1px solid transparent;border-radius:5px;background:transparent;box-shadow:none;color:var(--muted);font-size:15px;font-weight:500;
-}
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs button[aria-pressed=false]:hover {background:var(--surface-soft);color:var(--ink);}
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs button[aria-pressed=true] {border-color:#2a8dbc;color:#92ecff;background:#0d517b;font-weight:600;}
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs button:focus-visible {outline-offset:-2px;}
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs .icon {width:16px;height:16px;flex:none;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools {opacity:.75;gap:6px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools:has(.station-drawing-picker[open]) {opacity:1;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station>.station-central {background:transparent;}
@@ -138,8 +126,7 @@
 .aux-app.aux-native:is([data-theme=light],[data-theme=dark])[data-home-overview=true][data-presentation] .aux-home-overview .panel:not(:where(.aux-position-sidebar>.panel)) {background:var(--surface);border-color:var(--line);}
 .aux-app.aux-native:is([data-theme=light],[data-theme=dark])[data-home-overview=true][data-presentation] .aux-home-navigation :is(nav>button,.aux-home-nav-item) {color:var(--ink);}
 .aux-app.aux-native:is([data-theme=light],[data-theme=dark])[data-home-overview=true][data-presentation] .aux-home-navigation .aux-home-nav-overview {background:var(--blue-soft);border-color:var(--line);border-inline-start-color:var(--blue);color:var(--blue);}
-.aux-app.aux-native:is([data-theme=light],[data-theme=dark])[data-home-overview=true][data-presentation] :is(.aux-home-search,.aux-home-view-switch .overview-tabs) {background:var(--surface-soft);border-color:var(--line);}
-.aux-app.aux-native:is([data-theme=light],[data-theme=dark])[data-home-overview=true][data-presentation] .aux-home-view-switch .overview-tabs button[aria-pressed=true] {background:var(--blue-soft);border-color:var(--nav-active-border);color:var(--blue);}
+.aux-app.aux-native:is([data-theme=light],[data-theme=dark])[data-home-overview=true][data-presentation] .aux-home-search {background:var(--surface-soft);border-color:var(--line);}
 .aux-app.aux-native:is([data-theme=light],[data-theme=dark])[data-home-overview=true][data-presentation] .aux-home-station :is(.birdseye-scene,.station-scene-enriched,.station-building-summary) {background:var(--surface-soft);border-color:var(--line);}
 .aux-app.aux-native:is([data-theme=light],[data-theme=dark])[data-home-overview=true][data-presentation] .aux-home-overview>.v2-runtime-overview {background:var(--surface);border-color:var(--line);box-shadow:none;}
 .aux-app.aux-native:is([data-theme=light],[data-theme=dark])[data-home-overview=true][data-presentation] .aux-home-overview .v2-overview-metrics>:is(div,button) {border-color:var(--line);}

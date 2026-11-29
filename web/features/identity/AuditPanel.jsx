@@ -4,6 +4,7 @@ import {protocolIncidentQuery} from './protocol-incidents.mjs';
 import {ProtocolIncidentSummary} from './ProtocolIncidentSummary.jsx';
 import {AuditPerformanceSummary} from './AuditPerformanceSummary.jsx';
 import React, {useEffect, useRef, useState} from 'react';
+import {ClipboardText,Pulse} from '@phosphor-icons/react';
 import {auditContextKeys, auditQuery, auditCsv, defaultAuditFilters, fromUtc, canAction} from './model.mjs';
 import {auditActions, auditActionLabel, outcomeNames, permissionLabel} from './labels.mjs';
 import {auditDisplayTime, auditReasonLabel, auditModuleLabel, auditOutcome, auditDetailText} from './audit-presentation.mjs';
@@ -34,7 +35,7 @@ function LocalAuditPanel({context}) {
     if(alive.current&&n===sequence.current){if(tab==='logs')setLogs(result);else setEvents(result);}
   }catch(error){if(alive.current&&n===sequence.current){setMessage(error.message||'读取失败。');if(error.status===401)context.onSessionExpired?.();}}finally{if(alive.current&&n===sequence.current)setBusy(false);}}
   useEffect(()=>{if(context.visible)void load();else {sequence.current++;setBusy(false);setLogs(null);setEvents(null);}},[context.visible,tab]);
-  const toolbar=<div className="pc-iam-toolbar pc-iam-local-audit-toolbar"><div className="pc-tabs" role="tablist" aria-label="日志类型"><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='logs'} onClick={()=>setTab('logs')}>运行日志</button><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='events'} onClick={()=>setTab('events')}>事件</button></div><div className="pc-iam-actions"><AuditRefresh label="刷新当前列表" disabled={busy} onRefresh={()=>void load()}/></div></div>;
+  const toolbar=<div className="pc-iam-toolbar pc-iam-local-audit-toolbar"><div className="pc-tabs" role="tablist" aria-label="日志类型"><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='logs'} onClick={()=>setTab('logs')}><ClipboardText aria-hidden="true"/>运行日志</button><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='events'} onClick={()=>setTab('events')}><Pulse aria-hidden="true"/>事件</button></div><div className="pc-iam-actions"><AuditRefresh label="刷新当前列表" disabled={busy} onRefresh={()=>void load()}/></div></div>;
   const records=tab==='logs'?(logs?.entries||[]).map((entry,index)=>({
     id:`log:${entry.time}:${index}`,time:auditDisplayTime(entry.time,'+08:00'),levelCode:entry.level,level:auditLevelNames[entry.level]||entry.level,source:entry.category||'—',content:entry.message,
     details:<dl><dt>记录时间</dt><dd>{entry.time}</dd><dt>来源</dt><dd>{entry.category||'—'}</dd></dl>,

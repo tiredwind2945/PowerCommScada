@@ -1,5 +1,5 @@
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
-import {Plus} from '@phosphor-icons/react';
+import {ArrowsLeftRight,ListChecks,Plus} from '@phosphor-icons/react';
 import {createDestination, protocolLabels, validateConfiguration, literalIp, validAllowedClientAddresses} from './model.mjs';
 import {ForwardingUnknownSave} from './ForwardingUI.jsx';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
@@ -60,8 +60,8 @@ export function SimpleForwarding({context, page, configuration, nodes, sourceRea
   },[configuration,baseline]);
   return <section className="sf-page sf-page--central sf-page--workspace" aria-label="转发配置">
     <div className="sf-workspace-bar pc-module-header pc-module-header--sticky"><nav className="pc-tabs sf-workspace-tabs" aria-label="转发配置内容">
-      <button type="button" className="pc-tab" aria-current={!selectionView?'page':undefined} disabled={navigationLocked} onClick={()=>onView?.(false)}>转发配置</button>
-      <button type="button" className="pc-tab" aria-current={selectionView?'page':undefined} disabled={navigationLocked} onClick={()=>onView?.(true)}>转发点维护</button>
+      <button type="button" className="pc-tab" aria-current={!selectionView?'page':undefined} disabled={navigationLocked} onClick={()=>onView?.(false)}><ArrowsLeftRight aria-hidden="true"/>转发配置</button>
+      <button type="button" className="pc-tab" aria-current={selectionView?'page':undefined} disabled={navigationLocked} onClick={()=>onView?.(true)}><ListChecks aria-hidden="true"/>转发点维护</button>
     </nav><div className="sf-actions">{onAdvanced&&<details className="sf-more"><summary aria-label="更多转发配置">更多</summary><button type="button" disabled={navigationLocked} onClick={onAdvanced}>详细转发配置</button></details>}<button type="button" disabled={navigationLocked||dirty||!context.revisionId} onClick={onLoad}>刷新</button>{configuration&&!selectionView&&<button type="button" className="sf-primary" disabled={!editable||rcdPending||configuration.destinations.length>=100||!sourceReady} onClick={()=>open(null)}><Plus size={16} aria-hidden="true"/>添加转发目标</button>}</div></div>
     {context.publicationDenied&&<p className="sf-error" role="status">当前账号没有发布权限；请联系具有发布权限的管理员。</p>}
     {rcdPending&&<p className="sf-message" role="status">请先完成或取消当前文件导入，再保存与发布。</p>}

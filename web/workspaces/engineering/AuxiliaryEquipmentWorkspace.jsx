@@ -282,7 +282,7 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
     {buildStep===3?(dirty?'点击“下一步”保存当前修改并进入设备位置。':'进入设备位置导入图纸。')
       :drawingHint+(buildStep===4&&dirty?'点击“下一步”保存当前修改。':'')+deferredMatchNotice}
   </AuxiliaryBuildPath>}
-  <div className="ae-tabsbar pc-module-header"><div role="tablist" aria-label="设备工作区">{[['config','设备配置',Devices],['location','设备位置',MapPin]].map(([id,label,Icon],i)=><button ref={el=>tabRefs.current[i]=el} key={id} id={`ae-${id}-tab`} type="button" role="tab" aria-selected={tab===id} aria-controls={`ae-${id}-panel`} tabIndex={tab===id?0:-1} disabled={buildPath&&saving} onKeyDown={e=>tabKeys(e,i)} onClick={()=>switchTab(id)}><Icon size={18}/>{label}</button>)}</div>
+  <div className="ae-tabsbar pc-module-header"><div className="pc-tabs" role="tablist" aria-label="设备工作区">{[['config','设备配置',Devices],['location','设备位置',MapPin]].map(([id,label,Icon],i)=><button className="pc-tab" ref={el=>tabRefs.current[i]=el} key={id} id={`ae-${id}-tab`} type="button" role="tab" aria-selected={tab===id} aria-controls={`ae-${id}-panel`} tabIndex={tab===id?0:-1} disabled={buildPath&&saving} onKeyDown={e=>tabKeys(e,i)} onClick={()=>switchTab(id)}><Icon aria-hidden="true"/>{label}</button>)}</div>
    <div className="ae-metrics" aria-label={tab==='config'?'设备绑定统计':'设备房间统计'}>{filters.map(([id,label])=><span key={id}>
     {id==='all'?'设备':label} <b className={id==='unbound'||id==='unassigned'?'ae-amber':undefined}>{directory?filterState.counts[id]:'—'}</b>
    </span>)}</div>
