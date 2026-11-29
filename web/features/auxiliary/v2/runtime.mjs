@@ -40,6 +40,7 @@ import {auxiliaryHomeRealtimeBudget,auxiliaryPointBudget,auxiliaryPointIds} from
 import {environmentOverview,environmentTypeId,groupDevicesByLocation} from '../environment-overview.mjs';
 import {renderEnvironmentOverview,environmentGroupOptions} from '../environment-overview-render.mjs';
 import {auxiliarySections,equipmentCategories,sectionForModule,sectionForDevice,sectionDevices} from './navigation.mjs';
+import {renderDeviceStatistics} from './device-statistics.mjs';
 const HOME_PANELS=[
  {type:'light',label:'灯光',icon:'lighting'},
  {type:'air',label:'空调',icon:'air-conditioner'},
@@ -64,6 +65,7 @@ let moduleScreenId='',followedFloor=null;
 let locationPoints=[],locationFocus=0,locationFit=0,locationReload=0,fitFrame=null;
 const defaultListCapacity=8,maxListCapacity=32;
 let listCapacity=defaultListCapacity,listViewport=null;
+const deviceStatistics={dimension:'type',page:0};
 const listResizeObserver=new window.ResizeObserver(()=>requestAnimationFrame(fitDeviceList));
 cleanup.push(()=>listResizeObserver.disconnect());
 const storageKey=production?'powercomm.aux-appearance.v1':'powercomm.aux-review.v2';
@@ -153,6 +155,7 @@ function setView(v,deviceId,scope={}){
  moduleScreenId=preferredScreenId||followScreenId;
  stationWorkspace.regionKey=null;state.equipmentCategory=production&&v==='monitoring'&&equipmentCategories.includes(original)?original:'all';
  state.view=v;state.page=0;state.search='';state.region=scope.region||'all';state.environmentType=scope.environmentType||'all';state.abnormal=false;
+ deviceStatistics.page=0;
  state.mode=scope.mode||carryMode||preferredModuleMode(v);locationModeExplicit=!!scope.mode||carryMode==='map';
  state.floor=deviceId?deviceById(deviceId)?.floor||1:1;state.selected=deviceId||null;state.drawer=null;
  if(!production)window.location.hash=v;
@@ -440,9 +443,11 @@ function moduleListSignal(d){
  }).join(' · ')||'—';
 }
 function moduleDeviceList(){
- if(production&&!currentDevices(state.view).length)return `<section class="panel empty aux-module-empty">本工程尚未配置${esc(MODULES[state.view].label)}设备。</section>`;
+ const configured=production?currentDevices(state.view):[];
+ if(production&&state.mode==='map'&&!configured.length)return `<section class="panel empty aux-module-empty">本工程尚未配置${esc(MODULES[state.view].label)}设备。</section>`;
  if(state.mode==='map')return mapPanel();
- const page=production?deviceListPage():null,devices=page?.devices??filteredDevices();
+ const matches=production?allFiltered():[];
+ const page=production?deviceListPage(matches):null,devices=page?.devices??filteredDevices();
  const rows=devices.map(device=>{
   const location=device.locationContext;
   const place=location?.source==='directory'?location.label:deviceLocationText(device);
@@ -455,12 +460,16 @@ function moduleDeviceList(){
    <td><div class="table-actions"><button data-device="${esc(device.id)}">详情</button><button data-locate="${esc(device.id)}">定位</button></div></td>
   </tr>`;
  });
- return `<section class="panel${production?' aux-device-list':''}">
+ const table=`<section class="panel${production?' aux-device-list':''}">
   <div class="table-wrap"><table aria-label="${MODULES[state.view].label}设备列表">
    <thead><tr><th>设备名称</th><th>所在位置</th><th>当前信号 / 量测</th><th>业务状态</th><th>数据质量</th><th>源时间</th><th>操作</th></tr></thead>
-   <tbody>${rows.join('')||'<tr><td colspan="7" class="empty">当前筛选下没有设备</td></tr>'}</tbody>
+   <tbody>${rows.join('')||`<tr><td colspan="7" class="empty">${production&&!configured.length?'本子模块尚未配置设备':'当前筛选下没有设备'}</td></tr>`}</tbody>
   </table></div>${page?productionPager(page):''}
- </section>${['fire','security'].includes(state.view)?moduleEventsPanel():''}`;
+ </section>`;
+ const statistics=production&&renderDeviceStatistics({configuredCount:configured.length,devices:matches,
+  pageDevices:devices,allStates:deviceListLivePoints()!==null,view:deviceStatistics,escape:esc});
+ return `${production?`<div class="aux-device-list-layout">${table}${statistics}</div>`:table}
+  ${(!production||configured.length>0)&&['fire','security'].includes(state.view)?moduleEventsPanel():''}`;
 }
 function moduleEventsPanel(){return `<section class="panel module-events-panel"><div class="panel-head"><h2>${production?'关联告警':state.view==='security'?'近期安防事件':'近期消防事件'}</h2>${production?'':'<span class="small muted">演示事件记录</span>'}</div><div class="event-list">${moduleEvents().map(e=>`<div class="event-row"><span class="event-time">${esc(e.time)}</span><span><span class="dot ${e.tone}"></span></span><div class="event-copy">${esc(e.title)}<small>${esc(e.detail)}</small></div>${e.id?`<button class="link-button" data-locate="${e.id}" style="margin-left:auto">定位 ${icon('arrow')}</button>`:''}</div>`).join('')}</div></section>`;}
 function moduleEvents(){if(production)return currentAlarms().filter(a=>sectionForDevice(deviceById(a.device)||{})===state.view).map(a=>({time:a.time,tone:a.severity==='danger'?'red':a.severity==='warning'?'amber':'gray',title:a.title,detail:a.state==='active'?'活动告警':'已恢复',id:a.device}));return state.view==='security'?[{time:'09:38:06',tone:'amber',title:'门厅入口门磁 · 开启超时',detail:'控制楼一层 / 门厅 · 已连续开启 5 分钟',id:'s1'},{time:'09:33:06',tone:'gray',title:'门厅入口门磁 · 由关闭变为开启',detail:'采集事件 / 演示记录',id:'s1'},{time:'09:21:48',tone:'',title:'继保室门磁 · 由开启变为关闭',detail:'控制楼一层 / 继保室',id:'s2'}]:[{time:'09:41:32',tone:'red',title:'蓄电池室烟感 S03 · 烟雾告警',detail:'控制楼一层 / 蓄电池室 · 告警发生',id:'f3'},{time:'09:32:40',tone:'amber',title:'通信室烟感 S04 · 设备故障',detail:'已确认 / 告警仍在发生',id:'f4'},{time:'09:20:05',tone:'gray',title:'设备间烟感 S07 · 通信中断',detail:'控制楼二层 / 设备间 · 状态未知',id:'f8'}];}
@@ -1262,7 +1271,7 @@ let professionalCache;
 function professionalModel(){if(!professionalCache||professionalCache.devices!==DEVICES||professionalCache.site!==state.site||professionalCache.category!==state.equipmentCategory||professionalCache.filters!==state.professional||professionalCache.preview!==snapshot.preview)professionalCache={devices:DEVICES,site:state.site,category:state.equipmentCategory,filters:state.professional,preview:snapshot.preview,model:professionalOverview(currentDevices('water'),{stationId:state.site,category:state.equipmentCategory,filters:state.professional,preview:snapshot.preview})};return professionalCache.model;}
 let topologyCache;
 function topologyModel(){if(!topologyCache||topologyCache.devices!==DEVICES||topologyCache.site!==state.site||topologyCache.view!==state.view||topologyCache.filters!==state.topology)topologyCache={devices:DEVICES,site:state.site,view:state.view,filters:state.topology,model:auxiliaryTopology(currentDevices(state.view),{stationId:state.site,module:state.view,filters:state.topology})};return topologyCache.model;}
-function allFiltered(){const allowed=production&&(topologyEnabled(state.view)||state.view==='water')?new Set((state.view==='water'?professionalModel():topologyModel()).matches.map(device=>device.id)):null;return currentDevices(state.view).filter(d=>(!allowed||allowed.has(d.id))&&(state.view!=='monitoring'||state.equipmentCategory==='all'||d.module===state.equipmentCategory)&&(state.view!=='environment'||state.environmentType==='all'||environmentTypeId(d)===state.environmentType)&&(state.region==='all'||d.room===state.region||state.view==='environment'&&d.locationContext?.key===state.region)&&(!state.abnormal||effectiveStatus(d)!=='normal')&&(!state.search||`${d.name} ${d.displayName||''} ${d.code} ${d.room}`.toLowerCase().includes(state.search.toLowerCase())));}
+function allFiltered({includeNormal=false}={}){const allowed=production&&(topologyEnabled(state.view)||state.view==='water')?new Set((state.view==='water'?professionalModel():topologyModel()).matches.map(device=>device.id)):null;return currentDevices(state.view).filter(d=>(!allowed||allowed.has(d.id))&&(state.view!=='monitoring'||state.equipmentCategory==='all'||d.module===state.equipmentCategory)&&(state.view!=='environment'||state.environmentType==='all'||environmentTypeId(d)===state.environmentType)&&(state.region==='all'||d.room===state.region||state.view==='environment'&&d.locationContext?.key===state.region)&&(includeNormal||!state.abnormal||effectiveStatus(d)!=='normal')&&(!state.search||`${d.name} ${d.displayName||''} ${d.code} ${d.room}`.toLowerCase().includes(state.search.toLowerCase())));}
 function moduleSupplementaryPoints(){
  if(topologyEnabled(state.view))return topologyPointIds(topologyModel(),{open:state.topologyOpen,filters:state.topology});
  if(state.view==='water')return professionalPointIds(professionalModel(),{open:state.professionalOpen,filters:state.professional});
@@ -1273,8 +1282,21 @@ function devicePageSize(devices,capacity){
  const availablePoints=auxiliaryPointBudget-new Set(moduleSupplementaryPoints()).size;
  return Math.max(1,Math.min(capacity,Math.floor(availablePoints/maxReadings)));
 }
-function deviceListPage(){
- const devices=allFiltered(),size=devicePageSize(devices,listCapacity),pages=Math.max(1,Math.ceil(devices.length/size));
+function deviceListLivePoints(){
+ const points=new Set(moduleSupplementaryPoints());
+ if(points.size>auxiliaryPointBudget)return null;
+ // Keep normal devices subscribed while the attention filter is active so that
+ // a later state change can bring them back into the matching list.
+ for(const device of allFiltered({includeNormal:true})){
+  for(const reading of device.readings){
+   if(reading.pointId)points.add(reading.pointId);
+   if(points.size>auxiliaryPointBudget)return null;
+  }
+ }
+ return [...points];
+}
+function deviceListPage(devices=allFiltered()){
+ const size=devicePageSize(devices,listCapacity),pages=Math.max(1,Math.ceil(devices.length/size));
  state.page=Math.min(state.page,pages-1);
  return {devices:devices.slice(state.page*size,(state.page+1)*size),total:devices.length,pages};
 }
@@ -1465,7 +1487,8 @@ function reportVisiblePoints(){
   &&linkedPoints.scopeKey===linkContext(drawer.id).key?linkedPoints.pointIds:[];
  const drawerIds=drawer?[...new Set([...auxiliaryPointIds([drawer],{drawer:true,slotPage:state.slotPage}),...linked])].sort():[];
  const devices=home?currentDevices():drawer?[]:state.mode==='map'?allFiltered():deviceListPage().devices;
- const devicePoints=auxiliaryPointIds(devices);
+ const listPoints=!home&&!drawer&&isModuleView()&&state.mode==='cards'?deviceListLivePoints():null;
+ const devicePoints=listPoints??auxiliaryPointIds(devices);
  const stationSummary=home&&devicePoints.length>auxiliaryPointBudget;
  const ids=drawer&&!home?drawerIds:[...new Set([
   ...devicePoints,...(locationVisible&&!stationSummary?locationPoints:[]),...moduleSupplementaryPoints(),
@@ -1510,6 +1533,15 @@ listen(root,'click',event=>{if(!production)return;const button=event.target.clos
 listen(root,'click',event=>{if(!production)return;const el=event.target.closest('[data-page],[data-slots],[data-point-action],[data-ops-view]');if(!el||el.disabled)return;if(el.dataset.opsView){closeOverlay();options.onOpenOpsView?.(el.dataset.opsView);}else if(el.dataset.pointAction){const reference={...navigationReference(),pointId:el.dataset.pointId,history:el.dataset.pointAction==='history'};if(el.dataset.pointAction==='diagnostics')options.onOpenDiagnostics?.(reference);else options.onOpenPoint?.(reference);}else if(el.dataset.slots){state.slotPage=Math.max(0,(state.slotPage||0)+(el.dataset.slots==='next'?1:-1));writeHTML($('#overlay'),`<div class="overlay-backdrop" data-action="close"></div>${productionDrawer(deviceById(state.drawer))}`,true);connectRendered();}else{state.page=Math.max(0,state.page+(el.dataset.page==='next'?1:-1));render();listViewport?.scrollTo({top:0});}});
 let composingSearch=false;
 function filterDevices(input){state.search=input.value;state.page=0;render();}
+listen(root,'click',event=>{
+ const button=event.target.closest('[data-statistics-dimension],[data-statistics-page]');
+ if(!button||button.disabled)return;
+ if(button.dataset.statisticsDimension){
+  deviceStatistics.dimension=button.dataset.statisticsDimension;
+  deviceStatistics.page=0;
+ }else deviceStatistics.page+=button.dataset.statisticsPage==='next'?1:-1;
+ render(false);
+});
 listen(root,'compositionstart',event=>{if(event.target.dataset.input==='device-search')composingSearch=true;});
 listen(root,'compositionend',event=>{if(event.target.dataset.input!=='device-search')return;composingSearch=false;filterDevices(event.target);});
 listen(root,'input',event=>{if(!production||event.target.dataset.input!=='device-search'||event.isComposing||composingSearch)return;filterDevices(event.target);});

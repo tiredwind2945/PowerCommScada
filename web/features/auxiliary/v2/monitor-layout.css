@@ -87,12 +87,65 @@
 .aux-app.aux-native[data-theme] .aux-device-list .table-foot nav {display:flex;align-items:center;gap:12px;}
 .aux-app.aux-native[data-theme] .aux-device-list .table-foot .button {min-height:32px;padding:4px 10px;}
 
+.aux-device-list-layout {
+ display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px;min-width:0;
+}
+.aux-device-stats {min-width:0;font-size:13px;font-variant-numeric:tabular-nums;}
+.aux-device-stats .panel-head {min-height:44px;padding:10px 16px;}
+.aux-device-stats .panel-head h2 {font-size:15px;}
+.aux-device-stats-body {display:grid;gap:14px;padding:12px 16px 16px;}
+.aux-device-stats :is(dl,dd,h3) {margin:0;}
+.aux-device-stats :is(dt,small) {color:var(--muted);}
+.aux-device-stats-totals {
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;
+ padding-bottom:12px;border-bottom:1px solid var(--line-soft);
+}
+.aux-device-stats-totals :is(dt,dd) {line-height:1.4;}
+.aux-device-stats-totals dd {margin-top:3px;}
+.aux-device-stats-totals strong {font-size:23px;font-weight:600;}
+.aux-device-stats-status h3 {font-size:13px;font-weight:600;margin-bottom:8px;}
+.aux-device-stats [data-tone=normal] {--stat-tone:var(--green);}
+.aux-device-stats [data-tone=danger] {--stat-tone:var(--red);}
+.aux-device-stats [data-tone=warning] {--stat-tone:var(--amber);}
+.aux-device-stats [data-tone=offline] {--stat-tone:var(--unknown);}
+.aux-device-stats-bar {
+ display:flex;gap:1px;height:6px;margin-bottom:8px;overflow:hidden;border-radius:4px;background:var(--surface-soft);
+}
+.aux-device-stats-bar span {flex-basis:0;background:var(--stat-tone);}
+.aux-device-stats-counts>div,.aux-device-stats-counts :is(dt,dd) {
+ display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.aux-device-stats-counts>div {min-height:26px;}
+.aux-device-stats-dot {width:7px;height:7px;border-radius:50%;background:var(--stat-tone);flex:none;}
+.aux-device-stats-counts small {width:4ch;text-align:right;font-size:11px;}
+.aux-device-stats-breakdown {min-width:0;padding-top:12px;border-top:1px solid var(--line-soft);}
+.aux-device-stats-group-head {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.aux-device-stats-group-head>span {color:var(--muted);white-space:nowrap;}
+.aux-device-stats-group-head .tabs button {min-height:30px;font-size:12px;}
+.aux-device-stats .aux-device-stats-groups {margin-top:8px;white-space:normal;}
+.aux-app.aux-native[data-theme] .aux-device-stats-groups :is(th,td) {padding:6px 4px;font-size:12px;}
+.aux-device-stats-groups tbody th {
+ color:var(--ink);background:transparent;font-weight:400;overflow-wrap:anywhere;line-height:1.4;
+}
+.aux-device-stats-groups tbody tr:last-child th {border-bottom:0;}
+.aux-device-stats-groups :is(th,td):not(:first-child) {width:1%;text-align:right;white-space:nowrap;}
+.aux-device-stats-groups :is(th,td):last-child {padding-right:6px;}
+.aux-device-stats-groups td {color:var(--stat-tone,var(--ink));}
+.aux-device-stats-empty {margin-top:10px;color:var(--muted);}
+.aux-device-stats-pager {
+ display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;color:var(--muted);
+}
+.aux-device-stats-pager .button {min-height:30px;padding:4px 8px;font-size:12px;}
+
 @media(min-width:1001px){
+ .aux-device-list-layout {grid-template-columns:minmax(0,1fr) clamp(300px,26%,364px);}
  .aux-app.aux-native[data-theme][data-presentation] .main.device-list-workspace {display:flex;flex-direction:column;}
- .aux-app.aux-native[data-theme][data-presentation] .device-list-workspace>:not(.aux-device-list) {flex:none;}
- .aux-app.aux-native[data-theme][data-presentation] .device-list-workspace>.aux-device-list {
-  display:flex;flex:1 1 0;flex-direction:column;min-height:114px;overflow:hidden;
+ .aux-app.aux-native[data-theme][data-presentation] .device-list-workspace>:not(.aux-device-list-layout) {flex:none;}
+ .aux-app.aux-native[data-theme][data-presentation] .device-list-workspace>.aux-device-list-layout {
+  flex:1 1 0;min-height:114px;align-items:stretch;
  }
+ .aux-app.aux-native[data-theme][data-presentation] .aux-device-list {display:flex;flex-direction:column;min-height:0;overflow:hidden;}
+ .aux-app.aux-native[data-theme][data-presentation] .aux-device-stats {min-height:0;overflow:auto;}
  .aux-app.aux-native[data-theme][data-presentation] .aux-device-list>.table-wrap {
   --device-list-row-height:44px;
   flex:1 1 0;min-height:0;overflow:auto;scroll-padding-top:44px;
