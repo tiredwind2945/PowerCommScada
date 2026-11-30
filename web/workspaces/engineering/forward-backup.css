@@ -39,3 +39,5 @@ dialog.eg-dialog:has(.ps-backup-dialog)>.eg-dialog-body{flex:1 1 auto;min-height
 .ps-clear-confirmation{display:grid;gap:6px;font-weight:600}.ps-clear-confirmation input{min-height:40px;padding:0 10px;border:1px solid var(--pc-control-border,#cbd7e5);border-radius:6px;font:inherit}
 @media(max-width:600px){.ps-backup-export-row{align-items:stretch;flex-direction:column}.ps-backup-export-row label{max-width:none}.ps-backup-export-row .eg-button{align-self:flex-start}.ps-backup-details{grid-template-columns:minmax(0,1fr)}.ps-backup-footer-note{flex-basis:100%}}
 @media(max-width:600px){.ps-advanced-action{align-items:flex-start;flex-direction:column}}
+
+.ps-retention-toggle{display:flex;align-items:center;gap:8px;margin-top:12px;min-height:24px}
