@@ -61,7 +61,7 @@ function emptyEngineering() {
 
 /** Owns the engineering page for one mounted SCADA surface. */
 export function mountEngineeringWorkspace({container, views, unifiedNavigation, host, runtime,
-  navigate, expireSession}) {
+  navigate, expireSession, onAlarmConfigurationChanged}) {
   const layout = container.closest?.('.pc-workspace-layout');
   const engineeringSidebar = container.querySelector('.engineering-sidebar');
   const engineeringLayout = container.querySelector('#engineering-layout');
@@ -110,6 +110,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   let engineering = emptyEngineering();
   let forwardingLeaveHandler = null;
   let centralPendingEngineeringView = null;
+  let alarmPublication = null;
   const ui = new Proxy(views, {get(target, name) {
     if (viewModules[name] && !host.modules.has(viewModules[name])) return () => {};
     return target[name];
@@ -138,7 +139,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       data.publicationInspection = null;
       if (!flow.task) {
         data.showOriginalPublication = false; data.showCompletedPublication = false;
-        data.editingMessage = flow.message; data.view = 'setup';
+        data.editingMessage = flow.message;
+        if (data.view === 'publication') data.view = 'setup';
         return;
       }
       dom.querySelector('#publication-task-id').value = task.publicationId;
@@ -166,7 +168,9 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }) === true;
   }
   function canNavigate(toPath, retry) {
-    if (disposed || toPath === host.path || host.path !== "/engineering") return true;
+    if (disposed || toPath === host.path) return true;
+    if (host.path === '/ops') return canLeaveAlarmConfiguration();
+    if (host.path !== '/engineering') return true;
     const data = engineering;
     if (firstSetupLocked() && ['/ops','/diagnostics','/workspaces'].includes(toPath)) {
       data.editingMessage = '请先完成采集装置、接收端和点表配置并生成工程。';
@@ -324,7 +328,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
     for (const [id, capability] of Object.entries(engineeringCapabilities)) {
       const nav = dom.querySelector(`#engineering-nav-${id}`);
-      if (!host.modules.has(capability)) nav.hidden = true;
+      if (!host.modules.has(capability) || id === 'alarms' && host.hasWorkspace('/ops')) nav.hidden = true;
       nav.disabled = !canSelectEngineeringView(id);
       if(id==='forwarding')renderForwardingEntryReason(nav);
     }
@@ -643,7 +647,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       onPendingChange: engineeringPendingChanged,
       editingNotice: data.sealedRevisionId ? '当前修订已发布，未提交的编辑已保留。请取消当前编辑，再从已发布版本创建新草稿。' : ''});
     ui?.updateAlarms?.({...commonContext, business:host.context?.business, revisionId: data.alarmRevisionId,
-      refreshVersion: data.alarmRefreshVersion, visible: data.view === "alarms",
+      refreshVersion: data.alarmRefreshVersion, visible:host.path === '/engineering' && !host.hasWorkspace('/ops') && data.view === 'alarms',
       onPendingChange: pending => engineeringPendingChanged(pending, "alarms"), onChanged: revisionId => changed("alarm", revisionId)});
     ui?.updateForwarding?.({...commonContext, business:host.context?.business, localForward:!!host.context?.localForward, publicationDenied:!!data.flow.publishDenied, runtimeReference:data.runtimeReference,onReturnRuntime:()=>runtime.openProject(projectId), editable:commonContext.editable&&(!singlePageEngineering()||!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="forwarding"&&pending)), actorUserId: host.session?.user?.userId, revisionId: data.forwardingRevisionId,
       registerLeaveHandler: handler => {if(current())forwardingLeaveHandler=handler;},
@@ -762,6 +766,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   }
 
   async function loadProjects(append = false, discoverDrafts = true) {
+    if (host.path === '/ops' && data.runtimeAlarmProjectId) onAlarmConfigurationChanged?.();
     const data = engineering;
     if (data.loadingProjects) return;
     const epoch = host.epoch;
@@ -1568,11 +1573,11 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || simpleFlowLocked(data)) return;
     if (target) data.targetView = target === 'setup' ? '' : target;
     data.browsingPublished = false; data.editingRequested = true;
-    if (data.channelRevisionId) {data.view = data.targetView||(['forward','auxiliary','central'].includes(host.context?.business)?'setup':'acquisition');renderEngineering();return;}
-    data.view = target || (data.targetView === 'screens' && host.context?.business === 'central' ? 'screens' : 'acquisition');
+    data.view = view;
+    if (data.channelRevisionId) {renderEngineering();return;}
     await discoverEngineeringDrafts();
-    if (data !== engineering) return;
-    if (data.channelRevisionId) {data.view = data.targetView||(['forward','auxiliary','central'].includes(host.context?.business)?'setup':'acquisition'); renderEngineering(); return;}
+    if (data !== engineering || epoch !== host.epoch) return;
+    if (data.channelRevisionId) {renderEngineering();return;}
     if (!data.draftsLoaded) return;
     if (data.draftCandidates.length || data.draftNext) {renderEngineering(); return;}
     const client = simpleClient(); if (!client) return;
@@ -1581,7 +1586,9 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     try {
       const draft = await client.createDraft(project);
       adoptEngineeringDraft(draft);
-      data.view = data.targetView||(['forward','auxiliary','central'].includes(host.context?.business)?'setup':'acquisition');
+    const view = target || data.targetView || (singlePageEngineering() ? 'setup' : 'acquisition');
+    const epoch = host.epoch;
+      data.view = view;
       data.draftsLoaded = false;
       void loadProjects(false);
     } catch (error) {
@@ -1594,6 +1601,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
 
   function resetSimpleScope() {
     const data = engineering;
+      if (data !== engineering || epoch !== host.epoch) return;
     data.runtimeAfterPublication=null;
     data.resumeBuildDraft='';data.buildEquipmentTab='config';
     stopSimplePolling();
@@ -1606,6 +1614,88 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     data.discoveringDrafts = false; data.draftsLoaded = false;
     data.draftCandidates = []; data.draftNext = null;
     data.editingMessage = ""; data.savedChangeKinds = [];
+  function canLeaveAlarmConfiguration() {
+    const data = engineering;
+    if (host.path !== '/ops' || !data.runtimeAlarmProjectId
+        || !(data.pendingSources.alarms || data.runtimeAlarmStarting || data.creatingDraft || data.discoveringDrafts)) return true;
+    data.runtimeAlarmNotice = data.pendingSources.alarms ? '请先保存或取消告警规则的修改。' : '正在准备告警规则草稿，请稍候。';
+    onAlarmConfigurationChanged?.();
+    return false;
+  }
+
+  async function startRuntimeAlarmConfiguration(projectId, ruleId) {
+    const data = engineering, epoch = host.epoch;
+    const current = () => !disposed && data === engineering && epoch === host.epoch && host.path === '/ops';
+    if (!current() || data.pendingEdits || simpleFlowLocked(data) || data.runtimeAlarmStarting) return;
+    data.runtimeAlarmProjectId = projectId;
+    data.runtimeAlarmRuleId = ruleId;
+    data.runtimeAlarmStarting = true;
+    data.runtimeAlarmNotice = '';
+    onAlarmConfigurationChanged?.();
+    try {
+      if (data.loadingProjects) await data.projectLoadDone;
+      else if (!data.projects.some(project => project.projectId === projectId)) await loadProjects(false, false);
+      if (!current()) return;
+      if (!data.projects.some(project => project.projectId === projectId)) throw Error('当前没有该工程的配置权限。');
+      if (data.selectedProjectId !== projectId && !selectEngineeringProject(projectId, false))
+        throw Error('请先处理其他工程的编辑或发布。');
+      await startSimpleEditing('alarms');
+    } catch (error) {
+      if (current()) data.runtimeAlarmNotice = error.message || '无法准备告警规则草稿。';
+    } finally {
+      if (current()) {
+        data.runtimeAlarmStarting = false;
+        onAlarmConfigurationChanged?.();
+      }
+    }
+  }
+
+  function alarmConfiguration(projectId) {
+    if (!projectId || !host.hasWorkspace('/engineering') || !host.modules.has('configuration')) return null;
+    const data = engineering, epoch = host.epoch;
+    const active = data.runtimeAlarmProjectId === projectId;
+    const current = () => !disposed && data === engineering && epoch === host.epoch && host.path === '/ops'
+      && data.runtimeAlarmProjectId === projectId && data.selectedProjectId === projectId;
+    const revisionId = current() && !data.sealedRevisionId ? data.alarmRevisionId : '';
+    const loading = active && (data.runtimeAlarmStarting || data.loadingProjects || data.discoveringDrafts || data.creatingDraft);
+    return {
+      active, loading, start: ruleId => void startRuntimeAlarmConfiguration(projectId, ruleId),
+      notice:active ? data.runtimeAlarmNotice || (!revisionId && !loading ? data.editingMessage : '') : '',
+      close: () => {
+        if (!canLeaveAlarmConfiguration()) return;
+        data.runtimeAlarmProjectId = ''; data.runtimeAlarmNotice = '';
+        onAlarmConfigurationChanged?.();
+      },
+      canLeave: canLeaveAlarmConfiguration,
+      drafts:active && !revisionId && !loading && current() ? data.draftCandidates : [],
+      moreDrafts:active && !revisionId && !loading && current() && !!data.draftNext,
+      loadMoreDrafts: () => { if (current()) void discoverEngineeringDrafts(true); },
+      chooseDraft: draft => { if (current()) void selectEngineeringDraft(draft, 'alarms'); },
+      canPublish:!!revisionId && !loading && !data.pendingEdits && !data.flow.publishDenied && !simpleFlowLocked(data) && !legacyPublicationBusy(data),
+      publish: () => {
+        if (!revisionId || !current() || data.alarmRevisionId !== revisionId || !canLeaveAlarmConfiguration()
+            || data.pendingEdits || data.flow.publishDenied || simpleFlowLocked(data) || legacyPublicationBusy(data)) return;
+        navigate('/engineering', () => {
+          data.runtimeAlarmProjectId = ''; data.runtimeAlarmNotice = '';
+          alarmPublication = {projectId, revisionId};
+        });
+      },
+      editor:revisionId ? {projectId, revisionId, business:host.context?.business, actorUserId:host.session?.user?.userId,
+        csrfToken:host.csrfToken, epoch, visible:true, editable:!loading && !simpleFlowLocked(data),
+        initialRuleId:data.runtimeAlarmRuleId,
+        refreshVersion:data.alarmRefreshVersion, onSessionExpired:expireSession,
+        onPendingChange:pending=>{
+          if (!current() || data.alarmRevisionId !== revisionId) return;
+          if (!pending) data.runtimeAlarmNotice = '';
+          engineeringPendingChanged(pending, 'alarms');
+        },
+        onChanged:revision=>{
+          if (!current() || revision !== revisionId || data.alarmRevisionId !== revisionId) return;
+          draftChanged('alarm', revision);renderEngineering();
+        }} : null,
+    };
+  }
+
   }
 
   function cancelSimpleReview(returnToEditing = true) {
@@ -2020,6 +2110,11 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   listen(dom.querySelector('#engineering-nav-setup'), 'click',openSetupView);
   listen(dom.querySelector('#engineering-other-settings summary'), 'click',event=>{if(firstSetupLocked())event.preventDefault();});
   function selectEngineeringView(id) {
+      if (id === 'alarms' && host.hasWorkspace('/ops') && host.modules.has('alarms')) {
+        if (host.path !== '/engineering' || canSelectEngineeringView(id))
+          runtime.openAlarmRules(engineering.selectedProjectId || runtime.projectId);
+        return;
+      }
       if (unifiedNavigation && host.path !== '/engineering') { navigate('/engineering', () => {centralPendingEngineeringView = id;}); return; }
       if (!canSelectEngineeringView(id)) return;
       if (engineering.view !== id && promptForwardingLeave(() => selectEngineeringView(id))) return;
@@ -2027,8 +2122,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       // editing workflow as forwarding rather than depending on that page.
       if (singlePageEngineering() && ['alarms','control'].includes(id)
           && (engineering.browsingPublished || !engineering[`${id==='alarms'?'alarm':id}RevisionId`])) {
-        engineering.targetView=id;
-        void startSimpleEditing();
+        void startSimpleEditing(id);
         return;
       }
       if (id==='forwarding' && !engineering.forwardingRevisionId) {
@@ -2064,8 +2158,9 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     void publishSimpleConfiguration();
   });
   listen(dom.querySelector("#engineering-start-edit"), "click", () => {
-    engineering.targetView = host.context?.business === 'central' && engineering.view === 'screens'
-      ? 'screens' : engineering.openReference?.target || '';
+    const view = engineering.view;
+    engineering.targetView = ['alarms','control'].includes(view) || host.context?.business === 'central' && view === 'screens'
+      ? view : engineering.openReference?.target || '';
     void startSimpleEditing();
   });
   listen(dom.querySelector("#publication-flow-prepare"), "click", () => {
@@ -2089,12 +2184,12 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     dom.querySelector("#draft-create-title").focus({preventScroll: true});
   });
   listen(dom.querySelector("#engineering-back-button"), "click", () => navigate("/workspaces"));
-  listen(dom.querySelector("#project-select"), "change", event => {
-    if (engineering.pendingEdits || simpleFlowLocked() || engineering.creatingDraft || engineering.discoveringDrafts) {event.currentTarget.value = engineering.selectedProjectId; return;}
+  function selectEngineeringProject(projectId, discover = true) {
+    if (engineering.pendingEdits || simpleFlowLocked() || engineering.creatingDraft || engineering.discoveringDrafts) return false;
     resetSimpleScope();engineering.openReference=null;engineering.targetView="";
-    engineering.selectedProjectId = event.currentTarget.value;
+    engineering.selectedProjectId = projectId;
     engineering.browsingPublished = true;engineering.editingRequested = false;
-    const published = !!engineering.projects.find(project => project.projectId === event.currentTarget.value)?.activeRevisionId;
+    const published = !!engineering.projects.find(project => project.projectId === projectId)?.activeRevisionId;
     if (engineering.view !== 'backup') engineering.view = published ? 'overview' : 'setup';
     engineering.browsingPublished = published;
     engineering.publicationCreateMessage = "";
@@ -2135,7 +2230,11 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     dom.querySelector("#publication-create-source-version").value = "";
     dom.querySelector("#publication-create-artifact-version").value = "";
     renderEngineering();
-    void discoverEngineeringDrafts();
+    if (discover) void discoverEngineeringDrafts();
+    return true;
+  }
+  listen(dom.querySelector("#project-select"), "change", event => {
+    if (!selectEngineeringProject(event.currentTarget.value)) event.currentTarget.value = engineering.selectedProjectId;
   });
   listen(dom.querySelector("#publication-task-form"), "submit", event => {
     event.preventDefault();
@@ -2194,6 +2293,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     centralPendingEngineeringView = null;
     stop();
     ui.resetEngineering?.();
+    alarmPublication = null;
     engineering = emptyEngineering();
     // Even an active project opens setup. ProjectSetup still requires a draft to edit it.
     if (startInSetup) {
@@ -2206,6 +2306,11 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     stop();
     ui.resetEngineering?.();
     if (engineering.flow.phase === 'restoring') engineering.flow.phase = 'idle';
+    if (engineering.runtimeAlarmProjectId) {
+      engineering.runtimeAlarmProjectId = ''; engineering.runtimeAlarmStarting = false;
+      delete engineering.pendingSources.alarms;
+      engineering.pendingEdits = Object.values(engineering.pendingSources).some(Boolean);
+    }
     engineering.flow.partitionProgress = null;
     engineering.partitionContinue = null;
     engineering.loadingProjects = false;
@@ -2218,7 +2323,19 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   function applyNavigation(changedWorkspace) {
     if (host.path === '/engineering' && centralPendingEngineeringView) {
       const target = centralPendingEngineeringView; centralPendingEngineeringView = null;
-      if (target === 'setup') openSetupView(); else selectEngineeringView(target);
+    if (host.path === '/engineering' && alarmPublication) {
+      const intent = alarmPublication; alarmPublication = null;
+      if (intent.projectId === engineering.selectedProjectId && intent.revisionId === engineering.alarmRevisionId)
+        void publishSimpleConfiguration(intent.revisionId);
+    }
+      if (['alarms','control'].includes(target) && (!engineering.loaded || engineering.loadingProjects)) {
+        const data = engineering, epoch = host.epoch;
+        const ready = data.loadingProjects ? data.projectLoadDone : loadProjects(false, false);
+        void Promise.resolve(ready).then(() => {
+          if (!disposed && data === engineering && epoch === host.epoch && host.path === '/engineering'
+              && data.loaded && data.selectedProjectId) selectEngineeringView(target);
+        });
+      } else if (target === 'setup') openSetupView(); else selectEngineeringView(target);
     }
     if (changedWorkspace && host.path === '/engineering' && host.context?.business === 'forward' && engineering.flow.phase === 'completed' && engineering.view !== 'backup') {
       engineering.view = 'setup'; engineering.showCompletedPublication = false;
@@ -2288,4 +2405,5 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     reportAuxiliaryFrame, selectEngineeringView, openRuntimeEngineering, openAuxiliaryEngineering, handleNavigation,
     get projectId() { return engineering.selectedProjectId; },
   };
+    alarmConfiguration, canLeaveAlarmConfiguration,
 }

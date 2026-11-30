@@ -23,6 +23,15 @@ export function createAlarmClient(context, fetcher=globalThis.fetch) {
       return body;
   }
   return {
+    async published(signal) {
+      const body=await request(`/api/v1/alarms/published?${query({})}`,{signal});
+      if(body.schemaVersion!==1 || body.projectId!==context.projectId || !validId(body.revisionId)
+        || !validVersion(body.revisionRowVersion) || typeof body.canEdit!=='boolean'
+        || !Array.isArray(body.rules) || body.rules.length>maximumAlarmRules
+        || body.rules.some(item=>!record(item,body.revisionId)) || new Set(body.rules.map(item=>item.rule.ruleId)).size!==body.rules.length)
+        throw new ScadaApiError(502,'已发布规则列表未通过校验。');
+      return body;
+    },
     async draft(signal) {
       const body=check(await request(`/api/v1/alarms/draft?${query({revisionId:context.revisionId})}`,{signal}),true);
       if (!Array.isArray(body.rules) || body.rules.length>maximumAlarmRules || body.rules.some(item=>!record(item,context.revisionId)) || new Set(body.rules.map(item=>item.rule.ruleId)).size!==body.rules.length) throw new ScadaApiError(502,'告警草稿列表未通过校验。');

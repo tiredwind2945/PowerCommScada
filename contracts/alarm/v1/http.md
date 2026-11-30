@@ -4,6 +4,7 @@
 
 - `GET /api/v1/alarms/draft?projectId=...&revisionId=...`：至多 10000 条，返回 `revisionRowVersion` 及授权点范围内的 `rules[{rule,enabled,rowVersion}]`。需要同一绑定满足 `rule.edit` 和点范围。
 - `PUT /api/v1/alarms/draft`：严格 JSON `{schemaVersion,projectId,revisionId,expectedRevisionRowVersion,expectedRuleRowVersion,enabled,rule}`；两个版本为十进制字符串，期望规则版本 0 表示新建。规则定义见 `rule.schema.json`。只保存当前基线草稿，不生效；同事务递增修订版本，已生成工件过期。
+- `GET /api/v1/alarms/published?projectId=...`：读取当前已发布修订内至多 10000 条授权规则，包含停用规则。响应含 `revisionId`、`revisionRowVersion`、`rules[{rule,enabled,rowVersion}]` 和编辑入口能力 `canEdit`；运行状态另从 `states` 按同一修订关联。规则逐条核验同一绑定的 `alarm.read` 和完整点范围，编辑仍由草稿和发布接口独立授权。
 - `GET /api/v1/alarms/states?projectId=...`：服务端解析当前已发布修订，返回至多 10000 条授权 `alarm.read` 的状态。可选 `ruleId`。响应含 `configRevision`、`states`，每条保留 `rule`、状态行版本、active/acknowledged/synchronized/indeterminate、发生实例和确认记录。持久状态不证明当前同步；重启、失联、消费者失败须降为陈旧。
 - `GET /api/v1/alarms/events?projectId=...&ruleId=...&afterOrdinal=0&limit=100`：当前修订的单规则转换，按数据库稳定 ordinal 分页，最多 100 条。需要当前 `alarm.read` 和点范围；保留源值、质量、源/接收/处理时标、输入与发生实例。返回 `events` 和 `nextAfterOrdinal`，序号采用字符串。
 - `POST /api/v1/alarms/ack`：严格 JSON `{schemaVersion,projectId,ruleId,occurrenceId,acknowledgementId,expectedRowVersion}`；操作者和确认时间由当前会话及服务端生成，客户端审批标志不构成授权。核验 `alarm.ack` 与同一目标点范围、当前修订与具体发生实例，排队执行前再次授权。确认不改变 active，恢复不改变 acknowledged。

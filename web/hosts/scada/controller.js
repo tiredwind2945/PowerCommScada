@@ -34,9 +34,12 @@ export function mountScadaController({container, views, ...initial}) {
       openRuntimeEngineering: reference => engineering.openRuntimeEngineering(reference),
       openAuxiliaryEngineering: reference => engineering.openAuxiliaryEngineering(reference),
       selectEngineeringView: view => engineering.selectEngineeringView(view),
+      alarmConfiguration: projectId => engineering.alarmConfiguration(projectId),
+      canLeaveAlarmConfiguration: () => engineering.canLeaveAlarmConfiguration(),
     },
   });
-  const engineering = mountEngineeringWorkspace({container, views, unifiedNavigation, host, navigate, expireSession, runtime:ops});
+  const engineering = mountEngineeringWorkspace({container, views, unifiedNavigation, host, navigate, expireSession, runtime:ops,
+    onAlarmConfigurationChanged:ops.renderRoute});
 
   function canNavigate(path, retry) {
     return disposed || engineering.canNavigate(path, retry);

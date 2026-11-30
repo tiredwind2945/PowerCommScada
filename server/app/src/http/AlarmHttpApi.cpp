@@ -328,6 +328,7 @@ qsizetype AlarmHttpApi::inFlight() const {QMutexLocker lock(&m_mutex);return m_i
 quint64 AlarmHttpApi::rejectedCount() const {QMutexLocker lock(&m_mutex);return m_rejected;}
 QFuture<transport::HttpResponse> AlarmHttpApi::draft(const transport::HttpRequest &r){return handle(r,Operation::Draft);}
 QFuture<transport::HttpResponse> AlarmHttpApi::saveDraft(const transport::HttpRequest &r){return handle(r,Operation::Save);}
+QFuture<transport::HttpResponse> AlarmHttpApi::published(const transport::HttpRequest &r){return handle(r,Operation::Published);}
 QFuture<transport::HttpResponse> AlarmHttpApi::states(const transport::HttpRequest &r){return handle(r,Operation::States);}
 QFuture<transport::HttpResponse> AlarmHttpApi::events(const transport::HttpRequest &r){return handle(r,Operation::Events);}
 QFuture<transport::HttpResponse> AlarmHttpApi::historySnapshotExport(const transport::HttpRequest &r){return handle(r,Operation::HistorySnapshotExport);}
@@ -361,6 +362,19 @@ QFuture<transport::HttpResponse> AlarmHttpApi::handle(const transport::HttpReque
             const auto authError=[&](const identity::CurrentSessionResult &auth){if(auth.outcome==identity::CurrentSessionOutcome::InvalidSession){auto response=error(context,401,QStringLiteral("AUTH_SESSION_INVALID"),QStringLiteral("登录会话无效或已过期"));addClearedCookies(&response);return response;}return unavailableResponse(context,false);};
             auto authorization=current();if(!validSession(authorization))return authError(authorization);
             const QString permission=draft?QStringLiteral("rule.edit"):shelve?QStringLiteral("alarm.shelve"):ack?QStringLiteral("alarm.ack"):QStringLiteral("alarm.read");
+            const auto canEditRules = [&] {
+                for (const auto &binding : authorization.success->authorization.bindings) {
+                    auto scoped = authorization;
+                    scoped.success->authorization.bindings = {binding};
+                    if (anyScope(scoped, u"rule.edit", query.projectId) && anyScope(scoped, u"project.edit", query.projectId)
+                        && anyScope(scoped, u"workspace.engineering.enter", query.projectId)) return true;
+                }
+                return false;
+            };
+            const auto canReadRequest = [&] {
+                return anyScope(authorization, permission, query.projectId)
+                    || (operation == Operation::Published && canEditRules());
+            };
             QVector<identity::ScopeGraphStamp> scopeStamps;
             if (!draft && !m_scopeAccess.capture(query.projectId, scopeStamps)) return forbidden(context);
             const auto guardedJson = [&](QJsonObject object) {
@@ -374,7 +388,7 @@ QFuture<transport::HttpResponse> AlarmHttpApi::handle(const transport::HttpReque
                     m_inhibition ? m_inhibition(rule) : alarm::AlarmInhibitionStatus::Unknown);
             };
             alarm::AlarmRule requestedPoint;requestedPoint.projectId=query.projectId;requestedPoint.pointId=query.pointId;
-            if(!anyScope(authorization,permission,query.projectId) || (save&&!allowed(m_scopeAccess,authorization,permission,query.record.rule)) || ((historyList||recovery||anchors||replay)&&!allowed(m_scopeAccess,authorization,permission,requestedPoint)))return forbidden(context);
+            if(!canReadRequest() || (save&&!allowed(m_scopeAccess,authorization,permission,query.record.rule)) || ((historyList||recovery||anchors||replay)&&!allowed(m_scopeAccess,authorization,permission,requestedPoint)))return forbidden(context);
             if(exportHistory && !exportAllowed(m_scopeAccess,authorization,requestedPoint))return forbidden(context);
             auto backend=m_backend?m_backend():nullptr;if(!backend)return unavailableResponse(context,false);
             auto project=backend->project(query.projectId);if(!project)return storageError(context,project.error());
@@ -482,6 +496,8 @@ QFuture<transport::HttpResponse> AlarmHttpApi::handle(const transport::HttpReque
                     {QStringLiteral("records"),records},{QStringLiteral("nextAfterOrdinal"),
                         rows.value().size()==query.limit?QJsonValue(QString::number(previous)):QJsonValue(QJsonValue::Null)}});
             }
+            if(operation==Operation::Published && !query.ruleId.isEmpty())
+                return error(context,400,QStringLiteral("ALARM_INVALID"),QStringLiteral("已发布规则查询参数无效"));
             if(!draft){if(project.value()->status!=project::ProjectStatus::Active||project.value()->activeRevisionId.isEmpty())return error(context,404,QStringLiteral("ALARM_NOT_PUBLISHED"),QStringLiteral("工程尚无已发布规则"));query.revisionId=project.value()->activeRevisionId;}
             auto revision=backend->revision(query.revisionId);if(!revision)return storageError(context,revision.error());
             if(!revision.value()||revision.value()->revisionId!=query.revisionId||revision.value()->projectId!=query.projectId)return error(context,404,QStringLiteral("ALARM_NOT_FOUND"),QStringLiteral("告警修订不存在"));
@@ -489,7 +505,32 @@ QFuture<transport::HttpResponse> AlarmHttpApi::handle(const transport::HttpReque
             const auto verifyBaseline=[&]() -> std::optional<transport::HttpResponse>{auto p=backend->project(query.projectId);if(!p)return storageError(context,p.error());auto r=backend->revision(query.revisionId);if(!r)return storageError(context,r.error());if(!p.value()||!r.value()||p.value()->projectId!=query.projectId||p.value()->status!=project.value()->status||p.value()->activeRevisionId!=project.value()->activeRevisionId||r.value()->projectId!=query.projectId||r.value()->status!=revision.value()->status||r.value()->rowVersion!=revision.value()->rowVersion)return error(context,409,QStringLiteral("ALARM_VERSION_CONFLICT"),QStringLiteral("工程或草稿版本已变化，请重新读取"));return std::nullopt;};
             const auto recordValid=[&](const alarm::AlarmRule &rule){return alarm::validateAlarmRule(rule)&&rule.projectId==query.projectId&&rule.configRevision==query.revisionId;};
             if(save){if(query.expectedRule){auto previous=backend->rule(query.projectId,query.revisionId,query.ruleId);if(!previous)return storageError(context,previous.error());if(!previous.value()||!allowed(m_scopeAccess,authorization,permission,previous.value()->rule))return forbidden(context);}if(revision.value()->rowVersion!=query.expectedRevision)return error(context,409,QStringLiteral("ALARM_VERSION_CONFLICT"),QStringLiteral("草稿版本已变化，请重新读取"));authorization=current();if(!validSession(authorization))return authError(authorization);if(!allowed(m_scopeAccess,authorization,permission,query.record.rule))return forbidden(context);auto stored=backend->saveDraft(query.record,query.expectedRule,query.expectedRevision);if(!stored)return storageError(context,stored.error());if(!alarm::validateAlarmRuleRecord(stored.value().record)||alarm::encodeAlarmRule(stored.value().record.rule)!=alarm::encodeAlarmRule(query.record.rule)||stored.value().record.enabled!=query.record.enabled||stored.value().record.rowVersion!=query.expectedRule+1||stored.value().revisionRowVersion!=query.expectedRevision+1)return unavailableResponse(context,false);return guardedJson({{QStringLiteral("schemaVersion"),1},{QStringLiteral("projectId"),query.projectId},{QStringLiteral("revisionId"),query.revisionId},{QStringLiteral("revisionRowVersion"),QString::number(stored.value().revisionRowVersion)},{QStringLiteral("record"),recordJson(stored.value().record)}});}
-            if(draft){auto rows=backend->rules(query.projectId,query.revisionId);if(!rows)return storageError(context,rows.error());if(rows.value().size()>alarm::MaximumRevisionAlarmRules)return unavailableResponse(context,false);QList<alarm::AlarmRuleRecord> visible;QSet<QString>ids;for(const auto &record:rows.value()){if(!alarm::validateAlarmRuleRecord(record)||!recordValid(record.rule)||ids.contains(record.rule.ruleId))return unavailableResponse(context,false);ids.insert(record.rule.ruleId);if(allowed(m_scopeAccess,authorization,permission,record.rule))visible.append(record);}if(auto failure=verifyBaseline())return *failure;authorization=current();if(!validSession(authorization))return authError(authorization);if(!anyScope(authorization,permission,query.projectId))return forbidden(context);QJsonArray array;for(const auto &record:visible){if(!allowed(m_scopeAccess,authorization,permission,record.rule))return forbidden(context);array.append(recordJson(record));}return guardedJson({{QStringLiteral("schemaVersion"),1},{QStringLiteral("projectId"),query.projectId},{QStringLiteral("revisionId"),query.revisionId},{QStringLiteral("revisionRowVersion"),QString::number(revision.value()->rowVersion)},{QStringLiteral("rules"),array}});}
+            if (draft || operation == Operation::Published) {
+                auto rows = backend->rules(query.projectId, query.revisionId);
+                if (!rows) return storageError(context, rows.error());
+                if (rows.value().size() > alarm::MaximumRevisionAlarmRules) return unavailableResponse(context, false);
+                QList<alarm::AlarmRuleRecord> visible;
+                QSet<QString> ids;
+                for (const auto &record : rows.value()) {
+                    if (!alarm::validateAlarmRuleRecord(record) || !recordValid(record.rule) || ids.contains(record.rule.ruleId))
+                        return unavailableResponse(context, false);
+                    ids.insert(record.rule.ruleId);
+                    if (allowed(m_scopeAccess, authorization, permission, record.rule)) visible.append(record);
+                }
+                if (auto failure = verifyBaseline()) return *failure;
+                authorization = current();
+                if (!validSession(authorization)) return authError(authorization);
+                if (!canReadRequest()) return forbidden(context);
+                QJsonArray array;
+                for (const auto &record : visible) {
+                    if (!allowed(m_scopeAccess, authorization, permission, record.rule)) return forbidden(context);
+                    array.append(recordJson(record));
+                }
+                QJsonObject response{{"schemaVersion", 1}, {"projectId", query.projectId}, {"revisionId", query.revisionId},
+                    {"revisionRowVersion", QString::number(revision.value()->rowVersion)}, {"rules", array}};
+                if (!draft) response.insert("canEdit", canEditRules());
+                return guardedJson(response);
+            }
             auto responseBase=QJsonObject{{QStringLiteral("schemaVersion"),1},{QStringLiteral("projectId"),query.projectId},{QStringLiteral("configRevision"),query.revisionId}};
             if(eventList||ack||!query.ruleId.isEmpty()){
                 auto selected=backend->rule(query.projectId,query.revisionId,query.ruleId);if(!selected)return storageError(context,selected.error());if(!selected.value()||!recordValid(selected.value()->rule)||selected.value()->rule.ruleId!=query.ruleId)return error(context,404,QStringLiteral("ALARM_NOT_FOUND"),QStringLiteral("当前修订中没有该规则"));const auto selectedRule=selected.value()->rule;

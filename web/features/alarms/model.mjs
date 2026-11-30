@@ -174,9 +174,9 @@ export function validateState(state,rule) {
 }
 export function filterCurrentAlarmStates(records,{activity='all',confirmation='all',certainty='all',severity='all'}={}) {
   if(!Array.isArray(records) || !['all','unclassified',...Object.keys(severityNames)].includes(severity) || [activity,confirmation,certainty].some(value=>!['all','true','false'].includes(value)))return [];
-  return records.filter(({state,rule})=>(severity==='all'||(rule?.severity||'unclassified')===severity) && (activity==='all' || state.active===(activity==='true'))
-    && (confirmation==='all' || state.acknowledged===(confirmation==='true'))
-    && (certainty==='all' || (state.synchronized && !state.indeterminate)===(certainty==='true')));
+  return records.filter(({state,rule})=>(severity==='all'||(rule?.severity||'unclassified')===severity) && (activity==='all' || state?.active===(activity==='true'))
+    && (confirmation==='all' || state?.acknowledged===(confirmation==='true'))
+    && (certainty==='all' || Boolean(state?.synchronized && !state.indeterminate)===(certainty==='true')));
 }
 export const recoveryGapNames=Object.freeze({InitialBaselineMissing:'缺少初始基线',RuleVersionMissing:'原规则版本缺失',SourceChanged:'输入来源变化',OldGeneration:'旧来源代次',ReceiveTimeRegression:'接收时间倒退',InvalidBindingOrType:'绑定或类型无效',QualityIndeterminate:'质量不足以判定',IncompleteInputBoundary:'缺少完整恢复边界'});
 const exactKeys=(object,names)=>!!object && typeof object==='object' && !Array.isArray(object) && Object.keys(object).length===names.length && Object.keys(object).every(key=>names.includes(key));

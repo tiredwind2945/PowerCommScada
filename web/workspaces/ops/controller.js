@@ -135,6 +135,18 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
     onChange();
   }
 
+  function openAlarmRules(projectId) {
+    if (!host.hasWorkspace('/ops') || !host.modules.has('alarms')) return;
+    if (projectId && projectId !== state.projectId && !engineering.canLeaveAlarmConfiguration()) return;
+    const open = () => {
+      if (projectId) state.projectId = projectId;
+      state.view = 'alarms';
+      state.ruleViewRequest++;
+      onChange();
+    };
+    if (host.path === '/ops') open(); else navigate('/ops', open);
+  }
+
   function renderRoute() {
     if (disposed) return;
     const context = host.context;
@@ -179,7 +191,8 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
     ui.updateControlRuntime?.({...common, ...account, visible:show('control'), recordsOnly:business === 'auxiliary'});
     if (business !== 'auxiliary')
       ui.updateEquipmentRuntime?.({...common, visible:show('equipment'), onOpenPoint:openPoint});
-    ui.updateAlarmRuntime?.({...common, ...account, visible:show('alarms'), workspaceReminder:true, onOpenConfiguration});
+    ui.updateAlarmRuntime?.({...common, ...account, visible:show('alarms'), workspaceReminder:true, onOpenConfiguration,
+      ruleViewRequest:state.ruleViewRequest, ruleConfiguration:show('alarms')?engineering.alarmConfiguration(state.projectId):null});
     ui.updateScreenRuntime?.({...common, ...account, visible:show('screen'), embeddedShell:true,
       onAppearance:host.onAuxiliaryAppearance, autoSelectFirst:state.autoSelectScreen, openReference:state.returnReference,
       userName:host.session?.user?.displayName || host.session?.user?.username || '',
@@ -217,7 +230,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
     suspend();
     const business = host.context?.business;
     const view = defaultView() || 'screen';
-    state = {view, projectId:'', autoSelectScreen:business === 'central' && view === 'screen',
+    state = {view, projectId:'', ruleViewRequest:0, autoSelectScreen:business === 'central' && view === 'screen',
       openPoint:null, openNonce:0, returnReference:null, configurationReference:null,
       publicationTarget:null, overviewRequest:0, refreshVersion:0};
     const remembered = host.context?.runtimeSelection?.current;
@@ -266,6 +279,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
 
   function handleNavigation(action) {
     if (!host.hasWorkspace('/ops') || !canNavigate('/ops')) return;
+    if (state.view === 'alarms' && action.view !== 'alarms' && !engineering.canLeaveAlarmConfiguration()) return;
     if (action.view) state.view = action.view;
     if (host.path === '/ops') onChange(); else navigate('/ops');
   }
@@ -290,6 +304,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
     const tab = dom.querySelector(`#ops-tab-${view}`);
     tab?.addEventListener("click", () => {
       if (tab.hidden) return;
+      if (state.view === 'alarms' && view !== 'alarms' && !engineering.canLeaveAlarmConfiguration()) return;
       const select = () => {
         if (disposed) return;
         state.view = view;
@@ -316,6 +331,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
   }
   function openCentralRuntimeOverview() {
     if (disposed || host.context?.business !== 'central') return;
+    if (state.view === 'alarms' && !engineering.canLeaveAlarmConfiguration()) return;
     const view = centralRuntimeDefault(host.modules);
     if (!view) return;
     Object.assign(state, {view, openPoint:null, autoSelectScreen:view === 'screen'});
@@ -326,7 +342,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
   return {reset, suspend, deactivate, dispose, prepareRoute, renderRoute, updateCapabilities, handleNavigation, canAccess,
     get view() { return state.view; },
     get projectId() { return state.projectId; },
-    canOpenProject: () => Boolean(availableRuntimeEntry()), openProject, returnToDevice,
+    canOpenProject: () => Boolean(availableRuntimeEntry()), openProject, openAlarmRules, returnToDevice,
     reference: referenceWithNonce,
     onConfigurationReference: reference => { state.configurationReference = reference; },
     onReturnReference: reference => { state.returnReference = reference; },

@@ -75,6 +75,8 @@ void Application::registerAlarmRoutes(const AuthenticationHttpPolicy &policy)
         [this](const transport::HttpRequest &request) { return m_alarmHttpApi->draft(request); });
     m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/alarms/draft"),
         [this](const transport::HttpRequest &request) { return m_alarmHttpApi->saveDraft(request); });
+    m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/published"),
+        [this](const transport::HttpRequest &request) { return m_alarmHttpApi->published(request); });
     m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v2/alarms/shelve"),
         [this](const transport::HttpRequest &request) { return m_alarmHttpApi->maintenance(request); });
     m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/alarms/shelve"),

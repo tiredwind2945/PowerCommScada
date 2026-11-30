@@ -74,6 +74,7 @@ public:
     ~AlarmHttpApi();
     QFuture<transport::HttpResponse> draft(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> states(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> events(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> historySnapshotExport(const transport::HttpRequest &);
@@ -92,7 +93,7 @@ public:
     quint64 rejectedCount() const;
 private:
     ScopeReadAccess m_scopeAccess;
-    enum class Operation { Draft, Save, States, Events, History, HistoryExport, HistorySnapshotExport, Recovery, Anchors, AnchorReplay, CheckpointReplay, Acknowledge, Shelve, Maintenance };
+    enum class Operation { Draft, Save, Published, States, Events, History, HistoryExport, HistorySnapshotExport, Recovery, Anchors, AnchorReplay, CheckpointReplay, Acknowledge, Shelve, Maintenance };
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Operation);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;

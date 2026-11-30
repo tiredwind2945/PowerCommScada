@@ -33,8 +33,7 @@
 .pc-alarm-panel .pc-alarm-advanced {margin:0;padding:8px 0;border-bottom:1px solid var(--pc-border)}
 .pc-alarm-advanced>summary {padding:4px 0;color:var(--pc-muted);font-weight:600;font-size:13px;cursor:pointer}
 .pc-alarm-advanced[open]>summary {margin-bottom:12px}
-.pc-alarm-panel .pc-alarm-events {margin-top:16px;padding-top:16px;border-top:1px solid var(--pc-border)}
-.pc-alarm-events>h3 {margin:0 0 12px;font-size:16px;line-height:24px}
+.pc-alarm-events>.pc-alarm-list-heading {margin-top:0}
 .pc-alarm-error {color:var(--pc-danger)}
 .pc-alarm-empty {margin:0;padding:24px;text-align:center;color:var(--pc-muted)}
 #ops-alarm-reminder-settings .pc-alarm-workspace-reminder {
@@ -52,7 +51,7 @@
 .pc-alarm-view {padding:16px}
 .alarm-summary {
   display:grid;
-  grid-template-columns:repeat(6,minmax(0,1fr));
+  grid-template-columns:repeat(3,minmax(0,1fr));
   gap:1px;
   margin:0 0 16px;
   overflow:hidden;
@@ -79,6 +78,7 @@
   align-items:end;
   gap:12px;
 }
+.pc-alarm-rule-filters {grid-template-columns:minmax(220px,1fr) repeat(2,minmax(136px,176px))}
 .pc-alarm-filters label {display:grid;gap:4px;min-width:0;margin:0;color:var(--pc-muted);font-size:13px;line-height:18px}
 .pc-alarm-filters select {width:100%;padding-inline:9px}
 .alarm-filter-search {position:relative;display:block;min-width:0}
@@ -121,12 +121,8 @@
 .pc-alarm-panel .pc-alarm-current-table {max-height:clamp(260px,54vh,720px);overflow:auto;margin:0}
 .pc-alarm-current-table table {min-width:800px;table-layout:fixed;border-collapse:separate;border-spacing:0}
 .pc-alarm-current-table th {box-sizing:border-box;position:sticky;top:0;z-index:1}
-.pc-alarm-current-table th:nth-child(1) {width:23%}
-.pc-alarm-current-table th:nth-child(2) {width:20%}
-.pc-alarm-current-table th:nth-child(3) {width:20%}
-.pc-alarm-current-table th:last-child {width:196px}
 .pc-alarm-current-table tbody tr[data-rule-id]:hover {background:var(--pc-surface-subtle)}
-.pc-alarm-panel .pc-alarm-current-table td {vertical-align:top;white-space:normal;overflow-wrap:anywhere}
+.pc-alarm-panel .pc-alarm-current-table td {white-space:normal;overflow-wrap:anywhere}
 .pc-alarm-panel .pc-alarm-current-table small {margin-top:2px;font-size:12px;line-height:18px}
 .pc-alarm-row-actions {justify-content:flex-start;gap:4px}
 .pc-alarm-row-actions button:not(.pc-control--icon) {padding-inline:8px}
@@ -138,6 +134,19 @@
 .pc-alarm-row-evidence summary,.pc-alarm-current-table .pc-alarm-composite-row summary {color:var(--pc-accent);cursor:pointer}
 .pc-alarm-row-evidence .pc-alarm-composite-evidence {min-width:0}
 .pc-alarm-row-evidence ul {padding-inline-start:16px}
+.pc-alarm-occurrence-table th:nth-child(2),.pc-alarm-rules-table th:nth-child(3) {width:84px}
+.pc-alarm-occurrence-table th:is(:nth-child(3),:nth-child(4)),.pc-alarm-rules-table th:nth-child(4) {width:115px}
+.pc-alarm-occurrence-table th:last-child {width:160px}
+.pc-alarm-panel .pc-alarm-rules-table table {min-width:660px;table-layout:fixed}
+.pc-alarm-rules-table th:nth-child(2) {width:28%}
+.pc-alarm-rules-table th:last-child,.pc-alarm-draft-table th:nth-child(5) {width:100px}
+.pc-alarm-panel .pc-alarm-draft-table table {min-width:760px}
+.pc-alarm-panel .pc-alarm-rules-table td {vertical-align:middle;white-space:normal;overflow-wrap:anywhere}
+.pc-alarm-rule-details:not([open]) {display:inline-block;margin:0 0 0 10px}
+.pc-alarm-rule-details[open] {padding-block:3px 6px}
+.pc-alarm-rule-details>.pc-control {margin-top:6px}
+.pc-alarm-panel .pc-alarm-tool .pc-alarm-transition-table td:first-child {width:55%;max-width:none}
+.pc-alarm-transition-table td:last-child {font-variant-numeric:tabular-nums}
 .pc-alarm-row-state[data-tone=active] {color:var(--pc-danger)}
 .pc-alarm-row-state[data-tone=uncertain] {color:var(--pc-theme-warning,#8a5d06)}
 .pc-alarm-current>.pc-list-pager {margin:12px 0 0}
@@ -145,10 +154,17 @@
 .pc-alarm-panel .pc-alarm-detail-panel {margin:16px 0 0;padding:12px;border:1px solid var(--pc-border);border-radius:6px}
 .pc-alarm-detail-panel:focus {outline:2px solid var(--pc-focus);outline-offset:2px}
 .pc-alarm-detail-panel .pc-alarm-actions {margin-bottom:0}
-.pc-alarm-tool-tabs {display:flex;flex-wrap:wrap;gap:4px 12px;margin:-6px 0 16px;border-bottom:1px solid var(--pc-border)}
-.pc-alarm-tool-tabs>.pc-tab {padding:0 10px;border:0;border-radius:0;background:transparent;color:var(--pc-muted);white-space:nowrap}
+.pc-alarm-tool-tabs {display:flex;align-items:center;flex-wrap:wrap;gap:4px 18px;margin:0 0 16px}
+.pc-alarm-tool-tabs>.pc-tab {
+  position:relative;flex:none;height:auto;min-height:24px;padding:3px 1px 5px;border:0;
+  background:transparent;color:var(--pc-muted);box-shadow:none;font:400 12px/1.4 var(--pc-font);white-space:nowrap;
+}
 .pc-alarm-tool-tabs>.pc-tab:is([aria-selected=true],:hover) {color:var(--pc-accent)}
-.pc-alarm-tool-tabs>.pc-tab[aria-selected=true] {box-shadow:inset 0 -2px var(--pc-accent);font-weight:600}
+.pc-alarm-tool-tabs>.pc-tab[aria-selected=true] {font-weight:600}
+.pc-alarm-tool-tabs>.pc-tab[aria-selected=true]::after {
+  content:"";position:absolute;inset-inline:1px;inset-block-end:0;block-size:2px;background:currentColor;
+}
+.pc-alarm-tool-tabs>.pc-tab:focus-visible {outline:2px solid var(--pc-focus);outline-offset:2px}
 .pc-alarm-tool {min-width:0;overflow-wrap:anywhere}
 .pc-alarm-panel .pc-alarm-tool-note {
   margin:0 0 14px;
@@ -169,16 +185,16 @@
   gap:12px;
   margin:0;
 }
-.pc-alarm-history-form {display:grid;gap:10px}
+.pc-alarm-history-form {display:grid;gap:8px}
 .pc-alarm-history-fields {
   display:grid;
   grid-template-columns:repeat(4,minmax(0,1fr));
   align-items:end;
   gap:12px;
 }
-.pc-alarm-tool-form>label,.pc-alarm-history-fields>label {
+.pc-alarm-history-query {grid-template-columns:minmax(175px,1fr) repeat(2,minmax(190px,238px)) auto}
+.pc-alarm-tool-form>label,.pc-alarm-history-fields>label,.pc-alarm-history-point {
   display:grid;
-  flex:0 1 300px;
   gap:4px;
   min-width:0;
   margin:0;
@@ -186,14 +202,29 @@
   font-size:13px;
   line-height:18px;
 }
-.pc-alarm-tool-form :is(input,select) {width:100%;min-width:0}
+.pc-alarm-tool-form>label {flex:0 1 300px}
+.pc-alarm-tool-form :is(input:not([type=checkbox]):not([type=radio]),select) {
+  width:100%;min-width:0;height:var(--pc-field-size);min-height:var(--pc-field-size);
+}
 .pc-alarm-tool-form select {text-overflow:ellipsis}
-.pc-alarm-tool-form :is(input,select,button) {height:var(--pc-field-size);min-height:var(--pc-field-size)}
-.pc-alarm-history-fields>button {width:100%}
+.pc-alarm-tool-form button[type=submit] {flex:none;white-space:nowrap}
+.pc-alarm-history-query input[type=datetime-local] {font-variant-numeric:tabular-nums}
+.pc-alarm-history-point-heading {display:flex;align-items:center;justify-content:space-between;gap:6px 12px}
+.pc-alarm-history-point .pc-alarm-history-point-mode {
+  height:auto;min-height:0;padding:0;border:0;background:transparent;color:var(--pc-accent);font:inherit;white-space:nowrap;
+}
+.pc-alarm-history-point-mode:hover:not(:disabled) {text-decoration:underline}
 .pc-alarm-history-options {min-width:0}
-.pc-alarm-history-options>summary {width:fit-content;padding:4px 0;color:var(--pc-accent);font-size:13px;cursor:pointer}
-.pc-alarm-history-options>summary span {margin-inline-start:8px;color:var(--pc-muted);font-size:12px}
-.pc-alarm-history-options .pc-alarm-history-fields {margin-top:8px}
+.pc-alarm-history-options>summary {
+  display:flex;align-items:center;gap:6px;width:fit-content;padding:4px 0;color:var(--pc-accent);font-size:13px;list-style:none;cursor:pointer;
+}
+.pc-alarm-history-options>summary::-webkit-details-marker {display:none}
+.pc-alarm-history-options>summary svg {transform:rotate(-90deg)}
+.pc-alarm-history-options[open]>summary svg {transform:none}
+.pc-alarm-history-options>summary span {color:var(--pc-muted);font-size:12px}
+.pc-alarm-history-filters {margin-top:6px;padding:12px;border:1px solid var(--pc-border);border-radius:6px;background:var(--pc-surface-subtle)}
+.pc-alarm-panel .pc-alarm-history-filters p {margin:8px 0 0}
+.pc-alarm-history-result {min-width:0;margin-top:14px}
 .pc-alarm-tool-followup {margin-top:12px;padding-top:12px;border-top:1px solid var(--pc-border)}
 .pc-alarm-panel .pc-alarm-tool-status {margin:0;color:var(--pc-muted);font-size:13px}
 .pc-alarm-panel .pc-alarm-tool-status:not(:empty) {margin-top:10px}
@@ -226,8 +257,10 @@
 #ops-alarm-reminder-status {min-width:0;margin-inline-start:auto}
 #ops-alarm-reminder-status:empty {display:none}
 .pc-alarm-navigation-status {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pc-muted);font-size:12px;font-weight:400;font-variant-numeric:tabular-nums}
-@container (max-width:900px) {
+@container (max-width:780px) {
  .pc-alarm-history-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pc-alarm-history-query>:is(.pc-alarm-history-point,button) {grid-column:1/-1}
+ .pc-alarm-history-query>button {justify-self:end}
 }
 @container (max-width:820px) {
  .alarm-summary {grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -238,6 +271,8 @@
 }
 @container (max-width:525px) {
  .alarm-summary,.pc-alarm-filters {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container (max-width:450px) {
  .pc-alarm-history-fields {grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:650px) {
