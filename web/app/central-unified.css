@@ -31,7 +31,6 @@
   white-space:nowrap;
   border:0;
 }
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-panel .eg-review-notice {display:none}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-panel .engineering-project-bar[hidden] {display:none}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-central-equipment>header,.pc-equipment-panel:not(.pc-central-equipment)>header,.pc-alarm-heading,.pc-control-heading) {
   align-items:center;

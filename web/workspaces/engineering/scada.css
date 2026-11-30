@@ -117,7 +117,6 @@ body[data-view="workspace"]:has(#workspace-panel:not([hidden]) > #engineering-pa
 #engineering-panel .eg-version-strip > span { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 #engineering-panel .directory-message { min-height: 0; margin: 8px 0; color: var(--pc-theme-muted,#617087); font-size: 13px; line-height: 1.6; }
 #engineering-panel .directory-message:empty { display: none; }
-#engineering-panel .eg-review-notice .directory-message { margin: 0; }
 
 /* Native publication and directory actions use the same form and button tokens. */
 #engineering-panel .engineering-page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 0 0 18px; }
@@ -243,7 +242,6 @@ body[data-view="workspace"]:has(#workspace-panel:not([hidden]) > #engineering-pa
 #engineering-panel .eg-config-workbench { grid-template-columns: minmax(0, 1fr); }
 
 /* Everyday editing and publication keep technical identifiers in advanced views. */
-#engineering-panel .engineering-work-status { margin: 12px 0 0; padding: 0 0 10px; border-bottom: 1px solid var(--pc-theme-line,#dce3ec); color: var(--pc-theme-muted,#617087); font-size: 13px; line-height: 1.5; }
 #engineering-panel .engineering-draft-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; min-width: 0; }
 #engineering-panel .engineering-draft-options > button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left; }
 #engineering-panel .engineering-draft-options > button:is(.is-selected, [aria-pressed="true"]) { border-color: var(--pc-theme-line,#b6cef0); background: var(--pc-theme-surface-subtle,#edf4ff); color: var(--pc-theme-link,#1768e8); }
@@ -266,7 +264,6 @@ body[data-view="workspace"]:has(#workspace-panel:not([hidden]) > #engineering-pa
 #engineering-panel .publication-advanced > .publication-status { margin-top: 16px; padding-top: 0; border-top: 0; }
 
 @media (max-width: 600px) {
-  #engineering-panel .engineering-work-status { font-size: 12px; }
   #engineering-panel .publication-flow-target { align-items: stretch; }
   #engineering-panel .publication-flow-target > .eg-field { flex-basis: 100%; max-width: none; }
   #engineering-panel .publication-flow-target > button { margin-left: auto; }

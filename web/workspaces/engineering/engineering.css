@@ -135,9 +135,6 @@ main.eg-main {
 .eg-version-strip > div, .eg-version-fact { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .eg-version-strip strong { color: var(--pc-theme-ink,#34455e); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .eg-version-strip .eg-badge { padding: 2px 7px; font-size: 11px; }
-.eg-review-notice { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 20px; padding: 9px 12px; border: 1px solid var(--pc-theme-line,#dce7f7); border-radius: 4px; background: var(--pc-theme-surface-subtle,#f0f5fd); color: var(--pc-theme-muted,#526986); font-size: 13px; line-height: 20px; }
-.eg-review-notice p { margin: 0; }
-.eg-review-notice .eg-icon { width: 16px; height: 16px; margin-top: 2px; }
 .eg-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 18px; }
 .eg-page-heading h1, .eg-page-heading h2 { margin: 0; color: var(--pc-theme-ink,#142238); font-size: 24px; font-weight: 650; line-height: 1.4; letter-spacing: -0.02em; }
 .eg-page-heading p { margin: 5px 0 0; color: var(--pc-theme-muted,#617087); font-size: 14px; line-height: 1.6; }
@@ -210,7 +207,6 @@ main.eg-main {
 .eg-point-edit-dialog > .eg-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .eg-page-heading > .eg-button { flex-shrink: 0; }
 .eg-config-main .eg-version-strip { margin-top: 12px; padding-bottom: 10px; }
-.eg-config-main .eg-review-notice { margin-top: 10px; margin-bottom: 14px; padding-top: 6px; padding-bottom: 6px; }
 .eg-config-main .eg-page-heading > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; }
 .eg-config-main .eg-page-heading { min-height: 36px; }
 .eg-config-main .eg-page-heading p { margin: 0; }
@@ -398,6 +394,7 @@ dialog.eg-dialog-drawer { inset: 0 0 0 auto; width: min(460px, 100vw); height: 1
 .eg-dialog-body { min-width: 0; padding: 20px 24px; }
 .eg-dialog-body > p:first-child { margin-top: 0; }
 .eg-dialog-body > :last-child { margin-bottom: 0; }
+#engineering-error-message { white-space: pre-line; overflow-wrap: anywhere; }
 .eg-dialog-footer { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; width: 100%; min-height: 0; margin: 0; padding: 16px 24px; border-top: 1px solid var(--pc-theme-line,#e5eaf1); background: var(--pc-theme-surface,#ffffff); color: var(--pc-theme-muted,#617087); font-size: 13px; letter-spacing: 0; }
 .eg-dialog .eg-data-table { min-width: 580px; }
 .eg-dialog .eg-form-grid { margin-top: 0; }
@@ -467,7 +464,6 @@ dialog.eg-dialog-drawer { inset: 0 0 0 auto; width: min(460px, 100vw); height: 1
   .eg-project-actions .eg-button, .eg-top-actions .eg-button { padding-right: 11px; padding-left: 11px; font-size: 13px; }
   .eg-version-strip { align-items: flex-start; gap: 6px 16px; margin-top: 14px; padding-bottom: 12px; font-size: 12px; }
   .eg-version-strip strong { font-size: 12px; }
-  .eg-review-notice { margin: 12px 0 18px; padding: 9px 10px; font-size: 12px; }
   .eg-page-heading { align-items: flex-start; gap: 12px; margin-bottom: 14px; }
   .eg-page-heading h1, .eg-page-heading h2 { font-size: 22px; }
   .eg-page-heading p { font-size: 13px; }

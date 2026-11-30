@@ -25,6 +25,11 @@
           </div>
         </section>
         <section id="engineering-panel" class="engineering-panel eg-app" hidden aria-label="工程配置">
+          <dialog id="engineering-error-dialog" class="eg-dialog" role="alertdialog" aria-labelledby="engineering-error-title" aria-describedby="engineering-error-message">
+            <div class="eg-dialog-header"><h2 id="engineering-error-title">工程配置告警</h2></div>
+            <div class="eg-dialog-body"><p id="engineering-error-message"></p></div>
+            <form class="eg-dialog-footer" method="dialog"><button class="eg-button primary" autofocus>确定</button></form>
+          </dialog>
           <div id="engineering-setup-root" hidden></div>
           <div id="engineering-layout" class="eg-layout">
             <aside class="engineering-sidebar eg-sidebar">
@@ -34,7 +39,6 @@
                 <button id="engineering-nav-setup" class="eg-nav-item" type="button"><img id="engineering-icon-setup" class="eg-icon" src="/assets/home/gear.svg" alt="" width="18" height="18"><span>工程资料与点表导入</span></button>
                 <button id="engineering-nav-acquisition" class="eg-nav-item" type="button" data-engineering-view="acquisition" aria-current="page"><img id="engineering-icon-acquisition" class="eg-icon" src="/assets/home/gear.svg" alt="" width="18" height="18"><span>采集配置</span></button>
                 <button id="engineering-nav-forwarding" class="eg-nav-item" type="button" data-engineering-view="forwarding"><img id="engineering-icon-forwarding" class="eg-icon" src="/assets/home/arrow-right.svg" alt="" width="18" height="18"><span>转发配置</span></button>
-                <p id="forwarding-entry-reason" class="eg-help" hidden></p>
                 <button id="engineering-nav-alarms" class="eg-nav-item" type="button" data-engineering-view="alarms" hidden><img class="eg-icon" src="/assets/home/info.svg" alt="" width="18" height="18"><span>告警规则</span></button>
                 <button id="engineering-nav-control" class="eg-nav-item" type="button" data-engineering-view="control"><img class="eg-icon" src="/assets/home/gear.svg" alt="" width="18" height="18"><span>控制策略</span></button>
                 <button id="engineering-nav-equipment" class="eg-nav-item" type="button" data-engineering-view="equipment"><img class="eg-icon" src="/assets/home/buildings.svg" alt="" width="18" height="18"><span>站点与设备</span></button>
@@ -50,18 +54,15 @@
               <button id="engineering-back-button" class="eg-sidebar-back" type="button"><img id="engineering-icon-back" class="eg-icon" src="/assets/home/arrow-right.svg" alt="" width="18" height="18">返回工作区</button>
             </aside>
             <div id="engineering-main" class="engineering-content eg-main eg-config-main">
-              <p id="project-directory-message" class="directory-message" role="status" aria-live="polite"></p>
               <button id="load-more-projects" class="eg-button eg-button-secondary" type="button" hidden>重新读取工程状态</button>
-              <p id="engineering-work-status" class="engineering-work-status" role="status" aria-live="polite" hidden></p>
               <div id="engineering-draft-options" class="engineering-draft-options" role="group" aria-label="选择已保存草稿" hidden></div>
-              <div class="eg-review-notice"><img id="engineering-icon-notice" class="eg-icon" src="/assets/home/info.svg" alt="" width="16" height="16"><span>保存草稿只保留修改；点击发布会自动检查并应用到节点。</span></div>
               <details id="engineering-advanced-details" class="engineering-advanced-details"><summary>高级配置与核查</summary>
               <details id="engineering-point-details" class="engineering-inline-details"><summary>点位维护与输入绑定</summary><section id="engineering-acquisition-view" class="engineering-module-view" aria-label="采集配置">
                 <div id="acquisition-management-root"></div>
               </section>
               </details>
               <details id="engineering-forward-details" class="engineering-inline-details"><summary>高级转发映射与操作核查</summary><section id="engineering-forwarding-view" class="engineering-module-view" hidden aria-labelledby="engineering-forwarding-title">
-                <div class="eg-page-heading"><div><h1 id="engineering-forwarding-title">转发配置</h1><p>选择已有的点，配置转发去向和地址。</p></div></div>
+                <div class="eg-page-heading"><h1 id="engineering-forwarding-title">转发配置</h1></div>
                 <div id="forwarding-management-root"></div>
               </section>
               </details>

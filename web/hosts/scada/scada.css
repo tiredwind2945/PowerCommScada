@@ -115,7 +115,7 @@
 
 /* Shared light shell. Loaded after login.css; business layout stays intact. */
 .scada-workspace .diagnostics-panel { min-width: 0; padding: 24px 0; }
-.scada-workspace .engineering-content[data-identity-view="true"] :is(#engineering-start-edit, #engineering-draft-selector, #engineering-open-publication, #engineering-project-stage, #engineering-work-status, #engineering-draft-options, .eg-review-notice) { display: none !important; }
+.scada-workspace .engineering-content[data-identity-view="true"] :is(#engineering-start-edit, #engineering-draft-selector, #engineering-open-publication, #engineering-project-stage, #engineering-draft-options) { display: none !important; }
 .scada-workspace {
   color-scheme: light;
   --bg: #f4f6f9;
@@ -264,7 +264,6 @@
 .scada-workspace #engineering-panel .eg-version-strip > span { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .scada-workspace #engineering-panel .directory-message { min-height: 0; margin: 8px 0; color: #617087; font-size: 13px; line-height: 1.6; }
 .scada-workspace #engineering-panel .directory-message:empty { display: none; }
-.scada-workspace #engineering-panel .eg-review-notice .directory-message { margin: 0; }
 
 /* Native publication and directory actions use the same form and button tokens. */
 .scada-workspace #engineering-panel .engineering-page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 0 0 18px; }
@@ -385,7 +384,6 @@
 .scada-workspace #engineering-panel .eg-config-workbench { grid-template-columns: minmax(0, 1fr); }
 
 /* Everyday editing and publication keep technical identifiers in advanced views. */
-.scada-workspace #engineering-panel .engineering-work-status { margin: 12px 0 0; color: var(--pc-theme-muted,#617087); font-size: 13px; line-height: 1.5; }
 .scada-workspace #engineering-panel .engineering-draft-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; min-width: 0; }
 .scada-workspace #engineering-panel .engineering-draft-options > button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left; }
 .scada-workspace #engineering-panel .engineering-draft-options > button:is(.is-selected, [aria-pressed="true"]) { border-color: #b6cef0; background: #edf4ff; color: #1768e8; }
@@ -409,7 +407,6 @@
 .scada-workspace #engineering-panel .publication-advanced > .publication-status { margin-top: 16px; padding-top: 0; border-top: 0; }
 
 @media (max-width: 600px) {
-  .scada-workspace #engineering-panel .engineering-work-status { font-size: 12px; }
   .scada-workspace #engineering-panel .publication-flow-target { align-items: stretch; }
   .scada-workspace #engineering-panel .publication-flow-target > .eg-field { flex-basis: 100%; max-width: none; }
   .scada-workspace #engineering-panel .publication-flow-target > button { margin-left: auto; }
@@ -456,10 +453,7 @@
 
 /* The common configuration form owns the day-to-day workflow. */
 .pc-single-engineering #engineering-main > .engineering-project-bar,
-.pc-single-engineering .eg-review-notice,
-.pc-single-engineering #engineering-work-status,
 .pc-single-engineering #engineering-draft-options {display:none;}
-.pc-single-engineering[data-forwarding-view="true"] #engineering-work-status,
 .pc-single-engineering[data-forwarding-view="true"] #engineering-draft-options:not([hidden]) {display:block;}
 .pc-single-engineering #engineering-setup-root .project-setup {padding:0;max-width:none;}
 .pc-single-engineering .engineering-advanced-details {margin:16px 0;border:1px solid #dce4ee;border-radius:10px;background:white;padding:16px 20px;}

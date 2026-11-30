@@ -20,6 +20,7 @@ import {SimpleForwarding} from './SimpleForwarding.jsx';
 import {ForwardPointSelection} from './ForwardPointSelection.jsx';
 import {previewIec104Numbering} from './renumber.mjs';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
+import {HelpTooltip} from '../../shared/ui/Tooltip.jsx';
 export function ForwardingEditor({context}) {
   const sharedForwarding = ['forward', 'auxiliary', 'central'].includes(context.business);
   const [detailed, setDetailed] = useState(false);
@@ -36,7 +37,7 @@ export function ForwardingEditor({context}) {
   const leaveState = useRef(null), leaveAfterResolution = useRef(null);
   const latestFailure = useRef(null);
   const [busy, setBusy] = useState(false), [conflict, setConflict] = useState(false), [unknown, setUnknown] = useState(() => context.localForward?null:readPendingForwardingOperation(context)), [rcdPending,setRcdPending] = useState(false), [accessBlocked,setAccessBlocked] = useState(false);
-  const [published, setPublished] = useState(null), [message, setMessage] = useState('选择工程草稿后配置转发目标。');
+  const [published, setPublished] = useState(null);
   const callbacks = useRef(context), serial = useRef(0), controller = useRef(null), suspended = useRef(null), publishAfterSave = useRef(''); callbacks.current = context;
   const client = useMemo(() => context.localForward?createLocalForwardingClient(context):createForwardingClient(context), [context.projectId, context.revisionId, context.csrfToken,context.localForward]);
   const dirty = !!configuration && JSON.stringify(configuration) !== baseline;
@@ -80,7 +81,7 @@ export function ForwardingEditor({context}) {
     callbacks.current.onPublish?.(revisionId);
   }, [dirty, unknown, busy, conflict, rcdPending, accessBlocked]);
   useEffect(() => () => { serial.current++; controller.current?.abort(); suspended.current=null; callbacks.current.onPendingChange?.(false); }, []);
-  useEffect(()=>{const saved=suspended.current;if(saved&&(saved.actorUserId!==context.actorUserId||saved.epoch!==context.epoch||saved.projectId!==context.projectId||saved.revisionId!==context.revisionId)){suspended.current=null;setAccessBlocked(false);setMessage('会话或工程已切换，之前受限的本地输入已清除。');}},[context.actorUserId,context.epoch,context.projectId,context.revisionId]);
+  useEffect(()=>{const saved=suspended.current;if(saved&&(saved.actorUserId!==context.actorUserId||saved.epoch!==context.epoch||saved.projectId!==context.projectId||saved.revisionId!==context.revisionId)){suspended.current=null;setAccessBlocked(false);}},[context.actorUserId,context.epoch,context.projectId,context.revisionId]);
   useEffect(() => {
     if (!context.visible) { serial.current++; controller.current?.abort(); setBusy(false); return; }
     if (context.projectId && context.revisionId && !dirty && !unknown) void load();
@@ -100,15 +101,18 @@ export function ForwardingEditor({context}) {
   }, [context.business, context.visible, page, busy, sourceReady, conflict, unknown, rcdPending, accessBlocked]);
 
   function begin() { controller.current?.abort(); controller.current = new AbortController(); setBusy(true); return ++serial.current; }
+  function reportError(message) {
+    if (message && callbacks.current.visible) callbacks.current.onError?.(message);
+  }
   function failure(error, pendingConfiguration=configuration) {
     if ([401,403].includes(error.status)){setEditorPending(false);setEditorReset(value=>value+1);}
-    if (error.status === 401) callbacks.current.onSessionExpired?.();
+    if (error.status === 401) {callbacks.current.onSessionExpired?.();return;}
     if (error.status === 403) {
       if(pendingConfiguration && JSON.stringify(pendingConfiguration)!==baseline && page){suspended.current={configuration:structuredClone(pendingConfiguration),actorUserId:context.actorUserId,epoch:context.epoch,projectId:context.projectId,revisionId:context.revisionId,revisionRowVersion:page.revisionRowVersion,configurationRowVersion:page.configurationRowVersion};setAccessBlocked(true);}
       setConfiguration(null); setPage(null); setSelectedId(''); setPoints([]); setKnownPoints([]); setSourceNodes([]); setPublished(null);
     }
     if (error.status === 409) setConflict(true);
-    setMessage(error.status===403 && suspended.current ? '当前权限不足，未保存配置已从页面隐藏并暂留在当前页面内存中。当前无法核验编辑授权，不能恢复或保存；刷新、退出或切换会清除该副本。' : error.message || '读取转发配置失败，请重试。');
+    reportError(error.status===403 && suspended.current ? '当前权限不足，未保存配置已从页面隐藏并暂留在当前页面内存中。当前无法核验编辑授权，不能恢复或保存；刷新、退出或切换会清除该副本。' : error.message || '读取转发配置失败，请重试。');
   }
   function install(body) {
     sourceAttempt.current = '';
@@ -120,11 +124,11 @@ export function ForwardingEditor({context}) {
     setEditorReset(value=>value+1);setEditorPending(false);
   }
   async function load() {
-    if(editorPending){setMessage('请先确定或取消当前编辑。');return;}
-    if(accessBlocked){setMessage('当前无法核验编辑授权，暂存内容不能恢复；可明确放弃后重新读取。');return;}
-    if(rcdPending){setMessage('请先加入或放弃尚未完成的 RCD 选择。');return;}
+    if(editorPending){reportError('请先确定或取消当前编辑。');return;}
+    if(accessBlocked){reportError('当前无法核验编辑授权，暂存内容不能恢复；可明确放弃后重新读取。');return;}
+    if(rcdPending){reportError('请先加入或放弃尚未完成的 RCD 选择。');return;}
     const n = begin();
-    try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return; install(body); setMessage(sharedForwarding ? '' : '工程中心是正式配置权威。保存草稿后，通过工程检查与发布使节点生效。'); }
+    try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return; install(body); }
     catch (error) { if (n === serial.current) failure(error); }
     finally { if (n === serial.current) setBusy(false); }
   }
@@ -132,9 +136,8 @@ export function ForwardingEditor({context}) {
     if(dirty||busy||!page||editorPending||unknown||conflict||accessBlocked||rcdPending)return;
     const n=begin(),epoch=context.epoch,projectId=context.projectId,revisionId=context.revisionId;
     const isCurrent=()=>n===serial.current&&callbacks.current.visible&&callbacks.current.epoch===epoch&&callbacks.current.projectId===projectId&&callbacks.current.revisionId===revisionId;
-    setMessage('');
-    try{const handle=await choosePointTableFile('forwarding',target.name);if(!isCurrent())return;setMessage('正在读取已保存的转发点表…');const table=context.localForward?await readLocalPointTable({kind:'forwarding',id:target.destinationId,generation:page.revisionRowVersion,csrfToken:context.csrfToken,isCurrent,signal:controller.current.signal}):await readDraftForwardingPointTable({targetId:target.destinationId,revisionId,revisionRowVersion:page.revisionRowVersion,configurationRowVersion:page.configurationRowVersion,contentSha256:page.contentSha256,forwardingClient:client,setupClient:createSetupClient({projectId,csrfToken:context.csrfToken,isCurrent}),isCurrent,signal:controller.current.signal});await writePointTable(handle,table,isCurrent);if(isCurrent())setMessage(context.localForward?'':`已导出保存的转发草稿点表，按点位 ID 排序。${page.configuration.iec104Ranges.some(range=>range.destinationId===target.destinationId)?'区间仅展开当前匹配的采集点；以后新增的点需重新导出。':''}`);}
-    catch(error){if(isCurrent()){if(error.name==='AbortError')setMessage('');else failure(error);}}
+    try{const handle=await choosePointTableFile('forwarding',target.name);if(!isCurrent())return;const table=context.localForward?await readLocalPointTable({kind:'forwarding',id:target.destinationId,generation:page.revisionRowVersion,csrfToken:context.csrfToken,isCurrent,signal:controller.current.signal}):await readDraftForwardingPointTable({targetId:target.destinationId,revisionId,revisionRowVersion:page.revisionRowVersion,configurationRowVersion:page.configurationRowVersion,contentSha256:page.contentSha256,forwardingClient:client,setupClient:createSetupClient({projectId,csrfToken:context.csrfToken,isCurrent}),isCurrent,signal:controller.current.signal});await writePointTable(handle,table,isCurrent);}
+    catch(error){if(isCurrent()&&error.name!=='AbortError')failure(error);}
     finally{if(n===serial.current)setBusy(false);}
   }
   function update(transform) { if (editable) setConfiguration(previous => transform(structuredClone(previous))); }
@@ -155,19 +158,18 @@ export function ForwardingEditor({context}) {
     }
     if (simpleMode && !destination.nodeId) newDestinationIds.current.add(destination.destinationId);
     update(next => ({...next, destinations: [...next.destinations, destination]})); setSelectedId(destination.destinationId); setStep(0); setMappingPage(0);
-    setMessage(simpleMode ? '' : '新目标默认停用。确认执行节点、现场网络及输出地址后再启用草稿目标。');
   }
   function addPoint(point) {
     if (!selected || !sourceReady || !sourceEligibility(point, selected.nodeId).eligible || !selected.nodeId) return;
-    if (mappings.some(item => item.sourcePointId === point.id)) { setMessage('这个源点已映射到当前目标。'); return; }
+    if (mappings.some(item => item.sourcePointId === point.id)) { reportError('这个源点已映射到当前目标。'); return; }
     if (simpleMode) {
-      try { const next = addSelectedPoints(configuration, selectedId, [point]); setConfiguration(next); setMappingPage(Math.floor(mappings.length / 32)); setMessage(''); }
-      catch (error) { setMessage(error.message); }
+      try { const next = addSelectedPoints(configuration, selectedId, [point]); setConfiguration(next); setMappingPage(Math.floor(mappings.length / 32)); }
+      catch (error) { reportError(error.message); }
       return;
     }
     const mapping = createMapping(selected, point, mappings.length);
     update(next => ({...next, mappings: [...next.mappings, mapping]})); setMappingPage(Math.floor(mappings.length / 32));
-    setMessage(mapping.enabled ? '输出地址已分配默认值，请按上级系统点表核对。源点身份与采集不变。' : '已建立停用候选映射。当前 IEC 104 执行器尚不能完整发送双点/整数 CP56 类型，请改用 UDP 或 Modbus。');
+    if (!mapping.enabled) reportError('已建立停用候选映射。当前 IEC 104 执行器尚不能完整发送双点/整数 CP56 类型，请改用 UDP 或 Modbus。');
   }
   function addPagePoints(candidates = points) {
     if (!editable || !sourceReady || !selected?.nodeId || rcdPending) return;
@@ -175,19 +177,16 @@ export function ForwardingEditor({context}) {
     try {
       const next = addSelectedPoints(configuration, selectedId, eligible);
       setConfiguration(next);
-      setMessage('');
-    } catch (error) { setMessage(error.message); }
+    } catch (error) { reportError(error.message); }
   }
   function removePagePoints(candidates = points) {
     if (!editable || !sourceReady || rcdPending) return;
     const ids = new Set(candidates.map(point => point.id));
     update(next => ({...next, mappings:next.mappings.filter(mapping => mapping.destinationId !== selectedId || !ids.has(mapping.sourcePointId))}));
-    setMessage('');
   }
   async function addAllCurrentPoints() {
     if (!editable || !page || !selected?.nodeId || rcdPending) return;
     const n = begin();
-    setMessage('正在读取当前采集点，请稍候…');
     try {
       const all = await readAllSelectedSources(client, {revisionRowVersion:page.revisionRowVersion, nodeId:selected.nodeId, signal:controller.current.signal});
       if (n !== serial.current) return;
@@ -195,7 +194,7 @@ export function ForwardingEditor({context}) {
       const next = addSelectedPoints(configuration, selectedId, eligible);
       setConfiguration(next);
       setKnownPoints(previous => [...new Map([...previous, ...all].map(point => [point.id, point])).values()]);
-      setMessage(`已选入当前节点 ${next.mappings.filter(item=>item.destinationId===selectedId).length} 个点${all.length>eligible.length?`；${all.length-eligible.length} 点来源或协议类型不符合条件，未选入`:""}；以后新增的采集点不会自动加入。`);
+      if (all.length > eligible.length) reportError(`${all.length-eligible.length} 个点的来源或协议类型不符合条件，未加入。`);
     } catch (error) { if (n === serial.current) failure(error); }
     finally { if (n === serial.current) setBusy(false); }
   }
@@ -209,9 +208,9 @@ export function ForwardingEditor({context}) {
       setKnownPoints(previous => [...new Map([...previous, ...options.points].map(point => [point.id, point])).values()]);
       if(context.localForward){
         const issues=[...validateConfiguration(result.configuration),...configurationRuntimeIssues(result.configuration),...describeIoaConflicts(result.configuration,pointNames)];
-        if(issues.length){setMessage(`已加入转发点，但配置尚未保存：${issues.join(' ')}`);return '';}
+        if(issues.length){reportError(`已加入转发点，但配置尚未保存：${issues.join(' ')}`);return '';}
         await saveLocal(result.configuration);
-      }else setMessage(`已加入 ${result.plan.rows.length} 个转发点；请检查后在转发配置中保存并生效。`);
+      }
       return '';
     } catch (error) { return error.message || '无法应用选点，请重新预览。'; }
   }
@@ -223,7 +222,7 @@ export function ForwardingEditor({context}) {
       const issues=[...validateConfiguration(result.configuration),...configurationRuntimeIssues(result.configuration),...describeIoaConflicts(result.configuration,pointNames)];
       if(issues.length)return issues[0];
       if(context.localForward){const saved=await saveLocal(result.configuration,{verifyTargetId:selectedId});if(!saved)return '插入结果未确认，请查看页面提示并核对配置。';}
-      else {setConfiguration(result.configuration);setMessage(`已插入转发点，${result.shifted} 个后续输出地址已顺延；请在转发配置中保存并生效。`);}
+      else {setConfiguration(result.configuration);}
       setKnownPoints(previous=>[...new Map([...previous,point].map(item=>[item.id,item])).values()]);
       return '';
     } catch(error){return error.message||'插入失败，请重新读取后重试。';}
@@ -239,8 +238,7 @@ export function ForwardingEditor({context}) {
       setConfiguration(result.configuration);
       setKnownPoints(previous => [...new Map([...previous,...points].map(point=>[point.id,point])).values()]);
       setMappingPage(0);
-      setMessage(`已将 ${result.count} 条映射加入本地编辑区；请检查输出地址后明确保存草稿。`);
-    } catch (error) { if (n === serial.current) setMessage(error.message || '点表无效，未导入任何映射。'); }
+    } catch (error) { if (n === serial.current) reportError(error.message || '点表无效，未导入任何映射。'); }
     finally { if (n === serial.current) setBusy(false); }
   }
   async function loadSources(more = false, query = {nodeId: selected?.nodeId || '', q: pointSearch.trim()}, jumpPage = 0) {
@@ -254,15 +252,13 @@ export function ForwardingEditor({context}) {
       const body = await client.sources({...search, afterPointId, ...(sharedForwarding ? {limit:64} : {})}, controller.current.signal);
       if (n !== serial.current) return;
       if (body.revisionRowVersion !== page.revisionRowVersion || direction !== 'first' && sourceVersion !== page.revisionRowVersion) {
-        setPoints([]); setKnownPoints([]); setSourceNodes([]); setSourceVersion(''); setConflict(true); setMessage('采集草稿已变化。本地转发输入已保留，请读取最新完整配置后重新编辑。'); return;
+        setPoints([]); setKnownPoints([]); setSourceNodes([]); setSourceVersion(''); setConflict(true); reportError('采集草稿已变化。本地转发输入已保留，请读取最新完整配置后重新编辑。'); return;
       }
       setPoints(body.points); setPointCursor(body.nextAfterPointId); setSourceChannelFilter('');
       const referenced = new Set(configuration.mappings.map(mapping => mapping.sourcePointId));
       setKnownPoints(previous => [...new Map([...previous.filter(point => referenced.has(point.id)), ...body.points].map(point => [point.id, point])).values()]);
       setSourceTrail(previous => direction === 'first' ? [] : direction === 'next' ? [...previous, sourceAfter] : previous.slice(0, -1)); setSourceAfter(afterPointId);
       setSourceNodes(body.nodes); setSourceQuery(search); setSourceVersion(page.revisionRowVersion);
-
-      if(!context.localForward)setMessage(sharedForwarding ? '' : '已读取冻结草稿来源。采集点复用同节点唯一来源；计算点明确采用中心结果与短租约，不创建采集通道。');
     } catch (error) { if (n === serial.current) failure(error); }
     finally { if (n === serial.current) setBusy(false); }
   }
@@ -270,34 +266,39 @@ export function ForwardingEditor({context}) {
     clearPendingForwardingOperation(context, receipt.operationId); setUnknown(null);
     callbacks.current.onChanged?.(receipt.revisionId);
     callbacks.current.onSaved?.(receipt);
-    try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return false; install(body); setMessage(`转发草稿已保存，配置版本 ${receipt.configurationRowVersion}。节点生效版本须在工程发布后核验。`); return true; }
-    catch (error) { if (n === serial.current) { setConflict(true); setMessage('保存凭证已确认；重新读取配置失败，请读取最新配置后继续编辑。'); if (error.status === 401) callbacks.current.onSessionExpired?.(); } return false; }
+    try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return false; install(body); return true; }
+    catch (error) { if (n === serial.current) { setConflict(true); reportError('保存凭证已确认；重新读取配置失败，请读取最新配置后继续编辑。'); if (error.status === 401) callbacks.current.onSessionExpired?.(); } return false; }
   }
   async function saveLocal(value,{verifyTargetId}={}) {
     const releaseOperation=beginLocalForwardOperation();
-    const n=begin();setMessage('正在保存并生效…');
+    const n=begin();
     let saved=false;
     try{const receipt=await client.save(structuredClone(value),page.configurationRowVersion,page.revisionRowVersion,'',controller.current.signal);if(n!==serial.current)return false;
       saved=true;
       let body=await client.draft(controller.current.signal);if(n!==serial.current)return false;
       if(selectionView&&Object.values(body.mappingCounts||{}).some(count=>count>0))body=await client.fullDraft(controller.current.signal);
-      if(n!==serial.current)return false;if(verifyTargetId&&!verifyInsertedForwardMappings(value,body.configuration,verifyTargetId))throw Error('插入后转发点回读不一致。');install(body);setMessage(receipt.runtimeState==='running'?'配置已保存，系统运行中。':receipt.runtimeState==='degraded'?'配置已保存并生效，部分通道状态需关注。':receipt.runtimeState==='starting'?'配置已保存，正在启动。':['stopped','error'].includes(receipt.runtimeState)?'配置已保存，未运行，请检查运行状态。':'配置已保存，运行状态待核验。');callbacks.current.onChanged?.(context.revisionId);return true;
-    }catch(error){if(n===serial.current){if(saved){setConflict(true);setMessage('配置已保存，但重新读取失败；请刷新配置后核验。');if(error.status===401)callbacks.current.onSessionExpired?.();else if(error.status===403)failure(error,value);}else{if(error.unknown)setUnknown({local:true});if(error.saved){try{const body=await client.draft(controller.current.signal);if(n===serial.current)install(body);}catch{}setMessage(error.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${error.message}`);}else failure(error,value);}}return false;
+      if(n!==serial.current)return false;if(verifyTargetId&&!verifyInsertedForwardMappings(value,body.configuration,verifyTargetId))throw Error('插入后转发点回读不一致。');install(body);reportError(['running','starting'].includes(receipt.runtimeState)?'':receipt.runtimeState==='degraded'?'配置已保存并生效，部分通道异常，请检查运行状态。':['stopped','error'].includes(receipt.runtimeState)?'配置已保存，未运行，请检查运行状态。':'配置已保存，运行状态待核验。');callbacks.current.onChanged?.(context.revisionId);return true;
+    }catch(error){if(n===serial.current){if(saved){setConflict(true);reportError('配置已保存，但重新读取失败；请刷新配置后核验。');if(error.status===401)callbacks.current.onSessionExpired?.();else if(error.status===403)failure(error,value);}else{if(error.unknown)setUnknown({local:true});if(error.saved){try{const body=await client.draft(controller.current.signal);if(n===serial.current)install(body);}catch{}reportError(error.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${error.message}`);}else failure(error,value);}}return false;
     }finally{releaseOperation();if(n===serial.current)setBusy(false);}
   }
   async function save(publish = false) {
     if (!editable || !page || rcdPending || editorPending) return false;
-    if (!dirty) { if (publish && !errors.length) callbacks.current.onPublish?.(context.revisionId); return !errors.length; }
-    if (errors.length) { setStep(3); setMessage(errors.join(' ')); return false; }
+    if (publish && context.publicationDenied) {reportError('当前账号没有发布权限。');return false;}
+    if (errors.length || conflictDetails.length) {
+      setStep(3);
+      reportError([...new Set([...errors,...conflictDetails])].join('\n'));
+      return false;
+    }
+    if (!dirty) { if (publish) callbacks.current.onPublish?.(context.revisionId); return true; }
     if(context.localForward)return saveLocal(configuration);
     const value = structuredClone(configuration), operationId = newStableId('operation');
-    if (!persistPendingForwardingOperation(context, operationId)) { setUnknown(readPendingForwardingOperation(context)); setMessage('无法保存待查证操作引用，请检查浏览器会话存储后重试。'); return false; }
-    const n = begin(); setUnknown({projectId: context.projectId, revisionId: context.revisionId, actorUserId: context.actorUserId, operationId}); setMessage('正在保存中心转发草稿；保留本次操作 ID。');
+    if (!persistPendingForwardingOperation(context, operationId)) { setUnknown(readPendingForwardingOperation(context)); reportError('无法保存待查证操作引用，请检查浏览器会话存储后重试。'); return false; }
+    const n = begin(); setUnknown({projectId: context.projectId, revisionId: context.revisionId, actorUserId: context.actorUserId, operationId});
     try { const receipt = await client.save(value, page.configurationRowVersion, page.revisionRowVersion, operationId, controller.current.signal); const saved = n === serial.current && await finish(receipt, n); if (saved && publish) publishAfterSave.current=receipt.revisionId; return saved; }
     catch (error) {
       const uncertain = error.status === 0 || error.status === 502 || error.status >= 500;
       if (!uncertain) { clearPendingForwardingOperation(context, operationId); setUnknown(null); if (n === serial.current || [401, 403, 409].includes(error.status)) failure(error); }
-      else if (n === serial.current) setMessage('保存结果未知。请查询原操作，核验前不能再次保存。');
+      else if (n === serial.current) reportError(`保存结果未知。请查询原操作 ${operationId}，核验前不能再次保存。`);
       return false;
     } finally { if (n === serial.current) setBusy(false); }
   }
@@ -314,19 +315,29 @@ export function ForwardingEditor({context}) {
     if (await save()) leaveAfterResolution.current = action.proceed;
     setLeaveAction(null);
   }
+  function copyOperationId() {
+    const operationId = unknown?.operationId;
+    if (!operationId) return;
+    const clipboard = globalThis.navigator?.clipboard;
+    if (!clipboard?.writeText) {reportError(`无法自动复制。原操作 ID 为 ${operationId}。`);return;}
+    void clipboard.writeText(operationId).catch(()=>reportError(`无法自动复制。原操作 ID 为 ${operationId}。`));
+  }
+  useEffect(() => {
+    if (unknown?.operationId) reportError(`保存结果待核验。请查询原操作 ${unknown.operationId}。`);
+  }, []);
   async function verify() {
     if (busy || !unknown) return;
     const n = begin();
-    if(context.localForward){try{const body=await client.draft(controller.current.signal);if(n===serial.current){install(body);setUnknown(null);setMessage('已重新读取当前配置，请核对运行状态。');}}catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}return;}
+    if(context.localForward){try{const body=await client.draft(controller.current.signal);if(n===serial.current){install(body);setUnknown(null);}}catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}return;}
     try { const receipt = await client.operation(unknown.operationId, controller.current.signal); if (n === serial.current) await finish(receipt, n); }
-    catch (error) { if (n === serial.current) { if (error.status === 404) setMessage('尚未找到原转发操作凭证，结果仍未确认。请稍后查询同一操作。'); else failure(error); } }
+    catch (error) { if (n === serial.current) { if (error.status === 404) reportError('尚未找到原转发操作凭证，结果仍未确认。请稍后查询同一操作。'); else failure(error); } }
     finally { if (n === serial.current) setBusy(false); }
   }
   async function readPublished() {
     if (busy || unknown) return;
     const n = begin();
-    try { const body = await client.published(controller.current.signal); if (n === serial.current) { setPublished(body); setMessage('已读取中心已发布配置。读取配置不能证明监听、连接或实际发送成功。'); } }
-    catch (error) { if (n === serial.current) { if (error.status === 404) { setPublished(null); setMessage('本工程尚无已发布版本；当前保存仍为草稿。'); } else failure(error); } }
+    try { const body = await client.published(controller.current.signal); if (n === serial.current) { setPublished(body);  } }
+    catch (error) { if (n === serial.current) { if (error.status === 404) { setPublished(null); reportError('本工程尚无已发布版本；当前保存仍为草稿。'); } else failure(error); } }
     finally { if (n === serial.current) setBusy(false); }
   }
   const field = (label, key, options = {}) => <label key={key}>{label}<input aria-label={label} type={options.number ? 'number' : 'text'} value={selected[selected.protocol][key]} min={options.min} max={options.max} step="1" maxLength={options.number ? undefined : 255} disabled={!editable} onChange={event => patchSettings({[key]: options.number ? Number(event.target.value) : event.target.value})}/></label>;
@@ -339,18 +350,20 @@ export function ForwardingEditor({context}) {
     return !search || [mapping.sourcePointId, pointNames.get(mapping.sourcePointId), mapping.iec104Address?.ioa, mapping.udpAddress?.monitorIndex, mapping.udpAddress?.key].some(value=>String(value??'').toLocaleLowerCase().includes(search));
   });
   const runtimeTarget=context.runtimeReference?.destinationId?runtimeFocus(context.runtimeReference,{projectId:context.projectId,activeRevisionId:context.activeRevisionId,destinations:configuration?.destinations||[]}):null;
+  const runtimeTargetError = configuration && runtimeTarget?.status !== 'found' ? runtimeTarget?.message : '';
+  useEffect(() => {reportError(runtimeTargetError);}, [runtimeTargetError]);
   const leaveDialog = leaveAction && <Dialog title="有未保存的修改" busy={busy} onClose={() => setLeaveAction(null)} footer={<><button type="button" className="eg-button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={discardAndLeave}>不保存，离开</button><button type="button" className="eg-button eg-button-primary" disabled={!editable || !!errors.length || rcdPending || accessBlocked || editorPending} onClick={() => void saveAndLeave()}>保存并离开</button></>}><p>{editorPending?'请先确定或取消当前编辑，再保存。也可以放弃本地修改并离开。':'离开前是否保存当前转发配置？'}</p>{errors.length > 0 && <p>请先修正页面上的配置错误，再保存。</p>}</Dialog>;
 
   async function selectPoints(id=selectedId) {
     if(context.localForward&&page?.partial&&Object.values(page.mappingCounts||{}).some(count=>count>0)){
-      const n=begin();setMessage('正在读取转发点…');
+      const n=begin();
       try {
         const full=await client.fullDraft(controller.current.signal);if(n!==serial.current)return;
-        if(full.revisionRowVersion!==page.revisionRowVersion||full.contentSha256!==page.contentSha256){setConflict(true);setMessage('配置已变化，请刷新后重新编辑。');return;}
+        if(full.revisionRowVersion!==page.revisionRowVersion||full.contentSha256!==page.contentSha256){setConflict(true);reportError('配置已变化，请刷新后重新编辑。');return;}
         const ids=new Set(configuration.destinations.map(item=>item.destinationId));
         const updated={...configuration,mappings:full.configuration.mappings.filter(item=>ids.has(item.destinationId))};
         const original=JSON.parse(baseline);setBaseline(JSON.stringify({...original,mappings:full.configuration.mappings}));
-        setPage(full);setConfiguration(updated);setSelectedId(id);setSelectionView(true);setMessage('');
+        setPage(full);setConfiguration(updated);setSelectedId(id);setSelectionView(true);
       } catch(error){if(n===serial.current)failure(error);} finally{if(n===serial.current)setBusy(false);}
       return;
     }
@@ -358,9 +371,8 @@ export function ForwardingEditor({context}) {
   }
   function batchMappings(ids,action){
     if(!editable||rcdPending)return;const chosen=new Set(ids);
-    if(action==='enable'&&mappings.some(mapping=>chosen.has(mapping.mappingId)&&!mappingCanRun(mapping,selected))){setMessage('所选点包含当前协议不能完整发送的类型，未批量启用。请核对输出类型。');return;}
+    if(action==='enable'&&mappings.some(mapping=>chosen.has(mapping.mappingId)&&!mappingCanRun(mapping,selected))){reportError('所选点包含当前协议不能完整发送的类型，未批量启用。请核对输出类型。');return;}
     update(next=>({...next,mappings:action==='remove'?next.mappings.filter(item=>!chosen.has(item.mappingId)):next.mappings.map(item=>chosen.has(item.mappingId)?{...item,enabled:action==='enable'}:item)}));
-    setMessage(action==='remove'?`已从草稿移除 ${ids.length} 个转发点。`:'');
   }
   function renumberMappings(ids,start){
     if(!editable||rcdPending)return '当前不能编辑。';
@@ -368,7 +380,7 @@ export function ForwardingEditor({context}) {
       const preview=previewIec104Numbering(configuration.mappings,selectedId,ids,start,configuration.iec104Ranges);
       const addresses=new Map(preview.map(item=>[item.mappingId,item.ioa]));
       update(next=>({...next,mappings:next.mappings.map(item=>addresses.has(item.mappingId)?{...item,iec104Address:{...item.iec104Address,ioa:addresses.get(item.mappingId)}}:item)}));
-      setMessage(`已重新编号 ${preview.length} 个转发点；请在转发配置中保存并生效。`);return '';
+      return '';
     } catch(error) {return error.message;}
   }
   function applyMapping(candidate){
@@ -384,14 +396,14 @@ export function ForwardingEditor({context}) {
   if(sharedForwarding&&!detailed)return <>{leaveDialog}<SimpleForwarding
     context={context} page={page} configuration={configuration} selectedId={selectedId} baseline={baseline}
     nodes={nodes} sourceReady={sourceReady} editable={editable} busy={busy} conflict={conflict} unknown={unknown} rcdPending={rcdPending} accessBlocked={accessBlocked}
-    dirty={dirty} errors={[...errors,...conflictDetails]} message={message} runtimeTarget={runtimeTarget} selectionView={selectionView}
+    dirty={dirty} runtimeTarget={runtimeTarget} selectionView={selectionView}
     onEditorPending={setEditorPending} editorPending={editorPending} editorReset={editorReset}
     onView={value=>{setNewSelectionId('');value?void selectPoints():setSelectionView(false);}} onSelect={id=>{setNewSelectionId('');setSelectedId(id);}} onAdvanced={context.localForward?undefined:()=>{setNewSelectionId('');setSelectionView(false);setDetailed(true);}}
-    onCommitTarget={(candidate,creating)=>{update(next=>({...next,destinations:creating?[...next.destinations,candidate]:next.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item)}));setSelectedId(candidate.destinationId);setMessage('');if(creating){setNewSelectionId(candidate.destinationId);setPendingSelectId(candidate.destinationId);}}}
+    onCommitTarget={(candidate,creating)=>{update(next=>({...next,destinations:creating?[...next.destinations,candidate]:next.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item)}));setSelectedId(candidate.destinationId);if(creating){setNewSelectionId(candidate.destinationId);setPendingSelectId(candidate.destinationId);}}}
     onRemove={id=>{update(next=>withIec104Ranges({...next,destinations:next.destinations.filter(item=>item.destinationId!==id),mappings:next.mappings.filter(item=>item.destinationId!==id)},(next.iec104Ranges||[]).filter(item=>item.destinationId!==id)));if(selectedId===id)setSelectedId(configuration.destinations.find(item=>item.destinationId!==id)?.destinationId||'');}}
-    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onApply={()=>void save(true)} applyDisabled={!editable||!page||context.localForward&&!dirty||rcdPending||accessBlocked||editorPending||context.publicationDenied||!!errors.length||!!conflictDetails.length} onSelectPoints={id=>{setNewSelectionId('');void selectPoints(id);}} onExport={target=>void exportTarget(target)}
-    onVerify={()=>void verify()} onCopy={()=>{const clipboard=globalThis.navigator?.clipboard;if(!clipboard?.writeText){setMessage('请选中操作 ID 复制后保留。');return;}void clipboard.writeText(unknown.operationId).then(()=>setMessage('原操作 ID 已复制。')).catch(()=>setMessage('请选中操作 ID 复制后保留。'));}}
-    onDiscardBlocked={()=>{suspended.current=null;setAccessBlocked(false);setEditorPending(false);setEditorReset(value=>value+1);setMessage('已放弃受限的本地未保存配置。可重新读取，服务端仍将核验当前授权。');}}
+    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onApply={()=>void save(true)} applyDisabled={!editable||!page||context.localForward&&!dirty||rcdPending||accessBlocked||editorPending} onSelectPoints={id=>{setNewSelectionId('');void selectPoints(id);}} onExport={target=>void exportTarget(target)}
+    onVerify={()=>void verify()} onCopy={copyOperationId}
+    onDiscardBlocked={()=>{suspended.current=null;setAccessBlocked(false);setEditorPending(false);setEditorReset(value=>value+1);}}
   >{selected&&configuration?<ForwardPointSelection key={selectedId} initialTab={selectedId===newSelectionId?'sources':'selected'} selected={selected} mappings={mappings} client={client} page={page} visible={context.visible&&selectionView} editable={editable} busy={busy} rcdPending={rcdPending}
     onEditorPending={setEditorPending} localForward={context.localForward} editorReset={editorReset} onSourceError={failure} onFinishSelection={()=>setNewSelectionId('')}
     onAdd={addPoint} onAll={()=>void addAllCurrentPoints()} onApplyChannelBatch={applyChannelBatch} onAddPage={addPagePoints} onRemovePage={removePagePoints} onBatch={batchMappings} onInsert={insertForwardPoint} onApplyMapping={applyMapping} onRenumber={renumberMappings} ranges={configuration.iec104Ranges}
@@ -399,29 +411,27 @@ export function ForwardingEditor({context}) {
 
   return <section className="pc-forwarding-panel pc-module-page" aria-label="中心转发草稿">
     {leaveDialog}
-    <header className="pc-module-header"><div>{sharedForwarding&&<button type="button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={() => setDetailed(false)}>返回转发配置</button>}<h2>{context.business==='forward'?'转发配置':'中心转发配置'}</h2><p>{context.business==='forward'?'选择采集点和输出方式；发布会应用完整工程配置，采集连接可能短暂重连。':'由本工程统一配置采集后的输出，Forward 节点执行已发布的运行子集。'}</p></div><div className="pc-forwarding-actions"><button type="button" disabled={busy || dirty || !!unknown || rcdPending || accessBlocked || !context.revisionId} onClick={() => void load()}>刷新转发配置</button><button type="button" disabled={!editable || !dirty || rcdPending || accessBlocked} onClick={() => void save()}>保存转发草稿</button>{context.business==='forward'&&<button type="button" className="pc-forwarding-primary" disabled={!editable || !page || rcdPending || accessBlocked || context.publicationDenied || !!errors.length} onClick={() => void save(true)}>发布转发</button>}</div></header>
+    <header className="pc-module-header"><div>{sharedForwarding&&<button type="button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={() => setDetailed(false)}>返回转发配置</button>}<h2>{context.business==='forward'?'转发配置':'中心转发配置'}</h2></div><div className="pc-forwarding-actions"><button type="button" disabled={busy || dirty || !!unknown || rcdPending || accessBlocked || !context.revisionId} onClick={() => void load()}>刷新转发配置</button><button type="button" disabled={!editable || !dirty || rcdPending || accessBlocked} onClick={() => void save()}>保存转发草稿</button>{context.business==='forward'&&<button type="button" className="pc-forwarding-primary" disabled={!editable || !page || rcdPending || accessBlocked || context.publicationDenied || !!errors.length} onClick={() => void save(true)}>发布转发</button>}</div></header>
     <div className="pc-module-body pc-module-body--inset">
-    <p role="status" className={conflict || unknown ? 'pc-forwarding-error' : ''}>{message}</p>
-    {context.business==='forward'&&<p>采集连接与实时数据请在运行监控核验。 <button type="button" disabled={busy||dirty||!!unknown||rcdPending} onClick={context.onReturnRuntime}>查看采集状态</button></p>}
+    {context.business==='forward'&&<button type="button" disabled={busy||dirty||!!unknown||rcdPending} onClick={context.onReturnRuntime}>查看采集状态</button>}
     {context.business==='forward'&&selected&&!selected.enabled&&<p className="pc-forwarding-warning">当前目标处于停用状态；发布后不会发送。完成连接和选点后，请在“目标连接”中启用。</p>}
-    {context.business==='forward'&&(errors.length>0||conflictDetails.length>0)&&<ul className="pc-forwarding-error" aria-label="转发配置检查问题">{[...errors,...conflictDetails].map(error=><li key={error}>{error}</li>)}</ul>}
-    {runtimeTarget&&<div className="ps-runtime-context" role="status"><strong>来自运行排障：{context.runtimeReference.name}</strong><p>{!configuration?'正在读取对应草稿。':runtimeTarget.status==='found'?'已选中原转发目标。草稿可能与运行版本不同；保存后仍需发布。':runtimeTarget.message}</p><button type="button" disabled={busy||dirty||!!unknown||rcdPending} onClick={context.onReturnRuntime}>返回运行排障</button></div>}
-    {accessBlocked&&<button type="button" disabled={busy} onClick={()=>{suspended.current=null;setAccessBlocked(false);setMessage('已放弃受限的本地未保存配置。可重新读取，服务端仍将核验当前授权。');}}>放弃受限的本地未保存配置</button>}
+    {runtimeTarget&&<button type="button" disabled={busy||dirty||!!unknown||rcdPending} onClick={context.onReturnRuntime}>返回运行排障</button>}
+    {accessBlocked&&<button type="button" disabled={busy} onClick={()=>{suspended.current=null;setAccessBlocked(false);}}>放弃受限的本地未保存配置</button>}
     {page && <p className="pc-forwarding-muted">草稿 {page.revisionId} · 修订版本 {page.revisionRowVersion} · 转发配置版本 {page.configurationRowVersion}{dirty ? ' · 有未保存改动' : ''}</p>}
-    {unknown && <ForwardingUnknownSave operationId={unknown.operationId} busy={busy} onVerify={() => void verify()} onCopy={() => { const clipboard = globalThis.navigator?.clipboard; if (!clipboard?.writeText) { setMessage('请选中操作 ID 复制后保留。'); return; } void clipboard.writeText(unknown.operationId).then(() => setMessage('原操作 ID 已复制。')).catch(() => setMessage('请选中操作 ID 复制后保留。')); }}/>}
+    {unknown && <ForwardingUnknownSave operationId={unknown.operationId} busy={busy} onVerify={() => void verify()} onCopy={copyOperationId}/>}
     {(dirty || conflict) && !unknown && <button type="button" disabled={busy || rcdPending} onClick={() => void load()}>放弃本地改动并读取最新配置</button>}
-    {configuration && <div className="pc-forwarding-layout"><aside aria-label="转发目标目录"><label>新目标协议<select aria-label="新目标协议" value={newProtocol} disabled={!editable} onChange={event => setNewProtocol(event.target.value)}>{Object.entries(protocolLabels).filter(([key])=>context.business!=='forward'||['iec104Server','udpSender'].includes(key)).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label><button type="button" disabled={!editable || rcdPending || configuration.destinations.length >= 100} onClick={addDestination}>新建转发目标</button>{configuration.destinations.map(destination => <button type="button" className={selectedId === destination.destinationId ? 'is-selected' : ''} key={destination.destinationId} disabled={busy || rcdPending} onClick={() => { setSelectedId(destination.destinationId); setMappingPage(0); }}><span>{destination.name}</span><small>{protocolLabels[destination.protocol]} · {destination.enabled ? '草稿启用' : '草稿停用'}<br/>{destination.nodeId || '待分配节点'}</small></button>)}{!configuration.destinations.length && <p className="pc-forwarding-muted">尚无转发目标。先读取实际采集点表，再选择执行节点。</p>}<button type="button" disabled={busy || conflict || !!unknown || rcdPending} onClick={() => void loadSources(false, {nodeId: '', q: ''})}>读取实际采集点表</button></aside>
+    {configuration && <div className="pc-forwarding-layout"><aside aria-label="转发目标目录"><label>新目标协议<select aria-label="新目标协议" value={newProtocol} disabled={!editable} onChange={event => setNewProtocol(event.target.value)}>{Object.entries(protocolLabels).filter(([key])=>context.business!=='forward'||['iec104Server','udpSender'].includes(key)).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label><button type="button" disabled={!editable || rcdPending || configuration.destinations.length >= 100} onClick={addDestination}>新建转发目标</button>{configuration.destinations.map(destination => <button type="button" className={selectedId === destination.destinationId ? 'is-selected' : ''} key={destination.destinationId} disabled={busy || rcdPending} onClick={() => { setSelectedId(destination.destinationId); setMappingPage(0); }}><span>{destination.name}</span><small>{protocolLabels[destination.protocol]} · {destination.enabled ? '草稿启用' : '草稿停用'}<br/>{destination.nodeId || '待分配节点'}</small></button>)}{!configuration.destinations.length && <p className="pc-forwarding-muted">尚无转发目标</p>}<button type="button" disabled={busy || conflict || !!unknown || rcdPending} onClick={() => void loadSources(false, {nodeId: '', q: ''})}>读取实际采集点表</button></aside>
     <div className="pc-forwarding-details">{selected ? <><h3>转发目标详情</h3><ForwardingWorkflow step={step} onStepChange={setStep} locked={busy || rcdPending} notice={rcdPending ? "请先加入或放弃尚未完成的 RCD 选择，再切换步骤。" : "正在读取或保存转发配置，请稍候。"}>
-      {step === 0 && <><div className="pc-forwarding-fields"><label>目标名称<input aria-label="目标名称" value={selected.name} maxLength="128" disabled={!editable} onChange={event => patchDestination({name: event.target.value})}/></label><label>执行节点<select aria-label="执行节点" disabled={!editable || !sourceReady} value={selected.nodeId} onChange={event => patchDestination({nodeId: event.target.value})}><option value="">待分配节点</option>{selected.nodeId && !nodes.includes(selected.nodeId) && <option value={selected.nodeId}>{selected.nodeId}（来源尚未核验）</option>}{nodes.map(nodeId => <option value={nodeId} key={nodeId}>{nodeId}</option>)}</select></label><label className="pc-forwarding-check"><input type="checkbox" aria-label="启用草稿目标" checked={selected.enabled} disabled={!editable || !selected.nodeId} onChange={event => patchDestination({enabled: event.target.checked})}/>启用草稿目标</label></div><p className="pc-forwarding-muted">协议：{protocolLabels[selected.protocol]}。源点必须由本执行节点采集；上级设备控制与 Modbus 写入关闭。</p><div className="pc-forwarding-section"><h4>{selected.protocol === 'udpSender' ? '发送连接' : '监听连接'}</h4><div className="pc-forwarding-fields">{selected.protocol === 'udpSender' ? <>{field('远端 IP', 'remoteAddress')}{field('远端端口', 'remotePort', {number: true, min: 1, max: 65535})}{selected.udpSender.payloadProfileId==='ev8000.point.v1' && <>{field('巡视站号', 'stationId', {number: true, min: 0, max: 65535})}{field('站时区', 'timestampZone')}<label>无源时标时<select value={selected.udpSender.missingSourceTime} disabled={!editable} onChange={event=>patchSettings({missingSourceTime:event.target.value})}><option value="sendTime">使用发送时刻</option><option value="reject">不发送</option></select></label></>}</> : <>{field('监听 IP', 'listenAddress')}{field('监听端口', 'port', {number: true, min: 1, max: 65535})}</>}{selected.protocol === 'iec104Server' && field('公共地址 CA', 'commonAddress', {number: true, min: 1, max: 65535})}{selected.protocol === 'modbusTcpServer' && field('默认单元 ID', 'defaultUnitId', {number: true, min: 1, max: 247})}</div>{selected.protocol==='iec104Server'&&<div className="sf-allowed-clients"><strong>允许连接的接收方 IP</strong><p>仅允许列出的来源 IP，经过 NAT 时填写本机实际看到的地址。</p>{!Object.hasOwn(selected.iec104Server,'allowedClientAddresses')&&<p>现有目标未设置接收方限制。</p>}{(selected.iec104Server.allowedClientAddresses||[]).map((address,index)=><div className="sf-allowed-row" key={index}><input aria-label={`允许连接的接收方 IP ${index+1}`} value={address} disabled={!editable} onChange={event=>{const next=[...selected.iec104Server.allowedClientAddresses];next[index]=event.target.value;patchSettings({allowedClientAddresses:next});}}/><button type="button" disabled={!editable} onClick={()=>patchSettings({allowedClientAddresses:selected.iec104Server.allowedClientAddresses.filter((_,i)=>i!==index)})}>移除</button></div>)}<button type="button" disabled={!editable||(selected.iec104Server.allowedClientAddresses||[]).length>=64} onClick={()=>patchSettings({allowedClientAddresses:[...(selected.iec104Server.allowedClientAddresses||[]),'']})}>添加接收方 IP</button></div>}<p className="pc-forwarding-muted">用于现场前请确认绑定网卡、端口及目标系统；保存和模型检查均不会建立连接。</p><details><summary>高级连接参数</summary><div className="pc-forwarding-fields">{selected.protocol === 'udpSender' ? <>{field('本地 IP', 'localAddress')}{field('本地端口（0 自动分配）', 'localPort', {number: true, min: 0, max: 65535})}{field('最大报文字节', 'maximumDatagramBytes', {number: true, min: 256, max: 65507})}{field('批窗口 ms', 'batchWindowMs', {number: true, min: 0, max: 1000})}{field('每批最多点数', 'maximumPointsPerBatch', {number: true, min: 1, max: 512})}<label>确认模式<select disabled={!editable} value={selected.udpSender.ackMode} onChange={event => patchSettings({ackMode: event.target.value})}><option value="none">无确认</option><option value="required">需要接收确认</option></select></label>{field('确认超时 ms', 'ackTimeoutMs', {number: true, min: 100, max: 60000})}{field('最大重试次数', 'maximumRetries', {number: true, min: 0, max: 10})}{field('最大待确认批数', 'maximumPendingBatches', {number: true, min: 1, max: 4096})}</> : <>{field('最大连接数', 'maximumConnections', {number: true, min: 1, max: 64})}{selected.protocol === 'iec104Server' && <>{field('站时区', 'stationTimeZone')}<label className="pc-forwarding-check"><input type="checkbox" checked={selected.iec104Server.independentSessions} disabled={!editable} onChange={event => patchSettings({independentSessions: event.target.checked})}/>独立会话</label><label className="pc-forwarding-check"><input type="checkbox" checked={selected.iec104Server.interrogationEnabled} disabled={!editable} onChange={event => patchSettings({interrogationEnabled: event.target.checked})}/>允许总召</label></>}</>}</div></details></div></>}
-      {step === 1 && <><div className="pc-forwarding-heading"><h4>选择采集或计算源点</h4><div className="pc-forwarding-actions"><button type="button" disabled={busy || conflict || !!unknown || rcdPending} onClick={() => void loadSources()}>刷新源点与通道</button><button type="button" disabled={busy || conflict || !!unknown || rcdPending || !sourceTrail.length} onClick={() => void loadSources('previous')}>上一页源点</button><span>第 {sourceTrail.length + 1} 页</span><button type="button" disabled={busy || conflict || !!unknown || rcdPending || !pointCursor} onClick={() => void loadSources(true)}>下一页源点</button></div></div>{context.business==='forward'&&<div className="pc-forwarding-actions"><button type="button" disabled={!editable || !sourceReady || !selected.nodeId || rcdPending} onClick={() => void addAllCurrentPoints()}>全选当前节点采集点</button><span>只选择该节点当前已有点，新增采集点不会自动转发；其他节点需分别配置。</span></div>}<div className="pc-forwarding-actions"><label>按点名或逻辑点 ID 查询<input aria-label="按点名或逻辑点 ID 查询" value={pointSearch} maxLength="128" onChange={event => setPointSearch(event.target.value)} placeholder="由服务端查询当前节点的源点"/></label><button type="button" disabled={busy || conflict || !!unknown || rcdPending} onClick={() => void loadSources()}>查询源点</button></div>{context.business==='forward'&&<div className="pc-forwarding-actions"><label>本页点类型<select value={pointTypeFilter} onChange={event=>setPointTypeFilter(event.target.value)}><option value="">全部类型</option>{Object.entries(pointLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><label>本页采集通道<select value={sourceChannelFilter} onChange={event=>setSourceChannelFilter(event.target.value)}><option value="">全部通道</option>{pageChannels.map(channel=><option key={channel} value={channel}>{channel}</option>)}</select></label></div>}<p className="pc-forwarding-muted">当前查询本页 {points.length} 个逻辑点、{nodes.length} 个执行节点候选。{sourceQuery.nodeId ? ` 执行节点 ${sourceQuery.nodeId}。` : ' 所有执行节点。'}{sourceQuery.q ? ` 检索“${sourceQuery.q}”。` : ''}选择复用原点，不会再次采集。查询结果由服务端核验，分页未读取的来源暂不可选。</p><div className="pc-forwarding-points">{filteredPoints.slice(0, 100).map(point => { const check = sourceEligibility(point, selected.nodeId); const already = mappings.some(mapping => mapping.sourcePointId === point.id); return <div className="pc-forwarding-point" key={point.id}><div><strong>{point.name}</strong><br/><small>{point.id}</small></div><span>{point.sourceKind==='calculated'?'中心计算 · ':''}{pointLabels[point.type] || point.type} · {point.unit || '无单位'}</span><div><button type="button" aria-label={`添加源点 ${point.name}`} disabled={!editable || rcdPending || !sourceReady || !selected.nodeId || !check.eligible || already || mappings.length >= (context.business==='forward'?200000:2048)} onClick={() => addPoint(point)}>{already ? '已映射' : '添加映射'}</button><small>{check.eligible ? check.nodeId : check.reason}</small></div></div>; })}{!filteredPoints.length && <p className="pc-forwarding-muted">读取实际点表后选择源点。</p>}{filteredPoints.length > 100 && <p className="pc-forwarding-muted">当前页显示前 100 个，请按点名或 ID 缩小服务端查询范围。</p>}</div>
-      <div className="pc-forwarding-section"><h4>从 CSV 添加映射</h4><p className="pc-forwarding-muted">只匹配当前已读取源点页的逻辑点 ID；其他点请先在上方检索。IEC 104 表头为 pointId,ioa,typeId，UDP 表头为 pointId,key。UTF-8 CSV，不支持引号或空行；一行不符合要求则整份不导入。Modbus 暂不支持。</p><label>选择转发点表<input aria-label="选择转发点表" type="file" accept=".csv,text/csv" disabled={!editable || !sourceReady || rcdPending || !selected.nodeId || !['iec104Server','udpSender'].includes(selected.protocol)} onChange={event=>{const file=event.target.files[0];event.target.value='';void importCsv(file);}}/></label><p className="pc-forwarding-muted">导入只更新编辑区，不会自动保存、发布或连接设备。</p></div>
+      {step === 0 && <><div className="pc-forwarding-fields"><label>目标名称<input aria-label="目标名称" value={selected.name} maxLength="128" disabled={!editable} onChange={event => patchDestination({name: event.target.value})}/></label><label>执行节点<select aria-label="执行节点" disabled={!editable || !sourceReady} value={selected.nodeId} onChange={event => patchDestination({nodeId: event.target.value})}><option value="">待分配节点</option>{selected.nodeId && !nodes.includes(selected.nodeId) && <option value={selected.nodeId}>{selected.nodeId}（来源尚未核验）</option>}{nodes.map(nodeId => <option value={nodeId} key={nodeId}>{nodeId}</option>)}</select></label><label className="pc-forwarding-check"><input type="checkbox" aria-label="启用草稿目标" checked={selected.enabled} disabled={!editable || !selected.nodeId} onChange={event => patchDestination({enabled: event.target.checked})}/>启用草稿目标</label></div><div className="pc-forwarding-section"><h4>{selected.protocol === 'udpSender' ? '发送连接' : '监听连接'}</h4><div className="pc-forwarding-fields">{selected.protocol === 'udpSender' ? <>{field('远端 IP', 'remoteAddress')}{field('远端端口', 'remotePort', {number: true, min: 1, max: 65535})}{selected.udpSender.payloadProfileId==='ev8000.point.v1' && <>{field('巡视站号', 'stationId', {number: true, min: 0, max: 65535})}{field('站时区', 'timestampZone')}<label>无源时标时<select value={selected.udpSender.missingSourceTime} disabled={!editable} onChange={event=>patchSettings({missingSourceTime:event.target.value})}><option value="sendTime">使用发送时刻</option><option value="reject">不发送</option></select></label></>}</> : <>{field('监听 IP', 'listenAddress')}{field('监听端口', 'port', {number: true, min: 1, max: 65535})}</>}{selected.protocol === 'iec104Server' && field('公共地址 CA', 'commonAddress', {number: true, min: 1, max: 65535})}{selected.protocol === 'modbusTcpServer' && field('默认单元 ID', 'defaultUnitId', {number: true, min: 1, max: 247})}</div>{selected.protocol==='iec104Server'&&<div className="sf-allowed-clients"><strong>允许连接的接收方 IP</strong>{!Object.hasOwn(selected.iec104Server,'allowedClientAddresses')&&<p>现有目标未设置接收方限制。</p>}{(selected.iec104Server.allowedClientAddresses||[]).map((address,index)=><div className="sf-allowed-row" key={index}><input aria-label={`允许连接的接收方 IP ${index+1}`} value={address} disabled={!editable} onChange={event=>{const next=[...selected.iec104Server.allowedClientAddresses];next[index]=event.target.value;patchSettings({allowedClientAddresses:next});}}/><button type="button" disabled={!editable} onClick={()=>patchSettings({allowedClientAddresses:selected.iec104Server.allowedClientAddresses.filter((_,i)=>i!==index)})}>移除</button></div>)}<button type="button" disabled={!editable||(selected.iec104Server.allowedClientAddresses||[]).length>=64} onClick={()=>patchSettings({allowedClientAddresses:[...(selected.iec104Server.allowedClientAddresses||[]),'']})}>添加接收方 IP</button></div>}<details><summary>高级连接参数</summary><div className="pc-forwarding-fields">{selected.protocol === 'udpSender' ? <>{field('本地 IP', 'localAddress')}{field('本地端口（0 自动分配）', 'localPort', {number: true, min: 0, max: 65535})}{field('最大报文字节', 'maximumDatagramBytes', {number: true, min: 256, max: 65507})}{field('批窗口 ms', 'batchWindowMs', {number: true, min: 0, max: 1000})}{field('每批最多点数', 'maximumPointsPerBatch', {number: true, min: 1, max: 512})}<label>确认模式<select disabled={!editable} value={selected.udpSender.ackMode} onChange={event => patchSettings({ackMode: event.target.value})}><option value="none">无确认</option><option value="required">需要接收确认</option></select></label>{field('确认超时 ms', 'ackTimeoutMs', {number: true, min: 100, max: 60000})}{field('最大重试次数', 'maximumRetries', {number: true, min: 0, max: 10})}{field('最大待确认批数', 'maximumPendingBatches', {number: true, min: 1, max: 4096})}</> : <>{field('最大连接数', 'maximumConnections', {number: true, min: 1, max: 64})}{selected.protocol === 'iec104Server' && <>{field('站时区', 'stationTimeZone')}<label className="pc-forwarding-check"><input type="checkbox" checked={selected.iec104Server.independentSessions} disabled={!editable} onChange={event => patchSettings({independentSessions: event.target.checked})}/>独立会话</label><label className="pc-forwarding-check"><input type="checkbox" checked={selected.iec104Server.interrogationEnabled} disabled={!editable} onChange={event => patchSettings({interrogationEnabled: event.target.checked})}/>允许总召</label></>}</>}</div></details></div></>}
+      {step === 1 && <><div className="pc-forwarding-heading"><h4>选择采集或计算源点</h4><div className="pc-forwarding-actions"><button type="button" disabled={busy || conflict || !!unknown || rcdPending} onClick={() => void loadSources()}>刷新源点与通道</button><button type="button" disabled={busy || conflict || !!unknown || rcdPending || !sourceTrail.length} onClick={() => void loadSources('previous')}>上一页源点</button><span>第 {sourceTrail.length + 1} 页</span><button type="button" disabled={busy || conflict || !!unknown || rcdPending || !pointCursor} onClick={() => void loadSources(true)}>下一页源点</button></div></div>{context.business==='forward'&&<div className="pc-forwarding-actions"><button type="button" disabled={!editable || !sourceReady || !selected.nodeId || rcdPending} onClick={() => void addAllCurrentPoints()}>全选当前节点采集点</button><span>只选择该节点当前已有点，新增采集点不会自动转发；其他节点需分别配置。</span></div>}<div className="pc-forwarding-actions"><label>按点名或逻辑点 ID 查询<input aria-label="按点名或逻辑点 ID 查询" value={pointSearch} maxLength="128" onChange={event => setPointSearch(event.target.value)} placeholder="由服务端查询当前节点的源点"/></label><button type="button" disabled={busy || conflict || !!unknown || rcdPending} onClick={() => void loadSources()}>查询源点</button></div>{context.business==='forward'&&<div className="pc-forwarding-actions"><label>本页点类型<select value={pointTypeFilter} onChange={event=>setPointTypeFilter(event.target.value)}><option value="">全部类型</option>{Object.entries(pointLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><label>本页采集通道<select value={sourceChannelFilter} onChange={event=>setSourceChannelFilter(event.target.value)}><option value="">全部通道</option>{pageChannels.map(channel=><option key={channel} value={channel}>{channel}</option>)}</select></label></div>}<p className="pc-forwarding-muted">当前查询本页 {points.length} 个逻辑点、{nodes.length} 个执行节点候选。{sourceQuery.nodeId ? ` 执行节点 ${sourceQuery.nodeId}。` : ' 所有执行节点。'}{sourceQuery.q ? ` 检索“${sourceQuery.q}”。` : ''}</p><div className="pc-forwarding-points">{filteredPoints.slice(0, 100).map(point => { const check = sourceEligibility(point, selected.nodeId); const already = mappings.some(mapping => mapping.sourcePointId === point.id); return <div className="pc-forwarding-point" key={point.id}><div><strong>{point.name}</strong><br/><small>{point.id}</small></div><span>{point.sourceKind==='calculated'?'中心计算 · ':''}{pointLabels[point.type] || point.type} · {point.unit || '无单位'}</span><div><button type="button" aria-label={`添加源点 ${point.name}`} disabled={!editable || rcdPending || !sourceReady || !selected.nodeId || !check.eligible || already || mappings.length >= (context.business==='forward'?200000:2048)} onClick={() => addPoint(point)}>{already ? '已映射' : '添加映射'}</button><small>{check.eligible ? check.nodeId : check.reason}</small></div></div>; })}{!filteredPoints.length && <p className="pc-forwarding-muted">没有可选源点。</p>}{filteredPoints.length > 100 && <p className="pc-forwarding-muted">当前页显示前 100 个，请按点名或 ID 缩小服务端查询范围。</p>}</div>
+      <div className="pc-forwarding-section"><h4>从 CSV 添加映射 <HelpTooltip label="CSV 文件格式" content="使用 UTF-8，仅匹配当前页源点的逻辑点 ID。IEC 104 表头为 pointId,ioa,typeId，UDP 表头为 pointId,key。不支持引号或空行。"/></h4><label>选择转发点表<input aria-label="选择转发点表" type="file" accept=".csv,text/csv" disabled={!editable || !sourceReady || rcdPending || !selected.nodeId || !['iec104Server','udpSender'].includes(selected.protocol)} onChange={event=>{const file=event.target.files[0];event.target.value='';void importCsv(file);}}/></label></div>
       <Iec104Ranges configuration={configuration} destination={selected} points={points} editable={editable && !rcdPending} onChange={value=>update(()=>value)}/>
-      <RcdImport key={`${selectedId}:${page.revisionRowVersion}`} client={client} page={page} points={points} selected={selected} configuration={configuration} editable={editable} sourceReady={sourceReady} onFailure={failure} onPendingChange={setRcdPending} onImport={result=>{setConfiguration(result.configuration);setKnownPoints(previous=>[...new Map([...previous,...points].map(point=>[point.id,point])).values()]);setMappingPage(0);setMessage('RCD 映射已加入本地编辑区；核对后明确保存草稿。');}}/>
-      <div className="pc-forwarding-section"><h4>输出地址 · {mappings.length} 个映射</h4>{context.business==='forward'&&<label>搜索已选点 ID、已读取点名或输出地址<input aria-label="搜索已选点" value={mappingSearch} onChange={event=>{setMappingSearch(event.target.value);setMappingPage(0);}}/></label>}<p className="pc-forwarding-muted">IEC 104 支持不带时标的 1/13 和带源时标的 30/36；带时标输出要求有效源时标，短浮点 13/36 有协议舍入，需保持 64 位精度请选择 UDP 或 Modbus 64 位浮点。Modbus 地址为从 0 开始的偏移，须与上级寄存器文档核对。</p>{filteredMappings.slice(mappingPage * 32, (mappingPage + 1) * 32).map(mapping => { const point = knownPoints.find(item => item.id === mapping.sourcePointId); return <div className="pc-forwarding-mapping" key={mapping.mappingId}><div className="pc-forwarding-heading"><div><strong>{point?.name || mapping.sourcePointId}</strong><br/><small>{pointLabels[mapping.expectedPointType]} · {point?.unit || '无单位'} · {mapping.sourcePointId}</small></div><label className="pc-forwarding-check"><input type="checkbox" checked={mapping.enabled} disabled={!editable || !mappingCanRun(mapping, selected) && !mapping.enabled} onChange={event => patchMapping(mapping.mappingId, {enabled: event.target.checked && mappingCanRun(mapping, selected)})}/>启用草稿映射</label></div>{!mappingCanRun(mapping, selected) && <p className="pc-forwarding-warning">候选地址暂不可启用：当前执行器未完整实现 IEC 104 类型 31/35；双点、整数模拟量请选择 UDP 或 Modbus。</p>}<ForwardingAddressFields mapping={mapping} sourcePoint={point} protocol={selected.protocol} patrol={selected.udpSender?.payloadProfileId==='ev8000.point.v1'} editable={editable} onPatch={(key, values) => patchAddress(mapping, key, values)}/><details><summary>转换与映射身份</summary><div className="pc-forwarding-fields"><label>转换方式<select aria-label="转换方式" value={mapping.operation} disabled={!editable} onChange={event => patchMapping(mapping.mappingId, {operation: event.target.value, scale: 1, offset: 0})}><option value="direct">直接映射</option>{selected.udpSender?.payloadProfileId!=='ev8000.point.v1' && mapping.expectedPointType === 'single_point' && <option value="boolInvert">单点取反</option>}{selected.udpSender?.payloadProfileId!=='ev8000.point.v1' && mapping.expectedPointType === 'analog' && !(point?.sourceKind==='calculated'?point.valueType==='int64':[11, 12, 35].includes(point?.inputs.find(input => input.enabled)?.typeId)) && <option value="scaleOffset">比例与偏移</option>}</select></label>{mapping.operation === 'scaleOffset' && <><label>比例<input type="number" step="any" value={mapping.scale} disabled={!editable} onChange={event => patchMapping(mapping.mappingId, {scale: Number(event.target.value)})}/></label><label>偏移<input type="number" step="any" value={mapping.offset} disabled={!editable} onChange={event => patchMapping(mapping.mappingId, {offset: Number(event.target.value)})}/></label></>}</div><code>{mapping.mappingId}</code></details><button type="button" disabled={!editable} onClick={() => { update(next => ({...next, mappings: next.mappings.filter(item => item.mappingId !== mapping.mappingId)})); setMappingPage(0); }}>移除草稿映射</button></div>; })}<div className="pc-forwarding-actions"><button type="button" disabled={!mappingPage} onClick={() => setMappingPage(value => value - 1)}>上一页映射</button><span>第 {mappingPage + 1} 页，每页最多 32 个</span><button type="button" disabled={(mappingPage + 1) * 32 >= filteredMappings.length} onClick={() => setMappingPage(value => value + 1)}>下一页映射</button></div></div></>}
-      {step === 2 && <><h4>发送策略</h4><div className="pc-forwarding-fields"><label>发送方式<select aria-label="发送方式" disabled={!editable} value={selected.sendPolicy.mode} onChange={event => patchPolicy({mode: event.target.value})}>{Object.entries(sendModeLabels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label><label>周期 ms<input aria-label="周期 ms" type="number" min="100" max="86400000" value={selected.sendPolicy.intervalMs} disabled={!editable} onChange={event => patchPolicy({intervalMs: Number(event.target.value)})}/></label><label>模拟量死区<input aria-label="模拟量死区" type="number" min="0" step="any" value={selected.sendPolicy.deadband} disabled={!editable} onChange={event => patchPolicy({deadband: Number(event.target.value)})}/></label></div><p className="pc-forwarding-muted">数据质量变化会触发变化输出；同值同数据质量仅时标变化时，请选择每次更新或周期发送。当前中心切片采用非持久转发；断线时的重同步、数据缺口及实际发送结果需按节点运行状态核查。</p><div className="pc-forwarding-section"><h4>质量信息策略</h4><div className="pc-forwarding-fields"><label>无法编码完整质量时<select aria-label="质量信息策略" value={selected.qualityLossPolicy} disabled={!editable} onChange={event => patchDestination({qualityLossPolicy: event.target.value})}><option value="reject">拒绝有质量损失的输出</option><option value="allowWithDiagnostic">允许并记录质量损失诊断</option></select></label></div><p className="pc-forwarding-muted">巡视 UDP 不包含质量字段；异常质量和无法表达的值不会发送，模拟量按六位小数舍入。缺少源时标时按选择处理；UDP 无接收确认。</p></div></>}
-      {step === 3 && <><h4>检查与保存</h4><p><span className="pc-forwarding-tag">{configuration.destinations.length} 个目标</span><span className="pc-forwarding-tag">{configuration.mappings.length} 个映射</span><span className="pc-forwarding-tag">控制关闭</span></p>{errors.length ? <ul className="pc-forwarding-error">{errors.map(error => <li key={error}>{error}</li>)}</ul> : <p>配置检查通过，可以保存草稿。发布前还会核对来源点、执行节点和输出地址。</p>}<p>保存后请到“检查与发布”确认发布，再查看节点实际生效版本。</p><button type="button" className="pc-forwarding-primary" disabled={!editable || !dirty || rcdPending || !!errors.length} onClick={() => void save()}>保存转发草稿</button><div className="pc-forwarding-section"><h4>中心已发布配置</h4><button type="button" disabled={busy || !!unknown} onClick={() => void readPublished()}>读取已发布转发配置</button>{published && <p>已发布修订 {published.revisionId} · 修订版本 {published.revisionRowVersion} · 配置版本 {published.configurationRowVersion} · {published.configuration.destinations.length} 个目标</p>}</div></>}
-      </ForwardingWorkflow><details><summary>目标稳定身份与并发版本</summary><code>{selected.destinationId}</code><p>名称修改保留身份。保存同时核验工程修订版本和转发配置版本。</p></details><button type="button" disabled={!editable || rcdPending} onClick={() => { update(next => withIec104Ranges({...next, destinations: next.destinations.filter(item => item.destinationId !== selectedId), mappings: next.mappings.filter(item => item.destinationId !== selectedId)}, (next.iec104Ranges || []).filter(item=>item.destinationId !== selectedId))); setSelectedId(''); }}>移除目标及其草稿映射</button>
-    </> : <p className="pc-forwarding-muted">新建或选择转发目标；连接、地址、发送策略均由中心工程统一管理。</p>}</div></div>}
+      <RcdImport key={`${selectedId}:${page.revisionRowVersion}`} client={client} page={page} points={points} selected={selected} configuration={configuration} editable={editable} sourceReady={sourceReady} onFailure={failure} onPendingChange={setRcdPending} onImport={result=>{setConfiguration(result.configuration);setKnownPoints(previous=>[...new Map([...previous,...points].map(point=>[point.id,point])).values()]);setMappingPage(0);}}/>
+      <div className="pc-forwarding-section"><h4>输出地址 · {mappings.length} 个映射</h4>{context.business==='forward'&&<label>搜索已选点 ID、已读取点名或输出地址<input aria-label="搜索已选点" value={mappingSearch} onChange={event=>{setMappingSearch(event.target.value);setMappingPage(0);}}/></label>}{filteredMappings.slice(mappingPage * 32, (mappingPage + 1) * 32).map(mapping => { const point = knownPoints.find(item => item.id === mapping.sourcePointId); return <div className="pc-forwarding-mapping" key={mapping.mappingId}><div className="pc-forwarding-heading"><div><strong>{point?.name || mapping.sourcePointId}</strong><br/><small>{pointLabels[mapping.expectedPointType]} · {point?.unit || '无单位'} · {mapping.sourcePointId}</small></div><label className="pc-forwarding-check"><input type="checkbox" checked={mapping.enabled} disabled={!editable || !mappingCanRun(mapping, selected) && !mapping.enabled} onChange={event => patchMapping(mapping.mappingId, {enabled: event.target.checked && mappingCanRun(mapping, selected)})}/>启用草稿映射</label></div>{!mappingCanRun(mapping, selected) && <p className="pc-forwarding-warning">候选地址暂不可启用：当前执行器未完整实现 IEC 104 类型 31/35；双点、整数模拟量请选择 UDP 或 Modbus。</p>}<ForwardingAddressFields mapping={mapping} sourcePoint={point} protocol={selected.protocol} patrol={selected.udpSender?.payloadProfileId==='ev8000.point.v1'} editable={editable} onPatch={(key, values) => patchAddress(mapping, key, values)}/><details><summary>转换与映射身份</summary><div className="pc-forwarding-fields"><label>转换方式<select aria-label="转换方式" value={mapping.operation} disabled={!editable} onChange={event => patchMapping(mapping.mappingId, {operation: event.target.value, scale: 1, offset: 0})}><option value="direct">直接映射</option>{selected.udpSender?.payloadProfileId!=='ev8000.point.v1' && mapping.expectedPointType === 'single_point' && <option value="boolInvert">单点取反</option>}{selected.udpSender?.payloadProfileId!=='ev8000.point.v1' && mapping.expectedPointType === 'analog' && !(point?.sourceKind==='calculated'?point.valueType==='int64':[11, 12, 35].includes(point?.inputs.find(input => input.enabled)?.typeId)) && <option value="scaleOffset">比例与偏移</option>}</select></label>{mapping.operation === 'scaleOffset' && <><label>比例<input type="number" step="any" value={mapping.scale} disabled={!editable} onChange={event => patchMapping(mapping.mappingId, {scale: Number(event.target.value)})}/></label><label>偏移<input type="number" step="any" value={mapping.offset} disabled={!editable} onChange={event => patchMapping(mapping.mappingId, {offset: Number(event.target.value)})}/></label></>}</div><code>{mapping.mappingId}</code></details><button type="button" disabled={!editable} onClick={() => { update(next => ({...next, mappings: next.mappings.filter(item => item.mappingId !== mapping.mappingId)})); setMappingPage(0); }}>移除草稿映射</button></div>; })}<div className="pc-forwarding-actions"><button type="button" disabled={!mappingPage} onClick={() => setMappingPage(value => value - 1)}>上一页映射</button><span>第 {mappingPage + 1} 页，每页最多 32 个</span><button type="button" disabled={(mappingPage + 1) * 32 >= filteredMappings.length} onClick={() => setMappingPage(value => value + 1)}>下一页映射</button></div></div></>}
+      {step === 2 && <><h4>发送策略</h4><div className="pc-forwarding-fields"><label>发送方式<select aria-label="发送方式" disabled={!editable} value={selected.sendPolicy.mode} onChange={event => patchPolicy({mode: event.target.value})}>{Object.entries(sendModeLabels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label><label>周期 ms<input aria-label="周期 ms" type="number" min="100" max="86400000" value={selected.sendPolicy.intervalMs} disabled={!editable} onChange={event => patchPolicy({intervalMs: Number(event.target.value)})}/></label><label>模拟量死区<input aria-label="模拟量死区" type="number" min="0" step="any" value={selected.sendPolicy.deadband} disabled={!editable} onChange={event => patchPolicy({deadband: Number(event.target.value)})}/></label></div><div className="pc-forwarding-section"><h4>质量信息策略</h4><div className="pc-forwarding-fields"><label>无法编码完整质量时<select aria-label="质量信息策略" value={selected.qualityLossPolicy} disabled={!editable} onChange={event => patchDestination({qualityLossPolicy: event.target.value})}><option value="reject">拒绝有质量损失的输出</option><option value="allowWithDiagnostic">允许并记录质量损失诊断</option></select></label></div></div></>}
+      {step === 3 && <><h4>检查与保存</h4><button type="button" className="pc-forwarding-primary" disabled={!editable || !dirty || rcdPending} onClick={() => void save()}>保存转发草稿</button><div className="pc-forwarding-section"><h4>中心已发布配置</h4><button type="button" disabled={busy || !!unknown} onClick={() => void readPublished()}>读取已发布转发配置</button>{published && <p>已发布修订 {published.revisionId} · 修订版本 {published.revisionRowVersion} · 配置版本 {published.configurationRowVersion} · {published.configuration.destinations.length} 个目标</p>}</div></>}
+      </ForwardingWorkflow><details><summary>目标稳定身份与并发版本</summary><code>{selected.destinationId}</code></details><button type="button" disabled={!editable || rcdPending} onClick={() => { update(next => withIec104Ranges({...next, destinations: next.destinations.filter(item => item.destinationId !== selectedId), mappings: next.mappings.filter(item => item.destinationId !== selectedId)}, (next.iec104Ranges || []).filter(item=>item.destinationId !== selectedId))); setSelectedId(''); }}>移除目标及其草稿映射</button>
+    </> : <p className="pc-forwarding-muted">未选择转发目标</p>}</div></div>}
     </div>
   </section>;
 }

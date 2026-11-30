@@ -132,7 +132,7 @@ export function createPublicationRecovery({scope, createClient, hasPartitionTask
       if (sameTask(cached, task)) clearPublicationCache(actor, projectId);
     } else if (task.status === 'completed') {
       flow.phase = 'completed';
-      flow.message = '发布完成，节点已确认此版本；设备连接和实时数据请在运行监控查看。';
+      flow.message = '';
     } else if (task.status === 'actual_unknown') {
       flow.phase = 'unknown';
       flow.message = '节点实际配置待核验。请确认节点与平台连接正常，再点击“核查节点状态”。核查只查询原任务，核验前保持配置锁定。';

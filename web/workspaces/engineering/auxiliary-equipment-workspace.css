@@ -8,8 +8,6 @@
 /* The combined workspace owns its compact toolbar; version/publication controls
    remain available through the original engineering pages. */
 .pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]>.engineering-project-bar,
-.pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]>#engineering-work-status,
-.pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]>.eg-review-notice,
 .pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]>#engineering-advanced-details{display:none}
 .pc-app-shell[data-business=auxiliary] #engineering-panel:has(> #engineering-layout > #engineering-main[data-auxiliary-equipment=true]){background:transparent}
 .pc-app-shell[data-business=auxiliary] #engineering-main[data-auxiliary-equipment=true]{padding-top:0;padding-inline-start:0}

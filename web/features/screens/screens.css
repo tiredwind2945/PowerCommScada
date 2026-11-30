@@ -179,8 +179,6 @@
 #engineering-screens-view .sc-workbench { flex: 1 1 0; height: auto; min-height: 210px; }
 #engineering-screens-view .sc-app > :not(.sc-workbench) { flex-shrink: 0; }
 #engineering-screens-view .sc-message { margin: 5px 0 8px; }
-#engineering-panel .eg-config-main:has(> #engineering-screens-view:not([hidden])) .engineering-work-status { font-size: 10px; margin: 3px 0; padding: 0; border: 0; }
-#engineering-panel .eg-config-main:has(> #engineering-screens-view:not([hidden])) .eg-review-notice { margin: 5px 0 10px; padding: 3px 9px; font-size: 10px; line-height: 16px; }
 /* Monitoring uses the same shell and drawing model, with a read-only sidebar. */
 body[data-view='workspace']:has(#ops-panel:not([hidden])) > main { width: 100%; max-width: none; margin: 0; padding: 20px 28px; background: #f4f7fc; }
 body[data-view='workspace']:has(#ops-panel:not([hidden])) .shell-view { padding: 0; }
@@ -420,7 +418,7 @@ body[data-view='workspace']:has(#ops-panel:not([hidden])) #back-to-workspaces { 
 
 /* Focus editing keeps the local document tools and expands the drawing surface. */
 #engineering-panel:has(.sc-editor-focus) .eg-sidebar { display: none; }
-#engineering-panel .eg-config-main:has(.sc-editor-focus) > :is(.engineering-project-bar, .directory-message, .engineering-work-status, .engineering-draft-options, .eg-review-notice) { display: none; }
+#engineering-panel .eg-config-main:has(.sc-editor-focus) > :is(.engineering-project-bar, .directory-message, .engineering-draft-options) { display: none; }
 #engineering-panel .eg-config-main:has(.sc-editor-focus) { padding: 12px 16px; }
 .sc-editor-focus > .sc-heading { display: none; }
 body:has(.sc-editor-focus) > footer { display: none; }
