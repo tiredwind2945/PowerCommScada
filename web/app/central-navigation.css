@@ -104,6 +104,31 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions button.ps-primary {background:var(--pc-theme-accent,#285fc5);border-color:var(--pc-theme-line,#285fc5);color:#fff}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions button:disabled {opacity:.5;cursor:not-allowed}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-session-tools {display:flex;align-items:center;flex-wrap:nowrap;margin-left:auto}
+.pc-header-leading {display:contents}
+#auxiliary-monitor-entry-slot > button {
+  gap:8px;padding-inline:16px;white-space:nowrap;font-size:15px;font-weight:600;
+  background:var(--pc-theme-link);color:var(--pc-theme-surface-strong);
+}
+#auxiliary-monitor-entry-slot > button::before {
+  content:'';inline-size:18px;block-size:18px;background:currentColor;
+  mask:url('/assets/home/monitor.svg') center / contain no-repeat;
+}
+#auxiliary-monitor-entry-slot > button:hover {background:color-mix(in srgb,var(--pc-theme-link) 80%,white)}
+#auxiliary-monitor-entry-slot:not(:has(> button:not([hidden]))) {display:none}
+#auxiliary-monitor-entry-slot:not([hidden]):has(> button:not([hidden])) + .pc-session-tools {margin-left:0}
+@media (min-width:851px) {
+  /* Keep the auxiliary monitoring surface's header visibility rule in charge. */
+  .pc-brand-bar:where(:has(> #auxiliary-monitor-entry-slot:not([hidden]) > button:not([hidden]))) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  }
+  .pc-brand-bar:has(> #auxiliary-monitor-entry-slot:not([hidden]) > button:not([hidden])) > .pc-header-leading {
+    display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;min-inline-size:0;
+  }
+  .pc-brand-bar:has(> #auxiliary-monitor-entry-slot:not([hidden]) > button:not([hidden])) #central-project-header-slot {
+    flex:0 1 auto;margin-inline-start:0;
+  }
+  #auxiliary-monitor-entry-slot + .pc-session-tools {justify-self:end}
+}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-account {display:flex;align-items:center;gap:7px;white-space:nowrap}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand {flex:none}
 /* The common product bar stays visible throughout the active workspace. */
@@ -132,7 +157,7 @@
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-chips {display:none}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions {padding:0;border:0}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation {--pc-navigation-row-height:44px;--pc-compact-size:44px}
-  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-business-fixed,.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-account small {display:none}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-account small {display:none}
 }
 @media(max-width:480px) {
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand-bar {padding:0 10px;gap:6px}

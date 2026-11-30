@@ -14,10 +14,14 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
   const centralRuntimeSlot = layout?.querySelector('#central-runtime-navigation');
   const realtimeNavigationGroup = centralRuntimeSlot?.querySelector('#realtime-navigation-group');
   const realtimeTabSlot = realtimeNavigationGroup?.querySelector('#realtime-navigation-tab-slot');
+  const monitorEntrySlot = layout?.closest('.pc-app-shell')?.querySelector('#auxiliary-monitor-entry-slot');
+  const monitorEntry = unifiedNavigation && centralRuntimeSlot && monitorEntrySlot && host.context?.business === 'auxiliary'
+    ? opsTabs?.querySelector('#ops-tab-screen') : null;
+  const screenPane = container.querySelector('#ops-screen-pane');
+  const monitorEntryClasses = ['pc-control', 'pc-control--primary'];
   let realtimeTabs;
   const originalOpsTabOrder = opsTabs ? [...opsTabs.children] : [];
   const centralLabels = {realtime:'实时数据', screen:host.context?.business==='central'?'接线图':'监控画面', history:'历史数据'};
-  if (host.context?.business === 'auxiliary') centralLabels.control = '控制记录与审批';
   const originalOpsTabLabels = new Map();
   if (unifiedNavigation && opsTabs && centralRuntimeSlot) {
     for (const view of Object.keys(centralRuntimeCapabilities)) {
@@ -43,6 +47,16 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
       realtimeTabSlot.append(realtimeTabs);
     }
   }
+  if (monitorEntry) {
+    monitorEntry.firstChild.nodeValue = '进入监控';
+    monitorEntry.classList.add(...monitorEntryClasses);
+    monitorEntry.removeAttribute('role');
+    monitorEntry.removeAttribute('aria-selected');
+    monitorEntry.hidden = true;
+    monitorEntrySlot.append(monitorEntry);
+    screenPane.removeAttribute('role');
+    screenPane.removeAttribute('aria-labelledby');
+  }
   const centralExtraSlot = layout?.querySelector('#central-extra-navigation');
   let centralMoreRuntime;
   if (unifiedNavigation && opsTabs && centralRuntimeSlot) {
@@ -62,12 +76,20 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
     (centralExtraSlot || opsTabs).append(centralMoreRuntime);
   }
   const dom = {querySelector: selector => container.querySelector(selector) || opsTabs?.matches(selector) && opsTabs
-    || opsTabs?.querySelector(selector) || realtimeTabs?.querySelector(selector) || centralMoreRuntime?.querySelector(selector)};
+    || opsTabs?.querySelector(selector) || realtimeTabs?.querySelector(selector) || centralMoreRuntime?.querySelector(selector)
+    || (monitorEntry?.matches(selector) ? monitorEntry : null)};
   function restoreOpsNavigation() {
     if (centralRuntimeSlot && opsTabs?.parentNode === centralRuntimeSlot && opsPanel) {
       opsPanel.insertBefore(opsTabs, opsPanel.querySelector('#ops-reports-pane'));
       opsTabs.removeAttribute('aria-orientation');
       opsTabs.setAttribute('aria-label', '运行监控视图');
+      if (monitorEntry) {
+        monitorEntry.classList.remove(...monitorEntryClasses);
+        monitorEntry.setAttribute('role', 'tab');
+        monitorEntry.setAttribute('aria-selected', 'false');
+        screenPane.setAttribute('role', 'tabpanel');
+        screenPane.setAttribute('aria-labelledby', monitorEntry.id);
+      }
       for (const [tab, label] of originalOpsTabLabels) tab.firstChild.nodeValue = label;
       for (const tab of originalOpsTabOrder) opsTabs.append(tab);
       realtimeTabs?.remove();
@@ -141,10 +163,25 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
     const open = () => {
       if (projectId) state.projectId = projectId;
       state.view = 'alarms';
-      state.ruleViewRequest++;
+      state.alarmViewRequest = {rules:true};
       onChange();
     };
     if (host.path === '/ops') open(); else navigate('/ops', open);
+  }
+
+  function alarmViewActive() {
+    return host.path === '/ops' && !!host.session && host.modules.has('alarms') && state.view === 'alarms';
+  }
+
+  function syncAlarmNavigation() {
+    const rulesSelected = engineering.syncAlarmRulesNavigation();
+    dom.querySelector('#ops-tab-alarms').setAttribute('aria-selected', String(alarmViewActive() && !rulesSelected));
+  }
+
+  function onAlarmRuleViewChanged(showingRules) {
+    if (!alarmViewActive()) return;
+    state.showingAlarmRules = showingRules;
+    syncAlarmNavigation();
   }
 
   function renderRoute() {
@@ -188,11 +225,13 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
     ui.updateWorkspaceAlarmReminder?.({epoch:host.epoch, projectId:state.projectId,
       visible, onSessionExpired:expireSession, settingsTarget:dom.querySelector('#ops-alarm-reminder-settings'),
       badgeTarget:dom.querySelector('#ops-alarm-reminder-status')});
-    ui.updateControlRuntime?.({...common, ...account, visible:show('control'), recordsOnly:business === 'auxiliary'});
-    if (business !== 'auxiliary')
+    if (business !== 'auxiliary') {
+      ui.updateControlRuntime?.({...common, ...account, visible:show('control')});
       ui.updateEquipmentRuntime?.({...common, visible:show('equipment'), onOpenPoint:openPoint});
+    }
     ui.updateAlarmRuntime?.({...common, ...account, visible:show('alarms'), workspaceReminder:true, onOpenConfiguration,
-      ruleViewRequest:state.ruleViewRequest, ruleConfiguration:show('alarms')?engineering.alarmConfiguration(state.projectId):null});
+      alarmViewRequest:state.alarmViewRequest, onAlarmRuleViewChanged,
+      ruleConfiguration:show('alarms')?engineering.alarmConfiguration(state.projectId):null});
     ui.updateScreenRuntime?.({...common, ...account, visible:show('screen'), embeddedShell:true,
       onAppearance:host.onAuxiliaryAppearance, autoSelectFirst:state.autoSelectScreen, openReference:state.returnReference,
       userName:host.session?.user?.displayName || host.session?.user?.username || '',
@@ -202,7 +241,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
       onOpenPoint:reference => {state.returnReference = reference; openPoint(reference);},
       onOpenAlarms:() => {state.view = 'alarms'; onChange();},
       onOpenOpsView:view => {
-        if (['realtime','history','alarms','control','reports'].includes(view)) {state.view = view; onChange();}
+        if (['realtime','history','alarms','reports'].includes(view)) {state.view = view; onChange();}
       },
       onOpenDiagnostics:canDiagnose ? reference => {
         if (!reference?.pointId) return;
@@ -229,8 +268,11 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
   function reset({path, session}) {
     suspend();
     const business = host.context?.business;
-    const view = defaultView() || 'screen';
-    state = {view, projectId:'', ruleViewRequest:0, autoSelectScreen:business === 'central' && view === 'screen',
+    const actorUserId = session?.user?.userId;
+    const restored = path === '/ops' && business === 'auxiliary' && actorUserId
+      ? host.context?.auxiliaryRuntimeView?.restore(actorUserId) : null;
+    const view = tabs.includes(restored) ? restored : defaultView() || 'screen';
+    state = {view, projectId:'', alarmViewRequest:null, showingAlarmRules:false, autoSelectScreen:business === 'central' && view === 'screen',
       openPoint:null, openNonce:0, returnReference:null, configurationReference:null,
       publicationTarget:null, overviewRequest:0, refreshVersion:0};
     const remembered = host.context?.runtimeSelection?.current;
@@ -255,26 +297,38 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
       screen:auxiliary ? 'equipment' : 'screens', realtime:'monitoring', history:'history',
       alarms:'alarms', control:'control', equipment:'equipment', ...(supportsReports(business) ? {reports:'monitoring'} : {}),
     };
-    const available = Object.keys(capabilities).filter(view => !(auxiliary && view === 'equipment') && host.modules.has(capabilities[view]));
+    const available = Object.keys(capabilities).filter(view =>
+      !(auxiliary && (view === 'equipment' || view === 'control')) && host.modules.has(capabilities[view]));
     if (!available.includes(state.view)) state.view = defaultView() || available[0] || 'screen';
     for (const view of tabs)
       dom.querySelector(`#ops-tab-${view}`).hidden = (auxiliary && view === 'history') || !available.includes(view);
+    if (monitorEntry && !host.hasWorkspace('/ops')) monitorEntry.hidden = true;
     if (realtimeNavigationGroup) realtimeNavigationGroup.hidden = !host.modules.has('monitoring');
     if (centralMoreRuntime) centralMoreRuntime.hidden = !available.includes('control') && !available.includes('equipment');
     dom.querySelector('.ops-tabs').hidden = available.length < (unifiedNavigation ? 1 : 2);
   }
 
   function canAccess() {
-    return ['monitoring','equipment','screens','alarms','history','control'].some(name => host.modules.has(name));
+    return ['monitoring','equipment','screens','alarms','history'].some(name => host.modules.has(name))
+      || (host.context?.business !== 'auxiliary' && host.modules.has('control'));
   }
 
   function prepareRoute() {
     // Auxiliary history opens in the realtime point browser with the exact point reference.
     if (host.context?.business === 'auxiliary' && state.view === 'history') state.view = 'realtime';
     updateWorkspaceTheme();
-    if (host.path === '/ops') rememberRuntimeSelection();
-    for (const view of tabs)
+    if (host.path === '/ops') {
+      rememberRuntimeSelection();
+      const actorUserId = host.session?.user?.userId;
+      if (host.context?.business === 'auxiliary' && actorUserId && host.hasWorkspace('/ops'))
+        host.context.auxiliaryRuntimeView?.remember(actorUserId, state.view);
+    }
+    for (const view of tabs) {
+      if (view === 'alarms' || (monitorEntry && view === 'screen')) continue;
       dom.querySelector(`#ops-tab-${view}`)?.setAttribute('aria-selected', String(host.path === '/ops' && !!host.session && state.view === view));
+    }
+    if (!alarmViewActive()) state.showingAlarmRules = false;
+    syncAlarmNavigation();
   }
 
   function handleNavigation(action) {
@@ -285,6 +339,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
   }
 
   function suspend() {
+    if (state) state.showingAlarmRules = false;
     views.resetOps?.();
   }
 
@@ -303,20 +358,22 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
   for (const view of tabs) {
     const tab = dom.querySelector(`#ops-tab-${view}`);
     tab?.addEventListener("click", () => {
-      if (tab.hidden) return;
-      if (state.view === 'alarms' && view !== 'alarms' && !engineering.canLeaveAlarmConfiguration()) return;
+      if (tab.hidden || (tab === monitorEntry && !host.hasWorkspace('/ops'))) return;
+      if (state.view === 'alarms' && (view !== 'alarms' || state.showingAlarmRules) && !engineering.canLeaveAlarmConfiguration()) return;
       const select = () => {
         if (disposed) return;
         state.view = view;
         state.openPoint = null;
         if (view === 'realtime') state.overviewRequest++;
+        if (view === 'alarms') state.alarmViewRequest = {rules:false};
         onChange();
       };
       if (host.path === '/ops') select(); else navigate('/ops', select);
     }, {signal:listeners.signal});
+    if (tab === monitorEntry) continue;
     tab?.addEventListener("keydown", event => {
       const order = centralRuntimeSlot ? Object.keys(centralRuntimeCapabilities) : tabs;
-      const views = order.filter(id => !dom.querySelector(`#ops-tab-${id}`).hidden && (!centralMoreRuntime || centralMoreRuntime.open || !['control','equipment'].includes(id)));
+      const views = order.filter(id => !(monitorEntry && id === 'screen') && !dom.querySelector(`#ops-tab-${id}`).hidden && (!centralMoreRuntime || centralMoreRuntime.open || !['control','equipment'].includes(id)));
       let next;
       if (event.key === "ArrowRight" || (centralRuntimeSlot && event.key === "ArrowDown")) next = views[(views.indexOf(view) + 1) % views.length];
       if (event.key === "ArrowLeft" || (centralRuntimeSlot && event.key === "ArrowUp")) next = views[(views.indexOf(view) + views.length - 1) % views.length];
@@ -341,6 +398,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
 
   return {reset, suspend, deactivate, dispose, prepareRoute, renderRoute, updateCapabilities, handleNavigation, canAccess,
     get view() { return state.view; },
+    get showingAlarmRules() { return alarmViewActive() && state.showingAlarmRules; },
     get projectId() { return state.projectId; },
     canOpenProject: () => Boolean(availableRuntimeEntry()), openProject, openAlarmRules, returnToDevice,
     reference: referenceWithNonce,

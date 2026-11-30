@@ -21,7 +21,13 @@
 }
 .aux-app.aux-native[data-monitor-masthead=true] .aux-home-icon-button {height:34px;min-height:34px;width:34px;padding:7px;background:#06305d;border:1px solid #1a5483;color:#c4e4fc;}
 .aux-app.aux-native[data-monitor-masthead=true] .aux-home-icon-button .icon {height:18px;width:18px;}
-.aux-app.aux-native[data-monitor-masthead=true] .aux-home-runtime-button {width:auto;padding-inline:10px;gap:6px;font-size:13px;white-space:nowrap;}
+.aux-backend-menu-trigger {position:relative;display:inline-flex;flex:none;}
+.aux-backend-menu-tooltip {
+ position:absolute;inset-block-start:100%;inset-inline-start:50%;transform:translateX(-50%);
+ visibility:hidden;z-index:1;padding:6px 10px;border:1px solid var(--line);border-radius:6px;
+ background:var(--surface);color:var(--ink);font-size:13px;line-height:1.5;white-space:nowrap;
+}
+.aux-backend-menu-trigger:not([data-tooltip-dismissed]):is(:hover,:has(> button:focus-visible)) > .aux-backend-menu-tooltip {visibility:visible;}
 .aux-app.aux-native[data-monitor-masthead=true] .aux-home-icon-button .presentation-trigger-label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
 
 .aux-app.aux-native[data-monitor-masthead=true] .aux-home-masthead {
@@ -75,5 +81,4 @@
  .aux-app.aux-native[data-monitor-masthead=true] .aux-home-header-end {gap:3px;}
  .aux-app.aux-native[data-monitor-masthead=true] .aux-home-icon-button {width:26px;height:26px;min-height:26px;padding:4px;}
  .aux-app.aux-native[data-monitor-masthead=true] .aux-home-icon-button .icon {width:16px;height:16px;}
- .aux-app.aux-native[data-monitor-masthead=true] .aux-home-runtime-button>span {display:none;}
 }

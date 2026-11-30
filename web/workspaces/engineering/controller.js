@@ -261,6 +261,16 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     const key=JSON.stringify(next);if(key===auxiliaryFrameKey)return;auxiliaryFrameKey=key;host.onAuxiliaryState(next);
    });
   }
+  function syncAlarmRulesNavigation() {
+    const nav = dom.querySelector('#engineering-nav-alarms');
+    const inRuntime = unifiedNavigation && host.path === '/ops' && host.modules.has('configuration')
+      && host.hasWorkspace('/engineering') && runtime.showingAlarmRules;
+    const selected = !nav.hidden && (inRuntime || host.path === '/engineering' && engineering.view === 'alarms');
+    const wasSelected = nav.getAttribute('aria-current') === 'page';
+    nav.setAttribute('aria-current', selected ? 'page' : 'false');
+    if (selected && inRuntime && !wasSelected) nav.scrollIntoView({block:'nearest', inline:'nearest'});
+    return selected && inRuntime;
+  }
   function renderEngineeringView() {
     if (disposed) return;
     reportAuxiliaryFrame();
@@ -299,7 +309,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
     for (const id of engineeringViews) {
       dom.querySelector(`#engineering-${id}-view`).hidden = id !== view;
-      dom.querySelector(`#engineering-nav-${id}`).setAttribute("aria-current", id === view && host.path === '/engineering' ? "page" : "false");
+      if (id !== 'alarms') dom.querySelector(`#engineering-nav-${id}`).setAttribute("aria-current", id === view && host.path === '/engineering' ? "page" : "false");
     }
     dom.querySelector('#engineering-nav-setup').setAttribute('aria-current', view === 'setup' && host.path === '/engineering' ? 'page' : 'false');
     const backupNav = dom.querySelector('#engineering-nav-backup');
@@ -332,7 +342,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
     for (const [id, capability] of Object.entries(engineeringCapabilities)) {
       const nav = dom.querySelector(`#engineering-nav-${id}`);
-      if (!host.modules.has(capability) || id === 'alarms' && host.hasWorkspace('/ops')) nav.hidden = true;
+      if (!host.modules.has(capability)) nav.hidden = true;
       nav.disabled = !canSelectEngineeringView(id);
       if(id==='forwarding')renderForwardingEntryReason(nav);
     }
@@ -355,6 +365,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if(host.modules.has('forwarding')) dom.querySelector('#engineering-nav-forwarding').hidden=false;
       if(host.context?.business==='central')dom.querySelector('#engineering-nav-acquisition').hidden=!host.modules.has('acquisition');
     }
+    syncAlarmRulesNavigation();
     moreSettings.hidden = !moreSettings.querySelector(':scope > button:not([hidden])');
     if (single) {
       setupRoot.hidden = false;
@@ -2404,7 +2415,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
 
   return {canNavigate, leave, reset, suspend, deactivate, dispose,
     applyNavigation, updateVisibility, renderRoute, renderEngineeringView,
-    reportAuxiliaryFrame, selectEngineeringView, openRuntimeEngineering, openAuxiliaryEngineering, handleNavigation,
+    reportAuxiliaryFrame, selectEngineeringView, syncAlarmRulesNavigation, openRuntimeEngineering, openAuxiliaryEngineering, handleNavigation,
     alarmConfiguration, canLeaveAlarmConfiguration,
     get projectId() { return engineering.selectedProjectId; },
   };

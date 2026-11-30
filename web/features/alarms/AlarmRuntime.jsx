@@ -12,7 +12,7 @@ import {acknowledgementCandidates,prepareAcknowledgements,acknowledgeSequentiall
 import {alarmConditionSummary} from './summary.mjs';
 import {alarmOccurrenceName,alarmRuleName,alarmRuleObject,alarmRuleCondition,alarmRuleHealth,RuleDetails,usePublishedRuleLabels} from './rule-presentation.jsx';
 import {createCurrentReminder} from './reminder.mjs';
-import React,{useEffect,useMemo,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {MagnifyingGlass,ArrowClockwise,Bell,BellSlash,CaretDown,ClockCounterClockwise,PauseCircle,Wrench} from '@phosphor-icons/react';
 import {Tooltip,IconButton} from '../../shared/ui/Tooltip.jsx';
@@ -125,7 +125,7 @@ export function AlarmRuntime({context}) {
   useEffect(()=>{if(context.projectId)setProjectId(context.projectId);},[context.projectId]);
   const [monitoring,setMonitoring]=useState(false),[reminderCount,setReminderCount]=useState(0);
   const [projectCatalog,setProjectCatalog]=useState(null),[projectAfter,setProjectAfter]=useState(''),[projectLoading,setProjectLoading]=useState(false);
-  const [view,setView]=useState(context.ruleViewRequest?ruleStatusView:currentAlarmView);
+  const [view,setView]=useState(context.alarmViewRequest?.rules?ruleStatusView:currentAlarmView);
   const [publishedRules,setPublishedRules]=useState(null),[ruleReadError,setRuleReadError]=useState(''),[ruleReadVersion,reloadRules]=useState(0);
   const [activeTool,setActiveTool]=useState('alarm-history-root'),[toolMessages,setToolMessages]=useState({});
   const reminder=useRef(createCurrentReminder()),audio=useRef(null);
@@ -191,7 +191,14 @@ export function AlarmRuntime({context}) {
   },[anchors,anchorStart,anchorEnd]);
   useEffect(()=>()=>{serial.current++;controller.current?.abort();},[]);
   useEffect(()=>{setBatch(null);setMaintenance(null);},[view,currentFilters,currentSearch,ruleEnableFilter]);
-  useEffect(()=>{if(context.ruleViewRequest){setCurrentFilters(initialFilters);setCurrentSearch('');setRuleEnableFilter('all');setView(ruleStatusView);}},[context.ruleViewRequest]);
+  useLayoutEffect(()=>{
+    if(context.visible)context.onAlarmRuleViewChanged?.(showingRules);
+  },[context.visible,context.onAlarmRuleViewChanged,showingRules]);
+  useEffect(()=>{
+    if(!context.alarmViewRequest)return;
+    setCurrentFilters(initialFilters);setCurrentSearch('');setRuleEnableFilter('all');
+    setView(context.alarmViewRequest.rules?ruleStatusView:currentAlarmView);
+  },[context.alarmViewRequest]);
   useEffect(()=>{setPublishedRules(null);setRuleReadError('');},[client]);
   useEffect(()=>{
     if (!context.visible || !showingRules || !projectId) return;

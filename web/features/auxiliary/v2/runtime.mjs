@@ -176,6 +176,32 @@ function dismissOverviewLocation(){
 }
 function runtimeReviewTools(){return `<details class="cfg-runtime-tools"><summary class="button">${icon('list')}运维作业</summary><div class="cfg-runtime-tools-menu"><button data-review-route="inspectionPlans">${icon('list')}巡检管理</button><button data-review-route="reportPlans">${icon('chart')}报表中心</button><button data-review-route="accessGrants">${icon('door')}通行管理</button></div></details>`;}
 function pendingControlButton(){const count=pendingCount();return `<button class="button v2-pending-trigger ${count?'has-pending':''}" data-pending-open aria-label="待核查操作 ${count} 项">${icon('list')}待核查 <b>${count}</b></button>`;}
+let backendMenuTooltipDismissed=false;
+function backendMenuButton(className='button',disabled=false){
+ return `<span class="aux-backend-menu-trigger" ${backendMenuTooltipDismissed?'data-tooltip-dismissed':''}>
+  <button type="button" class="${className}" data-action="scenarios" aria-label="后台菜单" aria-haspopup="dialog" aria-describedby="aux-backend-menu-tooltip" ${disabled?'disabled':''}>${icon('list')}</button>
+  <span id="aux-backend-menu-tooltip" role="tooltip" class="aux-backend-menu-tooltip">后台菜单</span>
+ </span>`;
+}
+function enableBackendMenuTooltip(event){
+ const trigger=event.target.closest('.aux-backend-menu-trigger[data-tooltip-dismissed]');
+ if(!trigger||trigger.contains(event.relatedTarget))return;
+ backendMenuTooltipDismissed=false;
+ delete trigger.dataset.tooltipDismissed;
+}
+listen(root,'pointerover',enableBackendMenuTooltip);
+listen(root,'focusin',enableBackendMenuTooltip);
+function dismissBackendMenuTooltip(event){
+ if(event.key!=='Escape'||$('#overlay').children.length)return;
+ const trigger=$('.aux-backend-menu-trigger:not([data-tooltip-dismissed]):is(:hover,:has(> button:focus-visible))');
+ if(!trigger)return;
+ backendMenuTooltipDismissed=true;
+ trigger.dataset.tooltipDismissed='';
+ event.preventDefault();
+ event.stopPropagation();
+}
+document.addEventListener('keydown',dismissBackendMenuTooltip,true);
+cleanup.push(()=>document.removeEventListener('keydown',dismissBackendMenuTooltip,true));
 // One monitoring masthead serves the overview and every subsystem in windowed and fullscreen modes.
 function homeClock(){return new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());}
 function renderHomeHeader(){
@@ -186,7 +212,7 @@ function renderHomeHeader(){
   <time data-home-clock aria-label="本机时间">${homeClock()}</time>
   <h1 title="${esc(title)}">${esc(title)}</h1>
   <div class="aux-home-header-end">
-   ${combinedMenu&&(options.onOpenOpsView||hasMonitorMenu)?`<button type="button" class="button aux-home-icon-button aux-home-runtime-button" data-action="scenarios" aria-label="运行功能" aria-haspopup="dialog" title="运行功能">${icon('eye')}<span>运行功能</span></button>`:''}
+   ${combinedMenu&&(options.onOpenOpsView||hasMonitorMenu)?backendMenuButton('button aux-home-icon-button'):''}
    ${!combinedMenu&&hasMonitorMenu?`<button type="button" class="button aux-home-icon-button" data-action="home-menu" aria-label="监控设置" title="设置">${icon('gear')}</button>`:''}
    <button type="button" class="button aux-home-icon-button appearance-trigger" data-action="appearance" aria-label="外观设置" aria-haspopup="dialog" title="外观设置">${icon('palette')}</button>
    ${overview?'':`<button type="button" class="button aux-home-icon-button" data-action="refresh" aria-label="刷新监控数据" title="刷新">${icon('refresh')}</button>`}
@@ -198,7 +224,7 @@ function homeMenuGroups(){
  const groups=[
   {id:'operations',label:'运行',items:[
    {action:'project-picker',label:'工程与站点',symbol:'home',available:options.hasProjectPicker||Object.keys(SITES).length>1},
-   {action:'scenarios',label:'运行功能',symbol:'eye',available:!snapshot.preview&&state.view!=='overview'&&options.onOpenOpsView},
+   {action:'scenarios',label:'后台菜单',symbol:'list',available:!snapshot.preview&&state.view!=='overview'&&options.onOpenOpsView},
   ]},
   {id:'settings',label:'配置与账户',items:[
    {action:'config',label:'工程配置',symbol:'gear',available:options.onOpenEngineering},
@@ -217,8 +243,8 @@ function openHomeMenu(){
 }
 const homeClockTimer=window.setInterval(()=>{const clock=root.querySelector('[data-home-clock]');if(clock)clock.textContent=homeClock();},1000);
 cleanup.push(()=>window.clearInterval(homeClockTimer));
-function renderStandaloneHeader(){return `<header class="topbar"><div class="brand"><img src="${asset('brand.png')}" alt="PowerComm"><div class="brand-name">PowerComm<span>SCADA · 辅控监测</span></div></div><nav class="workspace" aria-label="工作区"><button class="${reviewWorkbench?.workspace==='engineering'?'':'active'}" data-action="workspace-ops">运行监控</button><button class="${reviewWorkbench?.workspace==='engineering'?'active':''}" data-action="config" ${production&&!options.onOpenEngineering?'disabled':''}>工程配置</button><button data-action="${production?'diagnostics':'scenarios'}" ${production&&!options.onOpenDiagnostics?'disabled':''}>调试维护</button></nav><div class="top-right">${production?`<button class="demo-tag" data-action="project-picker">${snapshot.preview?'草稿预览 · ':''}${esc(snapshot.projectName||site().name)}</button>`:'<span class="demo-tag">首页评审 v2 · 演示数据</span><a class="v2-original-link" href="/prototypes/aux-control-review/#overview" target="_blank" rel="noopener">查看原版</a>'}${!production?pendingControlButton():''}<button class="button appearance-trigger" data-action="appearance" aria-label="选择界面外观" title="${APPEARANCE_PRESETS[resolvedAppearance().theme].label}"><span class="appearance-swatch" aria-hidden="true"></span><span>外观</span></button><button class="button" data-action="scenarios" ${production&&snapshot.preview?'disabled':''}>${icon('eye')}${production?'运行功能':'演示场景'}</button><button class="button presentation-trigger" data-action="enter-presentation" aria-label="${state.presentation?'退出全屏':'全屏展示'}" aria-pressed="${state.presentation}" title="${state.presentation?'退出全屏':'全屏展示'}">${icon('expand')}<span class="presentation-trigger-label">${state.presentation?'退出全屏':'全屏'}</span></button>${production?`<button class="top-user" data-action="account"><div class="avatar">${esc((options.userName||'运').slice(0,1))}</div><span>${esc(options.userName||(snapshot.preview?'工程预览':'运行用户'))}</span></button>`:'<div class="top-user"><div class="avatar">运</div><span>运行查看员</span></div>'}</div></header><div class="presentation-controls" ${state.presentation?'':'hidden'}>${!production?pendingControlButton():''}<button class="button presentation-exit" data-action="exit-presentation" aria-label="退出全屏">${icon('expand')}退出全屏</button></div>`;}
-function renderHeader(){if(!reviewWorkbench?.active)return renderHomeHeader();if(!options.embeddedShell)return renderStandaloneHeader();return `<header class="topbar embedded-business-toolbar"><button class="button appearance-trigger" data-action="appearance">${icon('grid')}外观</button><button class="button" data-action="scenarios">${icon('eye')}运行功能</button><button class="button presentation-trigger" data-action="enter-presentation" aria-label="全屏展示" aria-pressed="${state.presentation}">${icon('expand')}<span class="presentation-trigger-label">全屏</span></button></header><div class="presentation-controls" ${state.presentation?'':'hidden'}><button class="button presentation-exit" data-action="exit-presentation">退出全屏</button></div>`;}
+function renderStandaloneHeader(){return `<header class="topbar"><div class="brand"><img src="${asset('brand.png')}" alt="PowerComm"><div class="brand-name">PowerComm<span>SCADA · 辅控监测</span></div></div><nav class="workspace" aria-label="工作区"><button class="${reviewWorkbench?.workspace==='engineering'?'':'active'}" data-action="workspace-ops">运行监控</button><button class="${reviewWorkbench?.workspace==='engineering'?'active':''}" data-action="config" ${production&&!options.onOpenEngineering?'disabled':''}>工程配置</button><button data-action="${production?'diagnostics':'scenarios'}" ${production&&!options.onOpenDiagnostics?'disabled':''}>调试维护</button></nav><div class="top-right">${production?`<button class="demo-tag" data-action="project-picker">${snapshot.preview?'草稿预览 · ':''}${esc(snapshot.projectName||site().name)}</button>`:'<span class="demo-tag">首页评审 v2 · 演示数据</span><a class="v2-original-link" href="/prototypes/aux-control-review/#overview" target="_blank" rel="noopener">查看原版</a>'}${!production?pendingControlButton():''}<button class="button appearance-trigger" data-action="appearance" aria-label="选择界面外观" title="${APPEARANCE_PRESETS[resolvedAppearance().theme].label}"><span class="appearance-swatch" aria-hidden="true"></span><span>外观</span></button>${production?backendMenuButton('button aux-home-icon-button',snapshot.preview):button('演示场景','scenarios','eye')}<button class="button presentation-trigger" data-action="enter-presentation" aria-label="${state.presentation?'退出全屏':'全屏展示'}" aria-pressed="${state.presentation}" title="${state.presentation?'退出全屏':'全屏展示'}">${icon('expand')}<span class="presentation-trigger-label">${state.presentation?'退出全屏':'全屏'}</span></button>${production?`<button class="top-user" data-action="account"><div class="avatar">${esc((options.userName||'运').slice(0,1))}</div><span>${esc(options.userName||(snapshot.preview?'工程预览':'运行用户'))}</span></button>`:'<div class="top-user"><div class="avatar">运</div><span>运行查看员</span></div>'}</div></header><div class="presentation-controls" ${state.presentation?'':'hidden'}>${!production?pendingControlButton():''}<button class="button presentation-exit" data-action="exit-presentation" aria-label="退出全屏">${icon('expand')}退出全屏</button></div>`;}
+function renderHeader(){if(!reviewWorkbench?.active)return renderHomeHeader();if(!options.embeddedShell)return renderStandaloneHeader();return `<header class="topbar embedded-business-toolbar"><button class="button appearance-trigger" data-action="appearance">${icon('grid')}外观</button>${backendMenuButton('button aux-home-icon-button')}<button class="button presentation-trigger" data-action="enter-presentation" aria-label="全屏展示" aria-pressed="${state.presentation}">${icon('expand')}<span class="presentation-trigger-label">全屏</span></button></header><div class="presentation-controls" ${state.presentation?'':'hidden'}><button class="button presentation-exit" data-action="exit-presentation">退出全屏</button></div>`;}
 function monitorFooter(deviceList){
  if(!production)return `<div class="bottom-note"><span>${site().code} · 数据快照 2026-10-14 09:42:18 · 全部设备、告警与位置为演示</span><span>PowerComm / 辅控首页评审 · v2</span></div>`;
  if(state.view==='overview'||(deviceList&&!snapshot.preview))return '';
@@ -1449,12 +1475,11 @@ function openRuntimeTools(){
  const actions=options.onOpenOpsView?[
   {view:'realtime',label:'实时数据',symbol:'chart'},
   {view:'alarms',label:'告警',symbol:'alarm'},
-  {view:'control',label:'控制记录与审批',symbol:'gear'},
   {view:'reports',label:'运行报表',symbol:'list'},
  ]:[];
  if(state.view==='overview')actions.push(...homeMenuGroups().flatMap(group=>group.items));
  if(!actions.length)return;
- modal('运行功能',`<div class="aux-runtime-tools">${actions.map(({view,action,label,symbol})=>`<button type="button" class="aux-runtime-tool" ${view?`data-ops-view="${view}"`:`data-action="${action}"`}>
+ modal('后台菜单',`<div class="aux-runtime-tools">${actions.map(({view,action,label,symbol})=>`<button type="button" class="aux-runtime-tool" ${view?`data-ops-view="${view}"`:`data-action="${action}"`}>
   <span class="aux-runtime-tool-icon" aria-hidden="true">${icon(symbol)}</span>
   <span>${label}</span>${icon('arrow','aux-runtime-tool-arrow')}
  </button>`).join('')}</div>`);

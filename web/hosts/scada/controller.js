@@ -34,6 +34,7 @@ export function mountScadaController({container, views, ...initial}) {
       openRuntimeEngineering: reference => engineering.openRuntimeEngineering(reference),
       openAuxiliaryEngineering: reference => engineering.openAuxiliaryEngineering(reference),
       selectEngineeringView: view => engineering.selectEngineeringView(view),
+      syncAlarmRulesNavigation: () => engineering.syncAlarmRulesNavigation(),
       alarmConfiguration: projectId => engineering.alarmConfiguration(projectId),
       canLeaveAlarmConfiguration: () => engineering.canLeaveAlarmConfiguration(),
     },

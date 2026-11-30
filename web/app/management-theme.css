@@ -7,7 +7,7 @@
 .pc-app-shell .pc-session-tools button{border-radius:7px}
 .pc-app-shell .pc-session-tools button:hover{background:var(--pc-theme-surface-subtle,#edf3fa)}
 .pc-app-shell #logout-button{border:1px solid var(--pc-border);background:var(--pc-theme-surface,#fff);padding:8px 13px}
-.pc-app-shell .pc-business-fixed,.pc-app-shell .pc-business-switch{padding:7px 12px;background:var(--pc-theme-surface-subtle,#edf4fc);border-radius:6px;color:var(--pc-theme-link,#245b97)}
+.pc-app-shell .pc-business-switch{padding:7px 12px;background:var(--pc-theme-surface-subtle,#edf4fc);border-radius:6px;color:var(--pc-theme-link,#245b97)}
 .pc-app-shell .pc-workspace-layout{grid-template-columns:var(--pc-sidebar-width) minmax(0,1fr);min-height:calc(100vh - 68px)}
 .pc-app-shell .pc-app-navigation{padding:22px 12px;background:var(--pc-theme-surface,#fff);border-color:var(--pc-border);gap:10px}
 .pc-app-shell .pc-navigation-business{margin:0 0 2px;padding:0 14px 20px;border-color:var(--pc-border)}
