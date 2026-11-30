@@ -66,7 +66,14 @@ SCADA 和 Forward 均使用独立服务进程，MySQL 使用真实的临时 MySQ
 
 ## 构建与运行
 
-工程发布跳转和运行工作区的桌面回归使用 `npm --prefix tests/e2e run test:workspace`。该命令通过隔离浏览器夹具打开正式入口，验证发布后进入对应点表、实时更新、断线重连及退出清理。依赖安装与源码重建步骤见[程序归档与源码重建](../../packaging/product/REPRODUCE.md)。
+工程发布跳转和运行工作区的桌面回归使用隔离浏览器夹具，覆盖发布后进入对应点表、实时更新、断线重连及退出清理。默认使用 `/usr/bin/google-chrome`，可用 `CHROME_PATH` 指定。
+
+```sh
+npm ci --prefix web
+npm ci --prefix tests/e2e
+npm --prefix tests/e2e run test:workspace
+node --test web/tests/publication-recovery.test.mjs
+```
 
 在仓库根目录执行，以下环境变量由本机依赖位置提供：
 

@@ -65,3 +65,17 @@ python3 /absolute/instance/install/current/share/powercomm/product/runtime.py st
 用户服务模式使用 `systemctl --user status|stop|restart <服务名>`；不要同时用进程控制器再启动一份。日志从 `journalctl --user -u <服务名>` 查看。
 
 当前完整实例新安装实现范围为本机 Linux combined，回环 HTTP；远程首次部署、系统级服务、Windows、HTTPS 安装编排及 v5 一致备份恢复须单独接通和验收。本机候选测试不构成现场控制或长稳证明。
+
+### 程序归档
+
+在源码仓库根目录运行，将示例中的 `package-id` 换成原安装记录里的包号。归档工具根据原清单导出程序、运行库和随包资源。工程数据、配置及凭据按实例备份流程维护。
+
+```sh
+python3 packaging/product/archive_installed_release.py \
+  --release-dir /absolute/instance/install/releases/package-id \
+  --output /absolute/path/live-program.tar.gz
+python3 packaging/product/deploy.py verify --package /absolute/path/live-program.tar.gz
+sha256sum /absolute/path/live-program.tar.gz
+```
+
+恢复所归档的程序版本使用上面的 `deploy.py update`。

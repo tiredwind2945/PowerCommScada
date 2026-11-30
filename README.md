@@ -119,7 +119,7 @@ python3 .build/delivery-artifacts/powercommscada-linux-dev.pyz \
   --port 18080
 ```
 
-新实例在安装时确定业务，完整包和单文件安装器共用这一个入口。既有实例按原安装记录启停、备份和原地更新。 [部署与维护](docs/modules/部署与维护.md) · [本机运维工具](tools/ops/README.md)
+新实例在安装时确定业务，完整包和单文件安装器共用这一个入口。既有实例按原安装记录启停、备份和原地更新。 [运行维护](packaging/product/ONE-CLICK.md#运行维护) · [本机运维工具](tools/ops/README.md)
 
 - **辅控工程备份**在左侧「工程配置」的最后一项「工程备份与还原」中导出已保存草稿或已发布版本。导入 ZIP 后在目标工程创建新草稿，检查并发布后生效。 [工程备份与还原](docs/modules/工程配置与备份.md#辅控工程-zip)
 - **实例级维护备份**按适用环境执行，可将副本恢复到待启用核查状态。 [实例备份与恢复核查](docs/interfaces/普通ZIP备份恢复最小操作说明.md)

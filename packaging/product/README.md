@@ -8,8 +8,6 @@
 
 ## 构建与校验
 
-已部署程序可以导出为可回退的程序归档。固定源码、构建环境和正式入口回归见[程序归档与源码重建](REPRODUCE.md)。
-
 ```sh
 export QT_ROOT=/path/to/Qt/6.10/gcc_64
 cmake --preset linux -DCMAKE_BUILD_TYPE=Release
@@ -21,6 +19,8 @@ python3 packaging/product/deploy.py verify --package /absolute/path/to/package.t
 ```
 
 构建需要 Qt HttpServer、OpenSSL Crypto 等依赖和 ABI 匹配的 QMYSQL 插件。可通过 `POWERCOMMSCADA_QT_SQL_PLUGIN_PATH` 配置插件父目录。目标服务使用包内 Web 资源，安装工具需要 Python 3.10+、OpenSSL CLI 与 Linux 运行依赖。
+
+需要重建指定版本时，按原包的来源清单固定产品与 Framework 修订、工具链和依赖，并使用独立构建目录。构建器支持设置 `SOURCE_DATE_EPOCH`（Unix 秒）以固定包号时间、清单时间和归档元数据。恢复已部署的原有程序字节时，使用先前导出的程序包。 [程序归档](ONE-CLICK.md#程序归档)
 
 2026-10-24 开发包的 Framework App 为0.10，当前匹配矩阵为 `scada-0.1-forward-0.1-app-0.10-external-input1-model6`；实际严格结构检查为 `status=verified`，开发交付仍显式使用上例选项。早期App0.8与矩阵0.7不匹配属于当次环境。`--development-evidence` 仍先执行严格版本/模型/契约摘要检查：严格成功时保留 `status=verified` 与 `releaseCompatibilityVerified=true`；仅在可报告的矩阵/版本/摘要差异时回退，记录实际结构输入、摘要及原因，标记 `status=development-evidence`、`releaseCompatibilityVerified=false`。只要传入此开发选项，`releaseEligible` 始终为 false；模型/协议声明或本仓共享包路径/peer关系等基础错误仍拒绝。不加该选项时默认严格兼容检查，该选项与 `--release` 互斥。精确 Framework Git 修订是正式 `--release` 的额外门禁，不与默认结构兼容检查混同。
 
