@@ -22,10 +22,21 @@ QByteArray workbook(const QJsonObject &task,const QJsonArray &rows,QString *erro
  files.append(QPair<QByteArray,QByteArray>{"_rels/.rels",R"(<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>)"});
  files.append(QPair<QByteArray,QByteArray>{"xl/workbook.xml",QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"说明\" sheetId=\"1\" r:id=\"rId1\"/><sheet name=\"结果\" sheetId=\"2\" r:id=\"rId2\"/><sheet name=\"质量与取值证据\" sheetId=\"3\" r:id=\"rId3\"/></sheets></workbook>").toUtf8()});
  files.append(QPair<QByteArray,QByteArray>{"xl/_rels/workbook.xml.rels",R"(<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/></Relationships>)"});
- QJsonArray metadata;for(auto it=task.begin();it!=task.end();++it)metadata.append(QJsonObject{{"key",it.key()},{"value",it.value()}});
- metadata.append(QJsonObject{{"key","状态说明"},{"value",QStringLiteral("valid=有效；missing=缺数；expired=前值超时；badQuality=质量不合格；historyDisabled=未启用历史；retainedGap=已清理缺口；recoveryGap=恢复证据缺口；replay=恢复补发；runtime=既有运行记录；activated/recovered/acknowledged=发生/恢复/确认")}});
+ const auto kind=task["kind"].toString();
+ const bool eventReport=kind=="alarms"||kind=="soe";
+ QJsonArray metadata;
+ for(auto it=task.begin();it!=task.end();++it){
+  if(eventReport&&it.key()=="toleranceMinutes")continue;
+  metadata.append(QJsonObject{{"key",it.key()},{"value",it.value()}});
+ }
+ metadata.append(QJsonObject{{"key","状态说明"},{"value",QStringLiteral("valid=有效；missing=缺数；expired=前值超时；badQuality=质量不合格；historyDisabled=未启用历史；retainedGap=已清理缺口；nonNumeric=非数值量；recoveryGap=恢复证据缺口；replay=恢复补发；runtime=既有运行记录；activated/recovered/acknowledged=发生/恢复/确认")}});
  const auto generated=QDateTime::fromString(task["generatedAt"].toString(),Qt::ISODateWithMs);if(generated.isValid())metadata.append(QJsonObject{{"key","生成时刻（北京时间）"},{"value",localTime(generated.toSecsSinceEpoch())}});
- metadata.append(QJsonObject{{"key","统计说明"},{"value",QStringLiteral("北京时间；接收/计算时间；每小时取前值；最近坏值不跳过；有效格数不是采集完整率；文本单元格保留精确值；均值保留18位小数")}});
+ if(eventReport){
+  metadata.append(QJsonObject{{"key","事件说明"},{"value",QStringLiteral("北京时间按原接收时间筛选事件，保留原始源时标、质量和来源。")}});
+ }else{
+  metadata.append(QJsonObject{{"key","取值说明"},{"value",QStringLiteral("按北京时间的接收或计算时间，每小时取前值。最近坏值不跳过。文本单元格保留精确值。")}});
+  if(kind=="statistics")metadata.append(QJsonObject{{"key","统计说明"},{"value",QStringLiteral("有效格数不代表采集完整率。均值最多保留18位小数。")}});
+ }
  files.append(QPair<QByteArray,QByteArray>{"xl/worksheets/sheet1.xml",sheet({"项目","内容"},metadata,{"key","value"})});
  files.append(QPair<QByteArray,QByteArray>{"xl/worksheets/sheet2.xml",sheet({"点位ID","名称","单位","时刻","日期","分段","值","状态","有效格数","预期格数","均值","最小值","最小值时间","最大值","最大值时间","记录来源","源时标","质量","节点来源","原修订"},rows,{"pointId","name","unit","time","date","segment","value","status","validSlots","expectedSlots","mean","minimum","minimumTime","maximum","maximumTime","origin","sourceTime","quality","source","configRevision"})});
  QJsonArray evidenceRows;for(auto v:rows){auto row=v.toObject();auto evidence=row["evidence"].toObject();auto hours=evidence.take("hours").toArray();row["evidence"]=evidence;evidenceRows.append(row);for(auto hour:hours)evidenceRows.append(hour);if(evidenceRows.size()>200000)return fail();}

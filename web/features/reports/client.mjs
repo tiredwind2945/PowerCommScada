@@ -1,6 +1,6 @@
 export const supportsReports = business => business === 'auxiliary' || business === 'central';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
-export const reportKinds={hourly:'定时报数',statistics:'遥测日/月统计',alarms:'告警明细',soe:'SOE明细'};
+export const reportKinds={hourly:'整点记录',statistics:'区间统计',alarms:'告警记录',soe:'SOE 记录'};
 export const reportStates={queued:'等待生成',running:'正在生成',completed:'已完成',failed:'失败',cancelled:'已取消',interrupted:'已中断',deleted:'已删除'};
 export function reportValue(value){if(value===null||value===undefined)return '—';if(typeof value!=='object')return String(value);if(value.kind==='singlePoint')return value.value?'1':'0';if(value.kind==='decimal'){let n=BigInt(value.coefficient),negative=n<0n;if(negative)n=-n;let s=String(n).padStart(value.scale+1,'0');if(value.scale)s=s.slice(0,-value.scale)+'.'+s.slice(-value.scale);return (negative?'-':'')+s;}return String(value.value??value.code??'—');}
 export function validateTask(task,projectId,operationId){if(task?.schemaVersion!==1||task.projectId!==projectId||operationId&&task.operationId!==operationId||!reportKinds[task.kind]||!reportStates[task.state]||!Array.isArray(task.pointIds)||task.pointIds.length>100||!Number.isInteger(task.rowCount)||task.rowCount<0||task.rowCount>100000)throw new ScadaApiError(502,'报表返回范围或状态不匹配。');return task;}
