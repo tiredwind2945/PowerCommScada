@@ -40,7 +40,6 @@ export function ForwardRuntimeOverview({channels, configuration, runtime, inputs
         {!rows.length&&<p className="pc-forward-channel-empty" role="status">{loading?'正在读取通道…':error?'通道目录读取失败，请重新读取。':!channels||!configuration?'通道目录尚未核验。':'暂无已配置通道。'}</p>}
       </div>
     </section>
-    <p className="pc-forward-overview-footnote">状态以有效观测为准；观测过期或缺失时显示待核验。转发运行状态不代表接收端已收到数据。</p>
     </div>
   </div>;
 }
