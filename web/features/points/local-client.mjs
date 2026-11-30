@@ -1,5 +1,5 @@
 import {createLocalForwardClient,LocalForwardError} from '../project/local-forward-client.mjs';
-import {nextPointAddresses,pointAddressGroup} from './point-entry.mjs';
+import {maintenancePointKind,maintenancePointKinds,nextPointAddresses,pointAddressGroup} from './point-entry.mjs';
 const nodeId='local-node';
 const abort=signal=>{if(signal?.aborted)throw new DOMException('已取消读取','AbortError');};
 const conflict=()=>new LocalForwardError('配置已变化，请重新读取后操作。',{status:409,code:'GENERATION_CONFLICT'});
@@ -27,11 +27,11 @@ export function createLocalPointClient({csrfToken},fetchImpl) {
  async function page(_revision,{pageNumber=1,pageSize=50,channelId='',text='',kind='',expectedRevisionRowVersion}={},signal){
    abort(signal);const s=await local.directory(signal);abort(signal);
    if(expectedRevisionRowVersion&&s.generation!==expectedRevisionRowVersion)throw conflict();
-   if(!['','signal','measurement'].includes(kind))throw Error('点类型筛选无效。');
+   if(kind&&!maintenancePointKinds.some(([key])=>key===kind))throw Error('点类型筛选无效。');
    const result=await local.catalog({generation:s.generation,sha256:s.sha256,limit:String(pageSize),pageNumber:String(pageNumber),channelId,q:text,kind,searchFields:'nameId'},signal);abort(signal);
    if(result.generation!==s.generation||result.sha256!==s.sha256)throw conflict();
    const data=result.catalog,totalPages=Math.max(1,Math.ceil(data?.count/pageSize));
-   if(!data||!Number.isSafeInteger(data.count)||data.count<0||!Number.isSafeInteger(data.pageNumber)||data.pageNumber<1||data.pageNumber>totalPages||!Array.isArray(data.points)||data.points.length>pageSize||data.points.some(p=>kind==='signal'?!['single_point','double_point'].includes(p.type):kind==='measurement'&&p.type!=='analog')||typeof data.afterPointId!=='string'||!(data.nextAfterPointId===null||typeof data.nextAfterPointId==='string'))throw Error('采集点表响应无效。');
+   if(!data||!Number.isSafeInteger(data.count)||data.count<0||!Number.isSafeInteger(data.pageNumber)||data.pageNumber<1||data.pageNumber>totalPages||!Array.isArray(data.points)||data.points.length>pageSize||kind&&data.points.some(p=>maintenancePointKind(p.type)!==kind)||typeof data.afterPointId!=='string'||!(data.nextAfterPointId===null||typeof data.nextAfterPointId==='string'))throw Error('采集点表响应无效。');
    return {revisionRowVersion:s.generation,points:data.points.map(p=>pointView(p,s.generation)),afterPointId:data.afterPointId,nextAfterPointId:data.nextAfterPointId,pageNumber:data.pageNumber,pageSize,totalCount:data.count,totalPages};
  }
  async function get(_revision,id,signal){const s=await read(signal),point=s.configuration.points.find(p=>p.id===id);if(!point)throw new LocalForwardError('点位不存在。',{status:404,code:'POINT_NOT_FOUND'});return pointView(point,s.generation);}

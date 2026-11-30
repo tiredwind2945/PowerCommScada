@@ -658,7 +658,8 @@ DbResult<PublishedConfigurationPage> MySqlEngineeringSetupRepository::publishedP
             ||!validId(filter.afterPointId)||!validId(filter.channelId)||!validId(filter.equipmentId)
             ||!validText||filter.limit<1||filter.limit>100||(!filter.afterPointId.isEmpty()&&!filter.expectedRevisionRowVersion)
             ||filter.pageNumber<0||(filter.pageNumber&&!filter.afterPointId.isEmpty())||(filter.lastPage&&!filter.pageNumber)
-            ||(!filter.pointKind.isEmpty()&&(!filter.pageNumber||(filter.pointKind!=u"signal"&&filter.pointKind!=u"measurement"))))
+            ||(!filter.pointKind.isEmpty()&&(!filter.pageNumber||(filter.pointKind!=u"signal"
+                &&filter.pointKind!=u"measurement"&&filter.pointKind!=u"other"))))
             reject(DbErrorCode::InvalidData,QStringLiteral("点目录分页条件无效"),QStringLiteral("ENGINEERING_PAGE_INVALID"));
         m_impl->query(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
         Transaction transaction(m_impl->db);
@@ -684,6 +685,7 @@ DbResult<PublishedConfigurationPage> MySqlEngineeringSetupRepository::publishedP
         }
         if(filter.pointKind==u"signal")where+=QStringLiteral(" AND point_type IN ('single_point','double_point')");
         if(filter.pointKind==u"measurement")where+=QStringLiteral(" AND point_type='analog'");
+        if(filter.pointKind==u"other")where+=QStringLiteral(" AND point_type NOT IN ('single_point','double_point','analog')");
         if(!filter.channelId.isEmpty()){
             // Binding objects are encoded canonically; use JSON membership,
             // never text matching against the serialized input document.

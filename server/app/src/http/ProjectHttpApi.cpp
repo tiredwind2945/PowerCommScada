@@ -731,7 +731,7 @@ std::optional<project::DraftPointListRequest> parseDraftPointList(
             if (!okay || !result.expectedRevisionRowVersion
                 || QString::number(result.expectedRevisionRowVersion) != field.second) return std::nullopt;
         } else if (field.first == u"kind") {
-            if(field.second!=u"signal"&&field.second!=u"measurement")return std::nullopt;
+            if(field.second!=u"signal"&&field.second!=u"measurement"&&field.second!=u"other")return std::nullopt;
             result.pointKind=field.second;
         } else if (field.first == u"text") {
             for (const auto ch : field.second) if (ch.isNull() || ch.unicode() < 32) return std::nullopt;

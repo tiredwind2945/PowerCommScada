@@ -77,6 +77,8 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 
 新增只读 `GET /api/v1/engineering/published/page`，响应见 `published-configuration-page.schema.json`。必填 `projectId/revisionId`；可选 `limit`（1～100，默认50）、`afterPointId`、`channelId`、`equipmentId`、`text`（最多128字符，点ID/点名不区分大小写的字面包含）、`expectedRevisionRowVersion`。游标请求必须携带原页修订行版本；过滤条件共同生效。按稳定 pointId 排序，读取 limit+1 行前探，nextAfterPointId 为最后返回的点ID或 null，不把本页当作完整目录。
 
+编号分页请求可带 `kind=signal|measurement|other`，分别匹配单点或双点遥信、模拟量遥测以及其余采集点类型。
+
 读取同一数据库快照中的工程、已发布修订、通道、设备目录、总点数和本页点。上限10万配置点、256通道、既有2MiB设备目录；响应总预算4MiB。设备过滤只使用该修订目录中的实际绑定，未知设备/通道返回不存在，不退回全工程。状态含义随点返回，源值类型保持。拒绝草稿、旧已发布版本和行版本变化，逐请求同一角色绑定授权及最终出站重查与旧接口相同。不读取工程原文件、生成来源或画面正文；不全量装载逻辑点再做分页。
 
 分页能力不改变导入、生成、转发、运行分区预算，不构成10万点采集转发容量验收。

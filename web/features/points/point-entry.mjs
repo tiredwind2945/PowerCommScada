@@ -3,6 +3,12 @@ import {defaultPoint,pointTypeLabel} from '../../shared/point-ui/model.mjs';
 export const maintenancePointTypeLabel=type=>type==='single_point'?'单点遥信':type==='double_point'?'双点遥信':pointTypeLabel(type);
 export const pointAddressGroup=type=>['single_point','double_point'].includes(type)?'signal':type==='analog'?'measurement':type;
 
+export const maintenancePointKinds = [['signal', '遥信'], ['measurement', '遥测'], ['other', '其他']];
+export function maintenancePointKind(type) {
+  const group = pointAddressGroup(type);
+  return ['signal', 'measurement'].includes(group) ? group : 'other';
+}
+
 export function nextPointAddresses(points) {
   const result={};
   for(const point of points){

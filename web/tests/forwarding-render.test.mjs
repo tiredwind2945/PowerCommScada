@@ -128,9 +128,12 @@ test('central forwarding lists real targets and their selected point counts', ()
   assert.equal(auxiliary, markup, 'auxiliary uses the same target table');
 });
 
-test('forward point toolbar keeps type and name or ID search without batch actions', () => {
-  const markup=render(ForwardPointSelection,{selected:{protocol:'iec104Server',destinationId:'d1',nodeId:'n1'},mappings:[],client:{},page:{revisionRowVersion:'1'},visible:true,editable:true});
-  assert.match(markup,/aria-label="点类型筛选"/);assert.match(markup,/>遥信<\/option>/);assert.match(markup,/>遥测<\/option>/);assert.doesNotMatch(markup,/>全部类型<\/option>/);assert.match(markup,/<option value="signal" selected="">遥信<\/option>/);
-  assert.match(markup,/placeholder="搜索名称或点位 ID"/);assert.match(markup,/>搜索<\/button>/);assert.match(markup,/aria-label="重新读取点表"/);assert.match(markup,/>添加点<\/button>/);
+test('forward point toolbar uses tabs for present types and keeps name or ID search', () => {
+  const mappings=[{mappingId:'m1',sourcePointId:'p1',expectedPointType:'analog',iec104Address:{ioa:1}}];
+  const markup=render(ForwardPointSelection,{selected:{protocol:'iec104Server',destinationId:'d1',nodeId:'n1'},mappings,client:{},page:{revisionRowVersion:'1'},visible:true,editable:true});
+  assert.match(markup,/class="pc-data-type-tabs pc-tabs" role="tablist" aria-label="转发点类型"/);
+  assert.match(markup,/aria-selected="true"[^>]*>.*遥测<\/button>/);
+  assert.doesNotMatch(markup,/遥信<\/button>|全部类型|转发点表|aria-label="重新读取点表"/);
+  assert.match(markup,/placeholder="搜索名称或点位 ID"/);assert.match(markup,/>搜索<\/button>/);assert.match(markup,/>添加点<\/button>/);
   assert.doesNotMatch(markup,/aria-label="采集通道筛选"|aria-label="转发点启用状态"|批量编号|批量启用|批量停用|移除所选|取消勾选|勾选本页/);
 });

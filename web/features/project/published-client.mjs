@@ -1,6 +1,7 @@
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {channelView} from '../channels/scada-client.mjs';
 import {pointView} from '../points/scada-client.mjs';
+import {maintenancePointKind, maintenancePointKinds} from '../points/point-entry.mjs';
 import {validateClient} from '@powercomm/channel-ui/model';
 import {validatePoint} from '@powercomm/point-ui/model';
 import {validId, validVersion, validateDirectory} from '../equipment/model.mjs';
@@ -58,7 +59,7 @@ export function validatePublishedPage(body, projectId, revisionId, options = {})
   if (equipmentId && !device) fail();
   for (const point of result.points) {
     if (point.id <= (pageAfter || afterPointId) || channelId && !point.inputs.some(input => input.channelId === channelId) ||
-        kind === 'signal' && !['single_point', 'double_point'].includes(point.type) || kind === 'measurement' && point.type !== 'analog' ||
+        kind && maintenancePointKind(point.type) !== kind ||
         device && !device.pointBindings.some(binding => binding.pointId === point.id)) fail();
   }
   return {...result, directory, pointCount, nextAfterPointId, filter,
@@ -66,14 +67,14 @@ export function validatePublishedPage(body, projectId, revisionId, options = {})
 }
 
 export function createPublishedPageClient({projectId, revisionId}, fetcher = globalThis.fetch) {
-  const request = createScadaRequester(fetcher);
+  const request = createScadaRequester(fetcher, {retryBusyReads: true});
   return {async read(options = {}, signal) {
     const {afterPointId = '', channelId = '', equipmentId = '', text = '', limit = 50, expectedRevisionRowVersion = '', pageNumber, kind = ''} = options;
     if (!validId(projectId) || !validId(revisionId) || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
         [afterPointId, channelId, equipmentId].some(id => id && !validId(id)) ||
         typeof text !== 'string' || text.length > 128 || /[\u0000-\u001f]/u.test(text) ||
         expectedRevisionRowVersion && (!validVersion(expectedRevisionRowVersion) || expectedRevisionRowVersion === '0') ||
-        afterPointId && !expectedRevisionRowVersion || !['','signal','measurement'].includes(kind) ||
+        afterPointId && !expectedRevisionRowVersion || kind && !maintenancePointKinds.some(([key]) => key === kind) ||
         (pageNumber === undefined ? kind : afterPointId || (pageNumber !== 'last' &&
           (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > 2147483647)))) fail();
     const query = new URLSearchParams({projectId, revisionId, limit: String(limit)});

@@ -258,7 +258,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
         }else if(mode==Mode::PublishedPage&&item.first=="page"){
             quint64 value=0;valid=item.second=="last"||(version(item.second,&value)&&value<=quint64(std::numeric_limits<int>::max()));
         }else if(mode==Mode::PublishedPage&&item.first=="kind"){
-            valid=item.second=="signal"||item.second=="measurement";
+            valid=item.second=="signal"||item.second=="measurement"||item.second=="other";
         }else if(paged&&(item.first=="limit"||item.first=="expectedRevisionRowVersion"||item.first=="expectedTaskRowVersion"||item.first=="afterRow")){
             quint64 value=0;valid=version(item.second,&value)&&(item.first!="limit"||value<=100)&&(item.first!="afterRow"||value<=200000);
         }

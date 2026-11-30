@@ -1054,6 +1054,7 @@ QString pointListFilter(QStringView channelId, QStringView search, QStringView k
             " ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin)");
     if(kind==u"signal")sql+=" AND p.point_type IN ('single_point','double_point')";
     if(kind==u"measurement")sql+=" AND p.point_type='analog'";
+    if(kind==u"other")sql+=" AND p.point_type NOT IN ('single_point','double_point','analog')";
     return sql;
 }
 void bindPointListFilter(QSqlQuery &query, QStringView channelId, QStringView search)
@@ -1122,7 +1123,7 @@ DbResult<project::LogicalPointPage> MySqlLogicalPointRepository::pageInChannel(
     const auto search = text.toString().trimmed();
     if (revisionId.isEmpty() || revisionId.size() > 64 || channelId.size() > 64
         || search.size() > 128 || pageNumber < 1 || pageSize < 1 || pageSize > 100
-        || (!kind.isEmpty()&&kind!=u"signal"&&kind!=u"measurement"))
+        || (!kind.isEmpty()&&kind!=u"signal"&&kind!=u"measurement"&&kind!=u"other"))
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("逻辑点分页参数无效"), QStringLiteral("POINT_PAGE_INVALID")));
     QSqlQuery count(m_impl->database);

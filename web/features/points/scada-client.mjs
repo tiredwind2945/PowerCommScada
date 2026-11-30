@@ -1,5 +1,6 @@
 import {ScadaApiError as PointApiError, createScadaRequester} from '../../shared/http/scada-http.mjs';
 import {validatePoint} from '@powercomm/point-ui/model';
+import {maintenancePointKind, maintenancePointKinds} from './point-entry.mjs';
 export {PointApiError};
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const allTypes = ['single_point', 'double_point', 'analog', 'counter', 'enumeration', 'text'];
@@ -12,9 +13,9 @@ export function pointView(point) {
 const pointValid = point => point && validVersion(point.rowVersion) && Array.isArray(point.iec104Inputs) &&
   !validatePoint(pointView(point), {allowEmptyInputs: true, typeOptions: allTypes.map(value => ({value}))});
 export function createScadaPointClient({projectId, csrfToken}, fetcher = globalThis.fetch) {
-  const request = createScadaRequester(fetcher);
+  const request = createScadaRequester(fetcher, {retryBusyReads: true});
   async function readList(revisionId,{afterPointId='',channelId='',text='',numbered=false,pageNumber=1,pageSize=50,expectedRevisionRowVersion,kind=''}={},signal){
-    if(!['','signal','measurement'].includes(kind)||kind&&!numbered||numbered&&afterPointId||!Number.isInteger(pageSize)||pageSize<1||pageSize>100
+    if(kind&&(!numbered||!maintenancePointKinds.some(([key])=>key===kind))||numbered&&afterPointId||!Number.isInteger(pageSize)||pageSize<1||pageSize>100
       ||numbered&&pageNumber!=='last'&&(!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>2147483647)
       ||expectedRevisionRowVersion&&!validVersion(expectedRevisionRowVersion))throw new PointApiError(400,'点表分页参数无效。');
       const query = new URLSearchParams({projectId, revisionId, limit: String(pageSize)});
@@ -44,7 +45,7 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
       }
       let previous = numbered?body.afterPointId||'':afterPointId;
       for (const point of body.points) {
-        if ((kind==='signal'&&!['single_point','double_point'].includes(point.type)||kind==='measurement'&&point.type!=='analog')||point.pointId <= previous || (channelId && !point.iec104Inputs.some(input => input.channelId === channelId)))
+        if (kind&&maintenancePointKind(point.type)!==kind || point.pointId <= previous || (channelId && !point.iec104Inputs.some(input => input.channelId === channelId)))
           throw new PointApiError(502, '点表分页或通道范围异常，请重新读取。');
         previous = point.pointId;
       }

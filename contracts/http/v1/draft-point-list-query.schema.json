@@ -39,7 +39,8 @@
     "kind": {
       "enum": [
         "signal",
-        "measurement"
+        "measurement",
+        "other"
       ]
     }
   },
