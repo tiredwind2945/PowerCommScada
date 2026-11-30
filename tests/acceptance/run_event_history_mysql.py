@@ -66,7 +66,9 @@ def run(args):
             env.pop("POWERCOMMSCADA_TEST_RETENTION_COMMIT_MODE", None)
             env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
                        POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
-            subprocess.run([str(binary)], env=env, check=True, timeout=180)
+            automatic_slot = "realMySqlAutomaticHistoryCleanup"
+            slots = [automatic_slot] if args.automatic_only else []
+            subprocess.run([str(binary), *slots], env=env, check=True, timeout=180)
             evidence_dir = Path(args.evidence_dir).resolve() if args.evidence_dir else root / "commit-evidence"
             evidence_dir.mkdir(parents=True, exist_ok=True)
             cases = (
@@ -75,6 +77,9 @@ def run(args):
                 ("producer_retire", "producer_inputs", "realMySqlProducerBatchRetireCommitUnknown"),
                 ("producer_barrier_enqueue", "producer_inputs", "realMySqlProducerBarrierEnqueueCommitUnknown"),
             )
+            if args.automatic_only:
+                cases = ()
+            cases += (("automatic_history", "automatic_history", automatic_slot),)
             for phase, selection, test_slot in cases:
                 for mode in ("before_commit", "after_commit"):
                     evidence = evidence_dir / (phase + "_" + mode + ".json")
@@ -85,6 +90,10 @@ def run(args):
                     proxy = ScopeCommitProxy(port, mode, evidence, installation=1, selection=selection)
                     try:
                         fault_env = dict(env, POWERCOMMSCADA_TEST_RETENTION_PROXY_PORT=str(proxy.port), POWERCOMMSCADA_TEST_RETENTION_COMMIT_MODE=mode)
+                        if selection == "automatic_history":
+                            case_database = database + "_" + mode
+                            subprocess.run(client + ["-e", f"CREATE DATABASE {case_database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"], check=True, timeout=10)
+                            fault_env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = case_database
                         subprocess.run([str(binary), test_slot], env=fault_env, check=True, timeout=90)
                         proof = json.loads(evidence.read_text())
                         if (proof.get("selection") != selection or not proof.get("faultFired")
@@ -114,6 +123,7 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
+    parser.add_argument("--automatic-only", action="store_true", help="Run only automatic history retention, including its COMMIT recovery tests")
     parser.add_argument("--evidence-dir", help="Fresh directory for retained COMMIT fault proof JSON")
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")

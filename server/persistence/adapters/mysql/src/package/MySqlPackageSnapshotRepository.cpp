@@ -1,3 +1,4 @@
+#include "powercommscada/project/AutomaticHistoryPackageCodec.h"
 #include "PackageSnapshotPrivate.h"
 #include "InstanceStoragePrivate.h"
 #include "InstanceStorageImagePrivate.h"
@@ -135,7 +136,23 @@ PackageSnapshotResult captureCurrentStorage(QSqlDatabase &db,const PackageSnapsh
     for (const auto &sql : brokenReferences)
         c.scan(sql, [&](QSqlQuery &) { fail(QStringLiteral("PACKAGE_SNAPSHOT_REFERENCE_INCOMPLETE")); });
     captureForwardNodes(c); captureStatistics(c); captureReports(c); captureEngineering(c); captureCalculations(c); capturePublicationBatches(c); captureEquipmentScope(c); captureIdentity(c); captureData(c); captureHistoryRetention(c); captureRetentionTasks(c); captureRuntime(c); captureRecoveryObservations(c); captureObservationMono(c); capturePackageJobs(c); captureRecoveryIsolation(c);
+    c.scan(QStringLiteral("SELECT project_id,revision_id,authorized_by,retention_days,enabled,cursor_point_id,"
+        "last_batch_id,next_eligible_at,last_success_at,deleted_rows FROM history_automatic_cleanup ORDER BY project_id"), [&](QSqlQuery &q) {
+        const auto projectId=q.value(0).toString(), revision=q.value(1).toString();
+        const auto optionalTime=[&](int index) {
+            return q.value(index).isNull() ? QJsonValue(QJsonValue::Null) : QJsonValue(utc(q.value(index)).toString(Qt::ISODateWithMs));
+        };
+        const QJsonObject record{{"schemaVersion",1},{"projectId",projectId},{"revisionId",revision},
+            {"authorizedBy",q.value(2).toString()},{"retentionDays",q.value(3).toInt()},{"enabled",q.value(4).toBool()},
+            {"cursorPointId",q.value(5).toString()},{"lastBatchId",q.value(6).toString()},
+            {"nextEligibleAt",optionalTime(7)},{"lastSuccessAt",optionalTime(8)},
+            {"deletedRows",QString::number(q.value(9).toULongLong())}};
+        require(c.projectIndex.contains(projectId) && project::AutomaticHistoryPackageCodec::valid(record),
+            QStringLiteral("PACKAGE_AUTOMATIC_HISTORY_INVALID"));
+        c.write(QStringLiteral("history.automaticCleanup"),QJsonDocument(record).toJson(QJsonDocument::Compact));
+    });
     const QMap<QString,QString> directCoverage{
+        {"history_automatic_cleanup","history.automaticCleanup"},
         {"equipment_statistics_runs","statistics.runs"},
         {"equipment_statistics_batches","statistics.batches"},
         {"equipment_statistics_intervals","statistics.intervals"},

@@ -574,6 +574,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{65, QStringLiteral("0065-equipment-statistics"), MigrationPhase::Expand,
         statisticsStatements, QStringLiteral("保存设备统计分段、原始输入、水位与累计；迁移和恢复不自动启用统计或继续旧状态计时"), true});
+    const auto automaticHistory = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0066_history_automatic_cleanup.sql"));
+    if (!automaticHistory) return DbResult<QVector<MigrationDefinition>>::failure(automaticHistory.error());
+    migrations.push_back(MigrationDefinition{66, QStringLiteral("0066-history-automatic-cleanup"), MigrationPhase::Expand,
+        {automaticHistory.value()}, QStringLiteral("新增发布授权与自动清理水位存储，既有工程保持关闭"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

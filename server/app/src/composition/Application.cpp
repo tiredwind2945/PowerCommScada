@@ -52,6 +52,7 @@
 #include "powercommscada/app/RealtimePointSetWebSocketApi.h"
 #include "powercommscada/app/RuntimeCatalogHttpApi.h"
 #include "powercommscada/app/HistoryQueryHttpApi.h"
+#include "powercommscada/app/AutomaticHistoryCleanup.h"
 #include "powercommscada/app/ReportHttpApi.h"
 #include "powercommscada/app/RecoveryObservationComposition.h"
 #include "powercommscada/app/HistoryEventComposition.h"
@@ -758,6 +759,7 @@ bool Application::start(QString *error)
     if (m_equipmentScopeHttpApi) m_equipmentScopeHttpApi->resume();
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->resume();
     if (m_systemInfoService) m_systemInfoService->start();
+    if (m_automaticHistoryCleanup) m_automaticHistoryCleanup->start();
     if (m_reportHttpApi) m_reportHttpApi->resume();
     if (m_screenHttpApi) m_screenHttpApi->resume();
     if (m_equipmentHttpApi) m_equipmentHttpApi->resume();
@@ -869,6 +871,7 @@ void Application::stopServices()
     // 先关闭外部入口，再按依赖顺序排空队列并收集审计缺口。
     m_transport->stop();
     if (m_systemInfoService) m_systemInfoService->stop();
+    if (m_automaticHistoryCleanup) m_automaticHistoryCleanup->stop();
     m_performanceTimer.stop();
     if(m_nodeTrustRuntime)m_nodeTrustRuntime->stop();
     if(m_scopeRuntime)m_scopeRuntime->stop();
@@ -1194,7 +1197,9 @@ void Application::registerRoutes()
             ? QFileInfo(m_config.businessSelection.directory).absolutePath()
             : (!m_config.auditJournal.directory.isEmpty() ? QFileInfo(m_config.auditJournal.directory).absolutePath() : QString{});
         m_systemInfoService=std::make_unique<SystemInfoService>(systemDataDirectory,m_config.auditJournal.directory);
-        m_systemInfoHttpApi=std::make_unique<SystemInfoHttpApi>(*m_authentication,*m_systemInfoService);
+        m_systemInfoHttpApi=std::make_unique<SystemInfoHttpApi>(*m_authentication,*m_systemInfoService,[this] {
+            return m_automaticHistoryCleanup ? m_automaticHistoryCleanup->status() : QJsonObject{};
+        });
         m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/system/info"),[this](const transport::HttpRequest &r){return m_systemInfoHttpApi->read(r,false);});
         m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/system/metrics"),[this](const transport::HttpRequest &r){return m_systemInfoHttpApi->read(r,true);});
         persistence::mysql::MySqlProbeConfig archiveTarget;archiveTarget.host=m_config.identity.mysql.host;archiveTarget.port=m_config.identity.mysql.port;archiveTarget.databaseName=m_config.identity.mysql.databaseName;

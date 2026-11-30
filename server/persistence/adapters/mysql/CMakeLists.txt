@@ -438,7 +438,7 @@ target_sources(powercommscada_persistence_mysql PRIVATE
     src/package/MySqlInstanceInstallation.cpp)
 
 set(_statistics_migrations)
-foreach(_file IN ITEMS 0065_01_runs.sql 0065_02_batches.sql 0065_03_intervals.sql 0065_04_edges.sql 0065_05_totals.sql)
+foreach(_file IN ITEMS 0065_01_runs.sql 0065_02_batches.sql 0065_03_intervals.sql 0065_04_edges.sql 0065_05_totals.sql 0066_history_automatic_cleanup.sql)
     set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _statistics_migrations "${_event_migrations}/${_file}")
 endforeach()

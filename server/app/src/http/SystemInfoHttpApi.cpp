@@ -20,7 +20,12 @@ QFuture<transport::HttpResponse> SystemInfoHttpApi::read(const transport::HttpRe
         const auto now=QDateTime::currentDateTimeUtc();const auto age=result.evaluatedAtUtc.msecsTo(now);
         if(!result.succeeded()||!result.evaluatedAtUtc.isValid()||age<0||age>2000||!lease->usable(stamp))return unavailableResponse(context,false);
         if(!canReadSystemInfo(*result.success,now))return publicError(context,403,"SYSTEM_INFO_ACCESS_DENIED",QStringLiteral("无权查看系统信息"));
-        auto response=transport::HttpResponse::json(metrics?m_service.metrics(minutes):m_service.info());disableCaching(&response);
+        auto body=metrics?m_service.metrics(minutes):m_service.info();
+        if (metrics && m_cleanupStatus) {
+            const auto cleanup = m_cleanupStatus();
+            if (!cleanup.isEmpty()) body.insert("historyCleanup",cleanup);
+        }
+        auto response=transport::HttpResponse::json(body);disableCaching(&response);
         if(!lease->usable(stamp))return unavailableResponse(context,false);
         return response;
     });

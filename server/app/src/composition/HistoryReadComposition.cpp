@@ -7,6 +7,8 @@
 #include "powercommscada/persistence/mysql/MySqlHistoryRetentionRepository.h"
 #include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
 #include <QUuid>
+#include <QDir>
+#include <QStorageInfo>
 
 #include <utility>
 
@@ -105,4 +107,34 @@ HistoryQueryHttpApi::RetentionTaskFactory createMySqlHistoryRetentionTaskBackend
         return created?R::success(created.takeValue()):R::failure(created.error());
     };
 }
+AutomaticHistoryCleanup::Backend createMySqlAutomaticHistoryCleanup(
+    const AppConfig::IdentitySettings &settings, std::shared_ptr<const ISecretProvider> secrets, QString managedDataDirectory)
+{
+    return [settings,secrets=std::move(secrets),directory=std::move(managedDataDirectory)]
+        (QStringView batchId,bool reconcile,bool probeDisk) -> persistence::DbResult<QJsonObject> {
+        using R = persistence::DbResult<QJsonObject>;
+        const MySqlConnectionParameters conn(settings,secrets.get());
+        if (!conn) return R::failure(historyConnectionError(conn.status));
+        auto repository = persistence::mysql::MySqlRetentionTaskRepository::connect(conn.config,conn.password);
+        if (!repository) return R::failure(repository.error());
+        auto result = repository.value()->automaticCleanup(batchId,reconcile);
+        if (!result || !probeDisk) return result;
+        QJsonObject disk{{"state","unobservable"}};
+        if (!directory.isEmpty() && conn.config.host == QStringLiteral("127.0.0.1")) {
+            const auto datadir = repository.value()->automaticCleanupDataDirectory();
+            if (datadir && QDir::cleanPath(datadir.value()) == QDir::cleanPath(directory)) {
+                QStorageInfo volume(directory);
+                if (volume.isValid() && volume.isReady() && volume.bytesTotal() > 0 && volume.bytesAvailable() >= 0) {
+                    const auto percent = 100.0 * double(volume.bytesAvailable()) / double(volume.bytesTotal());
+                    disk = {{"state",percent<5?"critical":percent<15?"warning":"ok"},
+                        {"availablePercent",percent},{"availableBytes",QString::number(volume.bytesAvailable())}};
+                }
+            }
+        }
+        auto sample = result.takeValue();
+        sample.insert("mysqlDisk",disk);
+        return R::success(std::move(sample));
+    };
+}
+
 }

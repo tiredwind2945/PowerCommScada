@@ -223,11 +223,22 @@ DbResult<IndependentInstanceInstallation> MySqlInstanceInstallation::install(con
         db.close();db.setDatabaseName(candidate);require(db.open(config.username,password.toString()),"INSTANCE_INSTALL_CONNECT_FAILED");
         command(db,"SET time_zone='+00:00'");command(db,"SET SESSION information_schema_stats_expiry=0");
         command(db,"SET SESSION sql_mode='STRICT_ALL_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
-        const auto expected=schema(db);const auto tables=image.value("tables").toArray();require(tables.size()==expected.size(),"INSTANCE_STORAGE_SCHEMA_MISMATCH");
+        const auto expected=schema(db);
+        auto sourceTables=expected;
+        if (canonical.value("sourceSchemaVersion")==QJsonValue(65) && version==66) {
+            for (qsizetype index=0; index<sourceTables.size(); ++index) {
+                if (sourceTables[index].toObject().value("name")==QJsonValue("history_automatic_cleanup")) {
+                    sourceTables.removeAt(index);
+                    break;
+                }
+            }
+        }
+        const auto tables=image.value("tables").toArray();
+        require(tables.size()==sourceTables.size(),"INSTANCE_STORAGE_SCHEMA_MISMATCH");
         QSet<QString> declared{"catalog.json"};quint64 allBytes=0,allCount=0;
         for(int i=0;i<tables.size();++i) {
             auto t=tables[i].toObject();for(const auto *field:{"segments","count","bytes","sha256","nextSequence"})t.remove(field);
-            require(t==expected[i].toObject()&&tables[i].toObject().size()==10,"INSTANCE_STORAGE_SCHEMA_MISMATCH");
+            require(t==sourceTables[i].toObject()&&tables[i].toObject().size()==10,"INSTANCE_STORAGE_SCHEMA_MISMATCH");
             const auto original=tables[i].toObject();bool sequenceColumn=false;
             for(const auto &column:t.value("columns").toArray())sequenceColumn|=column.toObject().value("extra")=="auto_increment";
             require(original.value("nextSequence").isString(),"INSTANCE_STORAGE_SEQUENCE_INVALID");
@@ -299,6 +310,8 @@ DbResult<IndependentInstanceInstallation> MySqlInstanceInstallation::install(con
             require(item.value("recordCount")==QString::number(counts.value(id))&&item.value("bytes")==QString::number(sizes.value(id))
                 &&item.value("sha256")==QString::fromLatin1(hashes.at(id)->result().toHex()),"INSTANCE_INSTALL_CODEC_READBACK_MISMATCH");
         }
+        // Verify the original backup bytes before stripping execution authority.
+        command(db,"UPDATE history_automatic_cleanup SET enabled=0 WHERE enabled=1");
         receipt->update("committing");command(db,"COMMIT");
         for(const auto &v:tables) {
             const auto t=v.toObject();const auto next=t.value("nextSequence").toString();

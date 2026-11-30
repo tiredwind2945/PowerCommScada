@@ -102,6 +102,7 @@ add_library(powercommscada_app STATIC
     src/http/PointDiagnosticsHttpApi.cpp
     src/http/HistoryQueryHttpApi.cpp
     src/composition/HistoryReadComposition.cpp
+    src/runtime/AutomaticHistoryCleanup.cpp
     src/composition/RecoveryObservationComposition.cpp
     src/http/RealtimePointWebSocketApi.cpp
     src/runtime/PointCheckpointService.cpp

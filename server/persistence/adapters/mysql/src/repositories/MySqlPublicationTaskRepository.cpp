@@ -8,6 +8,7 @@
 #include <QCryptographicHash>
 #include "../infrastructure/EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
+#include "../infrastructure/AutomaticHistoryPublicationPrivate.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/project/PublicationBatch.h"
@@ -409,7 +410,15 @@ DbResult<project::PublicationTask>
 MySqlPublicationTaskRepository::createPendingFromStoredForDispatch(
     const project::PublicationTaskCreationRequest &request, QStringView initiatedBy)
 {
-    return createPendingFromStoredImpl(request,initiatedBy,false);
+    const auto &context = request.auditContext;
+    if (context.sessionId.isEmpty() || !context.authzVersion)
+        return createPendingFromStoredImpl(request,initiatedBy,false);
+    equipment::ScopeAuthorization actor;
+    actor.actorUserId = initiatedBy.toString();
+    actor.sessionId = context.sessionId;
+    actor.authzVersion = context.authzVersion;
+    actor.publicationAllowed = true;
+    return createPendingFromStoredImpl(request,initiatedBy,false,nullptr,&actor);
 }
 
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPendingAuthorizedBounded(
@@ -605,6 +614,9 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
             QStringLiteral("发布来源草稿已变化"),
             QStringLiteral("PUBLICATION_TASK_SOURCE_CONFLICT")));
     revision.finish();
+    const auto cleanupAuthorization = automatic_history::applyPublication(m_impl->database,
+        artifact.projectId, artifact.revisionId, activeRevision, actor ? *actor : equipment::ScopeAuthorization{}, false);
+    if (!cleanupAuthorization) return fail(cleanupAuthorization.error());
     QSqlQuery storedArtifact(m_impl->database);
     if(bundle) {
         const auto planBytes=PowerComm::ForwardWire::encodeRuntimePartitionPlan(bundle->plan);
@@ -1562,6 +1574,9 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     const auto finalScopeAuthorization=MySqlEquipmentScopeRepository::validateInstallationAuthorizationInTransaction(
         m_impl->database,projectId,revisionId,publicationId,[actor]{return actor;});
     if(!finalScopeAuthorization)return fail(finalScopeAuthorization.error());
+    const auto cleanupAuthorization = automatic_history::applyPublication(m_impl->database,
+        projectId, revisionId, activeRevision, actor, true);
+    if (!cleanupAuthorization) return fail(cleanupAuthorization.error());
 
     if (!m_impl->database.commit())
         return Result::failure(error(DbErrorCode::CommitResultUnknown,

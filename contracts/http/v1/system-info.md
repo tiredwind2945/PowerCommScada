@@ -33,3 +33,6 @@ metrics：
 文件读取每项不超过 1 MiB，文件系统最多 32、块设备/网卡各 64、温度 32、服务进程 16、进程身份扫描最多 4096。只读取固定的 proc/sys 源与服务配置目录。Forward 必须是本机、与 Scada 同一已安装二进制目录的可核验可执行文件，并且 `--data-dir` 精确匹配标准部署中 Scada 数据目录旁的 forward 目录；无法证明同一部署时不列出，不枚举其他应用进程详情；PID 启动计数用于隔离复用。
 
 容器明确展示当前命名空间可见视图，系统计数可能仍为宿主机计数；可识别的 cgroup v2 限额单列，不将其冒充物理硬件或自动归一化占用率。虚拟化无法可靠识别时保留 unknown。第一版不提供 Windows、长期历史、告警阈值、主机操作、SMART、硬件控制或导出。
+
+
+辅控和集控的 `GET /api/v1/system/metrics` 可附带 `historyCleanup`。字段包括 `state`（`disabled|idle|running|blocked|reconciling`）、`reason`、`sampledAt`、可选 `lastSuccessAt` 和十进制字符串 `overdueSeconds`。逾期时长按最近的后台扫描报告。可选 `mysqlDisk` 包含 `state`（`ok|warning|critical|unobservable`）、可观测时的 `availablePercent` 和十进制字符串 `availableBytes`。本机托管 MySQL 的实际数据卷可用空间低于 15% 时预警，低于 5% 时标严重。

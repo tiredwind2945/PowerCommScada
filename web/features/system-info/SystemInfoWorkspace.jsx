@@ -43,6 +43,7 @@ export function SystemInfoWorkspace({onSessionExpired, context = {}}) {
   const info=state.info,metrics=state.metrics,latest=metrics?.latest,samples=(metrics?.samples||[]).filter(s=>s.ageSeconds<=minutes*60),system=info?.system||{},memory=latest?.memory||{},cpu=latest?.cpu||{};
   const lastTime=latest?.sampledAt,age=metrics?.sampleAgeSeconds*1000+(now-(state.receivedAt||now)),stale=lastTime&&age>15000;
   const disk=latest?.filesystems?.find(d=>d.id===latest.dataFilesystemId),last=samples.at(-1);
+  const cleanup=metrics?.historyCleanup, mysqlDisk=cleanup?.mysqlDisk;
   const networks=latest?.networks?.filter(n=>all||!n.loopback)||[];
   const handleTabKey=event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?2:(tab+(event.key==='ArrowLeft'?2:1))%3;setTab(next);event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next].focus();};
   return <section className="pc-system-info pc-maintenance pc-module-page" aria-label="系统信息">
@@ -70,6 +71,13 @@ export function SystemInfoWorkspace({onSessionExpired, context = {}}) {
         {system.environment==='container'&&<Facts title="容器配额（cgroup v2）">{[['CPU配额 / 周期（微秒）',text(system.cpuQuota)],['CPU集合',text(system.cpuSet)],['内存上限',system.memoryLimit==='max'?'未限制':bytes(system.memoryLimit)],['当前内存',bytes(system.memoryCurrent)]]}</Facts>}
       </div>}
       {tab===2&&<div className="pc-system-details">
+        {cleanup&&<Facts title="历史保留">{[
+          ['自动清理',({disabled:'已关闭',idle:'等待过期数据',running:'扫描和清理中',blocked:'受阻',reconciling:'核对上次提交'})[cleanup.state]||'等待采样'],
+          ['最近清理成功',time(cleanup.lastSuccessAt,true)],
+          ['最老待清理数据逾期',cleanup.state==='disabled'||cleanup.overdueSeconds==null?'—':Number(cleanup.overdueSeconds)>0&&Number(cleanup.overdueSeconds)<60?'不足 1 分钟':duration(Number(cleanup.overdueSeconds))],
+          ...(cleanup.reason?[['阻塞原因',cleanup.reason]]:[]),
+          ['MySQL 数据卷',mysqlDisk?.availablePercent==null?'不可观测':`${({warning:'预警',critical:'严重'})[mysqlDisk.state]||'正常'} · 可用 ${percent(mysqlDisk.availablePercent)} · ${bytes(mysqlDisk.availableBytes)}`],
+        ]}</Facts>}
         <section className="pc-system-panel"><h3>文件系统</h3><Table label="文件系统容量" heads={['挂载点','设备 / 类型','用途','容量','已用','可用','占用']}>{latest.filesystems.length?latest.filesystems.map(d=><tr key={d.id} className={d.uses?.length?'pc-system-important':''}><td><span className="pc-system-path" title={d.mount}>{d.mount}</span></td><td><span className="pc-system-path" title={d.device}>{d.device}</span><small>{d.type}</small></td><td>{d.uses?.map(u=>u==='data'?'数据':'日志').join('、')||'—'}</td><td>{bytes(d.totalBytes)}</td><td>{bytes(d.usedBytes)}</td><td>{bytes(d.availableBytes)}</td><td>{percent(d.usedPercent)}{d.reason&&<small>{d.reason}</small>}</td></tr>):<Empty columns={7}>{latest.filesystemStatus?.reason}</Empty>}</Table></section>
         <section className="pc-system-panel"><h3>块设备读写 <span>趋势合计仅包含底层设备</span></h3><Table label="块设备读写速率" heads={['设备','读取','写入']}>{latest.blockDevices.length?latest.blockDevices.map(d=><tr key={d.id}><td>{d.name}</td><td>{speed(d.readBytesPerSecond)}</td><td>{speed(d.writeBytesPerSecond)}</td></tr>):<Empty columns={3}>{latest.blockStatus?.reason}</Empty>}</Table></section>
         <section className="pc-system-panel"><h3>网络接口 <label><input type="checkbox" checked={all} onChange={e=>setAll(e.target.checked)}/>显示全部</label></h3><Table label="网络接口占用" heads={['接口','状态','地址','链路速率','接收','发送','错误（收/发）','丢包（收/发）']}>{networks.length?networks.map(n=><tr key={`${n.id}:${n.identity}`}><td>{n.name}</td><td>{({up:'已连接',down:'未连接',unknown:'未知',dormant:'休眠',lowerlayerdown:'下层未连接'})[n.state]||text(n.state)}</td><td>{n.addresses?.length?n.addresses.map(a=><span className="pc-system-address" key={a}>{a}</span>):'不可用'}</td><td>{Number(n.speedMbps)>0?`${number(Number(n.speedMbps))} Mbps`:'不可用'}</td><td>{speed(n.rxBytesPerSecond)}</td><td>{speed(n.txBytesPerSecond)}</td><td>{text(n.rxErrors)} / {text(n.txErrors)}</td><td>{text(n.rxDropped)} / {text(n.txDropped)}</td></tr>):<Empty columns={8}>{latest.networkStatus?.reason}</Empty>}</Table></section>

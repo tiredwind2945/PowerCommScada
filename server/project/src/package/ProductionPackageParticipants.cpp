@@ -1,3 +1,4 @@
+#include "powercommscada/project/AutomaticHistoryPackageCodec.h"
 #include "powercommscada/project/StatisticsPackageCodec.h"
 #include "powercommscada/project/ReportPackageCodec.h"
 #include "powercommscada/project/ForwardNodePackageCodec.h"
@@ -70,7 +71,7 @@ QVector<PackageParticipantDescriptor> productionPackageParticipantDescriptors()
         IdentityDirectoryPackageCodec::descriptor(), IdentityAuditPackageCodec::descriptor(),
         PointCheckpointPackageCodec::descriptor(), PartitionCheckpointPackageCodec::descriptor(), HistorySamplePackageCodec::descriptor(), HistorySamplePackageCodec::calculatedDescriptor(),
         HistoryRetentionPackageCodec::descriptor(),
-        RetentionTaskPackageCodec::descriptor(),
+        RetentionTaskPackageCodec::descriptor(), AutomaticHistoryPackageCodec::descriptor(),
         EventInputStreamPackageCodec::descriptor(),
         inputs, EventConsumerCheckpointPackageCodec::descriptor(), EventHistorySamplePackageCodec::descriptor(),
         AlarmRulePackageCodec::descriptor(), AlarmRuntimePackageCodec::stateDescriptor(),

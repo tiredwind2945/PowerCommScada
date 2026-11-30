@@ -150,6 +150,9 @@ bool verifyPlainInstanceRecords(const QString &directory,quint32 version,QJsonOb
     if(!regular(source,CatalogLimit))return fail(error,"INSTANCE_RECORDS_CATALOG_INVALID");
     QJsonParseError parse;const auto document=QJsonDocument::fromJson(source.readAll(),&parse);
     const auto catalog=document.object();
+    const auto sourceVersion=catalog.value("sourceSchemaVersion");
+    // Schema 66 adds only an empty-on-upgrade operational table.
+    if (version==66 && sourceVersion==QJsonValue(65)) version=65;
     if(parse.error!=QJsonParseError::NoError||catalog.size()!=5||catalog.value("format")!="powercommscada.instance-records"
         ||catalog.value("version")!=1||catalog.value("sourceSchemaVersion")!=int(version)
         ||!catalog.value("snapshot").isObject()||!catalog.value("participants").isArray())return fail(error,"INSTANCE_RECORDS_CATALOG_INVALID");

@@ -11,6 +11,8 @@
 #include "powercommscada/project/RetentionCatalogProof.h"
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QSqlError>
+#include "../../server/persistence/adapters/mysql/src/infrastructure/AutomaticHistoryPublicationPrivate.h"
 #include <QScopeGuard>
 #include <QUuid>
 #include <QJsonArray>
@@ -49,6 +51,7 @@ private slots:
     void realMySqlIdempotencyCheckpointsAndRestart();
     void realMySqlPersistentRawCleanupAndProducer();
     void realMySqlRateLimitCapsChunksAndPersistsResumeFence();
+    void realMySqlAutomaticHistoryCleanup();
     void realMySqlRetentionCommitUnknownUsesOriginalChunk();
     void realMySqlProducerBatchEnqueueCommitUnknown();
     void realMySqlProducerBatchRetireCommitUnknown();
@@ -56,6 +59,175 @@ private slots:
 private:
     void producerBatchCommitUnknown(bool retirement,bool withBarrier=false);
 };
+void EventHistoryPersistenceTest::realMySqlAutomaticHistoryCleanup()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_event_history_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)
+        QSKIP("A disposable event-history MySQL database is required");
+    MySqlProbeConfig config;
+    config.host="127.0.0.1";
+    config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+    config.databaseName=database;
+    config.username="root";
+    const auto migrations=loadMySqlMigrations();
+    QVERIFY(migrations);
+    MySqlMigrationOptions options;
+    options.connection=config;
+    options.actor="automatic-retention-test";
+    options.backupConfirmed=true;
+    QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+
+    const auto name=QStringLiteral("automatic-history-fixture");
+    auto db=QSqlDatabase::addDatabase("QMYSQL",name);
+    auto cleanup=qScopeGuard([&]{db.close();db={};QSqlDatabase::removeDatabase(name);});
+    db.setHostName(config.host);
+    db.setPort(config.port);
+    db.setDatabaseName(database);
+    QVERIFY(db.open(config.username,{}));
+    QSqlQuery sql(db);
+    const auto execute=[&](const QString &statement) {
+        const bool ok=sql.exec(statement);
+        if (!ok) qWarning().noquote()<<sql.lastError().text();
+        return ok;
+    };
+    const auto utc=QStringLiteral("UTC_TIMESTAMP(6)");
+    QVERIFY(execute("INSERT INTO projects(project_id,name,project_status,row_version,created_at,updated_at) "
+        "VALUES('automatic-project','Automatic history','pending_activation',1,"+utc+","+utc+")"));
+    QVERIFY(execute("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) "
+        "VALUES('automatic-revision','automatic-project',1,'draft','',1,"+utc+","+utc+")"));
+    QVERIFY(execute("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) "
+        "VALUES('automatic-revision',1,JSON_OBJECT('scheme','auxiliary','historyAutoCleanupEnabled',TRUE,'historyRetentionDays',1))"));
+    QVERIFY(execute("INSERT INTO iam_users VALUES('automatic-authorizer','autoclean','autoclean','Automatic cleanup',1,0,1,1,"+utc+","+utc+")"));
+    QVERIFY(execute("INSERT INTO iam_project_users VALUES('automatic-project','automatic-authorizer')"));
+    QVERIFY(execute("INSERT INTO iam_roles VALUES('automatic-role','Automatic',1,1,"+utc+","+utc+"),('automatic-split','Split',1,1,"+utc+","+utc+")"));
+    QVERIFY(execute("INSERT INTO iam_subject_role_scope_bindings(binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,enabled,row_version,created_at,updated_at) "
+        "VALUES('automatic-binding','human_user','automatic-authorizer','automatic-role','automatic-project','project','automatic-project',1,1,"+utc+","+utc+"),"
+        "('automatic-other-binding','human_user','automatic-authorizer','automatic-split','automatic-project','project','automatic-project',1,1,"+utc+","+utc+")"));
+    for (const auto *action : {"project.publish","history.read","history.retention.manage","history.retention.execute"}) {
+        sql.prepare("INSERT INTO iam_role_permissions VALUES(?,?,UTC_TIMESTAMP(6))");
+        sql.addBindValue(QString::fromLatin1(action)==u"history.retention.execute"?"automatic-split":"automatic-role");
+        sql.addBindValue(QString::fromLatin1(action));
+        QVERIFY2(sql.exec(),qPrintable(sql.lastError().text()));
+    }
+    const equipment::ScopeAuthorization actor{"automatic-authorizer","05f81df4-5614-4a2d-9830-d439af255785",1,false,false,{},true};
+    auto repo=MySqlRetentionTaskRepository::connect(config,{});
+    QVERIFY(repo);
+    const auto draft=repo.value()->automaticCleanup(u"automatic-draft");
+    QVERIFY(draft);
+    QCOMPARE(draft.value().value("state").toString(),QString("disabled"));
+    QVERIFY(db.transaction());
+    const auto split=automatic_history::applyPublication(db,u"automatic-project",u"automatic-revision",{},actor,true);
+    QVERIFY(!split);
+    QCOMPARE(split.error().code,persistence::DbErrorCode::PermissionDenied);
+    QVERIFY(db.rollback());
+
+    QVERIFY(execute("UPDATE iam_role_permissions SET role_id='automatic-role' WHERE role_id='automatic-split'"));
+    QVERIFY(db.transaction());
+    const auto published=automatic_history::applyPublication(db,u"automatic-project",u"automatic-revision",{},actor,true);
+    QVERIFY2(published,published?"":qPrintable(published.error().diagnosticCode));
+    QVERIFY(execute("UPDATE project_revisions SET revision_status='published' WHERE revision_id='automatic-revision'"));
+    QVERIFY(execute("UPDATE projects SET active_revision_id='automatic-revision',project_status='active' WHERE project_id='automatic-project'"));
+    QVERIFY(db.commit());
+
+    const auto now=QDateTime::currentDateTimeUtc().toSecsSinceEpoch();
+    // A clean producer watermark permits the historical range. The existing
+    // task suite independently verifies producer interruptions and replay.
+    const auto run=repo.value()->producerBegin("automatic-producer");
+    QVERIFY2(run,run?"":qPrintable(run.error().diagnosticCode));
+    QVERIFY(repo.value()->producerBarrier(u"automatic-producer",{now,0}));
+    QVERIFY(repo.value()->producerAdvance(u"automatic-producer",{now,0},true));
+    auto physical=MySqlHistorySampleRepository::connect(config,{});
+    QVERIFY(physical);
+    history::HistorySample sample;
+    sample.identity={"automatic-project","automatic-node","automatic-instance","automatic-revision","automatic-stream"};
+    sample.sessionEpoch=1;
+    sample.sequence=1;
+    sample.point.pointId="retired-point";
+    sample.point.bindingId="automatic-binding";
+    sample.point.channelId="automatic-channel";
+    sample.point.sourceGeneration=1;
+    sample.point.value=42.0;
+    sample.point.quality.validity=realtime::Validity::Good;
+    sample.point.quality.freshness=realtime::Freshness::Fresh;
+    sample.point.receivedTime={now-172800,0};
+    auto recent=sample;
+    recent.sequence=2;
+    recent.point.receivedTime={now-60,0};
+    const auto instant=[](qint64 seconds){ return QJsonObject{{"seconds",QString::number(seconds)},{"nanos",0}}; };
+    const QJsonObject calcQuality{{"validity","good"},{"freshness","fresh"},{"test",false},
+        {"substituted",false},{"raw",QJsonValue::Null}};
+    const QJsonObject calculated{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId","automatic-project"},
+        {"configRevision","automatic-revision"},{"pointId","retired-point"},{"definitionSha256",QString(64,'a')},
+        {"executionId","automatic-execution"},{"sequence","1"},{"availability","current"},
+        {"value",QJsonObject{{"kind","int64"},{"value","42"}}},{"quality",calcQuality},
+        {"sourceTime",QJsonValue::Null},{"calculatedAt",instant(now-172800)},{"dependencies",QJsonArray{"input-point"}},
+        {"evidence",QJsonArray{}},{"errorCode",""}};
+    history::HistorySample derived;
+    QVERIFY(history::HistorySampleCodec::fromCalculated(calculated,&derived));
+    QVERIFY(physical.value()->appendBatch({sample,recent,derived}));
+    auto events=MySqlEventHistorySampleRepository::connect(config,{});
+    QVERIFY(events);
+    auto event=eventObject(1);
+    event["pointId"]="retired-point";
+    event["effectiveConfigRevision"]="automatic-revision";
+    const event::EventStreamId eventStream{"automatic-project","automatic-node","separate-soe-stream"};
+    QVERIFY(events.value()->appendBatch({{eventStream,event}}));
+    const history::RetentionTarget target{"history","automatic-project","retired-point",{},{}};
+    QVERIFY(repo.value()->pin("automatic-pin",target,"backup","automatic-backup",instant(now-200000),instant(now-170000)));
+    auto batch=repo.value()->automaticCleanup(u"automatic-blocked");
+    QVERIFY2(batch,batch?"":qPrintable(batch.error().diagnosticCode));
+    QCOMPARE(batch.value().value("state").toString(),QString("blocked"));
+    QVERIFY(repo.value()->releasePin(u"automatic-pin",u"automatic-backup"));
+    QVERIFY(execute("UPDATE history_automatic_cleanup SET next_eligible_at=NULL WHERE project_id='automatic-project'"));
+    const auto mode=qEnvironmentVariable("POWERCOMMSCADA_TEST_RETENTION_COMMIT_MODE");
+    if (mode.isEmpty()) {
+        batch=repo.value()->automaticCleanup(u"automatic-committed");
+        QVERIFY2(batch,batch?"":qPrintable(batch.error().diagnosticCode));
+        QCOMPARE(batch.value().value("deleted").toInt(),2);
+    } else {
+        auto faultConfig=config;
+        faultConfig.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_RETENTION_PROXY_PORT"));
+        auto fault=MySqlRetentionTaskRepository::connect(faultConfig,{});
+        QVERIFY(fault);
+        batch=fault.value()->automaticCleanup(u"automatic-committed");
+        QVERIFY2(!batch, "Expected a lost COMMIT response");
+        QCOMPARE(batch.error().code,persistence::DbErrorCode::CommitResultUnknown);
+        auto outcome=repo.value()->automaticCleanup(u"automatic-committed",true);
+        QTRY_VERIFY_WITH_TIMEOUT(outcome || (outcome=repo.value()->automaticCleanup(u"automatic-committed",true)),5000);
+        if (mode==u"before_commit") {
+            QCOMPARE(outcome.value().value("state").toString(),QString("absent"));
+            batch=repo.value()->automaticCleanup(u"automatic-committed");
+            QVERIFY2(batch,batch?"":qPrintable(batch.error().diagnosticCode));
+            QVERIFY2(batch.value().value("deleted").toInt()==2,
+                QJsonDocument(batch.value()).toJson(QJsonDocument::Compact).constData());
+        } else {
+            QCOMPARE(outcome.value().value("state").toString(),QString("committed"));
+        }
+    }
+    repo=MySqlRetentionTaskRepository::connect(config,{});
+    QVERIFY(repo);
+    const auto original=repo.value()->automaticCleanup(u"automatic-committed",true);
+    QVERIFY(original);
+    QCOMPARE(original.value().value("state").toString(),QString("committed"));
+    const auto missing=repo.value()->automaticCleanup(u"automatic-not-committed",true);
+    QVERIFY(missing);
+    QCOMPARE(missing.value().value("state").toString(),QString("absent"));
+    QVERIFY(!physical.value()->appendBatch({sample}));
+    const auto current=physical.value()->query(u"automatic-project",u"retired-point",{now-120,0},{now,0},10);
+    QVERIFY(current);
+    QCOMPARE(current.value().size(),1);
+    const auto soe=events.value()->query(u"automatic-project",u"retired-point",{1700000000,0},{1700000001,0},10);
+    QVERIFY(soe);
+    QCOMPARE(soe.value().size(),1);
+    QVERIFY(execute("UPDATE iam_subject_role_scope_bindings SET enabled=0 WHERE binding_id='automatic-binding'"));
+    QVERIFY(execute("UPDATE history_automatic_cleanup SET next_eligible_at=NULL WHERE project_id='automatic-project'"));
+    batch=repo.value()->automaticCleanup(u"automatic-revoked");
+    QVERIFY(batch);
+    QCOMPARE(batch.value().value("reason").toString(),QString("HISTORY_AUTO_CLEANUP_AUTHORIZATION_REQUIRED"));
+    QVERIFY(execute("UPDATE history_automatic_cleanup SET enabled=0 WHERE project_id='automatic-project'"));
+}
+
 void EventHistoryPersistenceTest::backupParticipantsPreserveEventsAndResetConsumers() {
     using namespace project;
     PackageParticipantRegistry participants;

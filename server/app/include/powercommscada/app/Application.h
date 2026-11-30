@@ -72,6 +72,7 @@ class RealtimePointSetWebSocketApi;
 class RuntimeCatalogHttpApi;
 class PointDiagnosticsHttpApi;
 class HistoryQueryHttpApi;
+class AutomaticHistoryCleanup;
 class ReportHttpApi;
 class EventHistoryRecoveryService;
 class RealtimePointWebSocketApi;
@@ -141,6 +142,7 @@ private:
     std::unique_ptr<project::BoundedPublicationPreparationWorker> m_publicationPreparation;
     std::unique_ptr<project::BoundedDraftArtifactWorker> m_draftArtifacts;
     std::shared_ptr<std::mutex> m_authorizationMutationGate = std::make_shared<std::mutex>();
+    std::unique_ptr<AutomaticHistoryCleanup> m_automaticHistoryCleanup;
     std::unique_ptr<SystemInfoService> m_systemInfoService;
     std::unique_ptr<SystemInfoHttpApi> m_systemInfoHttpApi;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;

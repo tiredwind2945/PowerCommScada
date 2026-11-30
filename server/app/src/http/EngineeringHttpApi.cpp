@@ -94,6 +94,7 @@ bool materialize(QJsonObject *input,const QJsonObject &previous,const std::funct
     if(input&&input->contains("stationInfo"))editableKeys.insert("stationInfo");
     if(input&&input->contains("historyRecordingEnabled"))editableKeys.insert("historyRecordingEnabled");
     if(input&&input->contains("historyRetentionDays"))editableKeys.insert("historyRetentionDays");
+    if(input&&input->contains("historyAutoCleanupEnabled"))editableKeys.insert("historyAutoCleanupEnabled");
     if(input&&input->contains("sclOriginals"))editableKeys.insert("sclOriginals");
     if(!input||!fields(*input,editableKeys)||!input->value("sources").isArray()||!input->value("drawings").isArray())return false;
     if(input->contains("sclOriginals")) {
@@ -124,6 +125,9 @@ bool materialize(QJsonObject *input,const QJsonObject &previous,const std::funct
     // false instead of enabling history.
     if(input->value("scheme").toString()==u"forward")
         input->insert("historyRecordingEnabled",false);
+    else if(input->value("scheme").toString()==u"auxiliary" && !input->contains("historyRecordingEnabled")
+        && previous.value("historyRecordingEnabled").isBool())
+        input->insert("historyRecordingEnabled",previous.value("historyRecordingEnabled"));
     auto resolve=[&](QJsonObject file) {
         file.remove("size");
         if(file.contains("uploadId")){

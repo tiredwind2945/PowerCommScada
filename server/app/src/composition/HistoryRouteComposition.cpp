@@ -7,6 +7,7 @@
 #include "powercommscada/history/HistoryBatchQueue.h"
 #include "powercommscada/transport/IHttpTransport.h"
 
+#include <QDir>
 #include <QJsonDocument>
 
 namespace powercommscada::app {
@@ -77,6 +78,20 @@ void Application::registerHistoryRoutes(const QSet<QString> &allowedOrigins)
         createMySqlEventHistorySnapshotReader(m_config.identity, m_secrets));
     m_historyQueryHttpApi->setExportAuditor(createMySqlHistoryExportAuditor(m_config.identity, m_secrets));
     m_historyQueryHttpApi->setRetentionBackend(createMySqlHistoryRetentionBackend(m_config.identity, m_secrets), allowedOrigins);
+    const auto managedDirectory = m_config.instanceControl.directory.isEmpty()
+        ? QString{} : QDir(m_config.instanceControl.directory).filePath(QStringLiteral("mysql"));
+    m_automaticHistoryCleanup = std::make_unique<AutomaticHistoryCleanup>(
+        createMySqlAutomaticHistoryCleanup(m_config.identity,m_secrets,managedDirectory));
+    m_health.addCheck(QStringLiteral("history-automatic-cleanup"),[this] {
+        const auto status = m_automaticHistoryCleanup->status();
+        const auto state = status.value("state").toString();
+        const auto disk = status.value("mysqlDisk").toObject().value("state").toString();
+        const bool degraded = state==u"blocked" || state==u"reconciling" || disk==u"warning" || disk==u"critical";
+        return HealthCheckResult{degraded ? QStringLiteral("degraded") : QStringLiteral("ok"),
+            QStringLiteral("state=%1; lastSuccess=%2; overdueSeconds=%3; reason=%4; mysqlDisk=%5")
+                .arg(state,status.value("lastSuccessAt").toString(),status.value("overdueSeconds").toString(),
+                     status.value("reason").toString(),disk)};
+    });
     m_historyQueryHttpApi->setRetentionTaskBackend(createMySqlHistoryRetentionTaskBackend(m_config.identity,m_secrets));
     m_transport->addAsyncRoute("GET","/api/v1/history/retention/tasks",[this](const auto &request){return m_historyQueryHttpApi->retentionTasks(request);});
     m_transport->addAsyncRoute("POST","/api/v1/history/retention/tasks",[this](const auto &request){return m_historyQueryHttpApi->retentionTasks(request);});

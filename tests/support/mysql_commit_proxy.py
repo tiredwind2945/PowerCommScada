@@ -40,7 +40,7 @@ def _packet(stream):
 
 class ScopeCommitProxy:
     def __init__(self, target_port: int, mode: str, evidence: Path, installation=2, selection="scope"):
-        if mode not in ("before_commit", "after_commit") or installation < 1 or selection not in ("scope", "observations", "observation_installations", "retention_chunks", "producer_inputs"):
+        if mode not in ("before_commit", "after_commit") or installation < 1 or selection not in ("scope", "observations", "observation_installations", "retention_chunks", "producer_inputs", "automatic_history"):
             raise ValueError("Invalid test COMMIT fault")
         self.target_port, self.mode = target_port, mode
         self.evidence, self.installation = Path(evidence), installation
@@ -194,6 +194,8 @@ class ScopeCommitProxy:
                                 and compact.startswith(b"insertintorecovery_observation_installations("))
                             or (self.selection == "retention_chunks"
                                 and compact.startswith(b"deletefromevent_inputswhereproject_id="))
+                            or (self.selection == "automatic_history"
+                                and compact.startswith(b"updatehistory_automatic_cleanupsetcursor_point_id="))
                             or (self.selection == "producer_inputs"
                                 and compact.startswith(b"insertintohistory_retention_producer_inputs(")))
                         # A producer batch writes up to 32 inbox/receipt rows

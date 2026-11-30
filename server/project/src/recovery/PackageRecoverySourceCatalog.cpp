@@ -1,3 +1,4 @@
+#include "powercommscada/project/AutomaticHistoryPackageCodec.h"
 #include "powercommscada/project/StatisticsPackageCodec.h"
 #include "powercommscada/project/RuntimeBundlePackageCodec.h"
 #include "powercommscada/identity/ScopeGraph.h"
@@ -697,6 +698,13 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
                 ||!stream(payload,p,n,s,{},{},0,e.sequence,0,json(value),error))return false;
         }
         check("HISTORICAL_NATURAL_KEY_DEDUP_NOT_PROVEN");return true;
+    }
+    if(participant==u"history.automaticCleanup") {
+        if(!AutomaticHistoryPackageCodec::valid(o))return fail(error,"RECOVERY_AUTOMATIC_HISTORY_INVALID");
+        const auto projectId=text(o,"projectId"), revision=text(o,"revisionId");
+        const auto key=scoped(QStringLiteral("history_automatic_cleanup"),projectId,{},projectId);
+        return entity(key,participant,o,Class::RuntimeBoundary,error,nullptr)
+            && parent(key,projectId,revision,error);
     }
     if(participant==u"history.retentionTasks") {
         history::RetentionTaskRecord record;if(!history::decodeRetentionTaskRecord(bytes,&record)||RetentionTaskPackageCodec::encode(record).isEmpty())return fail(error,"RECOVERY_RETENTION_TYPED_INVALID");const auto prior=retentionProof.metadataBytes();if(!retentionProof.observe(record,error)||!charge(retentionProof.metadataBytes()-prior,error))return false;

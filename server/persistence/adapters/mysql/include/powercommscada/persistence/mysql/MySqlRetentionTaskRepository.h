@@ -17,6 +17,9 @@ public:
     DbResult<QJsonObject> transition(QStringView,QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &,QString operationId={}) override;
     DbResult<history::RetentionCommandResult> transitionCommand(QStringView,QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &,QString operationId={}) override;
     DbResult<QJsonObject> command(QStringView,QStringView) override;
+    // Background project policy. A reconciliation call only reads the original batch.
+    DbResult<QJsonObject> automaticCleanup(QStringView batchId, bool reconcile = false);
+    DbResult<QString> automaticCleanupDataDirectory();
     DbResult<QJsonObject> producerBegin(QString runId);
     static constexpr qsizetype MaximumProducerBatch = 32;
     struct ProducerRetirement { QString inputId, disposition, errorCode; };

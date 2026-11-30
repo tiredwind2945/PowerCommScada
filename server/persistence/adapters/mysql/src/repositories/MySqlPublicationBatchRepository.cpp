@@ -1,4 +1,5 @@
 #include "powercommscada/persistence/mysql/MySqlPublicationBatchRepository.h"
+#include "../infrastructure/AutomaticHistoryPublicationPrivate.h"
 #include "powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -121,6 +122,8 @@ DbResult<PublicationBatch> MySqlPublicationBatchRepository::create(const Publica
     if(!execute(q,"SELECT publication_id FROM project_publication_tasks WHERE project_id=? AND task_status IN ('preparing','prepared','activating','node_applied_pending_commit','actual_unknown') LIMIT 1 FOR UPDATE",{r.projectId}))return fail(storage<void>(q.lastError()).error());
     if(q.next())return reject("PUBLICATION_BATCH_UNSETTLED_TASK");q.finish();
     if(!execute(q,"SELECT project_id,revision_status,row_version FROM project_revisions WHERE revision_id=? FOR UPDATE",{r.revisionId})||!q.next()||q.value(0).toString()!=r.projectId||q.value(1).toString()!=u"draft"||q.value(2).toULongLong()!=r.expectedRevisionRowVersion)return reject("PUBLICATION_BATCH_SOURCE_CONFLICT");q.finish();
+    const auto cleanupAuthorization = automatic_history::applyPublication(db, r.projectId, r.revisionId, active, scopeActor(session), false);
+    if (!cleanupAuthorization) return fail(cleanupAuthorization.error());
     if(!execute(q,"SELECT batch_id FROM project_publication_batches WHERE project_id=? AND batch_status<>'ready' LIMIT 1 FOR UPDATE",{r.projectId}))return fail(storage<void>(q.lastError()).error());if(q.next())return reject("PUBLICATION_BATCH_PROJECT_BUSY");q.finish();
     const auto owners=authoritativePublicationNodes(db,r.projectId,r.revisionId);if(!owners)return fail(owners.error());QSet<QString> selected;QString previous;for(const auto &n:r.nodes){if(!n.artifactRowVersion||n.nodeId<=previous)return reject("PUBLICATION_BATCH_NODE_SET_INVALID");selected.insert(n.nodeId);previous=n.nodeId;}if(selected!=owners.value())return reject("PUBLICATION_BATCH_NODE_SET_MISMATCH");
     const auto equipment=validateEquipmentReferences(db,r.projectId,r.revisionId);if(!equipment)return fail(equipment.error());const auto controls=validateControlReferences(db,r.projectId,r.revisionId);if(!controls)return fail(controls.error());
@@ -196,6 +199,8 @@ DbResult<PublicationBatch> MySqlPublicationBatchRepository::command(const Public
         if(!execute(q,"UPDATE projects SET active_revision_id=?,project_status='active',row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE project_id=? AND row_version=? AND COALESCE(active_revision_id,'')=?",{b.revisionId,b.projectId,QVariant::fromValue(b.projectRowVersion),b.expectedActualRevision})||q.numRowsAffected()!=1)return reject("PUBLICATION_BATCH_PROJECT_CHANGED");
         for(const auto &n:b.nodes)if(!execute(q,"UPDATE project_publication_tasks SET task_status='completed',row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE publication_id=? AND row_version=? AND task_status='node_applied_pending_commit'",{n.task.publicationId,QVariant::fromValue(n.task.rowVersion)})||q.numRowsAffected()!=1)return reject("PUBLICATION_BATCH_MEMBER_CHANGED");
         const auto final=MySqlEquipmentScopeRepository::validateInstallationAuthorizationInTransaction(db,b.projectId,b.revisionId,b.batchId,[actor]{return actor;});if(!final)return fail(final.error());
+        const auto cleanupAuthorization = automatic_history::applyPublication(db, b.projectId, b.revisionId, active, actor, true);
+        if (!cleanupAuthorization) return fail(cleanupAuthorization.error());
         if(!execute(q,"UPDATE project_scope_security_heads SET pending_publication_id=? WHERE project_id=? AND revision_id=?",{b.batchId,b.projectId,b.revisionId}))return fail(storage<void>(q.lastError()).error());b.status="committed_waiting_ready";
     }else if(r.action==u"ready"){
         if(active!=b.revisionId||(b.status!=u"committed_waiting_ready"&&b.status!=u"ready"))return reject("PUBLICATION_BATCH_NOT_COMMITTED");for(const auto &n:b.nodes)if(n.task.status!=PublicationTaskStatus::Completed||n.appliedProof.isEmpty()||n.readyProof.isEmpty()||!matchingProof(n.readyProof,n,b))return reject("PUBLICATION_BATCH_CURRENT_PROOFS_REQUIRED");

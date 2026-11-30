@@ -16,6 +16,7 @@ bool rewriteValue(QJsonObject &o,const char *key,QStringView type,const Referenc
 // mapping metadata are rewritten. Source keys inside the files remain external.
 bool transform(EngineeringSetupRecord &record,ProjectPackageImportMode mode,const ReferenceRewriteMap &r){
     auto setup=QJsonDocument::fromJson(record.setupJson).object();auto g=setup.value("generated").toObject();
+    setup.remove("historyAutoCleanupEnabled");
     const auto sourceProject=record.projectId,sourceRevision=record.revisionId;
     const bool clone=mode==ProjectPackageImportMode::Clone;
     if(clone){record.projectId=r.rewrite(u"project",record.projectId);record.revisionId=r.rewrite(u"projectRevision",record.revisionId);if(record.projectId.isEmpty()||record.revisionId.isEmpty())return false;setup["projectId"]=record.projectId;}

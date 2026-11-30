@@ -402,7 +402,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
                     return Result::failure(failure(DbErrorCode::InvalidData,"HISTORY_SWITCH_INVALID"));
                 const auto object=document.object();const auto scheme=object.value("scheme").toString();
                 HistorySettings value;value.central=scheme==u"central";value.selectedHistory=value.central||scheme==u"auxiliary";value.unsupported=scheme==u"forward";
-                value.enabled=!value.unsupported&&(scheme==u"auxiliary"||value.central);
+                value.enabled=value.central;
                 const auto flag=object.value("historyRecordingEnabled");
                 if(!value.unsupported && !flag.isUndefined()) {
                     if(!flag.isBool())return Result::failure(failure(DbErrorCode::InvalidData,"HISTORY_SWITCH_INVALID"));

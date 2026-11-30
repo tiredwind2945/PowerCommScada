@@ -1,3 +1,4 @@
+#include "powercommscada/project/AutomaticHistoryPackageCodec.h"
 #include "powercommscada/project/StatisticsPackageCodec.h"
 #include "powercommscada/project/ReportPackageCodec.h"
 #include "powercommscada/project/ForwardNodePackageCodec.h"
@@ -107,6 +108,7 @@ bool validateSnapshotPayload(QStringView id,QByteArrayView bytes) {
     if(id==u"realtime.partitionCheckpoints"){std::optional<realtime::PartitionCheckpointRecord> r;return PartitionCheckpointPackageCodec::decode(bytes,mode,&r);}
     if(id==u"realtime.pointCheckpoints"){std::optional<realtime::PointCheckpoint> r;return PointCheckpointPackageCodec::decode(bytes,mode,&r);}
     if(id==u"history.retention"){std::optional<history::HistoryRetentionRecord> r;return HistoryRetentionPackageCodec::decode(bytes,mode,&r);}
+    if(id==u"history.automaticCleanup")return project::AutomaticHistoryPackageCodec::valid(QJsonDocument::fromJson(bytes.toByteArray()).object());
     if(id==u"history.retentionTasks"){std::optional<history::RetentionTaskRecord> r;return RetentionTaskPackageCodec::decode(bytes,mode,&r);}
     if(id==u"history.calculatedSamples"){std::optional<history::HistorySample> r;return HistorySamplePackageCodec::decodeCalculated(bytes,mode,&r);}
     if(id==u"history.samples"){std::optional<history::HistorySample> r;return HistorySamplePackageCodec::decode(bytes,mode,&r);}

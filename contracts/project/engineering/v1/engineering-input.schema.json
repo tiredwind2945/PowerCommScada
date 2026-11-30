@@ -1200,6 +1200,11 @@
             ]
           }
         },
+        "historyAutoCleanupEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "辅控与集控工程是否授权于发布后自动清理过期采集和计算历史。"
+        },
         "historyRetentionDays": {
           "type": "integer",
           "minimum": 1,
@@ -1208,7 +1213,7 @@
         },
         "historyRecordingEnabled": {
           "type": "boolean",
-          "description": "工程历史记录总开关，发布后生效；forward 为仅实时业务，保存时归一为 false 且不记录历史；auxiliary/central 缺省 true。不删除历史，不改逐点策略。"
+          "description": "工程历史记录总开关，发布后生效；forward 为仅实时业务，保存时归一为 false 且不记录历史；auxiliary 缺省 false，central 缺省 true。不删除历史，不改逐点策略。"
         },
         "stateDefaults": {
           "$ref": "#/$defs/stateDefaults"
@@ -1366,6 +1371,11 @@
             }
           ]
         },
+        "historyAutoCleanupEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "辅控与集控工程是否授权于发布后自动清理过期采集和计算历史。"
+        },
         "historyRetentionDays": {
           "type": "integer",
           "minimum": 1,
@@ -1374,7 +1384,7 @@
         },
         "historyRecordingEnabled": {
           "type": "boolean",
-          "description": "forward 归一为 false 且不记录历史；auxiliary/central 缺省 true"
+          "description": "forward 归一为 false 且不记录历史；auxiliary 缺省 false，central 缺省 true"
         },
         "stateDefaults": {
           "$ref": "#/$defs/stateDefaults"
@@ -1855,6 +1865,11 @@
             "auxiliary-monitor.v1"
           ]
         },
+        "historyAutoCleanupEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "辅控与集控工程是否授权于发布后自动清理过期采集和计算历史。"
+        },
         "historyRetentionDays": {
           "type": "integer",
           "minimum": 1,
@@ -1863,7 +1878,7 @@
         },
         "historyRecordingEnabled": {
           "type": "boolean",
-          "description": "forward 归一为 false 且不记录历史；auxiliary/central 缺省 true"
+          "description": "forward 归一为 false 且不记录历史；auxiliary 缺省 false，central 缺省 true"
         },
         "stateDefaults": {
           "$ref": "#/$defs/stateDefaults"

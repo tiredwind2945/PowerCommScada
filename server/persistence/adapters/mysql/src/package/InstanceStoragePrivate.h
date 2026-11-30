@@ -24,7 +24,7 @@ inline const QStringList &instanceStorageTables() {
         "project_calculation_configs", "project_calculation_operations",
         "project_publication_batches","project_publication_batch_nodes","project_publication_batch_operations",
         "observation_mono_heads","observation_mono_boundaries",
-        "history_retention_policies","history_retention_raw_heads","history_retention_raw_baselines","history_retention_tasks","history_retention_chunks",
+        "history_automatic_cleanup","history_retention_policies","history_retention_raw_heads","history_retention_raw_baselines","history_retention_tasks","history_retention_chunks",
         "history_retention_producers","history_retention_producer_inputs","history_retention_fixed_pins","history_retention_evidence","history_retention_commands",
         "iam_sessions", "powercommscada_schema_migrations", "powercommscada_schema_migration_runs"};
     return tables;

@@ -107,6 +107,8 @@ def run(build, points, install=False, negative=False, business_filter=None, main
                 "INSERT INTO iam_password_credentials VALUES ('backup-user','pbkdf2-hmac-sha256+pepper-hmac-sha256',1,600000,UNHEX('"+salt.hex()+"'),UNHEX('"+key.hex()+"'),'test-pepper','2026-11-19 01:02:03.123456','2026-11-19 01:02:03.123456');",
                 "INSERT INTO iam_sessions VALUES ('source-session','backup-user',UNHEX(REPEAT('ab',32)),1,'2026-11-19 01:02:03','2026-11-19 01:02:03','2026-11-19 02:02:03','2026-11-19 03:02:03',NULL,NULL,1);",
                 "ALTER TABLE iam_administration_audit AUTO_INCREMENT=98765;"]
+            fixture.append("INSERT INTO history_automatic_cleanup(project_id,revision_id,authorized_by,retention_days,enabled,cursor_point_id,last_batch_id,deleted_rows) "
+                           "VALUES('backup-project','backup-revision','backup-user',30,1,'retired-point','backup-last-batch',12);")
             for start in range(0, points, 128):
                 values = [f"('backup-revision','p{i:06d}','single_point','Point {i}','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))" for i in range(start, min(start+128, points))]
                 fixture.append('INSERT INTO logical_points (revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at) VALUES '+','.join(values)+';')
@@ -145,6 +147,9 @@ def run(build, points, install=False, negative=False, business_filter=None, main
                         assert hmac.compare_digest(hashlib.pbkdf2_hmac('sha256',hmac.digest(pepper,login_password.encode(),'sha256'),bytes.fromhex(restored[0]),int(restored[2])),bytes.fromhex(restored[1]))
                         assert query("SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='iam_administration_audit'") == '98765'
                         assert query('SELECT COUNT(*) FROM iam_sessions', 'powercommscada') == '1'
+                        cleanup_state = "SELECT enabled,retention_days,cursor_point_id,last_batch_id,deleted_rows FROM history_automatic_cleanup"
+                        assert query(cleanup_state) == '0\t30\tretired-point\tbackup-last-batch\t12'
+                        assert query(cleanup_state, 'powercommscada') == '1\t30\tretired-point\tbackup-last-batch\t12'
                         durable = read_installation_receipt(root, receipt['requestId'], control=lambda: True)
                         assert durable['database'] == candidate and durable['phase'] == 'candidate_verified'
                         try:

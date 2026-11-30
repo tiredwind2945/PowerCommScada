@@ -24,7 +24,7 @@ inline realtime::UtcInstant time(const QJsonValue &v){auto o=v.toObject();return
 inline bool before(realtime::UtcInstant a,realtime::UtcInstant b){return a.seconds<b.seconds||(a.seconds==b.seconds&&a.nanos<b.nanos);}
 inline void bindKey(QSqlQuery &q,const Key &key){q.addBindValue(key.projectId);q.addBindValue(key.pointId);q.addBindValue(key.kind);}
 inline QJsonObject recordJson(const Record &record){return QJsonDocument::fromJson(history::encodeHistoryRetentionRecord(record)).object();}
-inline DbResult<history::HistoryRetentionHead> head(QSqlDatabase &db,const Key &key) {
+inline DbResult<history::HistoryRetentionHead> head(QSqlDatabase &db,const Key &key,std::optional<quint32> publishedDays = {}) {
     using R=DbResult<history::HistoryRetentionHead>;history::HistoryRetentionHead result;result.key=key;
     QSqlQuery q(db);q.prepare(QStringLiteral("SELECT row_version,record_bytes FROM history_retention_heads WHERE project_id=? AND point_id=? AND kind=? FOR UPDATE"));bindKey(q,key);
     if(!q.exec())return R::failure(error(DbErrorCode::Unavailable,"HISTORY_RETENTION_READ_FAILED"));
@@ -34,7 +34,8 @@ inline DbResult<history::HistoryRetentionHead> head(QSqlDatabase &db,const Key &
         result.enabled=r.payload["enabled"].toBool();result.retentionDays=quint32(r.payload["retentionDays"].toInt());result.rowVersion=q.value(0).toULongLong();
         if(r.payload["retainedFrom"].isObject())result.retainedFrom=time(r.payload["retainedFrom"]);
     }
-    if(key.kind==u"history") {
+    if(publishedDays) result.retentionDays=*publishedDays;
+    else if(key.kind==u"history") {
         const auto days=projectRetentionDays(db,key.projectId);if(!days)return R::failure(days.error());
         if(days.value())result.retentionDays=*days.value();
     }
@@ -69,12 +70,14 @@ inline DbResult<QStringList> blockers(QSqlDatabase &db,const Key &key,bool legac
     return R::success(result);
 }
 struct Row { QByteArray bytes; realtime::UtcInstant received; std::optional<history::HistorySample> sample; };
-inline DbResult<QVector<Row>> candidates(QSqlDatabase &db,const Key &key,realtime::UtcInstant cutoff) {
+inline DbResult<QVector<Row>> candidates(QSqlDatabase &db,const Key &key,realtime::UtcInstant cutoff,
+    std::optional<qsizetype> prefixByteBudget = {}, qsizetype rowBudget = 1000) {
     using R=DbResult<QVector<Row>>;QSqlQuery q(db);
+    q.setForwardOnly(prefixByteBudget.has_value());
     const bool events=key.kind==u"soe";
-    q.prepare(events?QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ node_id,stream_id,sequence,event_id,received_seconds,received_nanos,sample_bytes FROM history_event_samples WHERE project_id=? AND point_id=? AND (received_seconds,received_nanos)<(?,?) ORDER BY received_seconds,received_nanos,node_id,stream_id,sequence LIMIT 1001 FOR UPDATE")
-        :QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ node_id,instance_id,stream_id,session_epoch,sequence,received_seconds,received_nanos,sample_bytes FROM history_samples WHERE project_id=? AND point_id=? AND (received_seconds,received_nanos)<(?,?) ORDER BY received_seconds,received_nanos,node_id,instance_id,stream_id,session_epoch,sequence LIMIT 1001 FOR UPDATE"));
-    q.addBindValue(key.projectId);q.addBindValue(key.pointId);q.addBindValue(cutoff.seconds);q.addBindValue(cutoff.nanos);
+    q.prepare(events?QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ node_id,stream_id,sequence,event_id,received_seconds,received_nanos,sample_bytes FROM history_event_samples WHERE project_id=? AND point_id=? AND (received_seconds<? OR (received_seconds=? AND received_nanos<?)) ORDER BY received_seconds,received_nanos,node_id,stream_id,sequence LIMIT ? FOR UPDATE")
+        :QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ node_id,instance_id,stream_id,session_epoch,sequence,received_seconds,received_nanos,sample_bytes FROM history_samples WHERE project_id=? AND point_id=? AND (received_seconds<? OR (received_seconds=? AND received_nanos<?)) ORDER BY received_seconds,received_nanos,node_id,instance_id,stream_id,session_epoch,sequence LIMIT ? FOR UPDATE"));
+    q.addBindValue(key.projectId);q.addBindValue(key.pointId);q.addBindValue(cutoff.seconds);q.addBindValue(cutoff.seconds);q.addBindValue(cutoff.nanos);q.addBindValue(rowBudget+1);
     if(!q.exec())return R::failure(error(DbErrorCode::Unavailable,"HISTORY_RETENTION_SCAN_FAILED"));
     QVector<Row> rows;qsizetype total=0;
     while(q.next()) {
@@ -95,24 +98,35 @@ inline DbResult<QVector<Row>> candidates(QSqlDatabase &db,const Key &key,realtim
                 return R::failure(error(DbErrorCode::InvalidData,"HISTORY_RETENTION_SAMPLE_INVALID"));
             row.sample=sample;
         }
-        total+=row.bytes.size();if(total>8*1024*1024)return R::failure(error(DbErrorCode::CapacityExceeded,"HISTORY_RETENTION_SCAN_BUDGET"));
+        total+=row.bytes.size();
+        if(!prefixByteBudget && total>8*1024*1024)return R::failure(error(DbErrorCode::CapacityExceeded,"HISTORY_RETENTION_SCAN_BUDGET"));
         rows.append(std::move(row));
+        if(prefixByteBudget && total>*prefixByteBudget)break;
     }
+    if(q.lastError().isValid())return R::failure(error(DbErrorCode::Unavailable,"HISTORY_RETENTION_SCAN_FAILED"));
+    q.finish();
     if(!events) {
-        QSqlQuery calculated(db);calculated.prepare(QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ execution_id,sequence,config_revision,definition_sha256,calculated_seconds,calculated_nanos,sample_bytes FROM calculated_history_samples WHERE project_id=? AND point_id=? AND (calculated_seconds,calculated_nanos)<(?,?) ORDER BY calculated_seconds,calculated_nanos,execution_id,sequence LIMIT 1001 FOR UPDATE"));
-        calculated.addBindValue(key.projectId);calculated.addBindValue(key.pointId);calculated.addBindValue(cutoff.seconds);calculated.addBindValue(cutoff.nanos);
+        if(prefixByteBudget)total=0;
+        QSqlQuery calculated(db);
+        calculated.setForwardOnly(prefixByteBudget.has_value());
+        calculated.prepare(QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ execution_id,sequence,config_revision,definition_sha256,calculated_seconds,calculated_nanos,sample_bytes FROM calculated_history_samples WHERE project_id=? AND point_id=? AND (calculated_seconds<? OR (calculated_seconds=? AND calculated_nanos<?)) ORDER BY calculated_seconds,calculated_nanos,execution_id,sequence LIMIT ? FOR UPDATE"));
+        calculated.addBindValue(key.projectId);calculated.addBindValue(key.pointId);calculated.addBindValue(cutoff.seconds);calculated.addBindValue(cutoff.seconds);calculated.addBindValue(cutoff.nanos);calculated.addBindValue(rowBudget+1);
         if(!calculated.exec())return R::failure(error(DbErrorCode::Unavailable,"CALCULATED_HISTORY_RETENTION_SCAN_FAILED"));
         while(calculated.next()) {Row row;history::HistorySample sample;row.bytes=calculated.value(6).toByteArray();row.received={calculated.value(4).toLongLong(),calculated.value(5).toUInt()};
             if(!history::HistorySampleCodec::decode(row.bytes,&sample)||!sample.calculated||sample.identity.projectId!=key.projectId||sample.point.pointId!=key.pointId
                 ||(*sample.calculated)["executionId"]!=calculated.value(0).toString()||sample.sequence!=calculated.value(1).toULongLong()||sample.identity.configRevision!=calculated.value(2).toString()||(*sample.calculated)["definitionSha256"]!=calculated.value(3).toString()
                 ||sample.point.receivedTime.seconds!=row.received.seconds||sample.point.receivedTime.nanos!=row.received.nanos)return R::failure(error(DbErrorCode::InvalidData,"CALCULATED_HISTORY_RETENTION_SAMPLE_INVALID"));
-            row.sample=sample;total+=row.bytes.size();if(total>8*1024*1024)return R::failure(error(DbErrorCode::CapacityExceeded,"HISTORY_RETENTION_SCAN_BUDGET"));rows.append(std::move(row));
+            row.sample=sample;total+=row.bytes.size();
+            if(!prefixByteBudget && total>8*1024*1024)return R::failure(error(DbErrorCode::CapacityExceeded,"HISTORY_RETENTION_SCAN_BUDGET"));
+            rows.append(std::move(row));
+            if(prefixByteBudget && total>*prefixByteBudget)break;
         }
+        if(calculated.lastError().isValid())return R::failure(error(DbErrorCode::Unavailable,"CALCULATED_HISTORY_RETENTION_SCAN_FAILED"));
         std::sort(rows.begin(),rows.end(),[](const Row &a,const Row &b){
             const auto &x=*a.sample,&y=*b.sample;const auto l=std::tuple(a.received.seconds,a.received.nanos,bool(x.calculated)),r=std::tuple(b.received.seconds,b.received.nanos,bool(y.calculated));if(l!=r)return l<r;
             if(x.calculated)return std::tuple((*x.calculated)["executionId"].toString(),x.sequence)<std::tuple((*y.calculated)["executionId"].toString(),y.sequence);
             return std::tie(x.identity.nodeId,x.identity.instanceId,x.identity.streamId,x.sessionEpoch,x.sequence)<std::tie(y.identity.nodeId,y.identity.instanceId,y.identity.streamId,y.sessionEpoch,y.sequence);
-        });if(rows.size()>1001)rows.resize(1001);
+        });if(rows.size()>rowBudget+1)rows.resize(rowBudget+1);
     }
     return R::success(rows);
 }

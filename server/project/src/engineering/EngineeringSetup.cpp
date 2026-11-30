@@ -114,7 +114,7 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
     QJsonParseError parse;const auto doc=QJsonDocument::fromJson(raw.toByteArray(),&parse);
     if (parse.error!=QJsonParseError::NoError||!doc.isObject()) return fail(QStringLiteral("工程输入不是有效 JSON"),error);
     const auto o=doc.object();
-    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled","stationInfo","historyRetentionDays","sclOriginals"})
+    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled","stationInfo","historyRetentionDays","historyAutoCleanupEnabled","sclOriginals"})
         ||o.value("schemaVersion")!=QJsonValue(1)||!identifier(o.value("projectId"))
         ||!QSet<QString>{"forward","auxiliary","central"}.contains(o.value("scheme").toString())
         ||!o.value("sources").isArray()||o.value("sources").toArray().size()>engineeringSourceLimit(o.value("scheme").toString())
@@ -123,6 +123,10 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
         ||!o.value("generated").isObject()
         ||(o.contains("historyRecordingEnabled")&&!o.value("historyRecordingEnabled").isBool())) return fail(QStringLiteral("工程输入字段、用途或数量无效"),error);
     if(o.contains("stationInfo")&&(!o.value("stationInfo").isObject()||!validateStationInfo(o.value("stationInfo").toObject(),error)))return false;
+    const auto automaticCleanup = o.value("historyAutoCleanupEnabled");
+    if (!automaticCleanup.isUndefined() && (!automaticCleanup.isBool()
+        || (automaticCleanup.toBool() && o.value("scheme") == QJsonValue("forward"))))
+        return fail(QStringLiteral("当前工程的历史自动清理设置无效"), error);
     if(o.contains("historyRetentionDays")) {
         const auto days=o.value("historyRetentionDays");
         if(!days.isDouble()||days.toDouble()!=days.toInt()||days.toInt()<1||days.toInt()>36500)

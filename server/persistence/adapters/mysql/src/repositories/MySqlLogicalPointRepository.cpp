@@ -301,7 +301,7 @@ DbResult<bool> MySqlLogicalPointRepository::historyRecordingEnabled(QStringView 
         // policy cannot enable history for it.
         if (scheme==u"forward") return DbResult<bool>::success(false);
         if (query.value(0).isNull()) {
-            enabled=scheme==u"auxiliary"||scheme==u"central";
+            enabled=scheme==u"central";
         } else {
             const auto value=query.value(0).toString();
             if (value!=u"true" && value!=u"false")

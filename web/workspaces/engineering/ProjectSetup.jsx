@@ -419,7 +419,7 @@ export function ProjectSetup({context}) {
   }
   async function completeQuickPlan(fields,result,publish,{loadPreview=!publish,verifyCurrent=false}={}){
     const generated=await generate(fields,result,undefined,{loadPreview,verifyCurrent});if(!current.current)return '';
-    callbacks.current.onCommitted?.({revisionId:fields.revisionId,projectName:callbacks.current.project?.name,revisionRowVersion:generated.revisionRowVersion,generated:true,reviewNotes:[...(result.warnings||[]).map(item=>item.message),...(result.files||[]).filter(file=>file.excludedRows>0).map(file=>`${file.sheetName||'点表'}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对。`)]});
+    callbacks.current.onCommitted?.({revisionId:fields.revisionId,projectName:callbacks.current.project?.name,revisionRowVersion:generated.revisionRowVersion,generated:true,reviewNotes:[...(generated.setup?.historyAutoCleanupEnabled?[`历史保存 ${generated.setup.historyRetentionDays??1095} 天，发布后自动永久删除超过期限的采集和计算历史。`]:[]),...(result.warnings||[]).map(item=>item.message),...(result.files||[]).filter(file=>file.excludedRows>0).map(file=>`${file.sheetName||'点表'}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对。`)]});
     if(publish)publicationStage('preparing','采集配置已生成，正在准备发布…');else setMessage('采集草稿已保存，发布后生效。');
     return publish?fields.revisionId:'';
   }
@@ -806,15 +806,18 @@ export function ProjectSetup({context}) {
       onAcquisition={()=>{resumeSetupSection.current='';setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       onPoints={()=>{if(!pointPage)setPointChannel(pointSources[0]?.channelId||'');setPointPage(true);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       actions={<AcquisitionChannelActions sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources}
-        toolbarActions={<>{context.localForward&&backupControl}{!context.localForward&&<IconButton label="高级配置" className="ps-advanced-button" icon={<GearSix size={18}/>} help="站点信息、状态含义和历史保存期限" disabled={pageNavigationBlocked||dirty} onClick={()=>setAdvancedOpen(true)}/>}</>}
+        toolbarActions={<>{context.localForward&&backupControl}{!context.localForward&&<IconButton label="高级配置" className="ps-advanced-button" icon={<GearSix size={18}/>} help="站点信息、状态含义和历史设置" disabled={pageNavigationBlocked||dirty} onClick={()=>setAdvancedOpen(true)}/>}</>}
         onAdd={addSource} onBatchImport={()=>setBatchImport(true)}/>}/>}
     {advancedOpen&&<AcquisitionAdvancedSettings business={business} blocked={pageNavigationBlocked||dirty}
       stateDisabled={!stateAvailable&&!canPrepareSettings}
       onStationInfo={canPrepareSettings||stateAvailable?()=>editSetupSection('station'):undefined}
+      historyRecordingEnabled={data.historyRecordingEnabled===true}
+      onHistoryRecordingChange={enabled=>{edit({...inputRef.current,historyRecordingEnabled:enabled});setMessage('留史设置已修改，请保存并生效。');}}
       historyRetentionDays={data.historyRetentionDays??1095}
+      historyAutoCleanupEnabled={data.historyAutoCleanupEnabled===true}
       editingRequired={!context.revisionId}
       onEditHistory={canPrepareSettings?()=>editSetupSection('history'):undefined}
-      onHistoryRetentionDays={days=>{const next=structuredClone(inputRef.current);next.historyRetentionDays=days;edit(next);setMessage('历史数据保存期限已修改，请保存并生效。');}}
+      onHistoryRetentionDays={(days,automatic)=>{const next=structuredClone(inputRef.current);next.historyRetentionDays=days;next.historyAutoCleanupEnabled=automatic;edit(next);setMessage('历史保留设置已修改，请保存并生效。');}}
       onClose={()=>setAdvancedOpen(false)}
       onStateDefaults={()=>editSetupSection('states')}
       />}
