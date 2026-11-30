@@ -57,13 +57,16 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     return draft;
   }
   async function readDraft(revisionId) {requireValid(validId(revisionId)); return draftValid(await get('/api/v1/draft-revisions', {revisionId}), revisionId);}
-  async function listDrafts(beforeRevisionNumber) {
+  async function settleDraftCreation() {
     const pending=draftJournal.read();
-    if(pending){
-      if(pending.action!=='create-draft'||!validId(pending.ref.revisionId)||!validBase(pending.ref.basedOnRevisionId))throw Error('原草稿创建记录无法核验。');
-      const original=await readDraft(pending.ref.revisionId);requireValid(original.basedOnRevisionId===pending.ref.basedOnRevisionId);
-      await draftJournal.lock(()=>draftJournal.clear(pending));
-    }
+    if(!pending)return;
+    if(pending.action!=='create-draft'||!validId(pending.ref.revisionId)||!validBase(pending.ref.basedOnRevisionId))throw Error('原草稿创建记录无法核验。');
+    const original=await readDraft(pending.ref.revisionId);
+    requireValid(original.basedOnRevisionId===pending.ref.basedOnRevisionId);
+    draftJournal.clear(pending);
+  }
+  async function listDrafts(beforeRevisionNumber) {
+    if(draftJournal.read())await draftJournal.lock(settleDraftCreation);
     if (beforeRevisionNumber) requireValid(validVersion(beforeRevisionNumber));
     const payload = await get('/api/v1/draft-revisions/list', {limit: '50', ...(beforeRevisionNumber ? {beforeRevisionNumber} : {})});
     requireValid(validBase(payload.activeRevisionId) && validVersion(payload.projectRowVersion)
@@ -89,6 +92,7 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     const revisionId = makeId('draft'); requireValid(validId(revisionId));
     const basedOnRevisionId = project.activeRevisionId ?? null;
     const draft=await draftJournal.lock(async()=>{
+      await settleDraftCreation();
       current();const pending=draftJournal.begin('create-draft',{revisionId,basedOnRevisionId});let created;
       try{created=draftValid(await post('/api/v1/draft-revisions',{revisionId,expectedActiveRevisionId:basedOnRevisionId,expectedProjectRowVersion:project.rowVersion,changeNote:'工程配置修改'}),revisionId);}
       catch(error){

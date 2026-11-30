@@ -418,7 +418,7 @@ body[data-view='workspace']:has(#ops-panel:not([hidden])) #back-to-workspaces { 
 
 /* Focus editing keeps the local document tools and expands the drawing surface. */
 #engineering-panel:has(.sc-editor-focus) .eg-sidebar { display: none; }
-#engineering-panel .eg-config-main:has(.sc-editor-focus) > :is(.engineering-project-bar, .directory-message, .engineering-draft-options) { display: none; }
+#engineering-panel .eg-config-main:has(.sc-editor-focus) > :is(.engineering-project-bar, .directory-message) { display: none; }
 #engineering-panel .eg-config-main:has(.sc-editor-focus) { padding: 12px 16px; }
 .sc-editor-focus > .sc-heading { display: none; }
 body:has(.sc-editor-focus) > footer { display: none; }

@@ -115,7 +115,7 @@
 
 /* Shared light shell. Loaded after login.css; business layout stays intact. */
 .scada-workspace .diagnostics-panel { min-width: 0; padding: 24px 0; }
-.scada-workspace .engineering-content[data-identity-view="true"] :is(#engineering-start-edit, #engineering-draft-selector, #engineering-open-publication, #engineering-project-stage, #engineering-draft-options) { display: none !important; }
+.scada-workspace .engineering-content[data-identity-view="true"] :is(#engineering-start-edit, #engineering-draft-selector, #engineering-open-publication, #engineering-project-stage) { display: none !important; }
 .scada-workspace {
   color-scheme: light;
   --bg: #f4f6f9;
@@ -384,9 +384,6 @@
 .scada-workspace #engineering-panel .eg-config-workbench { grid-template-columns: minmax(0, 1fr); }
 
 /* Everyday editing and publication keep technical identifiers in advanced views. */
-.scada-workspace #engineering-panel .engineering-draft-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; min-width: 0; }
-.scada-workspace #engineering-panel .engineering-draft-options > button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left; }
-.scada-workspace #engineering-panel .engineering-draft-options > button:is(.is-selected, [aria-pressed="true"]) { border-color: #b6cef0; background: #edf4ff; color: #1768e8; }
 .scada-workspace #engineering-panel .engineering-version-details .eg-version-strip { align-items: flex-start; flex-direction: column; gap: 8px; margin-top: 12px; padding: 0; border: 0; }
 .scada-workspace #engineering-panel .publication-flow-panel > #publication-flow-status { margin: 0 0 16px; }
 .scada-workspace #engineering-panel .publication-flow-target { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; min-width: 0; }
@@ -452,9 +449,7 @@
 }
 
 /* The common configuration form owns the day-to-day workflow. */
-.pc-single-engineering #engineering-main > .engineering-project-bar,
-.pc-single-engineering #engineering-draft-options {display:none;}
-.pc-single-engineering[data-forwarding-view="true"] #engineering-draft-options:not([hidden]) {display:block;}
+.pc-single-engineering #engineering-main > .engineering-project-bar {display:none;}
 .pc-single-engineering #engineering-setup-root .project-setup {padding:0;max-width:none;}
 .pc-single-engineering .engineering-advanced-details {margin:16px 0;border:1px solid #dce4ee;border-radius:10px;background:white;padding:16px 20px;}
 .pc-single-engineering .engineering-advanced-details > summary {cursor:pointer;font-weight:600;color:#405770;}

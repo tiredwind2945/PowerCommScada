@@ -242,9 +242,6 @@ body[data-view="workspace"]:has(#workspace-panel:not([hidden]) > #engineering-pa
 #engineering-panel .eg-config-workbench { grid-template-columns: minmax(0, 1fr); }
 
 /* Everyday editing and publication keep technical identifiers in advanced views. */
-#engineering-panel .engineering-draft-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; min-width: 0; }
-#engineering-panel .engineering-draft-options > button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left; }
-#engineering-panel .engineering-draft-options > button:is(.is-selected, [aria-pressed="true"]) { border-color: var(--pc-theme-line,#b6cef0); background: var(--pc-theme-surface-subtle,#edf4ff); color: var(--pc-theme-link,#1768e8); }
 #engineering-panel .engineering-version-details .eg-version-strip { align-items: flex-start; flex-direction: column; gap: 8px; margin-top: 12px; padding: 0; border: 0; }
 #engineering-panel .publication-flow-panel > #publication-flow-status { margin: 0 0 16px; }
 #engineering-panel .publication-flow-target { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; min-width: 0; }

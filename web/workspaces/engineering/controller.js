@@ -33,7 +33,7 @@ const viewModules = {
 function emptyEngineering() {
   return { projects: [], projectCursor: null, selectedProjectId: "",
     loaded: false, openReference: null, targetView: "",
-    view: "overview", browsingPublished: true, editingRequested: false, pendingEdits: false, pendingSources: {}, draftPanelRevision: null, sealedRevisionId: "", setupGeneration: null,
+    view: "overview", browsingPublished: true, pendingEdits: false, pendingSources: {}, draftPanelRevision: null, sealedRevisionId: "", setupGeneration: null,
     resumeBuildDraft:'',buildEquipmentTab:'config',
     loadingProjects: false, projectLoadDone: null, message: "",
     publicationInspection: null, loadingPublication: false,
@@ -556,7 +556,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       onPublicationProgress:value=>{if(!current())return;data.flow.inputProgress=value;if(value){data.flow.inline=true;data.view='setup';}renderEngineering();},
       onPublicationDetails:data.flow.phase==='completed' ? ()=>{if(!current())return;data.showCompletedPublication=!data.showCompletedPublication;renderEngineering();} : undefined,
       publicationDetailsVisible:!!data.showCompletedPublication,
-      project:selectedProject,projects:data.projects,drafts:data.draftCandidates,draftMore:data.draftNext,revisionId:data.channelRevisionId,csrfToken:host.csrfToken,epoch,
+      project:selectedProject,projects:data.projects,drafts:data.draftCandidates,draftMore:data.draftNext,creatingDraft:data.creatingDraft,revisionId:data.channelRevisionId,csrfToken:host.csrfToken,epoch,
       pointContext:{projectId,localForward:!!host.context?.localForward,csrfToken:host.csrfToken,epoch,activeRevisionId:selectedProject?.activeRevisionId||'',refreshVersion:data.pointRefreshVersion,editable:!!canEditProject&&!data.browsingPublished&&!data.creatingDraft&&!data.sealedRevisionId&&!flowLocked&&!data.discoveringDrafts,onSessionExpired:commonExpired,onChanged:revisionId=>changed('point',revisionId)},
       backupOnly:data.view==='backup',
       visible:['setup','backup'].includes(data.view)&&host.path==='/engineering',loading:data.loadingProjects||data.discoveringDrafts,
@@ -577,7 +577,6 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         if(!current())return;
         if(result.restoredFromBackup){
           data.browsingPublished=false;
-          data.editingRequested=true;
           data.draftsLoaded=false;
         }
         if(result.generated||result.restoredFromBackup)data.setupGeneration={projectId,revisionId:result.revisionId,generated:!!result.generated};
@@ -896,8 +895,10 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if (epoch === host.epoch) {
         data.loadingProjects = false;
         renderEngineering();
-        if (!host.context?.localForward && discoverDrafts && !append && !data.channelRevisionId && !data.pendingEdits && !simpleFlowLocked(data))
-          void discoverEngineeringDrafts();
+        if (!host.context?.localForward && discoverDrafts && !append && data.loaded && !data.pendingEdits && !simpleFlowLocked(data)) {
+          if (data.view === 'backup' && !data.channelRevisionId) void discoverEngineeringDrafts();
+          else void restoreSimplePublication();
+        }
       }
       if (data.projectLoadDone === loadDone) data.projectLoadDone = null;
       finishLoad();
@@ -1559,11 +1560,6 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       project.rowVersion = page.projectRowVersion;
       data.draftsLoaded = true;
       data.editingMessage = data.draftCandidates.length ? "请选择要继续的编辑版本。" : "点击开始编辑，系统会准备编辑版本。";
-      if (!append && page.drafts.length === 1 && !page.nextBeforeRevisionNumber && !data.channelRevisionId && (data.editingRequested || !project.activeRevisionId)) {
-        const draft = await client.readDraft(page.drafts[0].revisionId);
-        if (serial === data.draftDiscoverySerial && draft.basedOnRevisionId === page.activeRevisionId
-            && adoptEngineeringDraft(draft) && buildDraftScope(data)) data.resumeBuildDraft=draft.revisionId;
-      }
     } catch (error) {
       if (data === engineering && serial === data.draftDiscoverySerial) {
         data.draftsLoaded = false; flowFailure(error, "编辑版本读取失败，请重试。");
@@ -1586,7 +1582,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       const project = data.projects.find(item => item.projectId === data.selectedProjectId);
       if (verified.basedOnRevisionId !== (project?.activeRevisionId ?? null)) throw Error("此编辑版本的发布基线已变化，请重新选择。");
       adoptEngineeringDraft(verified);
-      data.browsingPublished = false;data.editingRequested = true;
+      data.browsingPublished = false;
       data.view = returnView||data.targetView||(['forward','auxiliary','central'].includes(host.context?.business)?'setup':'acquisition');
       if(buildDraftScope(data)?.revisionId===verified.revisionId) data.resumeBuildDraft=verified.revisionId;
     } catch (error) {if (data === engineering) flowFailure(error, "编辑版本核验失败。");}
@@ -1599,21 +1595,17 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     if (target) data.targetView = target === 'setup' ? '' : target;
     const view = target || data.targetView || (singlePageEngineering() ? 'setup' : 'acquisition');
     const epoch = host.epoch;
-    data.browsingPublished = false; data.editingRequested = true;
     data.view = view;
-    if (data.channelRevisionId) {renderEngineering();return;}
-    await discoverEngineeringDrafts();
-    if (data !== engineering || epoch !== host.epoch) return;
-    if (data.channelRevisionId) {renderEngineering();return;}
-    if (!data.draftsLoaded) return;
-    if (data.draftCandidates.length || data.draftNext) {renderEngineering(); return;}
+    if (data.channelRevisionId) {data.browsingPublished = false;renderEngineering();return;}
     const client = simpleClient(); if (!client) return;
     const project = data.projects.find(item => item.projectId === data.selectedProjectId);
+    if (!project || !["active", "pending_activation"].includes(project.status)) return;
     data.creatingDraft = true; data.editingMessage = "正在准备编辑版本…"; renderEngineering();
     try {
       const draft = await client.createDraft(project);
       if (data !== engineering || epoch !== host.epoch) return;
-      adoptEngineeringDraft(draft);
+      if (!adoptEngineeringDraft(draft)) return;
+      data.browsingPublished = false;
       data.view = view;
       data.draftsLoaded = false;
       void loadProjects(false);
@@ -1621,6 +1613,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if (data === engineering && flowFailure(error, "编辑版本准备失败。")) {
         if (error.revisionId) dom.querySelector("#draft-create-id").value = error.revisionId;
         data.draftsLoaded = false;
+        if (error.status === 409) void loadProjects(false, false);
       }
     } finally {if (data === engineering) {data.creatingDraft = false; renderEngineering();}}
   }
@@ -1979,7 +1972,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     dom.querySelector('#engineering-project-stage').hidden = host.context?.business === 'central' && data.view === 'screens' && data.browsingPublished;
     start.hidden = (!!data.channelRevisionId && !data.browsingPublished) || !project || central && ['screens','acquisition'].includes(data.view);
     start.disabled = !!data.pendingEdits || locked || !["active", "pending_activation"].includes(project?.status);
-    start.textContent = data.channelRevisionId ? "继续编辑" : data.draftCandidates.length || data.draftNext ? "选择编辑版本" : "开始编辑";
+    start.textContent = "开始编辑";
     dom.querySelector('#engineering-open-publication').hidden = data.browsingPublished || central && (!project || ['acquisition','forwarding','publication'].includes(data.view));
     dom.querySelector('#engineering-draft-selector').hidden = data.browsingPublished || central && !project;
     dom.querySelector("#engineering-open-publication").disabled = !data.channelRevisionId || data.pendingEdits || locked || legacyPublicationBusy(data);
@@ -1998,22 +1991,6 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     if (host.path === '/engineering' && publicationAlert !== data.lastPublicationAlert) {
       data.lastPublicationAlert = publicationAlert;
       showEngineeringError(publicationAlert);
-    }
-    const choices = dom.querySelector("#engineering-draft-options");
-    choices.hidden = data.browsingPublished || !!data.channelRevisionId || (!data.draftCandidates.length && !data.draftNext);
-    choices.replaceChildren();
-    for (const draft of data.draftCandidates) {
-      const button = document.createElement("button");
-      button.type = "button"; button.className = "eg-button eg-button-secondary";
-      button.textContent = `继续编辑版本 ${draft.revisionNumber} · ${draft.changeNote || "未填写说明"}`;
-      button.title = `${draft.revisionId} · ${draft.updatedAtUtc}`;
-      button.disabled = locked || data.pendingEdits;
-      button.addEventListener("click", () => void selectEngineeringDraft(draft)); choices.append(button);
-    }
-    if (data.draftNext) {
-      const more = document.createElement("button"); more.type = "button"; more.className = "eg-button"; more.textContent = "更多编辑版本";
-      more.disabled = locked || data.pendingEdits;
-      more.addEventListener("click", () => void discoverEngineeringDrafts(true)); choices.append(more);
     }
     const flowStatus = dom.querySelector("#publication-flow-status");
     const needsAttention = flow.nodeOffline || ["error", "review_error", "waiting", "unknown"].includes(flow.phase);
@@ -2105,7 +2082,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     const next=engineering;next.openReference=reference.projectId?runtime.reference(reference):null;
     next.controlSection=reference.controlSection==='lighting'?'lighting':'actions';
     next.targetView=['placement','equipment','control','alarms','screens','forwarding'].includes(reference.target)?(host.context?.business==='auxiliary'&&reference.target==='placement'?'equipment':reference.target):'';
-    next.browsingPublished=true;next.editingRequested=false;next.view=['control','alarms','screens','forwarding'].includes(next.targetView)?'overview':next.targetView||'overview';runtime.onReturnReference(next.openReference);
+    next.browsingPublished=true;next.view=['control','alarms','screens','forwarding'].includes(next.targetView)?'overview':next.targetView||'overview';runtime.onReturnReference(next.openReference);
     void navigate('/engineering');
   }
 
@@ -2157,6 +2134,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       }
       engineering.view = id;
       renderEngineering();
+      if (id === 'backup' && !host.context?.localForward && !engineering.channelRevisionId && !engineering.draftsLoaded)
+        void discoverEngineeringDrafts();
   }
   for (const id of [...engineeringViews,'backup']) {
     listen(dom.querySelector(`#engineering-nav-${id}`), "click", () => selectEngineeringView(id));
@@ -2199,7 +2178,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     if (engineering.pendingEdits || simpleFlowLocked() || engineering.creatingDraft || engineering.discoveringDrafts) return false;
     resetSimpleScope();engineering.openReference=null;engineering.targetView="";
     engineering.selectedProjectId = projectId;
-    engineering.browsingPublished = true;engineering.editingRequested = false;
+    engineering.browsingPublished = true;
     const published = !!engineering.projects.find(project => project.projectId === projectId)?.activeRevisionId;
     if (engineering.view !== 'backup') engineering.view = published ? 'overview' : 'setup';
     engineering.browsingPublished = published;
@@ -2241,7 +2220,10 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     dom.querySelector("#publication-create-source-version").value = "";
     dom.querySelector("#publication-create-artifact-version").value = "";
     renderEngineering();
-    if (discover) void discoverEngineeringDrafts();
+    if (discover && !host.context?.localForward) {
+      if (engineering.view === 'backup') void discoverEngineeringDrafts();
+      else void restoreSimplePublication();
+    }
     return true;
   }
   listen(dom.querySelector("#project-select"), "change", event => {
@@ -2311,7 +2293,6 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     // Even an active project opens setup. ProjectSetup still requires a draft to edit it.
     if (startInSetup) {
       engineering.view = 'setup';
-      engineering.browsingPublished = false;
     }
   }
 

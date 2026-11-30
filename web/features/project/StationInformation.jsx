@@ -12,7 +12,7 @@ export function StationInformationForm({initialValue,submitLabel='保存站点�
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const dirty=JSON.stringify(value)!==JSON.stringify(initialValue||emptyStationInfo());
   useEffect(()=>{onPendingChange?.(dirty||busy);return()=>onPendingChange?.(false);},[dirty,busy,onPendingChange]);
-  useEffect(()=>{if(!dirty&&!busy)return;const warn=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,busy]);
+  useEffect(()=>{if(!busy)return;const warn=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[busy]);
   async function submit(event) {
     event.preventDefault();if(working.current)return;
     const next={name:value.name.trim(),voltageLevel:value.voltageLevel,city:value.city.trim()},invalid=stationInfoErrors(next);setErrors(invalid);setMessage('');
