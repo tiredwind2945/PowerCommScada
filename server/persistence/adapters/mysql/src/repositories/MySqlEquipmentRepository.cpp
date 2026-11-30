@@ -1,6 +1,7 @@
 #include "powercommscada/equipment/EquipmentScope.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/project/Channel.h"
+#include "../infrastructure/AuxiliaryDefaultAlarmsPrivate.h"
 #include "../infrastructure/MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlEquipmentRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
@@ -168,7 +169,7 @@ DbResult<bool> applyFixedTemplateSuggestions(QSqlDatabase &db,const equipment::E
             const auto kind=hint["kind"].toString(),type=row[0].toString();const bool integerSource=input.typeId==11||input.typeId==12||input.typeId==35;
             if((kind==u"booleanEquals"&&type!=u"single_point")||(kind==u"doublePointEquals"&&type!=u"double_point")||(kind.startsWith(u"analog")&&(type!=u"analog"||integerSource))||(kind.startsWith(u"integer")&&(type!=u"analog"||!integerSource)))return reject(DbErrorCode::InvalidData,QStringLiteral("模板告警类型与真实输入不符"));
             if(kind==u"booleanEquals") {bool matched=false;for(const auto&r:definition["roles"].toArray())if(r.toObject()["slotId"]==definitionSlot&&r.toObject()["activeValue"]==hint["booleanValue"])matched=true;if(!matched)return reject(DbErrorCode::InvalidData,QStringLiteral("模板告警有效原值与显式角色极性不符"));}
-            auto conditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(typed)).object();for(const auto&key:{"projectId","configRevision","ruleId","nodeId","ruleVersion","pointId","bindingId","channelId"})conditions.remove(key);const auto payload=QJsonDocument(conditions).toJson(QJsonDocument::Compact);
+            const auto payload=alarm_storage::encodeConditions(typed);
             QSqlQuery count(db);count.prepare(QStringLiteral("SELECT COUNT(*) FROM project_alarm_rules WHERE revision_id=?"));count.addBindValue(candidate.revisionId);if(!count.exec()||!count.next())return Result::failure(sqlError(QStringLiteral("无法核对模板告警容量"),count.lastError(),QStringLiteral("MYSQL_TEMPLATE_ALARM_COUNT_FAILED")));if(count.value(0).toULongLong()>=quint64(alarm::MaximumRevisionAlarmRules))return reject(DbErrorCode::CapacityExceeded,QStringLiteral("模板告警超出10000条预算"));
             QSqlQuery duplicate(db);duplicate.prepare(QStringLiteral("SELECT rule_id FROM project_alarm_rules WHERE revision_id=? AND point_id=? AND binding_id=? AND channel_id=? AND conditions_json=? LIMIT 1"));duplicate.addBindValue(candidate.revisionId);duplicate.addBindValue(pointId);duplicate.addBindValue(input.bindingId);duplicate.addBindValue(input.channelId);duplicate.addBindValue(QString::fromUtf8(payload));if(!duplicate.exec())return Result::failure(sqlError(QStringLiteral("无法核对模板重复策略"),duplicate.lastError(),QStringLiteral("MYSQL_TEMPLATE_ALARM_DUPLICATE_FAILED")));if(duplicate.next())return reject(DbErrorCode::Conflict,QStringLiteral("该点已有相同告警建议，请核对原规则"));
             QSqlQuery write(db);write.prepare(QStringLiteral("INSERT INTO project_alarm_rules (node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,revision_id,rule_id,row_version) VALUES (?,?,?,?,?,0,?,?,?,1)"));write.addBindValue(node);write.addBindValue(QStringLiteral("v1"));write.addBindValue(pointId);write.addBindValue(input.bindingId);write.addBindValue(input.channelId);write.addBindValue(QString::fromUtf8(payload));write.addBindValue(candidate.revisionId);write.addBindValue(targetId);
@@ -453,6 +454,24 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         return fail(error(DbErrorCode::Timeout, QStringLiteral("设备保存超过任务预算，配置已回滚"), QStringLiteral("EQUIPMENT_SAVE_TIMEOUT")));
     const auto templateSaved=applyFixedTemplateSuggestions(m_impl->database,candidate,directory);
     if(!templateSaved)return fail(templateSaved.error());
+    qsizetype defaultAlarmChanges = 0;
+    if (projectStatus == u"pending_activation" && active.isEmpty()) {
+        QSqlQuery setup(m_impl->database);
+        setup.prepare(QStringLiteral("SELECT JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) "
+            "FROM project_engineering_setups WHERE revision_id=?"));
+        setup.addBindValue(candidate.revisionId);
+        if (!setup.exec()) return fail(sqlError(QStringLiteral("无法读取建站工程类型"), setup.lastError(),
+            QStringLiteral("MYSQL_EQUIPMENT_SCHEME_READ_FAILED")));
+        const bool auxiliary = setup.next() && setup.value(0).toString() == u"auxiliary";
+        if (setup.lastError().isValid()) return fail(sqlError(QStringLiteral("无法读取建站工程类型"), setup.lastError(),
+            QStringLiteral("MYSQL_EQUIPMENT_SCHEME_READ_FAILED")));
+        setup.finish();
+        if (auxiliary) {
+            const auto synced = auxiliary_default_alarms::sync(m_impl->database, candidate.revisionId, directory, budget);
+            if (!synced) return fail(synced.error());
+            defaultAlarmChanges = synced.value();
+        }
+    }
     QSqlQuery write(m_impl->database);
     if (!expectedDirectoryRowVersion)
         write.prepare(QStringLiteral("INSERT INTO project_equipment_directories (directory_json,revision_id,row_version) VALUES (?,?,1)"));
@@ -506,6 +525,10 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         {"rowVersion",QString::number(receipt.value()->directoryRowVersion)},
         {"changedFields",QJsonArray{QStringLiteral("directory")}}};
     if(!candidate.templateApplications.isEmpty()){sharedAudit.details["count"]=candidate.templateApplications.size();sharedAudit.details["changesDigest"]=QString::fromLatin1(digest(QJsonDocument(candidate.templateApplications).toJson(QJsonDocument::Compact)).toHex());sharedAudit.details["changedFields"]=QJsonArray{QStringLiteral("directory"),QStringLiteral("rules")};}
+    if (defaultAlarmChanges) {
+        sharedAudit.details["count"] = candidate.templateApplications.size() + defaultAlarmChanges;
+        sharedAudit.details["changedFields"] = QJsonArray{QStringLiteral("directory"), QStringLiteral("rules")};
+    }
     const auto sharedSaved=appendAuditWithinTransaction(m_impl->database,sharedAudit);
     if(!sharedSaved)return fail(sharedSaved.error());
     if (budget.hasExpired() || (authorize && !authorize()))

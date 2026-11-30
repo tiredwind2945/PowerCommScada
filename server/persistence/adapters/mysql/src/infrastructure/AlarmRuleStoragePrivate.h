@@ -7,6 +7,15 @@
 #include <array>
 
 namespace powercommscada::persistence::mysql::alarm_storage {
+inline QByteArray encodeConditions(const alarm::AlarmRule &rule)
+{
+    auto conditions = QJsonDocument::fromJson(alarm::encodeAlarmRule(rule)).object();
+    if (conditions.isEmpty()) return {};
+    for (const auto &key : {"projectId", "configRevision", "ruleId", "nodeId", "ruleVersion", "pointId", "bindingId", "channelId"})
+        conditions.remove(key);
+    return QJsonDocument(conditions).toJson(QJsonDocument::Compact);
+}
+
 inline const QString selectRule = QStringLiteral(
     "SELECT r.project_id, a.revision_id, a.rule_id, a.node_id, a.rule_version, "
     "a.point_id, a.binding_id, a.channel_id, a.enabled, a.row_version, a.conditions_json "

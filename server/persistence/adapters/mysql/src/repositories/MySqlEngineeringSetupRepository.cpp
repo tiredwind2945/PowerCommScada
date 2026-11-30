@@ -1,5 +1,6 @@
 #include "../infrastructure/ControlConfigurationStorage.h"
 #include "../infrastructure/AlarmRuleStoragePrivate.h"
+#include "../infrastructure/AuxiliaryDefaultAlarmsPrivate.h"
 #include "powercommscada/project/EngineeringReview.h"
 #include "powercommscada/project/EngineeringPointBaseline.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
@@ -922,7 +923,14 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::generate(const
         for(const auto &scene:plan.projection.screens){
             if(plan.projection.locationsOnly&&std::any_of(snapshot.screens.cbegin(),snapshot.screens.cend(),[&](const auto &old){return old.screenId==scene.screenId&&old.sceneJson==scene.sceneJson;}))continue;
             m_impl->query(QStringLiteral("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES(?,?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,scene_json=VALUES(scene_json)"),{scene.revisionId,scene.screenId,scene.sceneJson});}
-        m_impl->writeSetup(snapshot.revision.revisionId,snapshot.setup.rowVersion+1,data);m_impl->advanceRevision(snapshot.revision.revisionId);
+        m_impl->writeSetup(snapshot.revision.revisionId,snapshot.setup.rowVersion+1,data);
+        if (input["scheme"] == "auxiliary" && snapshot.project.status == ProjectStatus::PendingActivation
+            && snapshot.project.activeRevisionId.isEmpty()) {
+            const auto synced = auxiliary_default_alarms::sync(m_impl->db, snapshot.revision.revisionId,
+                plan.projection.directory, QDeadlineTimer(20000));
+            if (!synced) throw Failure{synced.error()};
+        }
+        m_impl->advanceRevision(snapshot.revision.revisionId);
         const auto result=m_impl->receipt(snapshot.project.projectId,snapshot.revision.revisionId,QStringLiteral("generate"),snapshot.setup.rowVersion+1,snapshot.revision.rowVersion+1,context);
         authorize(context);transaction.commit();return Result::success(result);
     }catch(const Failure &e){return Result::failure(e.error);}

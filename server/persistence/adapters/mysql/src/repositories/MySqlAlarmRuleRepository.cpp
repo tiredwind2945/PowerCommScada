@@ -235,13 +235,11 @@ DbResult<alarm::AlarmRuleSaveResult> MySqlAlarmRuleRepository::saveDraft(
     records.append(candidate);
     if (!alarm::validateAlarmRuleDependencies(records))
         return fail(error(DbErrorCode::InvalidData, QStringLiteral("条件规则必须同节点且绑定有效，不能形成组合/抑制链或停用正在被引用的来源"), QStringLiteral("ALARM_INHIBITION_INVALID")));
-    auto conditions = QJsonDocument::fromJson(alarm::encodeAlarmRule(rule)).object();
-    for (const auto &key : {"projectId", "configRevision", "ruleId", "nodeId", "ruleVersion", "pointId", "bindingId", "channelId"}) conditions.remove(key);
     QSqlQuery write(m_impl->database);
     if (!expectedRuleRowVersion) write.prepare(QStringLiteral("INSERT INTO project_alarm_rules (node_id,rule_version,point_id,binding_id,channel_id,enabled,conditions_json,revision_id,rule_id,row_version) VALUES (?,?,?,?,?,?,?,?,?,1)"));
     else write.prepare(QStringLiteral("UPDATE project_alarm_rules SET node_id=?,rule_version=?,point_id=?,binding_id=?,channel_id=?,enabled=?,conditions_json=?,row_version=row_version+1 WHERE revision_id=? AND rule_id=? AND row_version=?"));
     write.addBindValue(rule.calculation?QVariant(QMetaType::fromType<QString>()):QVariant(rule.nodeId)); write.addBindValue(rule.ruleVersion); write.addBindValue(rule.pointId); write.addBindValue(rule.calculation?QVariant(QMetaType::fromType<QString>()):QVariant(rule.bindingId)); write.addBindValue(rule.calculation?QVariant(QMetaType::fromType<QString>()):QVariant(rule.channelId)); write.addBindValue(candidate.enabled ? 1 : 0);
-    write.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact)); write.addBindValue(rule.configRevision); write.addBindValue(rule.ruleId);
+    write.addBindValue(encodeConditions(rule)); write.addBindValue(rule.configRevision); write.addBindValue(rule.ruleId);
     if (expectedRuleRowVersion) write.addBindValue(QVariant::fromValue(expectedRuleRowVersion));
     if (!write.exec()) return fail(sqlError(QStringLiteral("无法保存告警规则"), write.lastError(), QStringLiteral("MYSQL_ALARM_RULE_WRITE_FAILED")));
     if (write.numRowsAffected() != 1) return fail(error(DbErrorCode::Conflict, QStringLiteral("告警规则已被修改或不存在"), QStringLiteral("ALARM_RULE_ROW_VERSION_CONFLICT")));
