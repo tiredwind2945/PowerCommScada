@@ -12,9 +12,11 @@ import subprocess
 import tempfile
 import time
 import unittest
+import uuid
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--binary',type=Path,required=True)
+parser.add_argument('--rebuild-browser', action='store_true')
 args, remaining = parser.parse_known_args()
 BINARY=args.binary.resolve()
 
@@ -45,10 +47,19 @@ class InstanceEntryTests(unittest.TestCase):
         with sqlite3.connect(self.directory/'instance.sqlite') as db:
             return db.execute('SELECT instance_id,business,version,phase FROM instance WHERE id=1').fetchone()
 
-    def request(self,method,path,body=None):
+    def exchange(self,method,path,body=None,headers=None):
         connection=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
-        connection.request(method,path,json.dumps(body) if body is not None else None,{'Origin':self.origin,'Content-Type':'application/json'})
-        response=connection.getresponse();value=(response.status,response.read());connection.close();return value
+        try:
+            connection.request(method,path,json.dumps(body) if body is not None else None,
+                               {'Origin':self.origin,'Content-Type':'application/json',**(headers or {})})
+            response=connection.getresponse()
+            return response.status,response.getheaders(),response.read()
+        finally:
+            connection.close()
+
+    def request(self,method,path,body=None):
+        status,_,payload=self.exchange(method,path,body)
+        return status,payload
 
     def start(self):
         self.process=subprocess.Popen(self.command,stdout=self.log,stderr=self.log)
@@ -98,6 +109,58 @@ class InstanceEntryTests(unittest.TestCase):
         result=subprocess.run([*self.command,'--initialize-instance','--initialize-only'],stdout=self.log,stderr=self.log,timeout=10)
         self.assertNotEqual(result.returncode,0)
         self.assertEqual((self.directory/'instance.sqlite').read_bytes(),before)
+
+    def test_rebuild_clears_forward_configuration_and_drafts(self):
+        self.start()
+        status,cookies,body=self.exchange('POST','/api/v1/auth/login',
+            {'schemaVersion':'1','username':'admin','password':'admin123'})
+        self.assertEqual(status,200)
+        cookie=next(value.split(';',1)[0] for name,value in cookies if name.lower()=='set-cookie'
+                    and value.startswith('PowerCommSCADA-Session=') and not value.startswith('PowerCommSCADA-Session=;'))
+        headers={'Cookie':cookie,'X-CSRF-Token':json.loads(body)['csrfToken']}
+        base='/api/forward-local/v1/'
+
+        def api(method,endpoint,payload=None,expected=200,auth=headers):
+            code,_,body=self.exchange(method,base+endpoint,payload,auth)
+            self.assertEqual(code,expected,(endpoint,body))
+            return json.loads(body)
+
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1',0))
+            source_port=probe.getsockname()[1]
+        initial=api('GET','configuration')
+        configuration={
+            'schemaVersion':1,'channels':[{'id':'old-source','name':'Test source','enabled':True,
+                'protocol':'iec104','address':'127.0.0.1','port':source_port,'commonAddress':1,'timeZone':'UTC'}],
+            'points':[{'id':'old-point','channelId':'old-source','name':'Test point','type':'analog',
+                'address':2001,'typeId':13,'unit':'kV','enabled':True}],
+            'destinations':[],'mappings':[],
+        }
+        active=api('POST','apply',{'schemaVersion':1,'expectedGeneration':initial['generation'],'configuration':configuration})
+        draft_id=str(uuid.uuid4())
+        api('POST','draft',{'schemaVersion':1,'draftId':draft_id,
+                            'expectedGeneration':active['generation'],'configuration':configuration})
+        operation_id=str(uuid.uuid4())
+        operation={'schemaVersion':1,'operationId':operation_id,'expectedGeneration':active['generation'],
+                   'confirmation':'重建工程'}
+        api('POST','rebuild',operation,expected=401,auth={})
+        api('POST','rebuild',{**operation,'confirmation':'清空'},expected=400)
+        api('POST','rebuild',{**operation,'expectedGeneration':initial['generation']},expected=409)
+        result=api('POST','rebuild',operation)
+        generation=str(int(active['generation'])+1)
+        self.assertEqual(result['generation'],generation)
+        current=api('GET','configuration')
+        self.assertEqual(current['instanceId'],initial['instanceId'])
+        self.assertEqual(current['configuration'],{'schemaVersion':1,'channels':[],'points':[],'destinations':[],'mappings':[]})
+        self.assertEqual(api('GET','draft?draftId='+draft_id,expected=409)['code'],'DRAFT_NOT_FOUND')
+        drafts=api('GET','drafts')['drafts']
+        self.assertEqual([(draft['draftId'],draft['state']) for draft in drafts],[(operation_id,'published')])
+        self.assertEqual(api('GET','status')['generation'],generation)
+        self.assertEqual(api('POST','rebuild',operation)['generation'],generation)
+        if args.rebuild_browser:
+            api('POST','apply',{'schemaVersion':1,'expectedGeneration':generation,'configuration':configuration})
+            subprocess.run(['node',Path(__file__).resolve().parents[1]/'e2e/run_project_rebuild_browser.cjs',
+                            self.origin,'forward'],check=True,timeout=140)
 
     def test_previous_control_schema_is_rejected_without_migration(self):
         with sqlite3.connect(self.directory/'instance.sqlite') as db:db.execute('PRAGMA user_version=1')

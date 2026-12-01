@@ -192,6 +192,27 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
   return {
     read,apply,saveDraft,publishDraft,
     async saveAndPublish(candidate,expectedGeneration){return publishDraft(await saveDraft(candidate,expectedGeneration));},
+    async rebuild({operationId, expectedGeneration}) {
+      await deadlineRequest(signal=>request('rebuild',{method:'POST',signal,json:{
+        schemaVersion:1, operationId, expectedGeneration, confirmation:'重建工程',
+      }}), 120000);
+    },
+    async readRebuild({operationId, expectedGeneration, instanceId: expectedInstance}) {
+      const receipt = (await request('draft?'+new URLSearchParams({draftId:operationId}))).draft;
+      const current = await read();
+      if (!validDraft(receipt) || receipt.draftId!==operationId || receipt.state!=='published'
+          || receipt.baseGeneration!==expectedGeneration || BigInt(receipt.publishedGeneration)!==BigInt(expectedGeneration)+1n
+          || current.instanceId!==expectedInstance || current.generation!==receipt.publishedGeneration
+          || current.sha256!==receipt.sha256 || ['channels','points','destinations','mappings'].some(key=>current.configuration[key].length)) {
+        throw new LocalForwardError('原重建回执与当前配置无法匹配。',{code:'REBUILD_RECEIPT_MISMATCH'});
+      }
+      const status = await settleRuntime(await request('status'));
+      if (status.generation!==current.generation || status.sha256!==current.sha256
+          || !['stopped','running','degraded'].includes(status.runtimeState)) {
+        throw new LocalForwardError('空配置已保存，采集转发停运状态待核验。',{code:'REBUILD_RUNTIME_UNKNOWN',saved:true,unknown:true});
+      }
+      return status;
+    },
     async recoverPending(){
       const log=await pendingJournal();return log.lock(async()=>{
         let record=log.read();const list=await request('drafts');
@@ -199,7 +220,13 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
         if(record){
           let response;
           try{response=await request('draft?'+new URLSearchParams({draftId:record.ref.draftId}));}
-          catch(error){if(record.action==='discard'&&error.code==='DRAFT_NOT_FOUND'){log.clear(record);return list.drafts.filter(d=>d.draftId!==record.ref.draftId&&d.state!=='published');}throw error;}
+          catch(error){
+            if(error.code==='DRAFT_NOT_FOUND'&&(record.action==='discard'||(generation(record.ref.baseGeneration)
+                && BigInt((await read()).generation)>BigInt(record.ref.baseGeneration)))){
+              log.clear(record);return list.drafts.filter(d=>d.draftId!==record.ref.draftId&&d.state!=='published');
+            }
+            throw error;
+          }
           if(record.ref.parentDraft&&!list.drafts.some(d=>d.draftId===record.ref.parentDraft.draftId)){
             try{await request('draft?'+new URLSearchParams({draftId:record.ref.parentDraft.draftId}));}
             catch(error){if(error.code==='DRAFT_NOT_FOUND'){const {parentDraft,...ref}=record.ref;record=log.replace(record,record.action,ref);}else throw error;}

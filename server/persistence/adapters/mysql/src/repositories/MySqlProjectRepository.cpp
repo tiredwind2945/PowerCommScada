@@ -1,14 +1,17 @@
 #include "../infrastructure/MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
+#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
 #include <QSqlDatabase>
+#include <QCryptographicHash>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTimeZone>
 #include <QUuid>
 #include <QScopeGuard>
+#include <limits>
 
 namespace powercommscada::persistence::mysql {
 namespace {
@@ -155,6 +158,177 @@ DbResult<bool> MySqlProjectRepository::withUnconfiguredInstance(const std::funct
     revisions.finish();
     action();
     return DbResult<bool>::success(true);
+}
+
+DbResult<void> MySqlProjectRepository::rebuild(const project::ProjectRebuildRequest &request,
+                                               const project::ProjectRebuildActor &actor,
+                                               const QString &localNodeId)
+{
+    using Result = DbResult<void>;
+    using Rebuild = project::ProjectRebuildRequest;
+    const auto failure = [](DbErrorCode code, const QString &diagnostic) {
+        return Result::failure({code, QStringLiteral("工程重建未完成"), diagnostic, false});
+    };
+    const auto thread = m_impl->verifyThread();
+    if (!thread) return thread;
+    if (!Rebuild::parse(request.toJson()) || !Rebuild::isIdentifier(localNodeId)
+        || !Rebuild::isIdentifier(actor.userId) || !Rebuild::isIdentifier(actor.sessionId)
+        || !actor.authzVersion || request.projectRowVersion == std::numeric_limits<quint64>::max())
+        return failure(DbErrorCode::InvalidData, "REBUILD_REQUEST_INVALID");
+
+    auto &db = m_impl->database;
+    if (!db.transaction()) return failure(DbErrorCode::Unavailable, "REBUILD_TRANSACTION_FAILED");
+    const auto rollback = qScopeGuard([&]{db.rollback();});
+    QSqlQuery query(db);
+    const auto execute = [&query](const QString &sql, const QVariantList &values = {}) {
+        query.finish();
+        if (!query.prepare(sql)) return false;
+        for (const auto &value : values) query.addBindValue(value);
+        return query.exec();
+    };
+    const auto sqlFailure = [&query] {
+        return Result::failure(sqlError(QStringLiteral("无法清理工程配置"), query.lastError(), "REBUILD_STORAGE_FAILED"));
+    };
+    const auto &id = request.projectId;
+    const auto auditId = QStringLiteral("project-rebuild-")
+        + QString::fromLatin1(QCryptographicHash::hash(id.toUtf8() + '/' + request.operationId.toUtf8(),
+                                                     QCryptographicHash::Sha256).toHex().left(48));
+    if (!execute("SELECT project_id,project_status,active_revision_id,row_version FROM projects ORDER BY project_id LIMIT 2 FOR UPDATE"))
+        return sqlFailure();
+    if (!query.next() || query.value(0).toString() != id)
+        return failure(DbErrorCode::Conflict, "REBUILD_SINGLE_PROJECT_REQUIRED");
+    const auto status = query.value(1).toString();
+    const auto activeRevision = query.value(2).toString();
+    const auto rowVersion = query.value(3).toULongLong();
+    if (query.next()) return failure(DbErrorCode::Conflict, "REBUILD_SINGLE_PROJECT_REQUIRED");
+    if (status == u"pending_activation" && activeRevision.isEmpty() && rowVersion == request.projectRowVersion + 1) {
+        if (!execute("SELECT 1 FROM iam_administration_audit WHERE audit_id=? AND project_id=? "
+                     "AND request_id=? AND actor_id=? AND action='project.rebuild' LIMIT 1",
+                     {auditId, id, request.operationId, actor.userId}))
+            return sqlFailure();
+        if (query.next()) return Result::success();
+    }
+    if ((status != u"active" && status != u"pending_activation") || activeRevision != request.activeRevisionId
+        || rowVersion != request.projectRowVersion)
+        return failure(DbErrorCode::Conflict, "REBUILD_PROJECT_CHANGED");
+
+    if (!execute("SELECT u.authz_version FROM iam_users u JOIN iam_sessions s ON s.user_id=u.user_id "
+                 "JOIN iam_project_users m ON m.user_id=u.user_id AND m.project_id=? "
+                 "WHERE u.user_id=? AND s.session_id=? AND u.enabled=1 AND u.password_change_required=0 "
+                 "AND s.authz_version_at_issue=u.authz_version AND s.revoked_at IS NULL "
+                 "AND s.idle_expires_at>UTC_TIMESTAMP(6) AND s.absolute_expires_at>UTC_TIMESTAMP(6) FOR UPDATE",
+                 {id, actor.userId, actor.sessionId}))
+        return sqlFailure();
+    if (!query.next() || query.value(0).toULongLong() != actor.authzVersion)
+        return failure(DbErrorCode::PermissionDenied, "REBUILD_AUTHORIZATION_CHANGED");
+    if (!execute("SELECT b.binding_id FROM iam_subject_role_scope_bindings b "
+                 "JOIN iam_roles r ON r.role_id=b.role_id AND r.enabled=1 "
+                 "JOIN iam_role_permissions p ON p.role_id=b.role_id AND p.permission_key='deployment.manage' "
+                 "WHERE b.project_id=? AND b.subject_type='human_user' AND b.subject_id=? AND b.enabled=1 "
+                 "AND b.scope_type='project' AND b.scope_id=? "
+                 "AND (b.valid_from IS NULL OR b.valid_from<=UTC_TIMESTAMP(6)) "
+                 "AND (b.valid_until IS NULL OR b.valid_until>UTC_TIMESTAMP(6)) LIMIT 1 FOR UPDATE",
+                 {id, actor.userId, id}))
+        return sqlFailure();
+    if (!query.next()) return failure(DbErrorCode::PermissionDenied, "REBUILD_AUTHORIZATION_CHANGED");
+
+    const auto requireNone = [&execute, &query, &sqlFailure, &failure](
+            const QString &sql, const QVariantList &values, const QString &code) {
+        if (!execute(sql, values)) return sqlFailure();
+        return query.next() ? failure(DbErrorCode::Conflict, code) : Result::success();
+    };
+    auto check = requireNone("SELECT 1 FROM forward_node_project_grants WHERE project_id=? AND node_id<>? AND enabled=1 "
+                             "UNION ALL SELECT 1 FROM project_publication_tasks WHERE project_id=? AND node_id<>? "
+                             "AND task_status NOT IN ('pending_authorization','rejected','expired') LIMIT 1",
+                             {id,localNodeId,id,localNodeId}, "REBUILD_EXTERNAL_NODE");
+    if (!check) return check;
+    check = requireNone("SELECT 1 FROM control_commands WHERE project_id=? AND archived=0 AND command_status "
+                        "IN ('awaiting_approval','ready','dispatching','sent','result_unknown') "
+                        "UNION ALL SELECT 1 FROM project_publication_tasks WHERE project_id=? AND task_status "
+                        "IN ('preparing','prepared','activating','node_applied_pending_commit','actual_unknown') "
+                        "UNION ALL SELECT 1 FROM project_publication_batches WHERE project_id=? AND batch_status "
+                        "IN ('applying','blocked','committed_waiting_ready') "
+                        "UNION ALL SELECT 1 FROM project_scope_security_heads WHERE project_id=? "
+                        "AND pending_publication_id IS NOT NULL LIMIT 1",
+                        {id,id,id,id}, "REBUILD_OPERATION_UNRESOLVED");
+    if (!check) return check;
+
+    // Delete mutable settings and publication artifacts before their parent
+    // revisions. Published revision IDs and their immutable security graphs
+    // remain available to authorize historical evidence.
+    const QStringList projectRows{
+        "project_publication_batch_operations", "project_scope_plans",
+        "project_engineering_inspections", "project_engineering_staged_rows",
+        "project_engineering_staging_tasks", "history_automatic_cleanup",
+        "alarm_runtime_states", "realtime_point_checkpoints", "realtime_partition_checkpoints",
+    };
+    for (const auto &table : projectRows)
+        if (!execute("DELETE FROM " + table + " WHERE project_id=?", {id})) return sqlFailure();
+
+    if (!execute("DELETE n FROM project_publication_batch_nodes n "
+                 "JOIN project_publication_batches b ON b.batch_id=n.batch_id WHERE b.project_id=?", {id})
+        || !execute("DELETE FROM project_publication_batches WHERE project_id=?", {id})
+        || !execute("DELETE b FROM project_publication_bundle_bindings b "
+                    "JOIN project_publication_tasks t ON t.publication_id=b.publication_id WHERE t.project_id=?", {id})
+        || !execute("DELETE FROM project_publication_tasks WHERE project_id=?", {id}))
+        return sqlFailure();
+
+    const QStringList revisionRows{
+        "project_runtime_bundle_blocks", "project_runtime_bundles", "project_node_runtime_artifacts",
+        "project_engineering_setups", "project_engineering_point_baselines",
+        "project_channels", "logical_points", "project_point_assignments", "project_point_assignment_sets",
+        "project_control_items", "project_control_targets", "project_screen_scenes",
+        "project_equipment_directories", "project_forwarding_configs", "project_calculation_configs",
+    };
+    for (const auto &table : revisionRows)
+        if (!execute("DELETE item FROM " + table + " item JOIN project_revisions rev "
+                     "ON rev.revision_id=item.revision_id WHERE rev.project_id=?", {id})) return sqlFailure();
+
+    // Historical alarms validate against their original rule and graph. Keep
+    // only definitions that still serve as evidence for a retained record.
+    if (!execute("DELETE a FROM project_alarm_rules a JOIN project_revisions r ON r.revision_id=a.revision_id "
+                 "WHERE r.project_id=? AND NOT EXISTS(SELECT 1 FROM alarm_transitions t "
+                 "WHERE t.config_revision=a.revision_id AND t.rule_id=a.rule_id) "
+                 "AND NOT EXISTS(SELECT 1 FROM alarm_recovery_checkpoints c "
+                 "WHERE c.config_revision=a.revision_id AND c.rule_id=a.rule_id)", {id}))
+        return sqlFailure();
+    const QStringList draftReceipts{
+        "project_engineering_operations", "project_equipment_operations", "project_forwarding_operations",
+        "project_control_operations", "project_screen_operations", "project_calculation_operations",
+        "project_scope_operations",
+    };
+    for (const auto &table : draftReceipts)
+        if (!execute("DELETE item FROM " + table + " item JOIN project_revisions rev "
+                     "ON rev.revision_id=item.revision_id WHERE rev.project_id=? AND rev.revision_status='draft'", {id}))
+            return sqlFailure();
+
+    if (!execute("DELETE FROM project_revisions WHERE project_id=? AND revision_status='draft'", {id})
+        || !execute("UPDATE projects SET name=?,project_status='pending_activation',active_revision_id=NULL,"
+                    "row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE project_id=?",
+                    {QStringLiteral("默认工程"), id})
+        || query.numRowsAffected() != 1)
+        return sqlFailure();
+
+    identity::audit::AuditEvent event;
+    event.projectId = id;
+    event.actorId = actor.userId;
+    event.action = "project.rebuild";
+    event.subjectType = "project";
+    event.subjectId = id;
+    event.outcome = "success";
+    event.moduleId = "project";
+    event.occurredAtUtc = QDateTime::currentDateTimeUtc();
+    event.context.requestId = request.operationId;
+    event.context.sessionId = actor.sessionId;
+    event.context.authzVersion = actor.authzVersion;
+    event.context.configRevision = request.activeRevisionId;
+    identity::audit::PreparedAuditEvent auditRecord;
+    if (!identity::audit::AuditWriter::prepare(event, &auditRecord, nullptr, auditId))
+        return failure(DbErrorCode::InvalidData, "REBUILD_AUDIT_INVALID");
+    const auto audit = appendPreparedAuditWithinTransaction(db, auditRecord);
+    if (!audit) return Result::failure(audit.error());
+    if (!db.commit()) return failure(DbErrorCode::CommitResultUnknown, "REBUILD_COMMIT_UNKNOWN");
+    return Result::success();
 }
 
 DbResult<std::unique_ptr<MySqlProjectRepository>> MySqlProjectRepository::connect(

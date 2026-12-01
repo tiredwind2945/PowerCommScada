@@ -292,19 +292,37 @@ LocalForwardConfigStore::Result LocalForwardConfigStore::read() {
     return {Status::Ok, {normalized, expected, generation}, {}};
 }
 
-LocalForwardConfigStore::Result LocalForwardConfigStore::replace(const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId) {
+LocalForwardConfigStore::Result LocalForwardConfigStore::replace(
+    const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId, bool rebuild) {
     if (!d->onOwner() || !d->db.isOpen()) return failure(Status::Unavailable, "configuration database unavailable");
     QJsonObject normalized; QString error;
     if (!normalize(configuration, &normalized, &error) || expectedGeneration < 0) return failure(Status::Invalid, error);
     const auto current = read(); if (!current.ok()) return current;
     if (current.snapshot.generation != expectedGeneration) return failure(Status::Conflict, "configuration generation changed");
     const auto hash = digest(normalized);
-    if (hash == current.snapshot.sha256 && draftId.isEmpty()) return current;
-    if (hash != current.snapshot.sha256 && expectedGeneration == std::numeric_limits<qint64>::max()) return failure(Status::Unavailable, "configuration generation exhausted");
+    if (rebuild && (!validDraftId(draftId) || std::any_of(Names.begin(), Names.end(),
+          [&](const auto &name){return !normalized.value(name).toArray().isEmpty();})))
+        return failure(Status::Invalid, "REBUILD_CONFIGURATION_INVALID");
+    if (!rebuild && hash == current.snapshot.sha256 && draftId.isEmpty()) return current;
+    if ((rebuild || hash != current.snapshot.sha256) && expectedGeneration == std::numeric_limits<qint64>::max())
+        return failure(Status::Unavailable, "configuration generation exhausted");
     auto &db = d->db;
     if (!db.transaction()) return failure(Status::Unavailable, "cannot begin configuration transaction");
     const auto fail = [&]() { db.rollback(); return failure(Status::Unavailable, "cannot commit configuration"); };
-    if (!draftId.isEmpty()) {
+    if (rebuild) {
+        QSqlQuery check(db);
+        if (!check.exec("SELECT 1 FROM configuration_drafts WHERE state='publishing' LIMIT 1")) return fail();
+        if (check.next()) { db.rollback(); return failure(Status::Conflict, "REBUILD_PUBLICATION_PENDING"); }
+        check.finish();
+        if (!execute(db, "DELETE FROM configuration_drafts")) return fail();
+        QSqlQuery receipt(db);
+        receipt.prepare("INSERT INTO configuration_drafts(id,base_generation,sha256,data,state,published_generation) "
+                        "VALUES(?,?,?,?,'published',?)");
+        for (const QVariant &value : QVariantList{draftId, expectedGeneration, QString::fromLatin1(hash),
+                                                   serialize(normalized), expectedGeneration + 1})
+            receipt.addBindValue(value);
+        if (!receipt.exec()) return fail();
+    } else if (!draftId.isEmpty()) {
         QSqlQuery draft(db);
         draft.prepare("UPDATE configuration_drafts SET state='published',published_generation=? WHERE id=? AND state='publishing' AND base_generation=? AND sha256=?");
         draft.addBindValue(hash == current.snapshot.sha256 ? expectedGeneration : expectedGeneration+1);

@@ -357,8 +357,9 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 QSet<QString> required{"schemaVersion","projectId","revisionId","zipBase64"};
                 if(mode==Mode::ForwardBackupImport)required.unite({"operationId","expectedProjectRowVersion","expectedRevisionRowVersion","expectedSetupRowVersion","zipSha256","nodeMap"});
                 const auto revisionId=body.value("revisionId").toString();
+                const bool projectOnly=auxiliaryBackup&&body.value("revisionId").isString()&&revisionId.isEmpty();
                 if(!fields(body,required)||body.value("schemaVersion")!="1"||body.value("projectId")!=projectId
-                    ||!equipment::isEquipmentIdentifier(revisionId)||!body.value("zipBase64").isString())return invalid();
+                    ||(!projectOnly&&!equipment::isEquipmentIdentifier(revisionId))||!body.value("zipBase64").isString())return invalid();
                 const auto encoded=body.value("zipBase64").toString().toLatin1();
                 if(encoded.isEmpty()||encoded.size()>((archiveLimit+2)/3)*4)return invalid(QStringLiteral("压缩包超过允许大小"));
                 const auto bytes=QByteArray::fromBase64(encoded,QByteArray::AbortOnBase64DecodingErrors);
@@ -372,9 +373,11 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     QJsonObject targetSetup;
                     const bool targetValid=decodeEngineeringSetup(target.setup.setupJson,&targetSetup);
                     if(targetSetup.value("historyRecordingEnabled")==QJsonValue(false))targetSetup.remove("historyRecordingEnabled");
-                    if (auxiliaryBackup && ((target.setup.rowVersion && (!targetValid || targetSetup["scheme"]!="auxiliary")) || target.project.status==ProjectStatus::Disabled
-                        || (target.revision.status!=ProjectRevisionStatus::Draft && target.project.activeRevisionId!=revisionId)))
-                        return publicError(context,409,"AUXILIARY_RESTORE_TARGET_INVALID",QStringLiteral("请选择当前发布版本或已保存草稿"));
+                    if (auxiliaryBackup && (projectOnly
+                        ? target.project.status!=ProjectStatus::PendingActivation||!target.project.activeRevisionId.isEmpty()
+                        : (target.setup.rowVersion && (!targetValid || targetSetup["scheme"]!="auxiliary")) || target.project.status==ProjectStatus::Disabled
+                            || (target.revision.status!=ProjectRevisionStatus::Draft && target.project.activeRevisionId!=revisionId)))
+                        return publicError(context,409,"AUXILIARY_RESTORE_TARGET_INVALID",QStringLiteral("当前工程版本已变化，请重新读取后还原"));
                     if(!auxiliaryBackup && (target.revision.status!=ProjectRevisionStatus::Draft||!target.project.activeRevisionId.isEmpty()
                         ||target.channelCount||target.pointCount||target.screenCount||!targetValid
                         ||targetSetup!=emptyEngineeringSetup(projectId,u"forward")))
@@ -404,7 +407,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 }
                 quint64 projectVersion=0,revisionVersion=0,setupVersion=0;const auto operationId=body.value("operationId").toString();
                 if(!equipment::isEquipmentIdentifier(operationId)||!version(body["expectedProjectRowVersion"],&projectVersion)
-                    ||!version(body["expectedRevisionRowVersion"],&revisionVersion)||!version(body["expectedSetupRowVersion"],&setupVersion,auxiliaryBackup)
+                    ||!version(body["expectedRevisionRowVersion"],&revisionVersion,projectOnly)||!version(body["expectedSetupRowVersion"],&setupVersion,auxiliaryBackup)
+                    ||(projectOnly&&(revisionVersion!=0||setupVersion!=0))
                     ||!hash(body["zipSha256"])||body["zipSha256"].toString().toLatin1()!=digest||!body["nodeMap"].isObject())return invalid();
                 const auto registered=m_nodes?m_nodes(projectId):QStringList{};QHash<QString,QString> nodeMap;const auto map=body["nodeMap"].toObject();
                 for(auto it=map.begin();it!=map.end();++it){const auto node=it.value().toString();

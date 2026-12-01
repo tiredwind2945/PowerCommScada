@@ -1,8 +1,10 @@
 #include "powercommscada/app/ProjectHttpApi.h"
+#include "powercommscada/app/InstanceConfigurationStore.h"
 
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/project/PublicationPreparationWorker.h"
 #include "powercommscada/project/DraftArtifactWorker.h"
+#include "powercommscada/project/ProjectRebuild.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -999,6 +1001,93 @@ QFuture<transport::HttpResponse> ProjectHttpApi::listProjects(
                 return unavailableResponse(context, false);
             }
             return unavailableResponse(context, false);
+        });
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::projectRebuild(
+    const transport::HttpRequest &request, const QString &directory, bool submit)
+{
+    using Rebuild = project::ProjectRebuildRequest;
+    const auto context = responseContext(request);
+    const auto badRequest = [&] {
+        return ready(publicError(context, 400, "REBUILD_REQUEST_INVALID", QStringLiteral("工程重建参数无效")));
+    };
+    CookieResult session;
+    QString projectId;
+    QString operationId;
+    std::optional<Rebuild> parsed;
+    if (submit) {
+        if (auto rejected = readMutationSession(request, m_policy, session))
+            return ready(std::move(*rejected));
+        if (request.query.isEmpty() && request.body.size() <= 2048) {
+            parsed = Rebuild::parse(QJsonDocument::fromJson(request.body).object());
+        }
+        if (!parsed) {
+            wipe(session.value);
+            return badRequest();
+        }
+        projectId = parsed->projectId;
+        operationId = parsed->operationId;
+    } else {
+        if (!request.body.isEmpty() || request.query.size() > 200) return badRequest();
+        const QUrlQuery query(request.query);
+        projectId = query.queryItemValue("projectId");
+        operationId = query.queryItemValue("operationId");
+        if (!Rebuild::isIdentifier(projectId)
+            || (query.hasQueryItem("operationId") && !Rebuild::isIdentifier(operationId))
+            || query.queryItems().size() != (operationId.isEmpty() ? 1 : 2)) return badRequest();
+        session = cookie(request, kSessionCookieName);
+        if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+            wipe(session.value);
+            return ready(publicError(context, 401, "AUTH_SESSION_INVALID", QStringLiteral("登录会话无效或已过期")));
+        }
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted())
+        return ready(unavailableResponse(context, current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, directory, projectId, operationId, parsed](identity::CurrentSessionResult result) {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession)
+                return publicError(context, 401, "AUTH_SESSION_INVALID", QStringLiteral("登录会话无效或已过期"));
+            if (!result.succeeded()) return unavailableResponse(context, false);
+            const auto now = QDateTime::currentDateTimeUtc();
+            const auto &user = *result.success;
+            identity::ResourceContext resource;
+            resource.projectId = projectId;
+            if (user.authorization.authzVersion == 0 || user.authorization.authzVersion != user.user.authzVersion
+                || identity::SessionTokenService{}.evaluate(user.session, user.user, now) != identity::SessionState::Active
+                || !identity::AuthorizationEvaluator{}.allows(user.user.userId, user.authorization.bindings,
+                                                               u"deployment.manage", resource, now))
+                return publicError(context, 403, "REBUILD_ACCESS_DENIED", QStringLiteral("无权重建该工程"));
+            InstanceConfigurationStore store(directory);
+            const auto state = store.read();
+            if (state.isEmpty()) return unavailableResponse(context, false);
+            if (state.value("business") != QStringLiteral("auxiliary")
+                || state.value("settings").toObject().value("managedForwardConfig").toString().isEmpty())
+                return publicError(context, 404, "REBUILD_UNAVAILABLE", QStringLiteral("当前部署不支持工程重建"));
+            if (parsed) {
+                auto operation = parsed->toJson();
+                operation.insert("actorId", user.user.userId);
+                operation.insert("sessionId", user.session.sessionId);
+                operation.insert("authzVersion", QString::number(user.user.authzVersion));
+                if (!store.queueProjectRebuild(operation))
+                    return publicError(context, 409, "REBUILD_CONFLICT", QStringLiteral("已有工程重建请求，请查询原操作"));
+            }
+            const auto operation = store.projectRebuild();
+            if (!operation) return unavailableResponse(context, false);
+            auto status = operation->value("stage").toString();
+            const bool found = operation->value("projectId") == projectId
+                && (operationId.isEmpty() || operation->value("operationId") == operationId);
+            if (!found && !operationId.isEmpty())
+                return publicError(context, 404, "REBUILD_OPERATION_NOT_FOUND", QStringLiteral("未找到原重建操作"));
+            if (!found) status = "idle";
+            else if (status == u"database_cleared" || status == u"restarting") status = "rebuilding";
+            auto response = transport::HttpResponse::json({{"schemaVersion","1"}, {"projectId",projectId},
+                {"operationId",found ? operation->value("operationId") : QJsonValue(QJsonValue::Null)},
+                {"status",status}, {"code",found ? operation->value("code") : QJsonValue(QString{})}}, parsed ? 202 : 200);
+            disableCaching(&response);
+            return response;
         });
 }
 

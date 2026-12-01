@@ -143,10 +143,12 @@ QString forwardImportUnresolvedNodeKey(QStringView channelId) {
 QByteArray forwardImportRequestSha256(const EngineeringInputState &target,QByteArrayView zipSha256,
     const QHash<QString,QString> &nodeMap, bool auxiliary) {
     const auto hex=zipSha256.toByteArray();
-    if(hex.size()!=64||QByteArray::fromHex(hex).toHex()!=hex||!validateProject(target.project)
-        ||!validateProjectRevision(target.revision)||target.revision.projectId!=target.project.projectId
-        ||target.setup.projectId!=target.project.projectId||target.setup.revisionId!=target.revision.revisionId
-        ||(!auxiliary && !target.setup.rowVersion))return {};
+    if(hex.size()!=64||QByteArray::fromHex(hex).toHex()!=hex||!validateProject(target.project))return {};
+    const bool projectOnly=auxiliary&&target.revision.revisionId.isEmpty();
+    if(projectOnly ? (target.revision.rowVersion!=0||target.setup.rowVersion!=0)
+        : (!validateProjectRevision(target.revision)||target.revision.projectId!=target.project.projectId
+           ||target.setup.projectId!=target.project.projectId||target.setup.revisionId!=target.revision.revisionId
+           ||(!auxiliary&&!target.setup.rowVersion)))return {};
     QJsonObject nodes;
     for(auto it=nodeMap.cbegin();it!=nodeMap.cend();++it){
         if(!equipment::isEquipmentIdentifier(it.key())||!equipment::isEquipmentIdentifier(it.value()))return {};

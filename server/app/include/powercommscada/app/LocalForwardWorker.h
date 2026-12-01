@@ -45,6 +45,7 @@ public:
     QFuture<Reply> listDrafts();
     QFuture<Reply> discardDraft(QString id, qint64 baseGeneration, QByteArray sha256);
     QFuture<Reply> publishDraft(QString id);
+    QFuture<Reply> rebuild(QString id, qint64 generation);
     QFuture<Reply> readDirectory(bool includeSourceFiles = false);
     QFuture<Reply> readSelection(QJsonObject query);
     QFuture<Reply> readCatalog(QJsonObject query);

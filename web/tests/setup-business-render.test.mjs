@@ -18,10 +18,10 @@ test('project backup has its own engineering view for all three businesses',()=>
  const project={projectId:'p',name:'工程',status:'pending_activation',rowVersion:'1'};
  for(const business of ['forward','auxiliary','central']){
   const context={business,visible:true,project};
-  assert.doesNotMatch(render(ProjectSetup,{context}),/工程备份与还原/);
+  assert.doesNotMatch(render(ProjectSetup,{context}),/aria-label="备份与还原"/);
   const empty=render(ProjectSetup,{context:{...context,backupOnly:true}});
-  assert.match(empty,/工程备份与还原/);
-  assert.match(empty,business==='central'?/暂未开放/:/准备还原/);
+  assert.match(empty,/aria-label="备份与还原"/);
+  assert.match(empty,business==='central'?/暂未开放/:business==='auxiliary'?/选择 ZIP 文件/:/准备还原/);
   if(business==='central')continue;
   const draft=render(ProjectSetup,{context:{...context,backupOnly:true,revisionId:'draft'}});
   assert.match(draft,/导出 ZIP/);

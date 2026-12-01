@@ -409,8 +409,17 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     if (data.pendingEdits === anyPending && !revealOriginal) return;
     data.pendingEdits = anyPending;
     if (!anyPending) retirePublishedDraft();
+    if (!anyPending) startRestoredPublication();
     renderEngineering();
     if(!anyPending)void Promise.resolve().then(enterPublishedRuntime);
+  }
+  function startRestoredPublication() {
+    const data=engineering, restore=data.confirmedRestore;
+    if(!restore||data.pendingEdits)return;
+    data.confirmedRestore=null;
+    if(host.path==='/engineering'&&data.view==='backup'&&host.epoch===restore.epoch
+      &&data.selectedProjectId===restore.projectId&&data.channelRevisionId===restore.revisionId)
+      void publishSimpleConfiguration(restore.revisionId,{restore});
   }
   function retirePublishedDraft() {
     const data = engineering;
@@ -556,7 +565,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       onPublicationProgress:value=>{if(!current())return;data.flow.inputProgress=value;if(value){data.flow.inline=true;data.view='setup';}renderEngineering();},
       onPublicationDetails:data.flow.phase==='completed' ? ()=>{if(!current())return;data.showCompletedPublication=!data.showCompletedPublication;renderEngineering();} : undefined,
       publicationDetailsVisible:!!data.showCompletedPublication,
-      project:selectedProject,projects:data.projects,drafts:data.draftCandidates,draftMore:data.draftNext,creatingDraft:data.creatingDraft,revisionId:data.channelRevisionId,csrfToken:host.csrfToken,epoch,
+      project:selectedProject,projects:data.projects,creatingDraft:data.creatingDraft,revisionId:data.channelRevisionId,csrfToken:host.csrfToken,epoch,
       pointContext:{projectId,localForward:!!host.context?.localForward,csrfToken:host.csrfToken,epoch,activeRevisionId:selectedProject?.activeRevisionId||'',refreshVersion:data.pointRefreshVersion,editable:!!canEditProject&&!data.browsingPublished&&!data.creatingDraft&&!data.sealedRevisionId&&!flowLocked&&!data.discoveringDrafts,onSessionExpired:commonExpired,onChanged:revisionId=>changed('point',revisionId)},
       backupOnly:data.view==='backup',
       visible:['setup','backup'].includes(data.view)&&host.path==='/engineering',loading:data.loadingProjects||data.discoveringDrafts,
@@ -589,6 +598,16 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         dom.querySelector('#publication-create-revision').value=result.revisionId;dom.querySelector('#draft-create-id').value=result.revisionId;
         data.flow.phase='idle';if(!data.flow.publishDenied)data.flow.message='';data.flow.review=null;clearPublicationSource();renderEngineering();
       },
+      onApplyRestored:(receipt,baseRevisionId)=>{
+        if(!current()||data!==engineering)return;
+        if(data.flow.task?.status==='completed'){
+          data.flow.task=null;
+          data.flow.dispatchAttempted=false;
+          data.flow.enterRuntimeOnComplete=false;
+        }
+        data.confirmedRestore={epoch,projectId,revisionId:receipt.revisionId,rowVersion:receipt.revisionRowVersion,baseRevisionId};
+        startRestoredPublication();
+      },
       onAdvanced:view=>{if(!current()||!canSelectEngineeringView(view))return;data.view=view;renderEngineering();if(singlePageEngineering())openInlineSection(view);},
       onCancelPublication:()=>{if(current())void cancelPendingPublication();},
       onPublicationRecovery:()=>{if(current())resumePublicationProgress();},
@@ -599,8 +618,6 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         window.setTimeout(()=>{if(current())void publishSimpleConfiguration(revisionId);},0);
       },
       onLocalSaveApplied:()=>{if(current()&&host.context?.localForward)runtime.openProject(projectId,{realtime:true});},
-      onSelectDraft:async draft=>{const backup=data.view==='backup';await selectEngineeringDraft(draft,backup?'backup':undefined);if(current()&&!backup){data.view=data.targetView||(data.runtimeReference?.destinationId?'forwarding':'setup');renderEngineering();if(data.view==='forwarding'&&singlePageEngineering())openInlineSection('forwarding');}},
-      onMoreDrafts:()=>void discoverEngineeringDrafts(true),
       onStartEditing:canEditProject?()=>{if(current()&&data.view==='setup')void startSimpleEditing('setup');}:undefined,
       onRuntime:runtime.canOpenProject()?()=>{if(current())runtime.openProject(projectId);}:undefined,
       onProjectChange:id=>{if(!current()||data.pendingEdits)return;const select=dom.querySelector('#project-select');select.value=id;select.dispatchEvent(new Event('change'));}
@@ -625,7 +642,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     if(partitioned){if(data.flow.inline)dom.querySelector('#engineering-setup-root').after(batchRoot);else advancedPublication.before(batchRoot);dom.querySelector('#publication-flow-panel').hidden=true;}
     else if(batchRoot.parentNode!==advancedPublication)advancedPublication.prepend(batchRoot);
     ui?.updatePublicationBatch?.({...commonContext,business:host.context?.business,revisionId:data.channelRevisionId,
-      partitioned,publishRequest:data.partitionPublishRequest||0,
+      partitioned,publishRequest:data.partitionPublishRequest||0,restore:data.partitionRestore,
       visible:partitioned&&host.path==='/engineering'||data.view==='publication'&&host.path==='/engineering',
       hidden:partitioned&&(data.flow.inline||data.view!=='publication'),
       runtimeTarget:data.flow.runtimeTarget,
@@ -895,10 +912,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if (epoch === host.epoch) {
         data.loadingProjects = false;
         renderEngineering();
-        if (!host.context?.localForward && discoverDrafts && !append && data.loaded && !data.pendingEdits && !simpleFlowLocked(data)) {
-          if (data.view === 'backup' && !data.channelRevisionId) void discoverEngineeringDrafts();
-          else void restoreSimplePublication();
-        }
+        if (!host.context?.localForward && data.view !== 'backup' && discoverDrafts && !append && data.loaded && !data.pendingEdits && !simpleFlowLocked(data))
+          void restoreSimplePublication();
       }
       if (data.projectLoadDone === loadDone) data.projectLoadDone = null;
       finishLoad();
@@ -1780,7 +1795,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
   }
 
-  async function prepareSimplePublication({includeMappingReview=true}={}) {
+  async function prepareSimplePublication({includeMappingReview=true,restore}={}) {
     const data = engineering;
     const flow = data.flow;
     if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || data.dispatchingPublication
@@ -1807,18 +1822,22 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     try {
       const target = await client.targets(revisionId);
       if (data !== engineering || flow.generation !== generation || data.channelRevisionId !== revisionId) return;
+      if(restore&&(target.revisionRowVersion!==restore.rowVersion||(project.activeRevisionId||'')!==restore.baseRevisionId))
+        throw Error('还原版本或工程生效版本已变化，请核对当前工程。');
       const auxiliaryMms = host.context?.business === 'auxiliary' && target.channels.some(channel => channel.protocolId === 'iec61850');
-      if((['central','forward'].includes(host.context?.business) || auxiliaryMms) && target.nodes.length){
+      if((['central','forward'].includes(host.context?.business) || auxiliaryMms || (restore&&target.nodes.length>1)) && target.nodes.length){
         const versions=await client.artifactVersions(revisionId,target.nodes[0]);
         if(data!==engineering||flow.generation!==generation)return;
         if(versions.artifactFormat==='bundle_v1'){
           if(versions.bundlePreparationEnabled!==true)throw Error('当前草稿需要分区发布，但服务尚未启用。草稿已保留，尚未下发；请联系管理员启用分区发布后重新发布。');
           flow.phase='idle';flow.message='正在准备分区发布…';
           flow.partitionProgress=null;data.partitionContinue=null;
+          data.partitionRestore=restore||null;
           data.partitionPublication=true;data.partitionPublishRequest=(data.partitionPublishRequest||0)+1;
           renderEngineering();return;
         }
       }
+      if(restore&&target.nodes.length>1)throw Error('还原配置涉及多个节点，当前发布格式无法同时应用这些节点。');
       flow.nodes = target.nodes;
       if (!target.channels.length) throw Error("尚未生成采集运行配置。请返回工程资料，补齐采集节点、装置连接和地址映射，再检查并生成。");
       if (!target.nodes.length) throw Error("请先为采集设备指定负责节点，并保存配置。");
@@ -1826,7 +1845,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if (!flow.nodeId) {flow.phase = "choose"; flow.message = "请选择一个发布目标节点，再检查配置。"; renderEngineering(); return;}
       dom.querySelector("#publication-create-node").value = flow.nodeId;
       let runtimeModelBase64;
-      if (data.runtimeModelFile) {
+      if (!restore && data.runtimeModelFile) {
         const file = data.runtimeModelFile;
         if (!file.size || file.size > 47 * 1024 * 1024) throw Error("请选择非空且不超过 47 MiB 的完整运行模型。");
         const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1910,14 +1929,18 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
   }
 
-  async function publishSimpleConfiguration(requestedRevision,{openMonitor=false}={}) {
+  async function publishSimpleConfiguration(requestedRevision,{openMonitor=false,restore}={}) {
     const data = engineering, flow = data.flow;
     const revisionId = requestedRevision || (flow.phase==='pending' ? flow.task?.revisionId : data.channelRevisionId);
     const originalPending = ()=>flow.phase==='pending' && flow.task?.revisionId===revisionId;
     if (data.dispatchingPublication || ['restoring','restore_error','preparing','submitting','publishing','waiting','unknown'].includes(flow.phase)
         || (flow.dispatchAttempted && flow.task && !['failed','rejected','expired'].includes(flow.task.status))) return;
     if (flow.publishClick || !revisionId || (revisionId !== data.channelRevisionId && !originalPending()) || data.pendingEdits) return;
-    flow.publishClick = true;flow.inline=true;flow.openMonitor=openMonitor&&host.context?.business==='auxiliary';flow.startedAt=Date.now();data.view='setup';
+    flow.publishClick = true;flow.inline=true;flow.openMonitor=openMonitor&&host.context?.business==='auxiliary';flow.startedAt=Date.now();
+    if(restore){
+      flow.nodeId='';flow.runtimeTarget=null;flow.partitionProgress=null;flow.inputProgress=null;
+      if(flow.publishDenied){flow.phase='error';flow.message=publicationRecoveryStatus(flow).message;}
+    }else data.view='setup';
     renderEngineering();
     try {
       await publishFromExplicitClick({
@@ -1925,7 +1948,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         // The explicit one-click path immediately dispatches the server-validated
         // artifact. Full mapping browsing remains available on its own page and
         // in manual review; it must not scan every point before this dispatch.
-        prepare:()=>flow.phase==='review' ? Promise.resolve() : prepareSimplePublication({includeMappingReview:false}),
+        prepare:()=>flow.phase==='review' ? Promise.resolve() : prepareSimplePublication({includeMappingReview:false,restore}),
         ready:()=>flow.phase==='review' && flow.review?.task.revisionId===revisionId && !flow.dispatchAttempted,
         dispatch:()=>confirmSimplePublication(),
       });
@@ -2134,8 +2157,6 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       }
       engineering.view = id;
       renderEngineering();
-      if (id === 'backup' && !host.context?.localForward && !engineering.channelRevisionId && !engineering.draftsLoaded)
-        void discoverEngineeringDrafts();
   }
   for (const id of [...engineeringViews,'backup']) {
     listen(dom.querySelector(`#engineering-nav-${id}`), "click", () => selectEngineeringView(id));
@@ -2220,10 +2241,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     dom.querySelector("#publication-create-source-version").value = "";
     dom.querySelector("#publication-create-artifact-version").value = "";
     renderEngineering();
-    if (discover && !host.context?.localForward) {
-      if (engineering.view === 'backup') void discoverEngineeringDrafts();
-      else void restoreSimplePublication();
-    }
+    if (discover && !host.context?.localForward && engineering.view !== 'backup')
+      void restoreSimplePublication();
     return true;
   }
   listen(dom.querySelector("#project-select"), "change", event => {

@@ -77,7 +77,7 @@ constexpr std::array kPermissionKeys = {
     "protocol.interrogate",
     "protocol.timeSync",
     "simulation.manage",
-    "deployment.manage",
+    "deployment.manage", // Includes the local auxiliary project rebuild at project scope.
     "system.info.read",
     "project.activate",
     "database.configure",

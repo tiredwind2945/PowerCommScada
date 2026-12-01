@@ -63,7 +63,9 @@ ScopeRuntime::Loaded ScopeRuntime::load() const {
     }
     auto heads=repository.value()->allSecurityHeads();if(!heads)return {};
     for(const auto &head:heads.value())if(!loaded.views.contains(head.projectId)){
-        if(head.graphVersion)return {};View view;view.graph.projectId=head.projectId;view.graph.revisionId=head.revisionId;
+        // Preserve the historical graph while holding live reads closed until activation.
+        if(head.graphVersion&&!head.awaitingActivation)return {};
+        View view;view.graph.projectId=head.projectId;
         view.graph.iamVersion=head.iamVersion;view.pendingPublicationId=head.pendingPublicationId;
         loaded.views.insert(head.projectId,std::move(view));
     }

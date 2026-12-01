@@ -1542,6 +1542,15 @@ void Application::registerRoutes()
             });
         registerHistoryRoutes(allowedOrigins);
         registerRealtimeRoutes(allowedOrigins);
+        if (m_config.instanceControl.projectRebuild) {
+            const auto path = QStringLiteral("/api/v1/engineering/project-rebuild");
+            m_transport->addAsyncRoute("GET", path, [this](const auto &request) {
+                return m_projectHttpApi->projectRebuild(request, m_config.instanceControl.directory, false);
+            });
+            m_transport->addAsyncRoute("POST", path, [this](const auto &request) {
+                return m_projectHttpApi->projectRebuild(request, m_config.instanceControl.directory, true);
+            });
+        }
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kProjectDirectoryPath,
             [this](const transport::HttpRequest &request) {

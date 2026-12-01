@@ -92,6 +92,8 @@ bool InstanceConfigurationStore::open(bool initialize,const QJsonObject &setting
         if(!q.exec("CREATE TABLE instance(id INTEGER PRIMARY KEY CHECK(id=1),instance_id TEXT NOT NULL,settings BLOB NOT NULL,business TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),phase TEXT NOT NULL,operation_id TEXT NOT NULL DEFAULT '',code TEXT NOT NULL DEFAULT '')")
             ||!q.exec("CREATE TABLE operations(operation_id TEXT PRIMARY KEY,business TEXT NOT NULL,version INTEGER NOT NULL,time_utc TEXT NOT NULL,evidence BLOB NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'completed',previous_business TEXT NOT NULL DEFAULT '',code TEXT NOT NULL DEFAULT '')")
             ||!q.exec("CREATE TABLE audit(sequence INTEGER PRIMARY KEY,operation_id TEXT NOT NULL,action TEXT NOT NULL,time_utc TEXT NOT NULL)")
+            ||!q.exec("CREATE TABLE project_rebuild (slot INTEGER PRIMARY KEY CHECK(slot=1), operation_id TEXT NOT NULL, "
+                       "operation_json BLOB NOT NULL, stage TEXT NOT NULL, code TEXT NOT NULL)")
             ||!q.exec("PRAGMA user_version=2"))return false;
         q.prepare("INSERT INTO instance(id,instance_id,settings,phase) VALUES(1,?,?,'unconfigured')");
         q.addBindValue(QUuid::createUuid().toString(QUuid::WithoutBraces));q.addBindValue(QJsonDocument(settings).toJson(QJsonDocument::Compact));
@@ -100,6 +102,15 @@ bool InstanceConfigurationStore::open(bool initialize,const QJsonObject &setting
     if(!privateFile(file))return false;
     QString detail;const auto current=read(&detail);
     if(current.isEmpty()||current.value("settings").toObject()!=settings)return false;
+    if (current.value("business") == QStringLiteral("auxiliary")) {
+        Connection connection;
+        if (!connection.open(file)) return false;
+        QSqlQuery query(connection.db);
+        if (!query.exec("CREATE TABLE IF NOT EXISTS project_rebuild ("
+                        "slot INTEGER PRIMARY KEY CHECK(slot=1), operation_id TEXT NOT NULL, "
+                        "operation_json BLOB NOT NULL, stage TEXT NOT NULL, code TEXT NOT NULL)"))
+            return false;
+    }
     if(error)error->clear();return true;
 }
 QJsonObject InstanceConfigurationStore::read(QString *error) const {
@@ -145,7 +156,76 @@ std::shared_ptr<void> InstanceConfigurationStore::configurationLock(bool exclusi
 #endif
 }
 bool InstanceConfigurationStore::runtimeMatches(const QString &instanceId,const QString &business,const QString &version) const {
-    const auto s=read();return !s.isEmpty()&&s.value("instanceId")==instanceId&&s.value("business")==business&&s.value("version")==version&&s.value("operationStatus")!="pending";
+    const auto s=read();
+    if (s.isEmpty() || s.value("instanceId") != instanceId || s.value("business") != business
+        || s.value("version") != version || s.value("operationStatus") == "pending") return false;
+    if (business != u"auxiliary") return true;
+    const auto operation = projectRebuild();
+    return operation && !projectRebuildPending(*operation);
+}
+
+std::optional<QJsonObject> InstanceConfigurationStore::projectRebuild() const
+{
+    const auto file = QDir(m_directory).filePath("instance.sqlite");
+    Connection connection;
+    if (!privateDirectory(m_directory) || !privateFile(file) || !connection.open(file)) return std::nullopt;
+    QSqlQuery query(connection.db);
+    if (!query.exec("SELECT operation_id,operation_json,stage,code FROM project_rebuild WHERE slot=1"))
+        return std::nullopt;
+    if (!query.next()) return QJsonObject{};
+    auto operation = QJsonDocument::fromJson(query.value(1).toByteArray()).object();
+    const auto stage = query.value(2).toString();
+    if (operation.isEmpty() || operation.value("operationId") != query.value(0).toString()
+        || !QSet<QString>{"accepted","rebuilding","database_cleared","restarting","completed","failed"}.contains(stage))
+        return std::nullopt;
+    operation.insert("stage", stage);
+    operation.insert("code", query.value(3).toString());
+    return operation;
+}
+
+bool InstanceConfigurationStore::projectRebuildPending(const QJsonObject &operation)
+{
+    const auto stage = operation.value("stage").toString();
+    return !stage.isEmpty() && stage != u"completed" && stage != u"failed";
+}
+
+bool InstanceConfigurationStore::queueProjectRebuild(const QJsonObject &operation) const
+{
+    const auto file = QDir(m_directory).filePath("instance.sqlite");
+    Connection connection;
+    if (!privateDirectory(m_directory) || !privateFile(file) || !connection.open(file)) return false;
+    QSqlQuery query(connection.db);
+    if (!query.exec("BEGIN IMMEDIATE")) return false;
+    if (!query.exec("SELECT operation_id,operation_json,stage FROM project_rebuild WHERE slot=1")) return false;
+    const auto bytes = QJsonDocument(operation).toJson(QJsonDocument::Compact);
+    const auto id = operation.value("operationId").toString();
+    if (query.next()) {
+        if (query.value(0).toString() == id) return query.value(1).toByteArray() == bytes;
+        const auto stage = query.value(2).toString();
+        if (stage != u"completed" && stage != u"failed") return false;
+    }
+    query.finish();
+    query.prepare("INSERT INTO project_rebuild VALUES(1,?,?,'accepted','') "
+                  "ON CONFLICT(slot) DO UPDATE SET operation_id=excluded.operation_id,"
+                  "operation_json=excluded.operation_json,stage='accepted',code=''");
+    query.addBindValue(id);
+    query.addBindValue(bytes);
+    return query.exec() && connection.db.commit();
+}
+
+bool InstanceConfigurationStore::advanceProjectRebuild(const QString &operationId, const QString &from,
+                                                        const QString &to, const QString &code) const
+{
+    const auto file = QDir(m_directory).filePath("instance.sqlite");
+    Connection connection;
+    if (!privateDirectory(m_directory) || !privateFile(file) || !connection.open(file)) return false;
+    QSqlQuery query(connection.db);
+    query.prepare("UPDATE project_rebuild SET stage=?,code=? WHERE slot=1 AND operation_id=? AND stage=?");
+    query.addBindValue(to);
+    query.addBindValue(code.isNull() ? QStringLiteral("") : code);
+    query.addBindValue(operationId);
+    query.addBindValue(from);
+    return query.exec() && query.numRowsAffected() == 1;
 }
 bool InstanceConfigurationStore::complete(const QString &version) const {
     const auto file=QDir(m_directory).filePath("instance.sqlite");if(!privateDirectory(m_directory)||!privateFile(file))return false;

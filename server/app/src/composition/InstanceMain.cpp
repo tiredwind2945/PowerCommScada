@@ -3,6 +3,7 @@
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/WebShellHttpApi.h"
+#include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/transport/QtHttpTransport.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -31,12 +32,29 @@
 #include <QUrl>
 #include <atomic>
 #include <csignal>
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace powercommscada::app {
 namespace {
 volatile std::sig_atomic_t stopRequested=0;
 extern "C" void stopInstance(int){stopRequested=1;}
 bool localHost(const QString &host){return host=="localhost"||QHostAddress(host).isLoopback();}
+bool syncDirectory(const QString &directory)
+{
+#ifdef Q_OS_UNIX
+    const auto path = QFile::encodeName(directory);
+    const auto descriptor = ::open(path.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (descriptor < 0) return false;
+    const bool synced = ::fsync(descriptor) == 0;
+    ::close(descriptor);
+    return synced;
+#else
+    return false;
+#endif
+}
 transport::HttpResponse errorResponse(int status,const QString &code){return transport::HttpResponse::json({{"code",code}},status);}
 bool jsonFile(const QString &path,QJsonObject *out){
     QFile f(path);const QFileInfo info(f);
@@ -122,6 +140,7 @@ int runInstanceMain(QCoreApplication &app){
     QThreadPool pool;pool.setMaxThreadCount(1);std::atomic_int pending{0};bool stopping=false,transitioning=false,failed=false,controlledStop=false,healthInFlight=false,ready=false;
     QString launchedVersion,preparedVersion,preparationVersion;QElapsedTimer startup;QNetworkAccessManager network;
     std::function<void()> launch;
+    std::shared_ptr<void> rebuildLease;
     const auto stopProcess=[&](QProcess &process){
         process.terminate();if(process.state()!=QProcess::NotRunning&&!process.waitForFinished(3000)){process.kill();process.waitForFinished(1000);}
     };
@@ -149,6 +168,12 @@ int runInstanceMain(QCoreApplication &app){
         if(!http.listen(address.toString(),quint16(port),&error)){qCritical("instance failure listener unavailable");app.exit(3);}
     };
     auto publicState=[&](QJsonObject state){state.remove("settings");return state;};
+    const auto stopForRebuild = [&](QProcess &process) {
+        if (process.state() == QProcess::NotRunning) return true;
+        process.terminate();
+        return process.waitForFinished(60000) && process.exitStatus() == QProcess::NormalExit
+            && process.exitCode() == 0;
+    };
     http.addRoute("GET","/api/v1/instance",[&](const auto &request){
         if(!request.query.isEmpty()||!request.body.isEmpty())return errorResponse(400,"INSTANCE_INVALID_REQUEST");
         auto response=transport::HttpResponse::json(publicState(store.read()));
@@ -185,6 +210,16 @@ int runInstanceMain(QCoreApplication &app){
             QJsonObject config;
             if(!jsonFile(settings.value("scadaConfig").toString(),&config)){fail("MYSQL_CONFIGURATION_REQUIRED");return;}
             const auto managed=config.value("instanceDatabase");
+            QString rebuildNodeId, rebuildNodeDirectory;
+            if (business == u"auxiliary" && managed.toObject() == QJsonObject{{"mode","managed-local"}}) {
+                QJsonObject nodeConfig;
+                if (jsonFile(settings.value("managedForwardConfig").toString(), &nodeConfig)
+                    && nodeConfig.value("allowFirstActivation").toBool()
+                    && localHost(nodeConfig.value("scada").toObject().value("host").toString())
+                    && project::ProjectRebuildRequest::isIdentifier(nodeConfig.value("nodeId").toString())) {
+                    rebuildNodeId = nodeConfig.value("nodeId").toString();
+                }
+            }
             if(!managed.isUndefined()){
                 if(managed.toObject()!=QJsonObject{{"mode","managed-local"}}){fail("MYSQL_CONFIGURATION_INVALID");return;}
                 if(preparedVersion!=launchedVersion){
@@ -227,7 +262,8 @@ int runInstanceMain(QCoreApplication &app){
                 config.remove("instanceDatabase");
             }
             config.insert("businessPresentation",business);config.remove("businessSelection");
-            config.insert("instanceControl",QJsonObject{{"directory",directory},{"instanceId",state.value("instanceId")},{"version",launchedVersion}});
+            config.insert("instanceControl",QJsonObject{{"directory",directory},{"instanceId",state.value("instanceId")},
+                {"version",launchedVersion},{"projectRebuild",!rebuildNodeId.isEmpty()}});
             config.insert("http",QJsonObject{{"listenAddress",address.toString()},{"port",int(port)}});
             if(!config.contains("auditJournal")){
                 const auto path=directory+"/audit";const QFileInfo info(path);
@@ -273,6 +309,78 @@ int runInstanceMain(QCoreApplication &app){
                 }
                 QJsonObject nodeConfig;if(forward.isEmpty()||!jsonFile(settings.value("managedForwardConfig").toString(),&nodeConfig)
                     ||(nodeArgs=managedArguments(nodeConfig,nodeDirectory)).isEmpty()){fail("MANAGED_NODE_CONFIGURATION_INVALID");return;}
+                rebuildNodeDirectory = nodeDirectory;
+            }
+            if (business == u"auxiliary") {
+                const auto operation = store.projectRebuild();
+                if (!operation) { fail("PROJECT_REBUILD_STATE_UNAVAILABLE"); return; }
+                if (InstanceConfigurationStore::projectRebuildPending(*operation)) {
+                    auto stage = operation->value("stage").toString();
+                    const auto operationId = operation->value("operationId").toString();
+                    if (!rebuildLease) rebuildLease = store.configurationLock(true);
+                    if (!rebuildLease || rebuildNodeId.isEmpty() || rebuildNodeDirectory.isEmpty()
+                        || node.state() != QProcess::NotRunning || platform.state() != QProcess::NotRunning) {
+                        fail("PROJECT_REBUILD_STOP_NOT_CONFIRMED");
+                        return;
+                    }
+                    if (stage == u"accepted") {
+                        if (!store.advanceProjectRebuild(operationId, stage, "rebuilding")) {
+                            fail("PROJECT_REBUILD_STATE_UNAVAILABLE"); return;
+                        }
+                        stage = "rebuilding";
+                    }
+                    if (stage == u"rebuilding") {
+                        auto rawRequest = *operation;
+                        for (const auto &key : {"actorId","sessionId","authzVersion","stage","code"}) rawRequest.remove(key);
+                        const auto request = project::ProjectRebuildRequest::parse(rawRequest);
+                        if (!request) { fail("PROJECT_REBUILD_STATE_UNAVAILABLE"); return; }
+                        const project::ProjectRebuildActor actor{operation->value("actorId").toString(),
+                            operation->value("sessionId").toString(), operation->value("authzVersion").toString().toULongLong()};
+                        const auto &sql = loaded.config.identity.mysql;
+                        const persistence::mysql::MySqlProbeConfig connection{sql.host,sql.port,sql.databaseName,
+                            sql.username,sql.connectOptions};
+                        const auto password = environment.value(sql.passwordSecretRef.mid(4));
+                        if (!http.boundPort() && !http.listen(address.toString(), quint16(port), &error)) {
+                            fail("INSTANCE_RUNTIME_CONFIGURATION_FAILED"); return;
+                        }
+                        pool.start(QRunnable::create([&,request,actor,connection,password,operationId,rebuildNodeId] {
+                            auto repository = persistence::mysql::MySqlProjectRepository::connect(connection, password);
+                            const auto result = repository ? repository.value()->rebuild(*request, actor, rebuildNodeId)
+                                : persistence::DbResult<void>::failure(repository.error());
+                            QMetaObject::invokeMethod(&app, [&,operationId,result] {
+                                if (stopping) return;
+                                if (!result && result.error().code == persistence::DbErrorCode::CommitResultUnknown) {
+                                    fail("PROJECT_REBUILD_RESULT_UNKNOWN"); return;
+                                }
+                                auto code = result ? QString{} : result.error().diagnosticCode;
+                                if (!result && !code.startsWith("REBUILD_")) code = "REBUILD_STORAGE_FAILED";
+                                if (!store.advanceProjectRebuild(operationId, "rebuilding",
+                                        result ? "database_cleared" : "failed", code)) {
+                                    fail("PROJECT_REBUILD_STATE_UNAVAILABLE"); return;
+                                }
+                                launch();
+                            }, Qt::QueuedConnection);
+                        }));
+                        return;
+                    }
+                    if (stage == u"database_cleared" || stage == u"restarting") {
+                        QLockFile nodeLock(rebuildNodeDirectory + "/forwarder.lock");
+                        nodeLock.setStaleLockTime(0);
+                        const auto snapshotPath = rebuildNodeDirectory + "/managed-snapshot.json";
+                        const QFileInfo snapshot(snapshotPath);
+                        const QFileInfo bundles(snapshotPath + ".bundles");
+                        if (!nodeLock.tryLock(0) || snapshot.isSymLink() || bundles.isSymLink()
+                            || (snapshot.exists() && (!snapshot.isFile() || !QFile::remove(snapshotPath)))
+                            || (bundles.exists() && (!bundles.isDir() || !QDir(bundles.absoluteFilePath()).removeRecursively()))
+                            || !syncDirectory(rebuildNodeDirectory)) {
+                            fail("PROJECT_REBUILD_SNAPSHOT_CLEANUP_FAILED"); return;
+                        }
+                        if (stage == u"database_cleared"
+                            && !store.advanceProjectRebuild(operationId, "database_cleared", "restarting")) {
+                            fail("PROJECT_REBUILD_STATE_UNAVAILABLE"); return;
+                        }
+                    }
+                }
             }
         }
         http.stop();
@@ -305,6 +413,24 @@ int runInstanceMain(QCoreApplication &app){
         if(state.value("version")!="1"||state.value("business")!=parser.value("business")){
             fail("INSTANCE_BUSINESS_CHANGED");return;
         }
+        if (ready && state.value("business") == QStringLiteral("auxiliary")) {
+            const auto operation = store.projectRebuild();
+            if (!operation) { fail("PROJECT_REBUILD_STATE_UNAVAILABLE"); return; }
+            if (operation->value("stage") == QStringLiteral("accepted")) {
+                rebuildLease = store.configurationLock(true);
+                if (!rebuildLease) return;
+                controlledStop = true;
+                const bool stopped = stopForRebuild(node) && stopForRebuild(platform);
+                controlledStop = false;
+                if (!stopped) {
+                    store.advanceProjectRebuild(operation->value("operationId").toString(),
+                                                "accepted", "failed", "REBUILD_STOP_FAILED");
+                    fail("PROJECT_REBUILD_STOP_NOT_CONFIRMED"); return;
+                }
+                launch();
+                return;
+            }
+        }
         if(failed||ready||launchedVersion.isEmpty())return;
         if(startup.elapsed()>25000){fail("INSTANCE_RUNTIME_NOT_READY");return;}
         if(healthInFlight)return;healthInFlight=true;
@@ -316,6 +442,15 @@ int runInstanceMain(QCoreApplication &app){
             const bool ok=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200&&value.value("business")==business;reply->deleteLater();
             if(!stopping&&!failed&&version==launchedVersion&&ok){
                 if(store.read().value("version")!=version)return;
+                if (rebuildLease) {
+                    const auto operation = store.projectRebuild();
+                    if (!operation || (operation->value("stage") == QStringLiteral("restarting")
+                        && !store.advanceProjectRebuild(operation->value("operationId").toString(),
+                                                        "restarting", "completed"))) {
+                        fail("PROJECT_REBUILD_STATE_UNAVAILABLE"); return;
+                    }
+                    rebuildLease.reset();
+                }
                 if(!store.complete(version)){fail("INSTANCE_SETTINGS_UNAVAILABLE");return;}ready=true;
             }
         });

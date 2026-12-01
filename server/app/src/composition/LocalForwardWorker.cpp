@@ -104,6 +104,13 @@ public:
         m_needReconcile=result.status==Coordinator::Status::Unknown;
         auto reply=from(result); reply.draft=readDraft(id).draft; return reply;
     }
+    Reply rebuild(const QString &id, qint64 generation) {
+        const auto result = m_coordinator->rebuild(id, generation);
+        m_needReconcile = result.status == Coordinator::Status::Unknown;
+        auto reply = from(result);
+        reply.draft = readDraft(id).draft;
+        return reply;
+    }
     Reply read() {
         const auto value=m_store->read();
         return value.ok() ? Reply{Coordinator::Status::Ok,value.snapshot,{},"OK",{},false,{}}
@@ -350,6 +357,9 @@ QFuture<Reply> LocalForwardWorker::readDraft(QString id,bool includeConfiguratio
 QFuture<Reply> LocalForwardWorker::listDrafts() {return submit([](Worker &w){return w.listDrafts();});}
 QFuture<Reply> LocalForwardWorker::discardDraft(QString id,qint64 base,QByteArray sha) {return submit([id=std::move(id),base,sha=std::move(sha)](Worker &w){return w.discardDraft(id,base,sha);});}
 QFuture<Reply> LocalForwardWorker::publishDraft(QString id) { return submit([id=std::move(id)](Worker &w){return w.publishDraft(id);}); }
+QFuture<Reply> LocalForwardWorker::rebuild(QString id, qint64 generation) {
+    return submit([id=std::move(id),generation](Worker &worker){return worker.rebuild(id,generation);});
+}
 QFuture<Reply> LocalForwardWorker::read() { return submit([](Worker &w){return w.read();}); }
 QFuture<Reply> LocalForwardWorker::readDirectory(bool includeSourceFiles) { return submit([includeSourceFiles](Worker &w){return w.readDirectory(includeSourceFiles);}); }
 QFuture<Reply> LocalForwardWorker::readSelection(QJsonObject query) { return submit([query=std::move(query)](Worker &w){return w.readSelection(query);}); }

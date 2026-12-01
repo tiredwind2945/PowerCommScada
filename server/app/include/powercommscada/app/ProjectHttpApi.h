@@ -31,6 +31,8 @@ public:
 
     QFuture<transport::HttpResponse> listProjects(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> projectRebuild(
+        const transport::HttpRequest &request, const QString &directory, bool submit);
     QFuture<transport::HttpResponse> publicationTask(
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> publicationSource(

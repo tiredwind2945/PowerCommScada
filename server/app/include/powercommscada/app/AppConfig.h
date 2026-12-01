@@ -95,7 +95,10 @@ struct AppConfig
     // Trusted deployment-only mode: authentication and recovery status only.
     struct RecoveryReviewSettings { QString generationId, requestId; } recoveryReview;
     struct BusinessSelectionSettings { QString directory, instanceId; } businessSelection;
-    struct InstanceControlSettings { QString directory, instanceId, version; } instanceControl;
+    struct InstanceControlSettings {
+        QString directory, instanceId, version;
+        bool projectRebuild = false;
+    } instanceControl;
     // Optional explicit persistent delivery copies; absence retains legacy memory mode.
     struct AuditArchiveReadSettings {QString manifestFile;QByteArray manifestSha256;} auditArchiveRead;
     struct AuditJournalSettings { QString directory,instanceId; quint64 maximumBytes=64*1024*1024; } auditJournal;

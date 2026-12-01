@@ -61,7 +61,8 @@ public:
     std::optional<bool> withUnconfiguredInstance(const std::function<void()> &action);
     static Result validate(const QJsonObject &configuration);
     Result read();
-    Result replace(const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId = {});
+    Result replace(const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId = {},
+                   bool rebuild = false);
 
 private:
     struct Impl;

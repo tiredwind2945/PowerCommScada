@@ -136,7 +136,25 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::publishDraft(const QStr
     if (result.status!=Status::Ok && result.status!=Status::Unknown && !result.configurationSaved) m_store.failDraft(id);
     return result;
 }
-LocalForwardCoordinator::Result LocalForwardCoordinator::applyDraft(const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId) {
+LocalForwardCoordinator::Result LocalForwardCoordinator::rebuild(const QString &id, qint64 expectedGeneration) {
+    const QJsonObject empty{{"schemaVersion",1}, {"channels",QJsonArray{}}, {"points",QJsonArray{}},
+        {"destinations",QJsonArray{}}, {"mappings",QJsonArray{}}};
+    const auto existing = m_store.readDraft(id);
+    if (existing.ok()) {
+        if (existing.draft.baseGeneration != expectedGeneration || existing.draft.state != u"published"
+            || existing.draft.candidate.configuration != empty)
+            return {Status::Conflict,{},{},"REBUILD_OPERATION_CONFLICT",false};
+        return publishDraft(id);
+    }
+    if (existing.error != u"DRAFT_NOT_FOUND") return {Status::StorageError,{},{},existing.error,false};
+    const auto drafts = m_store.listDrafts();
+    if (!drafts.ok()) return {Status::StorageError,{},{},drafts.error,false};
+    for (const auto &draft : drafts.drafts)
+        if (draft.state == u"publishing") return {Status::Conflict,{},{},"REBUILD_PUBLICATION_PENDING",false};
+    return applyDraft(empty, expectedGeneration, id, true);
+}
+LocalForwardCoordinator::Result LocalForwardCoordinator::applyDraft(
+    const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId, bool rebuild) {
     const auto candidate = Store::validate(configuration);
     if (!candidate.ok()) return {Status::Invalid,{}, {},candidate.error,false};
     const auto previous = m_store.read();
@@ -145,7 +163,7 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::applyDraft(const QJsonO
         return {Status::Conflict,previous.snapshot,{},"GENERATION_CONFLICT",false};
     const auto runtime = runtimeStatus();
     if (!runtime.ok) return {runtimeFailure(runtime),previous.snapshot,runtime.state,runtime.code,false};
-    if (candidate.snapshot.sha256 == previous.snapshot.sha256) {
+    if (!rebuild && candidate.snapshot.sha256 == previous.snapshot.sha256) {
         const bool blank = previous.snapshot.generation == 0 && runtime.generation == 0 && runtime.state == "stopped";
         const bool matching = runtime.generation == previous.snapshot.generation
             && runtime.configSha256.toLatin1() == previous.snapshot.sha256;
@@ -164,7 +182,7 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::applyDraft(const QJsonO
     if (!step.ok) return {runtimeFailure(step),previous.snapshot,step.state,step.code,false};
     step = stopUntilStopped(step);
     if (!step.ok) return {runtimeFailure(step),previous.snapshot,step.state,step.code,false};
-    const auto saved = m_store.replace(candidate.snapshot.configuration,expectedGeneration,draftId);
+    const auto saved = m_store.replace(candidate.snapshot.configuration,expectedGeneration,draftId,rebuild);
     if (!saved.ok()) {
         const auto observed = m_store.read();
         if (!observed.ok()) return {Status::Unknown,{},"stopped","COMMIT_UNKNOWN",false};

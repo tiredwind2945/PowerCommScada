@@ -27,12 +27,14 @@ import {convertDwgFile} from '../../features/screens/cad-conversion-client.mjs';
 import {AuxiliaryCreation} from './../../features/auxiliary/engineering/AuxiliaryCreation.jsx';
 import {AuxiliaryRuntime} from './../../features/auxiliary/engineering/AuxiliaryRuntime.jsx';
 import {QuickForwardSetup} from './QuickForwardSetup.jsx';
+import {ProjectRebuildPanel} from './ProjectRebuildPanel.jsx';
 import {AcquisitionChannels,AcquisitionChannelActions,AcquisitionChannelDialog} from './AcquisitionChannels.jsx';
 import {MmsAcquisitionEditor} from './MmsAcquisitionEditor.jsx';
 import {AcquisitionHeader,AcquisitionAdvancedSettings} from './AcquisitionHeader.jsx';
 import {AuxiliaryDrawingImport} from '../../features/auxiliary/engineering/AuxiliaryDrawingImport.jsx';
 import {BatchPointImport} from './BatchPointImport.jsx';
-import {backupTitle, ForwardBackupPanel, hasPendingProjectBackup} from './ForwardBackupPanel.jsx';
+import {backupTitle} from './BackupTabs.jsx';
+import {ForwardBackupPanel, hasPendingProjectBackup} from './ForwardBackupPanel.jsx';
 import {PointFileProgress} from './PointFileProgress.jsx';
 import {PointFileWarnings} from '../../features/project/PointFileWarnings.jsx';
 import {completeAddressSamples} from './quick-forward-address-review.mjs';
@@ -134,6 +136,7 @@ export function ProjectSetup({context}) {
   const [channelEditor,setChannelEditor]=useState(null),[channelError,setChannelError]=useState(''),[channelRemoval,setChannelRemoval]=useState(null);
   const [batchImport,setBatchImport]=useState(false);
   const [backupPending,setBackupPending]=useState(false);
+  const [rebuildPending,setRebuildPending]=useState(false);
   const [backupOpen,setBackupOpen]=useState(false);
   const [advancedOpen,setAdvancedOpen]=useState(false);
   const [quickWarnings,setQuickWarnings]=useState([]);
@@ -169,7 +172,7 @@ export function ProjectSetup({context}) {
   callbacks.current=context;snapshot.current=loaded;inputRef.current=input;
   useEffect(()=>()=>{current.current=false;serial.current++;},[]);
   const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(current.current)setMessage('正在核对本次保存结果，请稍候…');}}):createSetupClient({actorUserId:context.actorUserId,projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.actorUserId,context.localForward]);
-  useEffect(()=>{callbacks.current.onPendingChange?.(stationPending||busy||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen);},[stationPending,busy,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen]);
+  useEffect(()=>{callbacks.current.onPendingChange?.(stationPending||busy||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen||rebuildPending);},[stationPending,busy,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen,rebuildPending]);
   useEffect(()=>{
     setPointPage(false);
     setPointEditing(false);if(resumeSetupSection.current!=='points')setPointChannel('');setStatePage(false);setStatePageDirty(false);
@@ -402,12 +405,12 @@ export function ProjectSetup({context}) {
     callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:false});
     if(context.buildPath)callbacks.current.onSetupRead?.({revisionId:info.revisionId,generated:info.generationInputCurrent??info.generationCurrent});
   }
-  async function createImportDraft(){
+  async function prepareLegacyForwardRestore(){
     if(!client||busyRef.current||dirty||context.revisionId||context.project?.activeRevisionId)return;
     busyRef.current=true;setBusy(true);setMessage('');
     try{const id='draft-'+randomUuid();revision.current=id;const {receipt:result,state:info}=await setupCommands().initialize({revisionId:id,expectedProjectRowVersion:context.project.rowVersion,name:name.trim()||context.project.name,scheme:business});
       setLoaded(info);setInput(editable(info.setup));setScheme(business);
-      callbacks.current.onCommitted?.({revisionId:id,projectName:info.projectName,revisionRowVersion:result.revisionRowVersion,generated:false});setFailure(false);setMessage('空白草稿已创建，可以选择备份文件。');
+      callbacks.current.onCommitted?.({revisionId:id,projectName:info.projectName,revisionRowVersion:result.revisionRowVersion,generated:false});setFailure(false);setMessage('');
     }catch(error){errorMessage(error);}finally{busyRef.current=false;if(current.current)setBusy(false);}
   }
   async function generate(fields,result,stage,{loadPreview=true,verifyCurrent=false}={}){
@@ -546,7 +549,7 @@ export function ProjectSetup({context}) {
   const data=input||emptySetup(project?.projectId||'',scheme);
   const readyForConfirmation=completeAddressSamples(plan,data);
   const displayedSources=data.sources;
-  const disabled=busy||context.locked||uncertain||cadPending||runtimePending||auxiliaryPending||backupPending||backupOpen;
+  const disabled=busy||context.locked||uncertain||cadPending||runtimePending||auxiliaryPending||backupPending||backupOpen||rebuildPending;
   const quickActionBlocked=!!channelEditor||!!channelRemoval||batchImport||disabled||pointEditing||(!context.localForward&&!data.sources.length)||data.sources.some(source=>!sourceHasPoints(source));
   const pdfStructure=!!loaded?.setup?.auxiliaryDraft&&loaded.setup.drawings.some(f=>f.format==='pdf');
   const needsDraft=project?.activeRevisionId&&!context.revisionId;
@@ -626,14 +629,23 @@ export function ProjectSetup({context}) {
   const editingChannelIndex=channelEditor?data.sources.findIndex(source=>source.channelId===channelEditor.channelId):-1;
   const supportsProjectBackup=business==='forward'||business==='auxiliary';
   useEffect(()=>{
-    const revisionId=context.revisionId||(business==='auxiliary'?project?.activeRevisionId:'');
-    if(backupOnly||!context.visible||context.localForward||!supportsProjectBackup||!project||!revisionId)return;
+    const revisionId=business==='auxiliary'?(project?.activeRevisionId||''):context.revisionId;
+    if(backupOnly||!context.visible||context.localForward||!supportsProjectBackup||!project||(business!=='auxiliary'&&!revisionId))return;
     if(hasPendingProjectBackup({projectId:project.projectId,revisionId,actorId:context.actorUserId,auxiliary:business==='auxiliary'}))
       callbacks.current.onRecoverBackup?.();
   },[backupOnly,business,context.visible,context.localForward,context.revisionId,context.actorUserId,project?.projectId,project?.activeRevisionId,supportsProjectBackup]);
-  async function finishBackupImport(receipt) {
+  async function finishBackupImport(receipt,confirmation) {
     const restored=business==='auxiliary';
     const info=await load(restored?receipt.revisionId:context.revisionId,{preserveMessage:true});
+    if(confirmation){
+      const latest=callbacks.current;
+      if(!current.current||!latest.visible||!latest.backupOnly||latest.epoch!==context.epoch||latest.project?.projectId!==receipt.projectId)
+        throw Error('当前工程已切换，请查询原还原操作。');
+      if(!info)throw Error('备份已导入，暂时无法读取配置。请查询原操作以继续生效。');
+      if(info.revisionId!==receipt.revisionId||info.revisionRowVersion!==receipt.revisionRowVersion
+        ||(info.activeRevisionId||'')!==confirmation.baseRevisionId||(latest.project.activeRevisionId||'')!==confirmation.baseRevisionId)
+        throw Object.assign(Error('还原版本或工程生效版本已变化，请重新预览并确认。'),{restoreSuperseded:true});
+    }
     callbacks.current.onCommitted?.({
       revisionId:context.localForward?info?.revisionId:receipt.revisionId,
       projectName:info?.projectName||project.name,
@@ -642,16 +654,33 @@ export function ProjectSetup({context}) {
       forwardingSaved:true,restoredFromBackup:restored,
     });
     setFailure(!info);
-    if(restored) setMessage(info?'工程已还原到新草稿，请核对后发布。':'工程已还原到新草稿，请重新读取。');
+    if(restored) setMessage(info?'':'配置已还原，请重新读取工程。');
     else if(context.localForward) setMessage(info?(receipt.cleared?'配置已清空，请核对运行状态。':'已恢复配置，请核对运行状态。'):'配置已提交，但读取失败，请重新读取。');
     else setMessage(info?'':'导入已提交，但配置读取失败，请重新读取后检查。');
   }
-  const backupControl=ready&&(context.localForward||(backupOnly&&supportsProjectBackup&&(context.revisionId||project.activeRevisionId)))&&<ForwardBackupPanel key={JSON.stringify([project.projectId,context.revisionId,context.actorUserId,context.epoch])}
+  const backupControlsBusy=busy||context.locked||cadPending||runtimePending||auxiliaryPending||quickForwardPending||receiverPending
+    ||!!channelEditor||!!channelRemoval||batchImport||statePageDirty||pointEditing||rebuildPending||(backupOnly&&setupReadFailure);
+  const localDraftsReadyForRebuild=context.localForward&&!recoveryError&&configurationRecovery.length>0
+    &&configurationRecovery.every(draft=>['draft','failed'].includes(draft.state)&&!draft.replacementPending&&!draft.dispatchUncertain);
+  const backupNotices=backupOnly&&<>
+    {ready&&context.projects?.length>1&&<label>当前工程<select value={project.projectId} disabled={disabled||dirty} onChange={event=>context.onProjectChange?.(event.target.value)}>{context.projects.map(item=><option key={item.projectId} value={item.projectId}>{item.name}</option>)}</select></label>}
+    {message&&(!context.localForward||setupReadFailure)&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}
+    {setupReadFailure&&<button type="button" className="eg-button" disabled={busy||context.locked} onClick={()=>void load()}>重新读取工程</button>}
+  </>;
+  const backupControl=ready&&(context.localForward||(backupOnly&&supportsProjectBackup))&&<ForwardBackupPanel
+    key={JSON.stringify([project.projectId,business==='auxiliary'?project.activeRevisionId:context.revisionId,context.actorUserId,context.epoch])}
     auxiliary={business==='auxiliary'} localForward={context.localForward} backupOnly={backupOnly}
     projectId={project.projectId} revisionId={context.revisionId||''} publishedRevisionId={project.activeRevisionId||''} actorId={context.actorUserId}
-    csrfToken={context.csrfToken} expectedGeneration={loaded?.revisionRowVersion} disabled={busy||context.locked||uncertain||cadPending||runtimePending||auxiliaryPending||quickForwardPending||receiverPending||!!channelEditor||!!channelRemoval||batchImport||statePageDirty||pointEditing||(backupOnly&&setupReadFailure)} dirty={dirty}
+    csrfToken={context.csrfToken} expectedGeneration={loaded?.revisionRowVersion} disabled={backupControlsBusy||uncertain}
+    rebuildDisabled={backupControlsBusy||(uncertain&&!localDraftsReadyForRebuild)} dirty={dirty}
     onPendingChange={setBackupPending} onOpenChange={setBackupOpen}
-    onImported={finishBackupImport}/>;
+    notice={backupNotices} rebuildPending={rebuildPending}
+    rebuild={backupOnly&&business==='auxiliary'&&<ProjectRebuildPanel key={`${project.projectId}:${context.actorUserId}`}
+      project={project} actorId={context.actorUserId} csrfToken={context.csrfToken}
+      disabled={disabled||dirty} onPendingChange={setRebuildPending}/>}
+    restoreRunning={!!context.publicationProgress&&context.locked}
+    restoreProgress={context.publicationProgress&&<PublicationProgress progress={context.publicationProgress} onContinue={context.onPublicationRecovery}/>}
+    onImported={finishBackupImport} onApplyRestored={context.onApplyRestored} onPrepareLegacyRestore={prepareLegacyForwardRestore}/>;
   const sourceFields=sharedAcquisition?<>
     <AcquisitionChannels warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} showToolbar={false} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={exportChannel} exportDisabled={dirty||!loaded?.revisionRowVersion||(!context.localForward&&(!context.revisionId||!(loaded.generationInputCurrent??loaded.generationCurrent)))} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
     {batchImport&&<BatchPointImport setup={data} client={client} isCurrent={()=>current.current&&callbacks.current.visible&&!callbacks.current.locked&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project?.projectId&&callbacks.current.revisionId===context.revisionId} onSessionExpired={()=>callbacks.current.onSessionExpired?.()} onClose={()=>setBatchImport(false)} onApply={(sources,rows)=>{
@@ -746,21 +775,11 @@ export function ProjectSetup({context}) {
     if(!context.visible||!buildAcquisition||!context.buildStationRequested||buildNavigationBlocked||dirty||!loaded?.setup||loaded.revisionId!==context.revisionId)return;
     if(callbacks.current.takeBuildStationRequest?.(context.revisionId))setStationEditing(true);
   },[context.visible,buildAcquisition,context.buildStationRequested,buildNavigationBlocked,dirty,loaded,context.revisionId]);
-  if(backupOnly)return <section className="project-setup project-setup--central pc-module-page" aria-labelledby="engineering-backup-title">
-    <header className="pc-module-header"><h1 id="engineering-backup-title">{backupTitle}</h1></header>
-    <div className="pc-module-body pc-module-body--inset">
-      {!supportsProjectBackup?<p role="status">集控业务暂未开放工程备份与还原。</p>:!ready?<p role="status">{context.loading?'正在读取工程…':context.directoryMessage||'当前没有可读取的工程。'}</p>:<>
-        {context.projects?.length>1&&<label>当前工程<select value={project.projectId} disabled={disabled||dirty} onChange={event=>context.onProjectChange?.(event.target.value)}>{context.projects.map(item=><option key={item.projectId} value={item.projectId}>{item.name}</option>)}</select></label>}
-        {!context.revisionId&&!!context.drafts?.length&&<section className="ps-backup-section" aria-label="选择已保存草稿">
-          <h2>选择已保存草稿</h2>
-          {context.drafts.map(draft=><div className="ps-drawing" key={draft.revisionId}><span>编辑版本 {draft.revisionNumber} · {draft.changeNote||draft.revisionId}</span><button type="button" className="eg-button" disabled={disabled} onClick={()=>context.onSelectDraft?.(draft)}>选用草稿</button></div>)}
-          {context.draftMore&&<button type="button" className="eg-button" disabled={disabled} onClick={()=>context.onMoreDrafts?.()}>加载更早的编辑版本</button>}
-        </section>}
-        {backupControl||(!context.drafts?.length&&!context.draftMore&&<><p>请选择备份文件还原。开始前，系统会准备一个空白草稿。</p><button type="button" className="eg-button" disabled={disabled||dirty} onClick={()=>void createImportDraft()}>准备还原</button></>)}
-      </>}
-      {message&&(!context.localForward||setupReadFailure)&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}
-      {setupReadFailure&&<button type="button" className="eg-button" disabled={busy||context.locked} onClick={()=>void load()}>重新读取工程</button>}
-    </div>
+  if(backupOnly)return <section className="project-setup project-setup--central pc-module-page" aria-label={backupTitle}>
+    {backupControl||<div className="pc-module-body pc-module-body--inset ps-backup-dialog ps-backup-page">
+      <p role="status">{!supportsProjectBackup?'集控业务暂未开放备份与还原。':context.loading?'正在读取工程…':context.directoryMessage||'当前没有可读取的工程。'}</p>
+      {backupNotices}
+    </div>}
   </section>;
   const cadFiles = <div className="ps-field"><label htmlFor="ps-cad">CAD 文件 <span>可选</span></label><input id="ps-cad" type="file" multiple accept=".dxf,.dwg" disabled={disabled} onChange={e=>{void addFiles([...e.target.files],undefined,true);e.target.value='';}}/><small>DXF / DWG · 单份 2 MiB，原始文件合计 8 MiB。DWG 由服务器转换，保留原件；生成后配置图层、底图与设备位置。</small>{data.drawings.map((f,j)=><div className="ps-drawing" key={f.fileId}><span>{f.name}{!f.contentBase64&&<a href={'/api/v1/engineering/file?'+new URLSearchParams({projectId:project.projectId,revisionId:revision.current,fileId:f.fileId})}> 下载原图</a>}</span><label className="ps-file-action">替换原图<input type="file" accept=".dxf,.dwg" disabled={disabled} aria-label={`替换原图 ${f.name}`} onChange={e=>{void replaceFile(e.target.files[0],undefined,j,true);e.target.value='';}}/></label><button type="button" disabled={disabled} onClick={()=>{const next=structuredClone(data);next.drawings.splice(j,1);edit(next);}}>移除</button></div>)}</div>;
   const applyBlocked=context.localForward?pointPage||statePage||quickActionBlocked||!dirty:(statePage?disabled||stateNavigationBlocked:pointPage?disabled||pointEditing:quickActionBlocked)||context.publicationDenied;

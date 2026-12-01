@@ -37,10 +37,11 @@ export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,stor
     }
     retain({...journal,stage:'observing',intent:null,batch:value});return value;
   }
-  async function publish(revisionId,signal,{autoRuntime=false,runtimeTarget=null}={}){
+  async function publish(revisionId,signal,{autoRuntime=false,runtimeTarget=null,restore}={}){
     if(journal)throw Error('请先核查原批次，不能创建新的发布。');
     retain({schemaVersion:1,actorUserId:c.actorUserId,projectId:c.projectId,revisionId,batchId:makeId('batch'),stage:'preparing',intent:null,batch:null,autoRuntime:autoRuntime===true,runtimeTarget});
     const target=await engineering.targets(revisionId);
+    if(restore&&(revisionId!==restore.revisionId||target.revisionRowVersion!==restore.rowVersion))throw Error('还原版本已变化，请重新预览并确认。');
     if(!target.nodes.length||target.nodes.length>16)throw Error('发布节点集合无效。');
     for(const nodeId of target.nodes){
       const v=await metadata(revisionId,nodeId,signal);
@@ -58,6 +59,11 @@ export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,stor
     }
     const source=await batches.sources(revisionId,signal);
     if(source.revisionRowVersion!==target.revisionRowVersion||source.nodes.some(n=>n.artifactFormat!=='bundle_v1')||source.nodes.map(n=>n.nodeId).join('\n')!==target.nodes.join('\n'))throw Error('完整来源集合已变化，未派发。');
+    if(restore){
+      const current=await engineering.listDrafts();
+      if((current.activeRevisionId||'')!==restore.baseRevisionId||current.projectRowVersion!==source.projectRowVersion)
+        throw Error('工程生效版本或发布来源已变化，请重新预览并确认。');
+    }
     const created=await command('create',source,null,signal);
     return command('dispatch',null,created,signal);
   }

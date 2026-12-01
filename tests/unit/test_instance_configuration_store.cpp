@@ -26,6 +26,32 @@ private slots:
         QVERIFY(!store.runtimeMatches(id, "central", "1"));
         QVERIFY(!store.runtimeMatches(id, "forward", "2"));
     }
+    void rebuildFencesConfigurationUntilTerminalReceipt() {
+        QTemporaryDir dir;
+        Store store(dir.path());
+        QString error;
+        QVERIFY(store.open(true, {}, &error));
+        const auto instance = store.select("auxiliary", "initial", &error);
+        QVERIFY(!instance.isEmpty());
+        QVERIFY(store.complete("1"));
+        const auto id = instance.value("instanceId").toString();
+        QVERIFY(store.runtimeMatches(id, "auxiliary", "1"));
+        const QJsonObject operation{{"operationId", "rebuild-test"}, {"projectId", "default-project"}};
+        QVERIFY(store.queueProjectRebuild(operation));
+        QVERIFY(store.queueProjectRebuild(operation));
+        QVERIFY(!store.queueProjectRebuild({{"operationId", "second-rebuild"}}));
+        QVERIFY(!store.runtimeMatches(id, "auxiliary", "1"));
+        QVERIFY(!store.advanceProjectRebuild("rebuild-test", "rebuilding", "completed"));
+        QVERIFY(store.advanceProjectRebuild("rebuild-test", "accepted", "rebuilding"));
+        Store restarted(dir.path());
+        QVERIFY(restarted.open(false, {}, &error));
+        QVERIFY(!restarted.runtimeMatches(id, "auxiliary", "1"));
+        QVERIFY(restarted.advanceProjectRebuild("rebuild-test", "rebuilding", "database_cleared"));
+        QVERIFY(!restarted.runtimeMatches(id, "auxiliary", "1"));
+        QVERIFY(restarted.advanceProjectRebuild("rebuild-test", "database_cleared", "restarting"));
+        QVERIFY(restarted.advanceProjectRebuild("rebuild-test", "restarting", "completed"));
+        QVERIFY(restarted.runtimeMatches(id, "auxiliary", "1"));
+    }
     void configurationFenceOutlivesDisconnectedHttpResponse() {
         QTemporaryDir dir;Store store(dir.path());QString error;QVERIFY(store.open(true,{},&error));store.select("forward","initial",&error);
         transport::QtHttpTransport http;app::installInstanceRequestFence(http,dir.path(),store.read()["instanceId"].toString(),"forward","1");

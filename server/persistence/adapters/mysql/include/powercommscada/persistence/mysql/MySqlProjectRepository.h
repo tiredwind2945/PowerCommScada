@@ -2,6 +2,7 @@
 
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 #include "powercommscada/project/IProjectRepository.h"
+#include "powercommscada/project/ProjectRebuild.h"
 
 #include <memory>
 #include <functional>
@@ -30,6 +31,12 @@ public:
     // runs synchronously under project/revision locks on this owning thread.
     // false means already configured; failure means the state is unverifiable.
     DbResult<bool> withUnconfiguredInstance(const std::function<void()> &action);
+
+    // The instance supervisor must hold the runtime fence and have stopped the
+    // platform and its only managed node before invoking this operation.
+    DbResult<void> rebuild(const project::ProjectRebuildRequest &request,
+                           const project::ProjectRebuildActor &actor,
+                           const QString &localNodeId);
 
 private:
     class Impl;

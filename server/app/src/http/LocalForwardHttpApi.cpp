@@ -67,7 +67,7 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     if (!successful) object.insert("requestId",context.requestId);
     auto response=HttpResponse::json(object,code); S::disableCaching(&response); return response;
 }
-bool isWrite(Action a) { return a==Action::DiscardDraft || a==Action::SaveDraft || a==Action::PublishDraft || a==Action::Apply || a==Action::Retry || a==Action::Import || a==Action::Preview || a==Action::Restore; }
+bool isWrite(Action a) { return a==Action::DiscardDraft || a==Action::SaveDraft || a==Action::PublishDraft || a==Action::Rebuild || a==Action::Apply || a==Action::Retry || a==Action::Import || a==Action::Preview || a==Action::Restore; }
 bool active(const identity::CurrentSessionResult &current) {
     if (!current.succeeded() || !current.evaluatedAtUtc.isValid() || current.evaluatedAtUtc.timeSpec()!=Qt::UTC) return false;
     const auto age=current.evaluatedAtUtc.msecsTo(QDateTime::currentDateTimeUtc());
@@ -100,8 +100,8 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
     }
     QJsonObject input; qint64 expectedGeneration=0; QStringList pointIds; QString epoch; quint64 after=0;
     integration::forward_::LocalForwardPointImportRequest pointRequest;
-    if (action==Action::DiscardDraft || action==Action::SaveDraft || action==Action::PublishDraft || action==Action::Apply || action==Action::Retry || action==Action::Import) {
-        const auto maximum=action==Action::Import
+    if (action==Action::DiscardDraft || action==Action::SaveDraft || action==Action::PublishDraft || action==Action::Rebuild || action==Action::Apply || action==Action::Retry || action==Action::Import) {
+        const auto maximum=action==Action::Rebuild ? 2048 : action==Action::Import
             ? MaximumConfigurationBytes+((MaximumPointTableBytes+2)/3)*4+64*1024 : MaximumConfigurationBytes;
         QJsonParseError error;
         if (!S::contentTypeIsJson(request) || request.body.isEmpty() || request.body.size()>maximum) {
@@ -119,6 +119,10 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
             && generation(input.value("expectedGeneration"),&expectedGeneration) && input.value("configuration").isObject();
         if (action==Action::PublishDraft) valid=valid && exactKeys(input,{"schemaVersion","draftId"})
             && PowerCommForwarder::LocalForwardConfigStore::validDraftId(input.value("draftId").toString());
+        if (action==Action::Rebuild) valid=valid && exactKeys(input,{"schemaVersion","operationId","expectedGeneration","confirmation"})
+            && PowerCommForwarder::LocalForwardConfigStore::validDraftId(input.value("operationId").toString())
+            && generation(input.value("expectedGeneration"),&expectedGeneration)
+            && input.value("confirmation")==QStringLiteral("重建工程");
         if(action==Action::DiscardDraft) {
             const auto hash=input.value("sha256").toString();
             valid=valid&&exactKeys(input,{"schemaVersion","draftId","expectedGeneration","sha256"})
@@ -243,6 +247,7 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         case Action::ListDrafts: pending=m_worker.listDrafts();break;
         case Action::DiscardDraft: pending=m_worker.discardDraft(input["draftId"].toString(),expectedGeneration,input["sha256"].toString().toLatin1());break;
         case Action::PublishDraft: pending=m_worker.publishDraft(input["draftId"].toString()); break;
+        case Action::Rebuild: pending=m_worker.rebuild(input["operationId"].toString(),expectedGeneration); break;
         case Action::Read: pending=m_worker.read(); break;
         case Action::Directory: pending=m_worker.readDirectory(input["includeSourceFiles"].toBool()); break;
         case Action::Selection: pending=m_worker.readSelection(input); break;

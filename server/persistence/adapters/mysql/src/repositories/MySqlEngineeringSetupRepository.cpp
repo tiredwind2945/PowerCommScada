@@ -212,12 +212,17 @@ public:
     }
     ProjectRevision createRestoreDraft(const EngineeringInputState &target, const QString &newId) {
         const auto project = projectRecord(target.project.projectId, true);
-        const auto baseline = revisionRecord(project.projectId, target.revision.revisionId, true);
-        const auto input = setupRecord(project.projectId, baseline.revisionId, true);
-        if (project.status == ProjectStatus::Disabled || project.rowVersion != target.project.rowVersion
-            || baseline.rowVersion != target.revision.rowVersion || input.rowVersion != target.setup.rowVersion
-            || (baseline.status != ProjectRevisionStatus::Draft && baseline.revisionId != project.activeRevisionId)
-            || (input.rowVersion && QJsonDocument::fromJson(input.setupJson).object()["scheme"] != "auxiliary"))
+        bool targetMatches = project.status != ProjectStatus::Disabled && project.rowVersion == target.project.rowVersion;
+        if (targetMatches && target.revision.revisionId.isEmpty()) {
+            targetMatches = project.status == ProjectStatus::PendingActivation && project.activeRevisionId.isEmpty();
+        } else if (targetMatches) {
+            const auto baseline = revisionRecord(project.projectId, target.revision.revisionId, true);
+            const auto input = setupRecord(project.projectId, baseline.revisionId, true);
+            targetMatches = baseline.rowVersion == target.revision.rowVersion && input.rowVersion == target.setup.rowVersion
+                && (baseline.status == ProjectRevisionStatus::Draft || baseline.revisionId == project.activeRevisionId)
+                && (!input.rowVersion || QJsonDocument::fromJson(input.setupJson).object()["scheme"] == "auxiliary");
+        }
+        if (!targetMatches)
             reject(DbErrorCode::Conflict, "目标工程已变化，请重新预览", "AUXILIARY_RESTORE_TARGET_CHANGED");
         auto next = query("SELECT COALESCE(MAX(revision_number),0)+1 FROM project_revisions WHERE project_id=?", {project.projectId});
         if (!next.next()) reject(DbErrorCode::Internal, "修订号分配失败", "AUXILIARY_RESTORE_REVISION_INVALID");
@@ -520,8 +525,14 @@ DbResult<EngineeringInputState> MySqlEngineeringSetupRepository::inputState(QStr
     using Result=DbResult<EngineeringInputState>;
     try {
         m_impl->thread();
-        if(!equipment::isEquipmentIdentifier(projectId)||!equipment::isEquipmentIdentifier(revisionId))
+        if(!equipment::isEquipmentIdentifier(projectId)||(!revisionId.isEmpty()&&!equipment::isEquipmentIdentifier(revisionId)))
             reject(DbErrorCode::InvalidData,QStringLiteral("工程或修订 ID 无效"),QStringLiteral("ENGINEERING_QUERY_INVALID"));
+        if(revisionId.isEmpty()){
+            EngineeringInputState state;
+            state.project=m_impl->projectRecord(projectId);
+            state.revision.rowVersion=0;
+            return Result::success(std::move(state));
+        }
         m_impl->query(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
         Transaction transaction(m_impl->db);
         EngineeringInputState state;

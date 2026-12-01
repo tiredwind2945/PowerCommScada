@@ -46,6 +46,7 @@ struct ScopeSecurityHead {
     QString projectId, revisionId, pendingPublicationId;
     quint64 graphVersion = 0, iamVersion = 1;
     QByteArray contentSha256;
+    bool awaitingActivation = false;
 };
 struct EquipmentScopeOperation {
     QString projectId, revisionId, operationId, actorUserId, kind, planId;
