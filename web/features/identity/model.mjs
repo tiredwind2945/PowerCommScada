@@ -1,5 +1,5 @@
 import {auditCategoryNames,auditLevelNames,validAuditCategories} from './audit-categories.mjs';
-export const sections = Object.freeze({users: '用户账号', roles: '角色权限', bindings: '角色与范围', systems: '系统主体', audit: '审计查询'});
+export const sections = Object.freeze({users: '用户账号', roles: '角色定义', bindings: '授权分配', systems: '系统主体', audit: '审计查询'});
 export const readActions = Object.freeze({users: 'listUsers', roles: 'listRoles', bindings: 'listBindings', systems: 'listSystems', audit: 'listAudit', permissions: 'listPermissions', sessions: 'listSessions', access: 'viewAccess', memberCandidate: 'lookupMemberCandidate'});
 export const scopeNames = Object.freeze({project: '整个工程', station: '站点', area: '区域', equipment: '设备', point: '逻辑点'});
 export const subjectNames = Object.freeze({human_user: '用户', system: '系统主体'});

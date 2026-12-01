@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {ClipboardText,DesktopTower,Network,ShieldCheck,Users} from '@phosphor-icons/react';
+import {ClipboardText,DesktopTower,ShieldCheck,Users} from '@phosphor-icons/react';
 import {createIdentityClient} from './client.mjs';
 import {sections, readActions, scopeNames, subjectNames, freshEntity, entityPayload, recordId, fromUtc, toUtc, validId, canAction} from './model.mjs';
 import {permissionLabel} from './labels.mjs';
@@ -11,8 +11,9 @@ import {AuditPanel} from './AuditPanel.jsx';
 import {ScopeConfirmation} from '../equipment/ScopeConfirmation.jsx';
 import './identity.css';
 import '../../shared/ui/controls.css';
-const labels = {users: '账号', roles: '角色', bindings: '角色与范围', systems: '系统主体'};
-const sectionIcons = {users:Users,roles:ShieldCheck,bindings:Network,systems:DesktopTower,audit:ClipboardText};
+const labels = {users: '账号', roles: '角色', bindings: '授权', systems: '系统主体'};
+const sectionIcons = {users: Users, roles: ShieldCheck, systems: DesktopTower, audit: ClipboardText};
+const roleSections = ['roles', 'bindings'];
 const writes = {users: ['createUser', 'updateUser'], roles: ['createRole', 'updateRole'], bindings: ['createBinding', 'updateBinding'], systems: ['createSystem', 'updateSystem']};
 const columns = {users: ['用户名 / 显示名称', '全局状态', '核对详情', '操作'], roles: ['角色名称', '执行 / 可授予动作', '状态', '操作'], bindings: ['主体', '角色', '数据范围 / 期限', '状态', '操作'], systems: ['系统名称', '身份登记', '状态', '操作']};
 export function IdentityAdmin({context}) {
@@ -24,7 +25,9 @@ export function IdentityAdmin({context}) {
   const client = useMemo(() => createIdentityClient(context), [context.projectId, context.csrfToken]);
   const dirty = !!editing && JSON.stringify(editing) !== initial || !!password || childDirty, page = pages[section], rows = page?.[section] || [];
   const permitted = key => key === 'audit' && canAction(actions, 'listInstanceAudit') || key === 'users' && canAction(actions, 'lookupMemberCandidate') || canAction(actions, readActions[key]) || writes[key] && canAction(actions, writes[key][0]);
-  const tabs = Object.entries(sections).filter(([key]) => (!context.auditOnly || key === 'audit') && permitted(key));
+  const roleViews = roleSections.filter(permitted);
+  const activeTab = roleSections.includes(section) ? 'roles' : section;
+  const tabs = Object.keys(sectionIcons).filter(key => key === 'roles' ? roleViews.length > 0 : permitted(key));
   useEffect(() => {callbacks.current.onPendingChange?.(dirty || busy && !!editing);}, [dirty, busy]);
   useEffect(() => () => {serial.current++; controller.current?.abort(); callbacks.current.onPendingChange?.(false);}, []);
   useEffect(() => {if (context.visible && context.projectId) void discover(); else {serial.current++; controller.current?.abort(); setBusy(false);}}, [context.visible, client]);
@@ -57,7 +60,7 @@ export function IdentityAdmin({context}) {
     catch (value) {if (n === serial.current) failure(value);}
     finally {if (n === serial.current) setBusy(false);}
   }
-  function switchSection(next) {if (busy) return; if (dirty) {setError(true); setMessage('请先保存或取消当前编辑，再切换页面。'); return;} setEditing(null); setPassword(''); setDetailsUser(null); setRelatedRecord(null); setAssignedUser(null); setChildDirty(false); setBlocked(false); setSection(next);}
+  function switchSection(next) {if (busy || next === section) return; if (dirty) {setError(true); setMessage('请先保存或取消当前编辑，再切换页面。'); return;} setEditing(null); setPassword(''); setDetailsUser(null); setRelatedRecord(null); setAssignedUser(null); setChildDirty(false); setBlocked(false); setSection(next);}
   function startEditor(target, value, row = null) {setSection(target); setOriginal(row); setEditing(value); setInitial(row ? JSON.stringify(entityPayload(target, row)) : ''); setVersion(row?.rowVersion || ''); setPassword(''); setBlocked(false); setLatest(null); setDetailsUser(null); setError(false);}
   function select(row, disable = false) {if (busy || dirty || !canAction(actions, writes[section]?.[1])) return; const value = entityPayload(section, row); startEditor(section, disable ? {...value, enabled: false} : value, row); setMessage(section === 'users' ? '账号启停作用于全部工程；只移出当前工程请在账号详情操作。' : '核对后保存，授权状态变化会影响存量会话。');}
   async function create() {if (busy || dirty || !canAction(actions, writes[section]?.[0])) return; const n = begin(); try {await prepare(section, n, controller.current.signal); if (n !== serial.current) return; startEditor(section, freshEntity(section, context.projectId)); setMessage(section === 'users' ? '第 1 步：创建账号与工程成员资格。保存后可继续独立分配角色范围。' : '填写信息后保存。');} catch (value) {if (n === serial.current) failure(value);} finally {if (n === serial.current) setBusy(false);}}
@@ -94,8 +97,29 @@ export function IdentityAdmin({context}) {
     return <><td><strong>{row.displayName}</strong><TechnicalDetails id={row.systemId} record={row}><p>节点 {row.nodeId || '—'} · 通道 {row.channelId || '—'}</p><p>对端 {row.peerIdentity || '未登记'}</p></TechnicalDetails></td><td>{row.trustMode === 'internal_rules'?'SCADA 内部规则':row.trustMode === 'unverified' ? '待核验身份' : '证书 SHA-256 登记'}<small>控制默认关闭</small></td><td><StatusBadge enabled={row.enabled}/></td><td>{editButton(row)}</td></>;
   }
   return <section className={context.auditOnly?"pc-iam-panel":"pc-iam-panel pc-module-page"} aria-label={context.auditOnly ? '审计查询' : '用户与权限管理'}>
-    {!context.auditOnly && <header className="pc-iam-toolbar pc-module-header">{tabs.length ? <nav className="pc-iam-tabs pc-tabs" aria-label="用户管理页面">{tabs.map(([key, title]) => {const TabIcon=sectionIcons[key];return <button className="pc-tab" type="button" key={key} aria-current={section === key ? 'page' : undefined} disabled={busy} onClick={() => switchSection(key)}><TabIcon aria-hidden="true"/>{title}</button>;})}</nav> : <h2>用户与权限</h2>}<div className="pc-iam-actions"><button type="button" disabled={busy || dirty || !context.projectId} onClick={() => void discover()}>刷新授权与数据</button>{writes[section] && canAction(actions, writes[section][0]) && <button className="pc-iam-primary" type="button" disabled={busy || dirty} onClick={() => void create()}>新建{labels[section]}</button>}</div></header>}
+    {!context.auditOnly && <header className="pc-iam-toolbar pc-module-header">
+      {tabs.length ? <nav className="pc-iam-tabs pc-tabs" aria-label="用户管理页面">
+        {tabs.map(key => {
+          const TabIcon = sectionIcons[key];
+          const selected = activeTab === key;
+          const target = key === 'roles' ? (selected ? section : roleViews[0]) : key;
+          return <button className="pc-tab" type="button" key={key} aria-current={selected ? 'page' : undefined} disabled={busy} onClick={() => switchSection(target)}>
+            <TabIcon aria-hidden="true"/>{key === 'roles' ? '角色与授权' : sections[key]}
+          </button>;
+        })}
+      </nav> : <h2>用户与权限</h2>}
+      <div className="pc-iam-actions">
+        <button type="button" disabled={busy || dirty || !context.projectId} onClick={() => void discover()}>刷新授权与数据</button>
+        {writes[section] && canAction(actions, writes[section][0]) && <button className="pc-iam-primary" type="button" disabled={busy || dirty} onClick={() => void create()}>新建{labels[section]}</button>}
+      </div>
+    </header>}
     <div className={context.auditOnly?undefined:"pc-module-body pc-module-body--inset"}>
+    {!context.auditOnly && activeTab === 'roles' && roleViews.length > 1 &&
+      <nav className="pc-tabs" aria-label="角色与授权页面">
+        {roleViews.map(key => <button className="pc-tab" type="button" key={key} aria-current={section === key ? 'page' : undefined} disabled={busy} onClick={() => switchSection(key)}>
+          {sections[key]}
+        </button>)}
+      </nav>}
     {(message || !context.projectId) && <Message error={error}>{context.projectId ? message : '工程上下文未就绪，请重新读取工程状态。'}</Message>}
     {context.auditOnly && !(section === 'audit' && ready && (canAction(actions, 'listAudit') || canAction(actions, 'listInstanceAudit'))) && <div className="pc-iam-actions pc-iam-refresh-recovery"><AuditRefresh disabled={busy || !context.projectId} onRefresh={() => void discover()}/></div>}
     {enrollment && <div className="pc-iam-enrollment"><h3>{enrollment.user.displayName || enrollment.user.username}：{enrollment.assigned ? '角色范围已保存' : '账号成员已保存'}</h3><p>1 创建 / 加入账号成员 → 2 分配角色范围 → 3 核验有效权限。每一步独立保存，取消后续步骤保留已完成记录。</p><div className="pc-iam-actions">{canAction(actions, 'createBinding') && <button type="button" disabled={busy || dirty} onClick={() => void assign(enrollment.user)}>继续分配角色与范围</button>}{canAction(actions, 'viewAccess') && <button type="button" disabled={busy || dirty} onClick={() => {setDetailsMode('access'); setDetailsUser(enrollment.user); setEditing(null);}}>核验账号有效权限</button>}<button type="button" disabled={busy || dirty} onClick={() => setEnrollment(null)}>收起步骤提示</button></div></div>}
