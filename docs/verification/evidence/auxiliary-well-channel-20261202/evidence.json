@@ -1,0 +1,2340 @@
+{
+  "schemaVersion": 1,
+  "result": "passed",
+  "environment": "loopback SCADA + Forward + simulated IEC104 device + disposable MySQL 8",
+  "initial": {
+    "highWater": false,
+    "pumpRunning": false,
+    "commands": 0
+  },
+  "projectId": "default-project",
+  "revisionId": "loop-revision",
+  "publicationId": "well-publication",
+  "triggerPoint": "well-high",
+  "triggerIoa": 1008,
+  "pumpId": "well-pump",
+  "feedbackSource": "simulated motor after accepted IEC104 execute",
+  "simulatedMotorDelayMilliseconds": 1200,
+  "levelAlarms": {
+    "pointId": "well-level-mm",
+    "bindingId": "well-level-mm-in",
+    "channelId": "well-level-channel",
+    "equipmentId": "well-level-sensor",
+    "unit": "mm",
+    "ioa": 1012,
+    "rules": [
+      {
+        "ruleId": "well-level-warning",
+        "severity": "warning",
+        "threshold": 800,
+        "hysteresis": 50,
+        "activationDelayMillis": 1500,
+        "recoveryDelayMillis": 1500,
+        "guidance": "核对集水井液位和地下一层排水情况。"
+      },
+      {
+        "ruleId": "well-level-high",
+        "severity": "critical",
+        "threshold": 1000,
+        "hysteresis": 100,
+        "activationDelayMillis": 1500,
+        "recoveryDelayMillis": 1500,
+        "guidance": "核对集水井高水位开关、水泵实际运行反馈及排水情况。"
+      }
+    ],
+    "stages": [
+      {
+        "name": "baseline",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 300,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 763000000,
+              "seconds": "1796218824"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 300,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 763000000,
+              "seconds": "1796218824"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "shortExcursionPending",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": true,
+            "occurrenceId": "",
+            "millimetres": 1020,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 228000000,
+              "seconds": "1796218827"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": true,
+            "occurrenceId": "",
+            "millimetres": 1020,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 228000000,
+              "seconds": "1796218827"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "shortExcursionCleared",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 740,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 413000000,
+              "seconds": "1796218827"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 740,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 413000000,
+              "seconds": "1796218827"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "warningHoldsInsideBand",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 751,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 763000000,
+              "seconds": "1796218831"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 751,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 763000000,
+              "seconds": "1796218831"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "sustainedHighLimit",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 1000,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 974000000,
+              "seconds": "1796218833"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 1000,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 974000000,
+              "seconds": "1796218833"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "beforeQualityChange",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": false,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 750,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 213000000,
+              "seconds": "1796218838"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": false,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 750,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 213000000,
+              "seconds": "1796218838"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "invalidLowReading",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": true,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 750,
+            "quality": "bad",
+            "receivedTime": {
+              "nanos": 404000000,
+              "seconds": "1796218838"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": true,
+            "indeterminate": true,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 750,
+            "quality": "bad",
+            "receivedTime": {
+              "nanos": 404000000,
+              "seconds": "1796218838"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "disconnected",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": true,
+            "synchronized": false,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 1010,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 414000000,
+              "seconds": "1796218841"
+            },
+            "channel": "disconnected"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": true,
+            "indeterminate": true,
+            "synchronized": false,
+            "pendingActive": null,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 1010,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 414000000,
+              "seconds": "1796218841"
+            },
+            "channel": "disconnected"
+          }
+        ]
+      },
+      {
+        "name": "reconnectedInsideBand",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 902,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 283000000,
+              "seconds": "1796218860"
+            },
+            "channel": "disconnected"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 902,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 283000000,
+              "seconds": "1796218860"
+            },
+            "channel": "disconnected"
+          }
+        ]
+      },
+      {
+        "name": "highLimitRecovered",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 900,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 478000000,
+              "seconds": "1796218862"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 900,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 478000000,
+              "seconds": "1796218862"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "warningRecovered",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 750,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 258000000,
+              "seconds": "1796218864"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 750,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 258000000,
+              "seconds": "1796218864"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "invalidBeforeSwitchCycle",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": true,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 749,
+            "quality": "bad",
+            "receivedTime": {
+              "nanos": 258000000,
+              "seconds": "1796218866"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": true,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 749,
+            "quality": "bad",
+            "receivedTime": {
+              "nanos": 258000000,
+              "seconds": "1796218866"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "invalidAfterSwitchCycle",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": true,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 749,
+            "quality": "bad",
+            "receivedTime": {
+              "nanos": 258000000,
+              "seconds": "1796218866"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": true,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 749,
+            "quality": "bad",
+            "receivedTime": {
+              "nanos": 258000000,
+              "seconds": "1796218866"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "qualityRestoredAfterPumpCycle",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+            "millimetres": 749,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 813000000,
+              "seconds": "1796218876"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+            "millimetres": 749,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 813000000,
+              "seconds": "1796218876"
+            },
+            "channel": "running"
+          }
+        ]
+      }
+    ],
+    "channelAlarm": {
+      "ruleId": "well-level-channel-loss",
+      "stages": [
+        {
+          "name": "initialRunning",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "1",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "786fc960-309b-44d1-b2db-4e60754329d9",
+              "sampledTime": {
+                "nanos": 781000000,
+                "seconds": "1796218825"
+              },
+              "sequence": "1",
+              "sessionEpoch": "2"
+            },
+            "connected": true,
+            "disconnectReason": "",
+            "observedTime": {
+              "nanos": 782000000,
+              "seconds": "1796218825"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "2"
+          },
+          "channelState": {
+            "evidence": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "1",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "786fc960-309b-44d1-b2db-4e60754329d9",
+              "sampledTime": {
+                "nanos": 781000000,
+                "seconds": "1796218825"
+              },
+              "sequence": "1",
+              "sessionEpoch": "2"
+            },
+            "reason": "",
+            "receivedTime": {
+              "nanos": 782000000,
+              "seconds": "1796218825"
+            },
+            "schemaVersion": 1,
+            "status": "current",
+            "validForMillis": 5357
+          },
+          "nodeConnection": {
+            "observedTime": {
+              "nanos": 780000000,
+              "seconds": "1796218825"
+            },
+            "schemaVersion": 1,
+            "sessionEpoch": "2",
+            "status": "connected"
+          }
+        },
+        {
+          "name": "invalidSensorReading",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "1",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "c7236d36-740a-4aec-8585-36f8c1c74602",
+              "sampledTime": {
+                "nanos": 781000000,
+                "seconds": "1796218839"
+              },
+              "sequence": "8",
+              "sessionEpoch": "2"
+            },
+            "connected": true,
+            "disconnectReason": "",
+            "observedTime": {
+              "nanos": 782000000,
+              "seconds": "1796218839"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "2"
+          },
+          "channelState": {
+            "evidence": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "1",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "c7236d36-740a-4aec-8585-36f8c1c74602",
+              "sampledTime": {
+                "nanos": 781000000,
+                "seconds": "1796218839"
+              },
+              "sequence": "8",
+              "sessionEpoch": "2"
+            },
+            "reason": "",
+            "receivedTime": {
+              "nanos": 782000000,
+              "seconds": "1796218839"
+            },
+            "schemaVersion": 1,
+            "status": "current",
+            "validForMillis": 4923
+          },
+          "nodeConnection": {
+            "observedTime": {
+              "nanos": 780000000,
+              "seconds": "1796218825"
+            },
+            "schemaVersion": 1,
+            "sessionEpoch": "2",
+            "status": "connected"
+          }
+        },
+        {
+          "name": "beforePhysicalDisconnection",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "1",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "644b03ae-fd30-4d3e-8c4a-b36126f64ec6",
+              "sampledTime": {
+                "nanos": 781000000,
+                "seconds": "1796218841"
+              },
+              "sequence": "9",
+              "sessionEpoch": "2"
+            },
+            "connected": true,
+            "disconnectReason": "",
+            "observedTime": {
+              "nanos": 782000000,
+              "seconds": "1796218841"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "2"
+          },
+          "channelState": {
+            "evidence": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "1",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "644b03ae-fd30-4d3e-8c4a-b36126f64ec6",
+              "sampledTime": {
+                "nanos": 781000000,
+                "seconds": "1796218841"
+              },
+              "sequence": "9",
+              "sessionEpoch": "2"
+            },
+            "reason": "",
+            "receivedTime": {
+              "nanos": 782000000,
+              "seconds": "1796218841"
+            },
+            "schemaVersion": 1,
+            "status": "current",
+            "validForMillis": 4911
+          },
+          "nodeConnection": {
+            "observedTime": {
+              "nanos": 780000000,
+              "seconds": "1796218825"
+            },
+            "schemaVersion": 1,
+            "sessionEpoch": "2",
+            "status": "connected"
+          }
+        },
+        {
+          "name": "sensorDisconnected",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": true,
+          "pendingActive": null,
+          "occurrenceId": "",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "1",
+                "state": "disconnected"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "16f846de-20b3-4396-a36d-018dde3e3540",
+              "sampledTime": {
+                "nanos": 84000000,
+                "seconds": "1796218848"
+              },
+              "sequence": "3",
+              "sessionEpoch": "3"
+            },
+            "connected": false,
+            "disconnectReason": "transport_disconnected",
+            "observedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218848"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "3"
+          },
+          "channelState": {
+            "evidence": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "1",
+                "state": "disconnected"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "16f846de-20b3-4396-a36d-018dde3e3540",
+              "sampledTime": {
+                "nanos": 84000000,
+                "seconds": "1796218848"
+              },
+              "sequence": "3",
+              "sessionEpoch": "3"
+            },
+            "reason": "",
+            "receivedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218848"
+            },
+            "schemaVersion": 1,
+            "status": "current",
+            "validForMillis": 4735
+          },
+          "nodeConnection": {
+            "observedTime": {
+              "nanos": 83000000,
+              "seconds": "1796218844"
+            },
+            "schemaVersion": 1,
+            "sessionEpoch": "3",
+            "status": "connected"
+          }
+        },
+        {
+          "name": "runningWithoutFirstReading",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "2",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "f8000129-3205-4d9c-8d60-5a40c7317d21",
+              "sampledTime": {
+                "nanos": 83000000,
+                "seconds": "1796218852"
+              },
+              "sequence": "5",
+              "sessionEpoch": "3"
+            },
+            "connected": true,
+            "disconnectReason": "",
+            "observedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218852"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "3"
+          },
+          "channelState": {
+            "evidence": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "2",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "f8000129-3205-4d9c-8d60-5a40c7317d21",
+              "sampledTime": {
+                "nanos": 83000000,
+                "seconds": "1796218852"
+              },
+              "sequence": "5",
+              "sessionEpoch": "3"
+            },
+            "reason": "",
+            "receivedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218852"
+            },
+            "schemaVersion": 1,
+            "status": "current",
+            "validForMillis": 5697
+          },
+          "nodeConnection": {
+            "observedTime": {
+              "nanos": 83000000,
+              "seconds": "1796218844"
+            },
+            "schemaVersion": 1,
+            "sessionEpoch": "3",
+            "status": "connected"
+          }
+        },
+        {
+          "name": "disconnectionBeforeFirstReadingActivated",
+          "active": true,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "5e7e29b6317f1236c9416ebd4b323c0b4e1a47b4adfee979e5b88ac077660467",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "2",
+                "state": "disconnected"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "8daae5dd-15d6-4051-81e8-a8f22a7fded9",
+              "sampledTime": {
+                "nanos": 83000000,
+                "seconds": "1796218854"
+              },
+              "sequence": "6",
+              "sessionEpoch": "3"
+            },
+            "connected": false,
+            "disconnectReason": "transport_disconnected",
+            "observedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218854"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "3"
+          },
+          "channelState": {
+            "evidence": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "2",
+                "state": "disconnected"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "8daae5dd-15d6-4051-81e8-a8f22a7fded9",
+              "sampledTime": {
+                "nanos": 83000000,
+                "seconds": "1796218854"
+              },
+              "sequence": "6",
+              "sessionEpoch": "3"
+            },
+            "reason": "",
+            "receivedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218854"
+            },
+            "schemaVersion": 1,
+            "status": "current",
+            "validForMillis": 4699
+          },
+          "nodeConnection": {
+            "observedTime": {
+              "nanos": 83000000,
+              "seconds": "1796218844"
+            },
+            "schemaVersion": 1,
+            "sessionEpoch": "3",
+            "status": "connected"
+          }
+        },
+        {
+          "name": "sensorReconnected",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "5e7e29b6317f1236c9416ebd4b323c0b4e1a47b4adfee979e5b88ac077660467",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "3",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "dd79ec8a-07b1-45da-ba5f-3e684005db52",
+              "sampledTime": {
+                "nanos": 84000000,
+                "seconds": "1796218862"
+              },
+              "sequence": "10",
+              "sessionEpoch": "3"
+            },
+            "connected": true,
+            "disconnectReason": "",
+            "observedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218862"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "3"
+          },
+          "channelState": {
+            "evidence": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "3",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "dd79ec8a-07b1-45da-ba5f-3e684005db52",
+              "sampledTime": {
+                "nanos": 84000000,
+                "seconds": "1796218862"
+              },
+              "sequence": "10",
+              "sessionEpoch": "3"
+            },
+            "reason": "",
+            "receivedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218862"
+            },
+            "schemaVersion": 1,
+            "status": "current",
+            "validForMillis": 5702
+          },
+          "nodeConnection": {
+            "observedTime": {
+              "nanos": 83000000,
+              "seconds": "1796218844"
+            },
+            "schemaVersion": 1,
+            "sessionEpoch": "3",
+            "status": "connected"
+          }
+        },
+        {
+          "name": "restoredAfterPumpCycle",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "5e7e29b6317f1236c9416ebd4b323c0b4e1a47b4adfee979e5b88ac077660467",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "3",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "6fa3864b-1ced-4432-9a56-c14080f70afc",
+              "sampledTime": {
+                "nanos": 83000000,
+                "seconds": "1796218878"
+              },
+              "sequence": "18",
+              "sessionEpoch": "3"
+            },
+            "connected": true,
+            "disconnectReason": "",
+            "observedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218878"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "3"
+          },
+          "channelState": {
+            "evidence": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "3",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "6fa3864b-1ced-4432-9a56-c14080f70afc",
+              "sampledTime": {
+                "nanos": 83000000,
+                "seconds": "1796218878"
+              },
+              "sequence": "18",
+              "sessionEpoch": "3"
+            },
+            "reason": "",
+            "receivedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218878"
+            },
+            "schemaVersion": 1,
+            "status": "current",
+            "validForMillis": 4644
+          },
+          "nodeConnection": {
+            "observedTime": {
+              "nanos": 83000000,
+              "seconds": "1796218844"
+            },
+            "schemaVersion": 1,
+            "sessionEpoch": "3",
+            "status": "connected"
+          }
+        }
+      ],
+      "events": [
+        {
+          "configRevision": "loop-revision",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "2",
+                "state": "disconnected"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "8daae5dd-15d6-4051-81e8-a8f22a7fded9",
+              "sampledTime": {
+                "nanos": 83000000,
+                "seconds": "1796218854"
+              },
+              "sequence": "6",
+              "sessionEpoch": "3"
+            },
+            "connected": false,
+            "disconnectReason": "transport_disconnected",
+            "observedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218854"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "3"
+          },
+          "identity": {
+            "configRevision": "loop-revision",
+            "instanceId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "nodeId": "loop-node",
+            "projectId": "default-project",
+            "streamId": "channel-connection"
+          },
+          "inputId": "channel-connection-delay",
+          "kind": "activated",
+          "occurrenceId": "5e7e29b6317f1236c9416ebd4b323c0b4e1a47b4adfee979e5b88ac077660467",
+          "operatorId": "",
+          "point": null,
+          "pointId": "well-level-mm",
+          "processedTime": {
+            "nanos": 148000000,
+            "seconds": "1796218855"
+          },
+          "projectId": "default-project",
+          "ruleId": "well-level-channel-loss",
+          "ruleVersion": "v1",
+          "sequence": "6",
+          "transitionId": "fd98615bd3561f12734f90a83a8d78924f6f82afad750e0a43d58b07fe0c90a5"
+        },
+        {
+          "configRevision": "loop-revision",
+          "connection": {
+            "channel": {
+              "channel": {
+                "channelId": "well-level-channel",
+                "generation": "3",
+                "state": "running"
+              },
+              "configRevision": "loop-revision",
+              "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+              "nodeId": "loop-node",
+              "projectId": "default-project",
+              "requestId": "dd79ec8a-07b1-45da-ba5f-3e684005db52",
+              "sampledTime": {
+                "nanos": 84000000,
+                "seconds": "1796218862"
+              },
+              "sequence": "10",
+              "sessionEpoch": "3"
+            },
+            "connected": true,
+            "disconnectReason": "",
+            "observedTime": {
+              "nanos": 84000000,
+              "seconds": "1796218862"
+            },
+            "runtimeId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "schemaVersion": 2,
+            "sessionEpoch": "3"
+          },
+          "identity": {
+            "configRevision": "loop-revision",
+            "instanceId": "11720afb-2229-4a24-b2f0-8a64d3300a87",
+            "nodeId": "loop-node",
+            "projectId": "default-project",
+            "streamId": "channel-connection"
+          },
+          "inputId": "channel-connection",
+          "kind": "recovered",
+          "occurrenceId": "5e7e29b6317f1236c9416ebd4b323c0b4e1a47b4adfee979e5b88ac077660467",
+          "operatorId": "",
+          "point": null,
+          "pointId": "well-level-mm",
+          "processedTime": {
+            "nanos": 141000000,
+            "seconds": "1796218862"
+          },
+          "projectId": "default-project",
+          "ruleId": "well-level-channel-loss",
+          "ruleVersion": "v1",
+          "sequence": "10",
+          "transitionId": "af9907ff778b5bc3beab61c200f2d9317bbffc5ff6a0da69b3329e0d8b64c235"
+        }
+      ],
+      "firstDisconnectDisposition": "indeterminate",
+      "beforeFirstReading": {
+        "sensorClients": 1,
+        "pumpClients": 1,
+        "pointAvailability": "stale"
+      }
+    },
+    "qualityAlarm": {
+      "ruleId": "well-level-quality",
+      "stages": [
+        {
+          "name": "baseline",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "",
+          "receivedTime": {
+            "nanos": 763000000,
+            "seconds": "1796218824"
+          },
+          "millimetres": 300,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          }
+        },
+        {
+          "name": "briefFaultCleared",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "",
+          "receivedTime": {
+            "nanos": 903000000,
+            "seconds": "1796218826"
+          },
+          "millimetres": 300,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          }
+        },
+        {
+          "name": "activeWithHighLevelAlarms",
+          "active": true,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "cd04a112f4d81469ff97bc869a31a332ecc6262e6fb08ab2156057ab9c0d2de3",
+          "receivedTime": {
+            "nanos": 404000000,
+            "seconds": "1796218838"
+          },
+          "millimetres": 750,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "128",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "bad"
+          }
+        },
+        {
+          "name": "continuedFault",
+          "active": true,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "cd04a112f4d81469ff97bc869a31a332ecc6262e6fb08ab2156057ab9c0d2de3",
+          "receivedTime": {
+            "nanos": 999000000,
+            "seconds": "1796218840"
+          },
+          "millimetres": 751,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "128",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "bad"
+          }
+        },
+        {
+          "name": "firstRecovery",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "cd04a112f4d81469ff97bc869a31a332ecc6262e6fb08ab2156057ab9c0d2de3",
+          "receivedTime": {
+            "nanos": 414000000,
+            "seconds": "1796218841"
+          },
+          "millimetres": 1010,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          }
+        },
+        {
+          "name": "transportUnavailable",
+          "active": false,
+          "synchronized": false,
+          "indeterminate": true,
+          "pendingActive": null,
+          "occurrenceId": "cd04a112f4d81469ff97bc869a31a332ecc6262e6fb08ab2156057ab9c0d2de3",
+          "receivedTime": {
+            "nanos": 414000000,
+            "seconds": "1796218841"
+          },
+          "millimetres": 1010,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          }
+        },
+        {
+          "name": "transportRestored",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "cd04a112f4d81469ff97bc869a31a332ecc6262e6fb08ab2156057ab9c0d2de3",
+          "receivedTime": {
+            "nanos": 283000000,
+            "seconds": "1796218860"
+          },
+          "millimetres": 902,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          }
+        },
+        {
+          "name": "activeBeforePumpCycle",
+          "active": true,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "9f49cca0c24871f80d42ac7b20106cdd9c3cdbe5abaf1988655d1bf4b40882b9",
+          "receivedTime": {
+            "nanos": 258000000,
+            "seconds": "1796218866"
+          },
+          "millimetres": 749,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "128",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "bad"
+          }
+        },
+        {
+          "name": "activeAfterPumpCycle",
+          "active": true,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "9f49cca0c24871f80d42ac7b20106cdd9c3cdbe5abaf1988655d1bf4b40882b9",
+          "receivedTime": {
+            "nanos": 258000000,
+            "seconds": "1796218866"
+          },
+          "millimetres": 749,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "128",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "bad"
+          }
+        },
+        {
+          "name": "finalRecovery",
+          "active": false,
+          "synchronized": true,
+          "indeterminate": false,
+          "pendingActive": null,
+          "occurrenceId": "9f49cca0c24871f80d42ac7b20106cdd9c3cdbe5abaf1988655d1bf4b40882b9",
+          "receivedTime": {
+            "nanos": 813000000,
+            "seconds": "1796218876"
+          },
+          "millimetres": 749,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          }
+        }
+      ],
+      "shortBadReading": {
+        "received": {
+          "nanos": 698000000,
+          "seconds": "1796218826"
+        },
+        "restored": {
+          "nanos": 903000000,
+          "seconds": "1796218826"
+        },
+        "durationNanos": "205000000"
+      },
+      "events": [
+        {
+          "kind": "activated",
+          "occurrenceId": "cd04a112f4d81469ff97bc869a31a332ecc6262e6fb08ab2156057ab9c0d2de3",
+          "transitionId": "1df5429dd9872d234435519135f0ca02114d515e4b042238baff8f7d3265cc94",
+          "sequence": "15",
+          "bindingId": "well-level-mm-in",
+          "channelId": "well-level-channel",
+          "millimetres": 750,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "128",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "bad"
+          },
+          "receivedTime": {
+            "nanos": 404000000,
+            "seconds": "1796218838"
+          },
+          "processedTime": {
+            "nanos": 433000000,
+            "seconds": "1796218839"
+          }
+        },
+        {
+          "kind": "recovered",
+          "occurrenceId": "cd04a112f4d81469ff97bc869a31a332ecc6262e6fb08ab2156057ab9c0d2de3",
+          "transitionId": "216cf467f1058063bc6adf5eaad788e303027adb076ce708a02b312193d46dd4",
+          "sequence": "17",
+          "bindingId": "well-level-mm-in",
+          "channelId": "well-level-channel",
+          "millimetres": 1010,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "receivedTime": {
+            "nanos": 414000000,
+            "seconds": "1796218841"
+          },
+          "processedTime": {
+            "nanos": 578000000,
+            "seconds": "1796218842"
+          }
+        },
+        {
+          "kind": "activated",
+          "occurrenceId": "9f49cca0c24871f80d42ac7b20106cdd9c3cdbe5abaf1988655d1bf4b40882b9",
+          "transitionId": "47175430e1511d9d82ac51fb5705d84a280e475dd9018a5732940e7fa6611831",
+          "sequence": "4",
+          "bindingId": "well-level-mm-in",
+          "channelId": "well-level-channel",
+          "millimetres": 749,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "128",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "bad"
+          },
+          "receivedTime": {
+            "nanos": 258000000,
+            "seconds": "1796218866"
+          },
+          "processedTime": {
+            "nanos": 283000000,
+            "seconds": "1796218867"
+          }
+        },
+        {
+          "kind": "recovered",
+          "occurrenceId": "9f49cca0c24871f80d42ac7b20106cdd9c3cdbe5abaf1988655d1bf4b40882b9",
+          "transitionId": "98fb1baacea73772fdb371f0fd789dea7ddce990ffce9f145b9d6d04e44b293a",
+          "sequence": "19",
+          "bindingId": "well-level-mm-in",
+          "channelId": "well-level-channel",
+          "millimetres": 749,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "receivedTime": {
+            "nanos": 813000000,
+            "seconds": "1796218876"
+          },
+          "processedTime": {
+            "nanos": 850000000,
+            "seconds": "1796218877"
+          }
+        }
+      ]
+    },
+    "location": {
+      "device": "1 号集水井液位传感器",
+      "areaId": "well-1",
+      "room": "1 号集水井",
+      "floorId": "basement",
+      "floor": "地下一层"
+    },
+    "transientDurationNanos": "185000000",
+    "duringSensorOutage": {
+      "pumpClients": 1,
+      "sensorClients": 0,
+      "switchAvailability": "stale",
+      "lastSwitchValue": false,
+      "switchQuality": {
+        "freshness": "fresh",
+        "raw": {
+          "bits": "0",
+          "protocol": "iec104"
+        },
+        "substituted": false,
+        "test": false,
+        "validity": "good"
+      },
+      "switchGeneration": "1",
+      "switchChanges": [
+        {
+          "submittedValue": true,
+          "availability": "stale",
+          "commands": 0,
+          "deviceFrames": 0
+        },
+        {
+          "submittedValue": false,
+          "availability": "stale",
+          "commands": 0,
+          "deviceFrames": 0
+        }
+      ]
+    },
+    "outageWindow": {
+      "fromMillis": 1796218843157,
+      "throughMillis": 1796218849483
+    },
+    "offlineOnlyMm": 919,
+    "events": [
+      {
+        "ruleId": "well-level-warning",
+        "occurrenceId": "faf4cc3a21cecf35244409c801ce4f2b54a6666dcf8be2b04b6a82b5598266d6",
+        "transitions": [
+          {
+            "kind": "activated",
+            "transitionId": "8cb7e9ca8fad1e779286e74e47ec3cae9436ff0528f011a929b9e1deaa155226",
+            "sequence": "6",
+            "receivedTime": {
+              "nanos": 614000000,
+              "seconds": "1796218829"
+            },
+            "processedTime": {
+              "nanos": 334000000,
+              "seconds": "1796218831"
+            },
+            "millimetres": 800
+          },
+          {
+            "kind": "recovered",
+            "transitionId": "ec4901fd6f08eb5d4cdf7d5e59756bb3616c508044fe58271b1a1810f81ba9a9",
+            "sequence": "2",
+            "receivedTime": {
+              "nanos": 258000000,
+              "seconds": "1796218864"
+            },
+            "processedTime": {
+              "nanos": 783000000,
+              "seconds": "1796218865"
+            },
+            "millimetres": 750
+          }
+        ]
+      },
+      {
+        "ruleId": "well-level-high",
+        "occurrenceId": "4f529046957bca336f19bc3ef15816f0313f7b5253818b5feed4ffbba49deb5a",
+        "transitions": [
+          {
+            "kind": "activated",
+            "transitionId": "08964cb31ff7a7b9fdd0cc5106aedd904bfea2e885f95256a194a46d85573988",
+            "sequence": "10",
+            "receivedTime": {
+              "nanos": 974000000,
+              "seconds": "1796218833"
+            },
+            "processedTime": {
+              "nanos": 503000000,
+              "seconds": "1796218835"
+            },
+            "millimetres": 1000
+          },
+          {
+            "kind": "recovered",
+            "transitionId": "ab7da7a18d55c3a7a0ed3226cbd128ca21e5b210c3391cedd10fffc9fa392852",
+            "sequence": "1",
+            "receivedTime": {
+              "nanos": 478000000,
+              "seconds": "1796218862"
+            },
+            "processedTime": {
+              "nanos": 7000000,
+              "seconds": "1796218864"
+            },
+            "millimetres": 900
+          }
+        ]
+      }
+    ],
+    "switchAfterReconnect": {
+      "availability": "current",
+      "value": false,
+      "sourceGeneration": "1"
+    },
+    "commandsDuringLevelExcursions": 0,
+    "deviceFramesDuringLevelExcursions": 0,
+    "switchCycleWithInvalidLevel": {
+      "before": {
+        "sensorClients": 1,
+        "pumpClients": 1
+      },
+      "after": {
+        "sensorClients": 1,
+        "pumpClients": 1
+      },
+      "commands": [
+        {
+          "action": "start",
+          "commandId": "s.well-start.ed46744f2f876f88fcaf27722da31e6d.0",
+          "independentFeedback": {
+            "pointId": "pump-feedback",
+            "ioa": 1002,
+            "before": false,
+            "after": true,
+            "baseline": {
+              "seconds": "1796218867",
+              "nanos": 389000000
+            },
+            "protocolCompletedAt": "2026-12-02T13:41:10.058Z",
+            "received": {
+              "seconds": "1796218871",
+              "nanos": 228000000
+            },
+            "sequence": "13"
+          }
+        },
+        {
+          "action": "stop",
+          "commandId": "s.well-stop.6f97e14f00b9bd964ab7b333e1a86c56.0",
+          "independentFeedback": {
+            "pointId": "pump-feedback",
+            "ioa": 1002,
+            "before": true,
+            "after": false,
+            "baseline": {
+              "seconds": "1796218871",
+              "nanos": 228000000
+            },
+            "protocolCompletedAt": "2026-12-02T13:41:14.393Z",
+            "received": {
+              "seconds": "1796218875",
+              "nanos": 558000000
+            },
+            "sequence": "17"
+          }
+        }
+      ]
+    },
+    "sampleHistory": {
+      "from": {
+        "nanos": 228000000,
+        "seconds": "1796218827"
+      },
+      "through": {
+        "nanos": 0,
+        "seconds": "1796218877"
+      },
+      "count": 19,
+      "samplesDuringOutage": 0,
+      "samples": [
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "4",
+          "sourceGeneration": "1",
+          "millimetres": 1020,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 228000000,
+            "seconds": "1796218827"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "5",
+          "sourceGeneration": "1",
+          "millimetres": 740,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 413000000,
+            "seconds": "1796218827"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "6",
+          "sourceGeneration": "1",
+          "millimetres": 800,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 614000000,
+            "seconds": "1796218829"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "7",
+          "sourceGeneration": "1",
+          "millimetres": 799,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 398000000,
+            "seconds": "1796218831"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "8",
+          "sourceGeneration": "1",
+          "millimetres": 801,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 579000000,
+            "seconds": "1796218831"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "9",
+          "sourceGeneration": "1",
+          "millimetres": 751,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 763000000,
+            "seconds": "1796218831"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "10",
+          "sourceGeneration": "1",
+          "millimetres": 1000,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 974000000,
+            "seconds": "1796218833"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "11",
+          "sourceGeneration": "1",
+          "millimetres": 999,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 748000000,
+            "seconds": "1796218835"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "12",
+          "sourceGeneration": "1",
+          "millimetres": 1001,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 944000000,
+            "seconds": "1796218835"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "13",
+          "sourceGeneration": "1",
+          "millimetres": 901,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 128000000,
+            "seconds": "1796218836"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "14",
+          "sourceGeneration": "1",
+          "millimetres": 750,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 213000000,
+            "seconds": "1796218838"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "15",
+          "sourceGeneration": "1",
+          "millimetres": 750,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "128",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "bad"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 404000000,
+            "seconds": "1796218838"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "16",
+          "sourceGeneration": "1",
+          "millimetres": 751,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "128",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "bad"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 999000000,
+            "seconds": "1796218840"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c106227a-27f6-4ba3-926a-fc727c6dc724",
+          "streamId": "6f602256-4482-4a5c-9543-0aced076cc77",
+          "sessionEpoch": "2",
+          "sequence": "17",
+          "sourceGeneration": "1",
+          "millimetres": 1010,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 414000000,
+            "seconds": "1796218841"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+          "streamId": "6aef60a2-4fa1-4788-a0fa-917fd49045ec",
+          "sessionEpoch": "3",
+          "sequence": "1",
+          "sourceGeneration": "3",
+          "millimetres": 900,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 478000000,
+            "seconds": "1796218862"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+          "streamId": "6aef60a2-4fa1-4788-a0fa-917fd49045ec",
+          "sessionEpoch": "3",
+          "sequence": "2",
+          "sourceGeneration": "3",
+          "millimetres": 750,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 258000000,
+            "seconds": "1796218864"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+          "streamId": "6aef60a2-4fa1-4788-a0fa-917fd49045ec",
+          "sessionEpoch": "3",
+          "sequence": "3",
+          "sourceGeneration": "3",
+          "millimetres": 749,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 848000000,
+            "seconds": "1796218865"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+          "streamId": "6aef60a2-4fa1-4788-a0fa-917fd49045ec",
+          "sessionEpoch": "3",
+          "sequence": "4",
+          "sourceGeneration": "3",
+          "millimetres": 749,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "128",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "bad"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 258000000,
+            "seconds": "1796218866"
+          }
+        },
+        {
+          "nodeId": "loop-node",
+          "instanceId": "c56ca10b-6865-4ceb-a75a-c604a45fb5a3",
+          "streamId": "6aef60a2-4fa1-4788-a0fa-917fd49045ec",
+          "sessionEpoch": "3",
+          "sequence": "19",
+          "sourceGeneration": "3",
+          "millimetres": 749,
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "sourceTime": null,
+          "receivedTime": {
+            "nanos": 813000000,
+            "seconds": "1796218876"
+          }
+        }
+      ]
+    }
+  },
+  "distinctCommands": 2,
+  "deviceCommandFrames": 4,
+  "commands": [
+    {
+      "action": "start",
+      "highWater": true,
+      "triggerReceived": {
+        "nanos": 674000000,
+        "seconds": "1796218867"
+      },
+      "commandId": "s.well-start.ed46744f2f876f88fcaf27722da31e6d.0",
+      "actor": "well-automatic",
+      "sceneId": "well-start",
+      "status": "protocol_completed",
+      "reason": "CONTROL_PROTOCOL_FEEDBACK_MATCHED",
+      "wire": [
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "select",
+          "value": true
+        },
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "execute",
+          "value": true
+        }
+      ],
+      "independentFeedback": {
+        "pointId": "pump-feedback",
+        "ioa": 1002,
+        "before": false,
+        "after": true,
+        "baseline": {
+          "seconds": "1796218867",
+          "nanos": 389000000
+        },
+        "protocolCompletedAt": "2026-12-02T13:41:10.058Z",
+        "received": {
+          "seconds": "1796218871",
+          "nanos": 228000000
+        },
+        "sequence": "13"
+      }
+    },
+    {
+      "action": "stop",
+      "highWater": false,
+      "triggerReceived": {
+        "nanos": 984000000,
+        "seconds": "1796218871"
+      },
+      "commandId": "s.well-stop.6f97e14f00b9bd964ab7b333e1a86c56.0",
+      "actor": "well-automatic",
+      "sceneId": "well-stop",
+      "status": "protocol_completed",
+      "reason": "CONTROL_PROTOCOL_FEEDBACK_MATCHED",
+      "wire": [
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "select",
+          "value": false
+        },
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "execute",
+          "value": false
+        }
+      ],
+      "independentFeedback": {
+        "pointId": "pump-feedback",
+        "ioa": 1002,
+        "before": true,
+        "after": false,
+        "baseline": {
+          "seconds": "1796218871",
+          "nanos": 228000000
+        },
+        "protocolCompletedAt": "2026-12-02T13:41:14.393Z",
+        "received": {
+          "seconds": "1796218875",
+          "nanos": 558000000
+        },
+        "sequence": "17"
+      }
+    }
+  ]
+}

@@ -1,0 +1,590 @@
+{
+  "schemaVersion": 1,
+  "result": "passed",
+  "environment": "loopback SCADA + Forward + simulated IEC104 device + disposable MySQL 8",
+  "initial": {
+    "highWater": false,
+    "pumpRunning": false,
+    "commands": 0
+  },
+  "projectId": "default-project",
+  "revisionId": "loop-revision",
+  "publicationId": "well-publication",
+  "triggerPoint": "well-high",
+  "triggerIoa": 1008,
+  "pumpId": "well-pump",
+  "feedbackSource": "simulated motor after accepted IEC104 execute",
+  "simulatedMotorDelayMilliseconds": 1200,
+  "levelAlarms": {
+    "pointId": "well-level-mm",
+    "bindingId": "well-level-mm-in",
+    "channelId": "well-level-channel",
+    "equipmentId": "well-level-sensor",
+    "unit": "mm",
+    "ioa": 1012,
+    "rules": [
+      {
+        "ruleId": "well-level-warning",
+        "severity": "warning",
+        "threshold": 800,
+        "hysteresis": 50,
+        "activationDelayMillis": 1500,
+        "recoveryDelayMillis": 1500,
+        "guidance": "核对集水井液位和地下一层排水情况。"
+      },
+      {
+        "ruleId": "well-level-high",
+        "severity": "critical",
+        "threshold": 1000,
+        "hysteresis": 100,
+        "activationDelayMillis": 1500,
+        "recoveryDelayMillis": 1500,
+        "guidance": "核对集水井高水位开关、水泵实际运行反馈及排水情况。"
+      }
+    ],
+    "stages": [
+      {
+        "name": "baseline",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 300,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 932000000,
+              "seconds": "1796213103"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 300,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 932000000,
+              "seconds": "1796213103"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "shortExcursionPending",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": true,
+            "occurrenceId": "",
+            "millimetres": 1020,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 647000000,
+              "seconds": "1796213105"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": true,
+            "occurrenceId": "",
+            "millimetres": 1020,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 647000000,
+              "seconds": "1796213105"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "shortExcursionCleared",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 740,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 837000000,
+              "seconds": "1796213105"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 740,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 837000000,
+              "seconds": "1796213105"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "warningHoldsInsideBand",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "ae4342622641038db6e77c107bd0f43b759c0ee0b4b8efbb293849a6d3fc15cc",
+            "millimetres": 751,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 937000000,
+              "seconds": "1796213109"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "",
+            "millimetres": 751,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 937000000,
+              "seconds": "1796213109"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "sustainedHighLimit",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "ae4342622641038db6e77c107bd0f43b759c0ee0b4b8efbb293849a6d3fc15cc",
+            "millimetres": 1000,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 132000000,
+              "seconds": "1796213112"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "8f08e0f033a6120ca9e8fe2d6bd24635a277025176082bff23bb17f39b8ae347",
+            "millimetres": 1000,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 132000000,
+              "seconds": "1796213112"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "invalidLowReading",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": true,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "ae4342622641038db6e77c107bd0f43b759c0ee0b4b8efbb293849a6d3fc15cc",
+            "millimetres": 750,
+            "quality": "bad",
+            "receivedTime": {
+              "nanos": 367000000,
+              "seconds": "1796213116"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": true,
+            "indeterminate": true,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "8f08e0f033a6120ca9e8fe2d6bd24635a277025176082bff23bb17f39b8ae347",
+            "millimetres": 750,
+            "quality": "bad",
+            "receivedTime": {
+              "nanos": 367000000,
+              "seconds": "1796213116"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "disconnected",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": true,
+            "synchronized": false,
+            "pendingActive": null,
+            "occurrenceId": "ae4342622641038db6e77c107bd0f43b759c0ee0b4b8efbb293849a6d3fc15cc",
+            "millimetres": 1010,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 572000000,
+              "seconds": "1796213118"
+            },
+            "channel": "disconnected"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": true,
+            "indeterminate": true,
+            "synchronized": false,
+            "pendingActive": null,
+            "occurrenceId": "8f08e0f033a6120ca9e8fe2d6bd24635a277025176082bff23bb17f39b8ae347",
+            "millimetres": 1010,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 572000000,
+              "seconds": "1796213118"
+            },
+            "channel": "disconnected"
+          }
+        ]
+      },
+      {
+        "name": "reconnectedInsideBand",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "ae4342622641038db6e77c107bd0f43b759c0ee0b4b8efbb293849a6d3fc15cc",
+            "millimetres": 902,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 86000000,
+              "seconds": "1796213121"
+            },
+            "channel": "disconnected"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "8f08e0f033a6120ca9e8fe2d6bd24635a277025176082bff23bb17f39b8ae347",
+            "millimetres": 902,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 86000000,
+              "seconds": "1796213121"
+            },
+            "channel": "disconnected"
+          }
+        ]
+      },
+      {
+        "name": "highLimitRecovered",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": true,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "ae4342622641038db6e77c107bd0f43b759c0ee0b4b8efbb293849a6d3fc15cc",
+            "millimetres": 900,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 181000000,
+              "seconds": "1796213121"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "8f08e0f033a6120ca9e8fe2d6bd24635a277025176082bff23bb17f39b8ae347",
+            "millimetres": 900,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 181000000,
+              "seconds": "1796213121"
+            },
+            "channel": "running"
+          }
+        ]
+      },
+      {
+        "name": "warningRecovered",
+        "states": [
+          {
+            "ruleId": "well-level-warning",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "ae4342622641038db6e77c107bd0f43b759c0ee0b4b8efbb293849a6d3fc15cc",
+            "millimetres": 750,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 926000000,
+              "seconds": "1796213122"
+            },
+            "channel": "running"
+          },
+          {
+            "ruleId": "well-level-high",
+            "active": false,
+            "indeterminate": false,
+            "synchronized": true,
+            "pendingActive": null,
+            "occurrenceId": "8f08e0f033a6120ca9e8fe2d6bd24635a277025176082bff23bb17f39b8ae347",
+            "millimetres": 750,
+            "quality": "good",
+            "receivedTime": {
+              "nanos": 926000000,
+              "seconds": "1796213122"
+            },
+            "channel": "running"
+          }
+        ]
+      }
+    ],
+    "location": {
+      "device": "1 号集水井液位传感器",
+      "areaId": "well-1",
+      "room": "1 号集水井",
+      "floorId": "basement",
+      "floor": "地下一层"
+    },
+    "transientDurationNanos": "190000000",
+    "duringSensorOutage": {
+      "pumpClients": 1,
+      "sensorClients": 0,
+      "switchAvailability": "stale",
+      "lastSwitchValue": false,
+      "switchQuality": {
+        "freshness": "fresh",
+        "raw": {
+          "bits": "0",
+          "protocol": "iec104"
+        },
+        "substituted": false,
+        "test": false,
+        "validity": "good"
+      },
+      "switchGeneration": "1"
+    },
+    "events": [
+      {
+        "ruleId": "well-level-warning",
+        "occurrenceId": "ae4342622641038db6e77c107bd0f43b759c0ee0b4b8efbb293849a6d3fc15cc",
+        "transitions": [
+          {
+            "kind": "activated",
+            "transitionId": "b9ce385dd64aa7761259524148da0fc2768e2759a943b8104bdb7b5d3523cc87",
+            "sequence": "4",
+            "receivedTime": {
+              "nanos": 917000000,
+              "seconds": "1796213107"
+            },
+            "processedTime": {
+              "nanos": 465000000,
+              "seconds": "1796213109"
+            },
+            "millimetres": 800
+          },
+          {
+            "kind": "recovered",
+            "transitionId": "c064a258c09dfc1eec96d4d2199ccde19412d9a8079eede3a793cb4b69fb1269",
+            "sequence": "2",
+            "receivedTime": {
+              "nanos": 926000000,
+              "seconds": "1796213122"
+            },
+            "processedTime": {
+              "nanos": 525000000,
+              "seconds": "1796213124"
+            },
+            "millimetres": 750
+          }
+        ]
+      },
+      {
+        "ruleId": "well-level-high",
+        "occurrenceId": "8f08e0f033a6120ca9e8fe2d6bd24635a277025176082bff23bb17f39b8ae347",
+        "transitions": [
+          {
+            "kind": "activated",
+            "transitionId": "8cca1406fe5f6c49c0478ffa17bbc90c10d1ea6d490e24a11936a9ac8d388012",
+            "sequence": "8",
+            "receivedTime": {
+              "nanos": 132000000,
+              "seconds": "1796213112"
+            },
+            "processedTime": {
+              "nanos": 717000000,
+              "seconds": "1796213113"
+            },
+            "millimetres": 1000
+          },
+          {
+            "kind": "recovered",
+            "transitionId": "f94bc105e9843dabfac8e0591b5cd3d3ef57f906cdb78daf46b5dea9401865d7",
+            "sequence": "1",
+            "receivedTime": {
+              "nanos": 181000000,
+              "seconds": "1796213121"
+            },
+            "processedTime": {
+              "nanos": 775000000,
+              "seconds": "1796213122"
+            },
+            "millimetres": 900
+          }
+        ]
+      }
+    ],
+    "switchAfterReconnect": {
+      "availability": "current",
+      "value": false,
+      "sourceGeneration": "1"
+    },
+    "commandsDuringLevelExcursions": 0,
+    "deviceFramesDuringLevelExcursions": 0
+  },
+  "distinctCommands": 2,
+  "deviceCommandFrames": 4,
+  "commands": [
+    {
+      "action": "start",
+      "highWater": true,
+      "triggerReceived": {
+        "nanos": 347000000,
+        "seconds": "1796213125"
+      },
+      "commandId": "s.well-start.5d8efca74766bc7f531c5008064139c0.0",
+      "actor": "well-automatic",
+      "sceneId": "well-start",
+      "status": "protocol_completed",
+      "reason": "CONTROL_PROTOCOL_FEEDBACK_MATCHED",
+      "wire": [
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "select",
+          "value": true
+        },
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "execute",
+          "value": true
+        }
+      ],
+      "independentFeedback": {
+        "pointId": "pump-feedback",
+        "ioa": 1002,
+        "before": false,
+        "after": true,
+        "baseline": {
+          "seconds": "1796213103",
+          "nanos": 942000000
+        },
+        "protocolCompletedAt": "2026-12-02T12:05:27.807Z",
+        "received": {
+          "seconds": "1796213128",
+          "nanos": 957000000
+        },
+        "sequence": "7"
+      }
+    },
+    {
+      "action": "stop",
+      "highWater": false,
+      "triggerReceived": {
+        "nanos": 837000000,
+        "seconds": "1796213129"
+      },
+      "commandId": "s.well-stop.14e3a6186048d030a84ff13ebce784db.0",
+      "actor": "well-automatic",
+      "sceneId": "well-stop",
+      "status": "protocol_completed",
+      "reason": "CONTROL_PROTOCOL_FEEDBACK_MATCHED",
+      "wire": [
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "select",
+          "value": false
+        },
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "execute",
+          "value": false
+        }
+      ],
+      "independentFeedback": {
+        "pointId": "pump-feedback",
+        "ioa": 1002,
+        "before": true,
+        "after": false,
+        "baseline": {
+          "seconds": "1796213128",
+          "nanos": 957000000
+        },
+        "protocolCompletedAt": "2026-12-02T12:05:32.230Z",
+        "received": {
+          "seconds": "1796213133",
+          "nanos": 392000000
+        },
+        "sequence": "11"
+      }
+    }
+  ]
+}

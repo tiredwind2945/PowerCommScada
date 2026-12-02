@@ -1,0 +1,897 @@
+{
+  "schemaVersion": 1,
+  "result": "passed",
+  "environment": "loopback SCADA + Forward + simulated IEC104 device + disposable MySQL 8",
+  "initial": {
+    "highWater": false,
+    "pumpRunning": false,
+    "commands": 0
+  },
+  "projectId": "default-project",
+  "revisionId": "loop-revision",
+  "publicationId": "well-publication",
+  "triggerPoint": "well-high",
+  "triggerIoa": 1008,
+  "pumpId": "well-pump",
+  "feedbackSource": "independent running contact of simulated local motor",
+  "pumpFaults": {
+    "samples": [
+      {
+        "stage": "initial",
+        "aggregate": false,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "",
+            "receivedTime": {
+              "nanos": 129000000,
+              "seconds": "1796222357"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "",
+            "receivedTime": {
+              "nanos": 129000000,
+              "seconds": "1796222357"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": "",
+            "receivedTime": {
+              "nanos": 129000000,
+              "seconds": "1796222357"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "motorPowerFault:running",
+        "aggregate": false,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "",
+            "receivedTime": {
+              "nanos": 129000000,
+              "seconds": "1796222357"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "",
+            "receivedTime": {
+              "nanos": 129000000,
+              "seconds": "1796222357"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "fe5039739204e72b3904ff137fea386914581f0cd89f8b91f67c545feda25d5c",
+            "receivedTime": {
+              "nanos": 915000000,
+              "seconds": "1796222358"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "motorPowerFault:tripped",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": true,
+            "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+            "receivedTime": {
+              "nanos": 279000000,
+              "seconds": "1796222360"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "",
+            "receivedTime": {
+              "nanos": 129000000,
+              "seconds": "1796222357"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "fe5039739204e72b3904ff137fea386914581f0cd89f8b91f67c545feda25d5c",
+            "receivedTime": {
+              "nanos": 915000000,
+              "seconds": "1796222358"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "motorPowerFault:both",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": true,
+            "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+            "receivedTime": {
+              "nanos": 279000000,
+              "seconds": "1796222360"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": true,
+            "occurrenceId": "88a5248efa738da3d4c0f3e3b99d97b38a111732d09b18902faa61a8be6b206e",
+            "receivedTime": {
+              "nanos": 674000000,
+              "seconds": "1796222361"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "fe5039739204e72b3904ff137fea386914581f0cd89f8b91f67c545feda25d5c",
+            "receivedTime": {
+              "nanos": 915000000,
+              "seconds": "1796222358"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "motorPowerFault:oneRemains",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+            "receivedTime": {
+              "nanos": 120000000,
+              "seconds": "1796222362"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": true,
+            "occurrenceId": "88a5248efa738da3d4c0f3e3b99d97b38a111732d09b18902faa61a8be6b206e",
+            "receivedTime": {
+              "nanos": 674000000,
+              "seconds": "1796222361"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "fe5039739204e72b3904ff137fea386914581f0cd89f8b91f67c545feda25d5c",
+            "receivedTime": {
+              "nanos": 915000000,
+              "seconds": "1796222358"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "motorPowerFault:blockedDry",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+            "receivedTime": {
+              "nanos": 120000000,
+              "seconds": "1796222362"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": true,
+            "occurrenceId": "88a5248efa738da3d4c0f3e3b99d97b38a111732d09b18902faa61a8be6b206e",
+            "receivedTime": {
+              "nanos": 674000000,
+              "seconds": "1796222361"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": "fe5039739204e72b3904ff137fea386914581f0cd89f8b91f67c545feda25d5c",
+            "receivedTime": {
+              "nanos": 544000000,
+              "seconds": "1796222362"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "motorPowerFault:blockedHigh",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+            "receivedTime": {
+              "nanos": 120000000,
+              "seconds": "1796222362"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": true,
+            "occurrenceId": "88a5248efa738da3d4c0f3e3b99d97b38a111732d09b18902faa61a8be6b206e",
+            "receivedTime": {
+              "nanos": 674000000,
+              "seconds": "1796222361"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "a9959056dee3af8225d0b861168eea9253c234a2070ff099c96ccf8e129acf55",
+            "receivedTime": {
+              "nanos": 739000000,
+              "seconds": "1796222362"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "motorPowerFault:clearedHigh",
+        "aggregate": false,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+            "receivedTime": {
+              "nanos": 120000000,
+              "seconds": "1796222362"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "88a5248efa738da3d4c0f3e3b99d97b38a111732d09b18902faa61a8be6b206e",
+            "receivedTime": {
+              "nanos": 164000000,
+              "seconds": "1796222363"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "a9959056dee3af8225d0b861168eea9253c234a2070ff099c96ccf8e129acf55",
+            "receivedTime": {
+              "nanos": 739000000,
+              "seconds": "1796222362"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "motorPowerFault:reset",
+        "aggregate": false,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+            "receivedTime": {
+              "nanos": 120000000,
+              "seconds": "1796222362"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "88a5248efa738da3d4c0f3e3b99d97b38a111732d09b18902faa61a8be6b206e",
+            "receivedTime": {
+              "nanos": 164000000,
+              "seconds": "1796222363"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": "a9959056dee3af8225d0b861168eea9253c234a2070ff099c96ccf8e129acf55",
+            "receivedTime": {
+              "nanos": 575000000,
+              "seconds": "1796222363"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "controlCircuitFault:running",
+        "aggregate": false,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+            "receivedTime": {
+              "nanos": 120000000,
+              "seconds": "1796222362"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "88a5248efa738da3d4c0f3e3b99d97b38a111732d09b18902faa61a8be6b206e",
+            "receivedTime": {
+              "nanos": 164000000,
+              "seconds": "1796222363"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "d4d727b57c2e355b11a29e9829b0b1f90d41480537f27add3c1eb1a11f4edad8",
+            "receivedTime": {
+              "nanos": 769000000,
+              "seconds": "1796222363"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "controlCircuitFault:tripped",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+            "receivedTime": {
+              "nanos": 120000000,
+              "seconds": "1796222362"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": true,
+            "occurrenceId": "65400230a1f351182aeacb51c1b5a6eb440c86c2808441d883fc4528baeba1a7",
+            "receivedTime": {
+              "nanos": 130000000,
+              "seconds": "1796222365"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "d4d727b57c2e355b11a29e9829b0b1f90d41480537f27add3c1eb1a11f4edad8",
+            "receivedTime": {
+              "nanos": 769000000,
+              "seconds": "1796222363"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "controlCircuitFault:both",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": true,
+            "occurrenceId": "37c4cae0ec9650ec4bfa98c6e9a7640a5a472089fd3844b172c4d5ee86f2e701",
+            "receivedTime": {
+              "nanos": 510000000,
+              "seconds": "1796222366"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": true,
+            "occurrenceId": "65400230a1f351182aeacb51c1b5a6eb440c86c2808441d883fc4528baeba1a7",
+            "receivedTime": {
+              "nanos": 130000000,
+              "seconds": "1796222365"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "d4d727b57c2e355b11a29e9829b0b1f90d41480537f27add3c1eb1a11f4edad8",
+            "receivedTime": {
+              "nanos": 769000000,
+              "seconds": "1796222363"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "controlCircuitFault:oneRemains",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": true,
+            "occurrenceId": "37c4cae0ec9650ec4bfa98c6e9a7640a5a472089fd3844b172c4d5ee86f2e701",
+            "receivedTime": {
+              "nanos": 705000000,
+              "seconds": "1796222366"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "65400230a1f351182aeacb51c1b5a6eb440c86c2808441d883fc4528baeba1a7",
+            "receivedTime": {
+              "nanos": 974000000,
+              "seconds": "1796222366"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "d4d727b57c2e355b11a29e9829b0b1f90d41480537f27add3c1eb1a11f4edad8",
+            "receivedTime": {
+              "nanos": 769000000,
+              "seconds": "1796222363"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "controlCircuitFault:blockedDry",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": true,
+            "occurrenceId": "37c4cae0ec9650ec4bfa98c6e9a7640a5a472089fd3844b172c4d5ee86f2e701",
+            "receivedTime": {
+              "nanos": 705000000,
+              "seconds": "1796222366"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "65400230a1f351182aeacb51c1b5a6eb440c86c2808441d883fc4528baeba1a7",
+            "receivedTime": {
+              "nanos": 974000000,
+              "seconds": "1796222366"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": "d4d727b57c2e355b11a29e9829b0b1f90d41480537f27add3c1eb1a11f4edad8",
+            "receivedTime": {
+              "nanos": 379000000,
+              "seconds": "1796222367"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "controlCircuitFault:blockedHigh",
+        "aggregate": true,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": true,
+            "occurrenceId": "37c4cae0ec9650ec4bfa98c6e9a7640a5a472089fd3844b172c4d5ee86f2e701",
+            "receivedTime": {
+              "nanos": 705000000,
+              "seconds": "1796222366"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "65400230a1f351182aeacb51c1b5a6eb440c86c2808441d883fc4528baeba1a7",
+            "receivedTime": {
+              "nanos": 974000000,
+              "seconds": "1796222366"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "0eaad95921158312042c2960019949f073bdaca2d219234cdf508af13c1b7269",
+            "receivedTime": {
+              "nanos": 589000000,
+              "seconds": "1796222367"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "controlCircuitFault:clearedHigh",
+        "aggregate": false,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "37c4cae0ec9650ec4bfa98c6e9a7640a5a472089fd3844b172c4d5ee86f2e701",
+            "receivedTime": {
+              "nanos": 989000000,
+              "seconds": "1796222367"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "65400230a1f351182aeacb51c1b5a6eb440c86c2808441d883fc4528baeba1a7",
+            "receivedTime": {
+              "nanos": 974000000,
+              "seconds": "1796222366"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "0eaad95921158312042c2960019949f073bdaca2d219234cdf508af13c1b7269",
+            "receivedTime": {
+              "nanos": 589000000,
+              "seconds": "1796222367"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "controlCircuitFault:reset",
+        "aggregate": false,
+        "alarms": [
+          {
+            "ruleId": "well-pump-motor-power-fault-alarm",
+            "active": false,
+            "occurrenceId": "37c4cae0ec9650ec4bfa98c6e9a7640a5a472089fd3844b172c4d5ee86f2e701",
+            "receivedTime": {
+              "nanos": 989000000,
+              "seconds": "1796222367"
+            }
+          },
+          {
+            "ruleId": "well-pump-control-circuit-fault-alarm",
+            "active": false,
+            "occurrenceId": "65400230a1f351182aeacb51c1b5a6eb440c86c2808441d883fc4528baeba1a7",
+            "receivedTime": {
+              "nanos": 974000000,
+              "seconds": "1796222366"
+            }
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": "0eaad95921158312042c2960019949f073bdaca2d219234cdf508af13c1b7269",
+            "receivedTime": {
+              "nanos": 555000000,
+              "seconds": "1796222368"
+            }
+          }
+        ]
+      }
+    ],
+    "motor": [
+      {
+        "drive": {
+          "atUtc": "2026-12-02T14:39:18.912Z",
+          "running": true,
+          "sequence": 1,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:39:20.068Z",
+          "running": true,
+          "sequence": 1,
+          "source": "motorContact"
+        },
+        "bindingId": "pump-feedback-in",
+        "receivedTime": {
+          "nanos": 70000000,
+          "seconds": "1796222360"
+        }
+      },
+      {
+        "drive": {
+          "atUtc": "2026-12-02T14:39:20.278Z",
+          "running": false,
+          "sequence": 2,
+          "source": "interlock"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:39:21.468Z",
+          "running": false,
+          "sequence": 2,
+          "source": "motorContact"
+        },
+        "bindingId": "pump-feedback-in",
+        "receivedTime": {
+          "nanos": 470000000,
+          "seconds": "1796222361"
+        }
+      },
+      {
+        "drive": {
+          "atUtc": "2026-12-02T14:39:23.765Z",
+          "running": true,
+          "sequence": 3,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:39:24.905Z",
+          "running": true,
+          "sequence": 3,
+          "source": "motorContact"
+        },
+        "bindingId": "pump-feedback-in",
+        "receivedTime": {
+          "nanos": 910000000,
+          "seconds": "1796222364"
+        }
+      },
+      {
+        "drive": {
+          "atUtc": "2026-12-02T14:39:25.128Z",
+          "running": false,
+          "sequence": 4,
+          "source": "interlock"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:39:26.268Z",
+          "running": false,
+          "sequence": 4,
+          "source": "motorContact"
+        },
+        "bindingId": "pump-feedback-in",
+        "receivedTime": {
+          "nanos": 269000000,
+          "seconds": "1796222366"
+        }
+      },
+      {
+        "drive": {
+          "atUtc": "2026-12-02T14:39:28.737Z",
+          "running": true,
+          "sequence": 5,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:39:29.877Z",
+          "running": true,
+          "sequence": 5,
+          "source": "motorContact"
+        },
+        "bindingId": "pump-feedback-in",
+        "receivedTime": {
+          "nanos": 880000000,
+          "seconds": "1796222369"
+        }
+      },
+      {
+        "drive": {
+          "atUtc": "2026-12-02T14:39:29.956Z",
+          "running": false,
+          "sequence": 6,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:39:31.096Z",
+          "running": false,
+          "sequence": 6,
+          "source": "motorContact"
+        },
+        "bindingId": "pump-feedback-in",
+        "receivedTime": {
+          "nanos": 100000000,
+          "seconds": "1796222371"
+        }
+      }
+    ],
+    "permissions": [
+      [
+        {
+          "targetId": "pump-start",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        },
+        {
+          "targetId": "pump-stop",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        }
+      ],
+      [
+        {
+          "targetId": "pump-start",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        },
+        {
+          "targetId": "pump-stop",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        }
+      ],
+      [
+        {
+          "targetId": "pump-start",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        },
+        {
+          "targetId": "pump-stop",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        }
+      ],
+      [
+        {
+          "targetId": "pump-start",
+          "current": true,
+          "reasonCode": ""
+        },
+        {
+          "targetId": "pump-stop",
+          "current": true,
+          "reasonCode": ""
+        }
+      ],
+      [
+        {
+          "targetId": "pump-start",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        },
+        {
+          "targetId": "pump-stop",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        }
+      ],
+      [
+        {
+          "targetId": "pump-start",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        },
+        {
+          "targetId": "pump-stop",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        }
+      ],
+      [
+        {
+          "targetId": "pump-start",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        },
+        {
+          "targetId": "pump-stop",
+          "current": false,
+          "reasonCode": "CONTROL_FAULT_BLOCKED"
+        }
+      ],
+      [
+        {
+          "targetId": "pump-start",
+          "current": true,
+          "reasonCode": ""
+        },
+        {
+          "targetId": "pump-stop",
+          "current": true,
+          "reasonCode": ""
+        }
+      ]
+    ],
+    "history": {
+      "well-pump-motor-power-fault-alarm": [
+        {
+          "kind": "activated",
+          "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+          "transitionId": "21e9d32c29c70dc5ddfc22fcd96b93ca222980e47eb13f8fca0a0d90376ac81d",
+          "receivedTime": {
+            "nanos": 279000000,
+            "seconds": "1796222360"
+          }
+        },
+        {
+          "kind": "recovered",
+          "occurrenceId": "e7fe9d48a627336a6aa00b21ad267ad05216a2dd07bcb083b1f8d62809ad4cc7",
+          "transitionId": "c431cad182dbe6461faa5e6281fa4bb8cb0a991f5ad3f2f1d1a4a83df184a3c4",
+          "receivedTime": {
+            "nanos": 120000000,
+            "seconds": "1796222362"
+          }
+        },
+        {
+          "kind": "activated",
+          "occurrenceId": "37c4cae0ec9650ec4bfa98c6e9a7640a5a472089fd3844b172c4d5ee86f2e701",
+          "transitionId": "ab4213ce8a82d91828e84af5671a1f036745295eaa780449412da63aae9a68ff",
+          "receivedTime": {
+            "nanos": 510000000,
+            "seconds": "1796222366"
+          }
+        },
+        {
+          "kind": "recovered",
+          "occurrenceId": "37c4cae0ec9650ec4bfa98c6e9a7640a5a472089fd3844b172c4d5ee86f2e701",
+          "transitionId": "aaf336e1f6be2818efd12f24868fda1b6ed20e1c8430eb9ca68b1f30ddb9fb45",
+          "receivedTime": {
+            "nanos": 989000000,
+            "seconds": "1796222367"
+          }
+        }
+      ],
+      "well-pump-control-circuit-fault-alarm": [
+        {
+          "kind": "activated",
+          "occurrenceId": "88a5248efa738da3d4c0f3e3b99d97b38a111732d09b18902faa61a8be6b206e",
+          "transitionId": "a76e15cd2560cd65da3b7798bdf710833db0e39ac2bd3a50e92f30c68f7e02fc",
+          "receivedTime": {
+            "nanos": 674000000,
+            "seconds": "1796222361"
+          }
+        },
+        {
+          "kind": "recovered",
+          "occurrenceId": "88a5248efa738da3d4c0f3e3b99d97b38a111732d09b18902faa61a8be6b206e",
+          "transitionId": "1ff249eda68bf93be88c90ef22742eab2c687dc768575123109ba86edf7a6573",
+          "receivedTime": {
+            "nanos": 164000000,
+            "seconds": "1796222363"
+          }
+        },
+        {
+          "kind": "activated",
+          "occurrenceId": "65400230a1f351182aeacb51c1b5a6eb440c86c2808441d883fc4528baeba1a7",
+          "transitionId": "7a9927b6f82453da39a40fa2a41fcfd851df65c3e82a59d66901163cff48765c",
+          "receivedTime": {
+            "nanos": 130000000,
+            "seconds": "1796222365"
+          }
+        },
+        {
+          "kind": "recovered",
+          "occurrenceId": "65400230a1f351182aeacb51c1b5a6eb440c86c2808441d883fc4528baeba1a7",
+          "transitionId": "07c93b48161b5f22d6e95d5b8a301b7e73e63001cdd56dc8fe6824456fa36d5e",
+          "receivedTime": {
+            "nanos": 974000000,
+            "seconds": "1796222366"
+          }
+        }
+      ]
+    },
+    "pump": {
+      "equipmentId": "well-pump",
+      "areaId": "well-1",
+      "floorId": "basement",
+      "contacts": [
+        {
+          "pointId": "pump-motor-power-fault",
+          "slotId": "pump-motor-power-fault",
+          "bindingId": "pump-motor-power-fault-in",
+          "ioa": 1017
+        },
+        {
+          "pointId": "pump-control-circuit-fault",
+          "slotId": "pump-control-circuit-fault",
+          "bindingId": "pump-control-circuit-fault-in",
+          "ioa": 1018
+        }
+      ]
+    },
+    "localActions": 6,
+    "independentFeedbacks": 6,
+    "centerCommands": 0,
+    "controlFrames": 0
+  }
+}

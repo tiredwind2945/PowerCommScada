@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "result": "passed",
+  "environment": "loopback SCADA + Forward + simulated IEC104 device + disposable MySQL 8",
+  "initial": {
+    "highWater": false,
+    "pumpRunning": false,
+    "commands": 0
+  },
+  "projectId": "default-project",
+  "revisionId": "loop-revision",
+  "publicationId": "well-publication",
+  "triggerPoint": "well-high",
+  "triggerIoa": 1008,
+  "pumpId": "well-pump",
+  "feedbackSource": "simulated motor after accepted IEC104 execute",
+  "simulatedMotorDelayMilliseconds": 1200,
+  "distinctCommands": 2,
+  "deviceCommandFrames": 4,
+  "commands": [
+    {
+      "action": "start",
+      "highWater": true,
+      "triggerReceived": {
+        "nanos": 448000000,
+        "seconds": "1796160688"
+      },
+      "commandId": "s.well-start.45157c2ffbddab836dd84e25cfbd5feb.0",
+      "actor": "well-automatic",
+      "sceneId": "well-start",
+      "status": "protocol_completed",
+      "reason": "CONTROL_PROTOCOL_FEEDBACK_MATCHED",
+      "wire": [
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "select",
+          "value": true
+        },
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "execute",
+          "value": true
+        }
+      ],
+      "independentFeedback": {
+        "pointId": "pump-feedback",
+        "ioa": 1002,
+        "before": false,
+        "after": true,
+        "baseline": {
+          "seconds": "1796160686",
+          "nanos": 812000000
+        },
+        "protocolCompletedAt": "2026-12-01T21:31:31.000Z",
+        "received": {
+          "seconds": "1796160692",
+          "nanos": 147000000
+        },
+        "sequence": "4"
+      }
+    },
+    {
+      "action": "stop",
+      "highWater": false,
+      "triggerReceived": {
+        "nanos": 98000000,
+        "seconds": "1796160693"
+      },
+      "commandId": "s.well-stop.93cdd89b756e5055008d791b9947e053.0",
+      "actor": "well-automatic",
+      "sceneId": "well-stop",
+      "status": "protocol_completed",
+      "reason": "CONTROL_PROTOCOL_FEEDBACK_MATCHED",
+      "wire": [
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "select",
+          "value": false
+        },
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "execute",
+          "value": false
+        }
+      ],
+      "independentFeedback": {
+        "pointId": "pump-feedback",
+        "ioa": 1002,
+        "before": true,
+        "after": false,
+        "baseline": {
+          "seconds": "1796160692",
+          "nanos": 147000000
+        },
+        "protocolCompletedAt": "2026-12-01T21:31:35.639Z",
+        "received": {
+          "seconds": "1796160696",
+          "nanos": 788000000
+        },
+        "sequence": "8"
+      }
+    }
+  ],
+  "packageId": "0.1.0-1a83b26dec83-20261201T212422Z-aux-alarm-location",
+  "programSha256": {
+    "bin/powercommscada-server": "da806e2482b2fecf7e4cc90950f548a7fa26939f73d0642b43c4ce5cc6924dcf",
+    "bin/powercomm-forwarderd": "d971255975f5c825d248eaebc2e51a96d0ec576ec7a7a59a325d3159b53ee3aa"
+  },
+  "mysqlVersion": "8.0.46",
+  "cleanup": {
+    "schemaVersion": 1,
+    "mysqlStopped": true,
+    "ephemeralDataAndSecretsDeleted": true,
+    "cleanupCompleted": true
+  }
+}

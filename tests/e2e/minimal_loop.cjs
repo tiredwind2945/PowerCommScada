@@ -134,6 +134,16 @@ async function main() {
       try { return (await fetch(`http://127.0.0.1:${info.httpPort}/api/v1/health`)).status; }
       catch { return 0; }
     }, value => value === 200, "SCADA process startup", 20000);
+    if (process.env.POWERCOMMSCADA_DRAINAGE_PUMP_EVIDENCE) {
+      await control("forward-start");
+      proxy.setSecureContext({key:fs.readFileSync(info.key),cert:fs.readFileSync(info.certificate)});
+      const request = await require("playwright").request.newContext({baseURL:origin,ignoreHTTPSErrors:true});
+      try {
+        await require("./drainage_pump.cjs")({request, origin, control, until, devicePort:info.devicePort, secondaryDevicePort:info.secondaryDevicePort,
+          bootstrapPassword, loginPassword, evidencePath:process.env.POWERCOMMSCADA_DRAINAGE_PUMP_EVIDENCE});
+      } finally { await request.dispose(); }
+      return;
+    }
     const startupHealth = await (await fetch(`http://127.0.0.1:${info.httpPort}/api/v1/health`)).json();
     const pipelineHealth = startupHealth.checks.find(check => check.name === "data-pipeline");
     assert.ok(pipelineHealth, "production host exposes a single data-pipeline overview");

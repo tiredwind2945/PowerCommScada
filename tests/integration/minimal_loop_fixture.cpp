@@ -1,5 +1,6 @@
 // Test-only stack: real SCADA composition/MySQL, an independent Forward process,
 // and loopback IEC104 simulators. Only the explicit partition capacity mode seeds a draft.
+#include "SimulatedDrainageTerminal.h"
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/integration/forward/EventBatch.h"
 #include "powercommscada/integration/forward/EventHistorySampleCodec.h"
@@ -12,6 +13,8 @@
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlForwardNodeTrustRepository.h"
 #include "powercommscada/identity/ForwardNodeTrust.h"
+#include <optional>
+#include <limits>
 #include <vector>
 #include <powercomm/iec104/iec104server.h>
 #include <powercomm/app/protocol/udppayloadcodec.h>
@@ -364,6 +367,17 @@ int main(int argc, char **argv)
             simulation.insert("simulatedInputDeclared", true);
         startup.insert("patrolUdpSimulation", simulation);
     }
+    const bool drainagePump = qEnvironmentVariableIsSet("POWERCOMMSCADA_DRAINAGE_PUMP_EVIDENCE");
+    const bool wellLevelAlarms = drainagePump && qEnvironmentVariableIntValue("POWERCOMMSCADA_WELL_LEVEL_ALARMS") == 1;
+    const bool wellTerminal = drainagePump && qEnvironmentVariableIntValue("POWERCOMMSCADA_WELL_TERMINAL") == 1;
+    const auto pumpFeedback = qEnvironmentVariable("POWERCOMMSCADA_DRAINAGE_PUMP_FEEDBACK", QStringLiteral("normal"));
+    const auto pumpInterlock = qEnvironmentVariable("POWERCOMMSCADA_DRAINAGE_PUMP_INTERLOCK", QStringLiteral("none"));
+    const auto pumpStatistics = qEnvironmentVariable("POWERCOMMSCADA_DRAINAGE_PUMP_STATISTICS", QStringLiteral("none"));
+    const bool holdPumpReadback = pumpFeedback == "late" || pumpFeedback == "recovery"
+        || pumpStatistics == "cycle" || pumpStatistics == "reconnect";
+    if (drainagePump && !holdPumpReadback && pumpFeedback != "normal" && pumpFeedback != "missing") return 1;
+    if (drainagePump && pumpInterlock != "none" && pumpInterlock != "local" && pumpInterlock != "maintenance" && pumpInterlock != "fault") return 1;
+    if (drainagePump) startup.insert("businessPresentation", "auxiliary");
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CENTRAL")==1)startup.insert("businessPresentation","central");
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1||forwardExtended)startup.insert("businessPresentation",qEnvironmentVariableIntValue("POWERCOMMSCADA_IMPORT_UNIFIED_CENTRAL")==1?"central":"forward");
     if(partitionBrowser||mmsBundle||(forwardExtended&&!forwardExtendedLegacy)){auto ingress=startup["forwardIngress"].toObject();ingress["partitionedPublication"]=true;ingress["nodeTrustMode"]="database_v1";startup["forwardIngress"]=ingress;}
@@ -395,10 +409,43 @@ int main(int argc, char **argv)
     };
     if (!startScada()) {qCritical()<<"SCADA start failed"<<scada.errorString();return 1;}
     PowerComm::Iec104::Iec104Server device;
+    std::optional<SimulatedDrainageTerminal> terminal;
+    if (wellTerminal) terminal.emplace(device);
     QJsonArray commandFrames;
+    std::optional<bool> heldPumpReadback;
+    std::optional<bool> lastPumpReadback;
+    const auto sendPumpReadback = [&device, &lastPumpReadback](bool running) {
+        PowerComm::Iec104::DataUpdate readback;
+        readback.ioa = 1002;
+        readback.typeId = 1;
+        readback.value = running;
+        const auto requestId = device.requestPointUpdate(readback);
+        if (requestId) lastPumpReadback = running;
+        return requestId;
+    };
+    if (drainagePump) {
+        // The motor takes time to change state. Only a command applied by the
+        // IEC104 device starts the motor, independently of the water-level input.
+        QObject::connect(&device, &PowerComm::Iec104::Iec104Server::commandAppliedDetailed,
+                         &eventLoop, [&](const PowerComm::Iec104::ServerCommandResult &applied) {
+            if (applied.typeId != 45 || applied.ioa != 500 || !applied.accepted ||
+                applied.stage != PowerComm::Iec104::CommandStage::Execute) return;
+            const bool running = applied.value.toBool();
+            if (terminal) {
+                terminal->remoteCommand(running);
+                return;
+            }
+            if (pumpFeedback == "missing") return;
+            if (holdPumpReadback) {
+                if (!heldPumpReadback) heldPumpReadback = running;
+                return;
+            }
+            QTimer::singleShot(1200, &device, [sendPumpReadback, running] { sendPumpReadback(running); });
+        });
+    }
     if(config.protocolControlEnabled){
-        device.setTypedCommandMapping(500,45,1001,1,true);
-        if(qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_BATCH2")==1)device.setTypedCommandMapping(501,45,1003,1,true);
+        if (!terminal) device.setTypedCommandMapping(500,45,1001,1,true);
+        if(!drainagePump&&qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_BATCH2")==1)device.setTypedCommandMapping(501,45,1003,1,true);
         QObject::connect(&device,&PowerComm::Iec104::Iec104Server::commandReceived,
             &eventLoop,[&](quint8 type,quint32 ioa,const QString &,const QByteArray &frame){
                 if(commandFrames.size()<32) commandFrames.append(QJsonObject{
@@ -408,10 +455,19 @@ int main(int argc, char **argv)
     const quint16 devicePort = unusedPort();
     if (!devicePort) return 1;
     device.start("127.0.0.1", devicePort, 1);
-    const bool secondaryEnabled=calculationsEnabled||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_SECOND_DEVICE")==1;
+    const bool secondaryEnabled=wellLevelAlarms||calculationsEnabled||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_SECOND_DEVICE")==1;
     PowerComm::Iec104::Iec104Server secondaryDevice;
     const quint16 secondaryDevicePort=secondaryEnabled?unusedPort():0;
     if(secondaryEnabled){if(!secondaryDevicePort)return 1;secondaryDevice.start("127.0.0.1",secondaryDevicePort,1);}
+    const auto sendWellLevel = [&secondaryDevice](float millimetres, bool invalid) {
+        PowerComm::Iec104::DataUpdate sample;
+        sample.ioa = 1012;
+        sample.typeId = 13; // M_ME_NC_1, short floating-point measurement with QDS
+        sample.value = millimetres;
+        sample.quality = invalid ? 0x80 : 0;
+        sample.spontaneous = secondaryDevice.isRunning();
+        return secondaryDevice.requestPointUpdate(sample);
+    };
     if(partitionBrowser)qInfo()<<"Partition fixture starting sources";
     std::vector<std::unique_ptr<PowerComm::Iec104::Iec104Server>> partitionDevices;
     QVector<quint16> partitionPorts; int partitionGi=0,partitionGiPoints=0,partitionGiFailures=0;
@@ -476,7 +532,10 @@ int main(int argc, char **argv)
         "--scada-ca", files.filePath("localhost.crt"), "--allow-first-activation"};
     if(auxiliaryMixed&&qEnvironmentVariable("POWERCOMMSCADA_LOOP_AUX_MODE")!=QStringLiteral("overflow"))
         forwardArguments.append({"--observation-max-records","2097152","--observation-max-bytes","2147483648"});
-    if(config.controlEnabled) forwardArguments.append({"--control-simulation-journal",files.filePath("forward-data/control-simulation.sqlite")});
+    if(drainagePump&&pumpStatistics!="none")
+        forwardArguments.append({"--observation-max-records","65536","--observation-max-bytes","67108864"});
+    if(config.controlEnabled&&!(drainagePump&&pumpStatistics!="none"))
+        forwardArguments.append({"--control-simulation-journal",files.filePath("forward-data/control-simulation.sqlite")});
     if(config.protocolControlEnabled) forwardArguments.append({"--control-protocol-journal",files.filePath("forward-data/control-protocol.sqlite")});
     if(config.automaticProtocolControlEnabled)forwardArguments.append("--control-protocol-automatic");
     if(config.protocolControlReleaseEnabled)forwardArguments.append("--control-protocol-release");
@@ -691,6 +750,51 @@ int main(int argc, char **argv)
         const auto input = QJsonDocument::fromJson(request.body()).object();
         const QString action = input.value("action").toString();
         if (action != "status") qInfo().noquote() << "fixture:" << action;
+        if (action == "pump-observation-state" && drainagePump && pumpStatistics != "none")
+            return QHttpServerResponse(localObservationStatus(forwardData, false));
+        if (action == "well-level-mm" && wellLevelAlarms) {
+            const auto millimetres = input.value("millimetres");
+            const auto quality = input.value("quality").toString();
+            if (input.size() != 3 || !millimetres.isDouble()
+                || qAbs(millimetres.toDouble()) > std::numeric_limits<float>::max()
+                || (quality != "good" && quality != "invalid"))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+            if (!sendWellLevel(float(millimetres.toDouble()), quality == "invalid"))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+            return QHttpServerResponse(QJsonObject{{"submitted", true}});
+        }
+        if (action == "well-level-withhold-first-value" && wellLevelAlarms) {
+            if (input.size() != 1)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+            if (secondaryDevice.isRunning() || secondaryDevice.clientCount() != 0)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            // Removal and the subsequent start are queued to the same IEC 104 worker in order.
+            secondaryDevice.removePoint(1012);
+            return QHttpServerResponse(QJsonObject{{"requested", true}});
+        }
+        if (action == "report-pump-contacts" && (wellLevelAlarms || wellTerminal) && input.size() == 1) {
+            for (const int ioa : {1001, 1002, 1005, 1006, 1007})
+                device.sendPoint(ioa);
+            if (wellTerminal) {
+                for (const int ioa : {1016, 1017, 1018}) device.sendPoint(ioa);
+            }
+            return QHttpServerResponse(QJsonObject{{"requested", true}});
+        }
+        if (action == "repeat-pump-readback") {
+            if (!drainagePump || pumpStatistics == "none" || input.size() != 1 || !lastPumpReadback)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            if (!sendPumpReadback(*lastPumpReadback))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+            return QHttpServerResponse(QJsonObject{{"submitted", true}});
+        }
+        if (action == "deliver-pump-readback") {
+            if (!drainagePump || !holdPumpReadback || input.size() != 1 || !heldPumpReadback)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+            if (!sendPumpReadback(*heldPumpReadback))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+            heldPumpReadback.reset();
+            return QHttpServerResponse(QJsonObject{{"submitted", true}});
+        }
         if(forwardExtended&&action=="forward-extended-setup") {
             if(forwardPlantC){for(int i=1;i<=5000;++i){device.setPointValue(i,1,i%2==0,0);device.setPointValue(16384+i,2,false,float(i)/10.0f);}}
             else for(int i=1;i<=10000;++i)device.setPointValue(i,1,i%2==0,0);
@@ -792,9 +896,19 @@ int main(int argc, char **argv)
             return QJsonObject{{"source",capacityStatus()},{"forward",processResources(forward.processId())},
                 {"scada",processResources(scada.processId())},
                 {"observations",localObservationStatus(forwardData,input["inventory"].toBool(false))}};
-        if (action == "update") {
+        if (terminal && (action == "terminal-input" || action == "update")) {
+            const bool legacyHigh = action == "update" && input.value("ioa").toInt() == 1008;
+            const auto contact = legacyHigh ? QStringLiteral("high") : input.value("contact").toString();
+            if (input.size() != 3 || !input.value("value").isBool() || !terminal->hasInput(contact)
+                || (action == "update" && !legacyHigh))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+            if (!terminal->setInput(contact, input.value("value").toBool()))
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+        } else if (action == "update") {
             PowerComm::Iec104::DataUpdate update;
             update.ioa = input.value("ioa").toInt(1001);
+            if (drainagePump && update.ioa != 1008)
+                return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
             const bool browserAnalog =
                 (calculationsEnabled||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_DATA_BROWSER") == 1)
                 && update.ioa >= 2001 && update.ioa <= 2036;
@@ -911,8 +1025,10 @@ int main(int argc, char **argv)
             if (!QDir().rmdir(files.filePath("forward-data/applied.json"))
                 || !QFile::rename(files.filePath("forward-data/applied.saved"), files.filePath("forward-data/applied.json")))
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
-        } else if (action == "secondary-device-stop"&&secondaryEnabled) secondaryDevice.stop();
-        else if (action == "secondary-device-start"&&secondaryEnabled) secondaryDevice.start("127.0.0.1",secondaryDevicePort,1);
+        } else if ((action == "secondary-device-stop"&&secondaryEnabled) ||
+                   (action == "well-level-disconnect"&&wellLevelAlarms)) secondaryDevice.stop();
+        else if ((action == "secondary-device-start"&&secondaryEnabled) ||
+                 (action == "well-level-reconnect"&&wellLevelAlarms)) secondaryDevice.start("127.0.0.1",secondaryDevicePort,1);
         else if (action == "forward2-stop"&&calculationsEnabled) stopForward2();
         else if (action == "forward2-start"&&calculationsEnabled) {
             if(forward2.state()!=QProcess::NotRunning)return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
@@ -960,8 +1076,19 @@ int main(int argc, char **argv)
             if (forward.state() != QProcess::NotRunning)
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
             if(qEnvironmentVariableIntValue("POWERCOMMSCADA_CONTROL_BATCH2")==1&&!batch2Seeded){
-                for(int ioa=1001;ioa<=1011;++ioa){PowerComm::Iec104::DataUpdate sample;sample.ioa=ioa;sample.typeId=1;sample.value=(ioa==1005||ioa==1009);
-                    if(!device.requestPointUpdate(sample))return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);}
+                if (terminal && !terminal->seed())
+                    return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+                for(int ioa=1001;!terminal && ioa<=1011;++ioa){
+                    if(drainagePump&&(ioa==1003||ioa==1004||ioa>1008))continue;
+                    PowerComm::Iec104::DataUpdate sample;sample.ioa=ioa;sample.typeId=1;sample.value=(ioa==1005||ioa==1009);
+                    if(drainagePump&&ioa==1005)sample.value=pumpInterlock!="local";
+                    if(drainagePump&&ioa==1006)sample.value=pumpInterlock=="maintenance";
+                    if(drainagePump&&ioa==1007)sample.value=pumpInterlock=="fault";
+                    if(!device.requestPointUpdate(sample))return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+                    if(drainagePump&&ioa==1002)lastPumpReadback=sample.value.toBool();
+                }
+                if (wellLevelAlarms && !sendWellLevel(300.0f, false))
+                    return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
                 batch2Seeded=true;
             }
             forward.start(qEnvironmentVariable("POWERCOMM_TEST_FORWARD_EXECUTABLE",
@@ -976,7 +1103,7 @@ int main(int argc, char **argv)
         } else if (action == "quit") QTimer::singleShot(0, &eventLoop, &QCoreApplication::quit);
         else if (action != "status")
             return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
-        return QJsonObject{{"commandFrames",commandFrames},{"clients", device.clientCount()}, {"deviceRunning", device.isRunning()},
+        QJsonObject status{{"commandFrames",commandFrames},{"clients", device.clientCount()}, {"deviceRunning", device.isRunning()},
                            {"forwardRunning", forward.state() == QProcess::Running},
                            {"scadaRunning",scada.state()==QProcess::Running},
                            {"scadaStopped",scada.state()==QProcess::NotRunning&&scada.exitStatus()==QProcess::NormalExit&&scada.exitCode()==0},
@@ -985,6 +1112,9 @@ int main(int argc, char **argv)
                            {"scadaExitNormal",scada.state()==QProcess::NotRunning?QJsonValue(scada.exitStatus()==QProcess::NormalExit):QJsonValue(QJsonValue::Null)},
                            {"secondaryClients",secondaryDevice.clientCount()},{"secondaryForwardRunning",forward2.state()==QProcess::Running},
                            {"forwardingReceived",forwardingReceived},{"forwardingInvalid",forwardingInvalid},{"forwardingSamples",forwardingSamples}};
+        if (wellLevelAlarms) status.insert("wellLevelRunning", secondaryDevice.isRunning());
+        if (terminal) status.insert("terminal", terminal->status());
+        return status;
     });
     if (!controlListener.listen(QHostAddress::LocalHost, 0) || !controls.bind(&controlListener)) {
         stopForward();

@@ -29,6 +29,21 @@ def main():
                         help="Verify two-fan manual protocol scenes with per-step independent feedback")
     parser.add_argument("--protocol-automatic", action="store_true",
                         help="Verify explicitly authorized internal-subject two-fan protocol scenes")
+    parser.add_argument("--drainage-pump", type=Path, metavar="EVIDENCE_JSON",
+                        help="Run high-water start and recovery stop against one isolated pump and save its feedback")
+    parser.add_argument("--pump-feedback", choices=["normal", "late", "missing", "recovery"],
+                        help="Choose normal feedback, post-timeout delivery, missing feedback or repeated low water while starting")
+    parser.add_argument("--pump-interlock", choices=["local", "maintenance", "fault"],
+                        help="Start the isolated pump scenario with a local, maintenance or fault contact blocking control")
+    parser.add_argument("--pump-statistics", choices=["cycle", "late", "reconnect"],
+                        help="Check pump statistics across repeated contacts, late feedback or a Forward disconnect")
+    parser.add_argument("--well-level-alarms", action="store_true",
+                        help="Exercise level limits, sensor quality, channel loss, point history and the original pump switch")
+    terminal_case = parser.add_mutually_exclusive_group()
+    terminal_case.add_argument("--well-terminal", action="store_true",
+                               help="Exercise the local drainage terminal, trench probe and water summary across a SCADA outage")
+    terminal_case.add_argument("--well-pump-faults", action="store_true",
+                               help="Exercise independent pump motor power and control circuit faults at the local terminal")
     parser.add_argument("--protocol-release", action="store_true",
                         help="Verify read-only investigation and two-person unknown-command lock release")
     parser.add_argument("--mysqld", default="mysqld")
@@ -36,6 +51,31 @@ def main():
     parser.add_argument("--node", default="node")
     parser.add_argument("--with-repository-regression", action="store_true")
     args = run_minimal_loop.complete_arguments(parser.parse_args())
+    local_terminal = args.well_terminal or args.well_pump_faults
+    if local_terminal:
+        args.well_level_alarms = True
+    if (args.pump_feedback or args.pump_interlock or args.pump_statistics or args.well_level_alarms) and not args.drainage_pump:
+        parser.error("Pump scenario options require --drainage-pump")
+    if args.well_level_alarms and (args.pump_statistics or args.pump_interlock or args.pump_feedback not in (None, "normal")):
+        parser.error("--well-level-alarms runs with the normal high-water switch and independent pump feedback")
+    if args.pump_statistics and (args.pump_feedback or args.pump_interlock):
+        parser.error("--pump-statistics selects its own feedback and interlock conditions")
+    if args.pump_interlock and args.pump_feedback not in (None, "normal"):
+        parser.error("Feedback and interlock faults run in separate disposable instances")
+    if args.drainage_pump:
+        if args.protocol or args.protocol_feedback or args.protocol_scenes or args.protocol_automatic or args.protocol_release or args.with_repository_regression:
+            parser.error("--drainage-pump runs separately from other control scenarios")
+        proof = args.drainage_pump.resolve()
+        if proof.exists() or not proof.parent.is_dir():
+            parser.error("--drainage-pump needs a new evidence file in an existing directory")
+        os.environ["POWERCOMMSCADA_DRAINAGE_PUMP_EVIDENCE"] = str(proof)
+        os.environ["POWERCOMMSCADA_DRAINAGE_PUMP_FEEDBACK"] = args.pump_feedback or ("late" if args.pump_statistics == "late" else "normal")
+        os.environ["POWERCOMMSCADA_DRAINAGE_PUMP_INTERLOCK"] = args.pump_interlock or "none"
+        os.environ["POWERCOMMSCADA_DRAINAGE_PUMP_STATISTICS"] = args.pump_statistics or "none"
+        os.environ["POWERCOMMSCADA_WELL_LEVEL_ALARMS"] = "1" if args.well_level_alarms else "0"
+        os.environ["POWERCOMMSCADA_WELL_TERMINAL"] = "1" if local_terminal else "0"
+        os.environ["POWERCOMMSCADA_WELL_PUMP_FAULTS"] = "1" if args.well_pump_faults else "0"
+        args.protocol_automatic = True
     batch2 = args.protocol_scenes or args.protocol_automatic or args.protocol_release
     if sum([args.protocol_automatic, args.protocol_release]) > 1:
         parser.error("Run automatic and release modes in separate disposable instances")
@@ -75,6 +115,8 @@ def main():
     else:
         os.environ.pop("POWERCOMMSCADA_CONTROL_PROTOCOL", None)
     os.environ.setdefault("POWERCOMMSCADA_CONTROL_ARTIFACT", "/tmp/powercommscada-control-browser/evidence.json")
+    if args.drainage_pump:
+        os.environ.pop("POWERCOMMSCADA_CONTROL_ARTIFACT", None)
     try:
         run_minimal_loop.run(args)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:

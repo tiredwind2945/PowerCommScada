@@ -1,0 +1,1622 @@
+{
+  "schemaVersion": 1,
+  "result": "passed",
+  "environment": "loopback SCADA + Forward + simulated IEC104 device + disposable MySQL 8",
+  "initial": {
+    "highWater": false,
+    "pumpRunning": false,
+    "commands": 0
+  },
+  "projectId": "default-project",
+  "revisionId": "loop-revision",
+  "publicationId": "well-publication",
+  "triggerPoint": "well-high",
+  "triggerIoa": 1008,
+  "pumpId": "well-pump",
+  "feedbackSource": "independent running contact of simulated local motor",
+  "terminal": {
+    "waterStates": [
+      {
+        "name": "dry",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 530000000,
+              "seconds": "1796221192"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 320000000,
+              "seconds": "1796221191"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 320000000,
+              "seconds": "1796221191"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 320000000,
+              "seconds": "1796221191"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": false,
+            "occurrenceId": ""
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": ""
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": ""
+          }
+        ]
+      },
+      {
+        "name": "probeFaultOnly",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 530000000,
+              "seconds": "1796221192"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 320000000,
+              "seconds": "1796221191"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 429000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 320000000,
+              "seconds": "1796221191"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": false,
+            "occurrenceId": ""
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": true,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": ""
+          }
+        ]
+      },
+      {
+        "name": "probeRepaired",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 530000000,
+              "seconds": "1796221192"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 320000000,
+              "seconds": "1796221191"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 320000000,
+              "seconds": "1796221191"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": false,
+            "occurrenceId": ""
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": ""
+          }
+        ]
+      },
+      {
+        "name": "wetAlone",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 530000000,
+              "seconds": "1796221192"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 820000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 820000000,
+              "seconds": "1796221193"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": true,
+            "occurrenceId": "fe63dba6794781f4c7847ea64476a36ca0fffba764c110e7641f1f0accd20b82"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "c677d8b6475650dca25ef4577a2589c6abd3e32ef6945c849db436be82ac1daa"
+          }
+        ]
+      },
+      {
+        "name": "wetThenBoth",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 30000000,
+              "seconds": "1796221194"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 820000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 820000000,
+              "seconds": "1796221193"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": true,
+            "occurrenceId": "fe63dba6794781f4c7847ea64476a36ca0fffba764c110e7641f1f0accd20b82"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "c677d8b6475650dca25ef4577a2589c6abd3e32ef6945c849db436be82ac1daa"
+          }
+        ]
+      },
+      {
+        "name": "wetCleared",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 30000000,
+              "seconds": "1796221194"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 545000000,
+              "seconds": "1796221195"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 820000000,
+              "seconds": "1796221193"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": false,
+            "occurrenceId": "fe63dba6794781f4c7847ea64476a36ca0fffba764c110e7641f1f0accd20b82"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "c677d8b6475650dca25ef4577a2589c6abd3e32ef6945c849db436be82ac1daa"
+          }
+        ]
+      },
+      {
+        "name": "wetCycleDry",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 735000000,
+              "seconds": "1796221195"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 545000000,
+              "seconds": "1796221195"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 735000000,
+              "seconds": "1796221195"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": false,
+            "occurrenceId": "fe63dba6794781f4c7847ea64476a36ca0fffba764c110e7641f1f0accd20b82"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": "c677d8b6475650dca25ef4577a2589c6abd3e32ef6945c849db436be82ac1daa"
+          }
+        ]
+      },
+      {
+        "name": "highAlone",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 100000000,
+              "seconds": "1796221197"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 545000000,
+              "seconds": "1796221195"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 100000000,
+              "seconds": "1796221197"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": false,
+            "occurrenceId": "fe63dba6794781f4c7847ea64476a36ca0fffba764c110e7641f1f0accd20b82"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "a8fc2ed25dddaa65e51e133ceb7a2531612a44d50de0e619dca6b12754cccd81"
+          }
+        ]
+      },
+      {
+        "name": "highThenBoth",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 100000000,
+              "seconds": "1796221197"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 489000000,
+              "seconds": "1796221198"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 100000000,
+              "seconds": "1796221197"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": true,
+            "occurrenceId": "cfbabc1d89ad74f1940dd2233bf01b4a2c342986e2798d8cc9853fd0ea68a080"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "a8fc2ed25dddaa65e51e133ceb7a2531612a44d50de0e619dca6b12754cccd81"
+          }
+        ]
+      },
+      {
+        "name": "highCleared",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 685000000,
+              "seconds": "1796221198"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 489000000,
+              "seconds": "1796221198"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 100000000,
+              "seconds": "1796221197"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": true,
+            "occurrenceId": "cfbabc1d89ad74f1940dd2233bf01b4a2c342986e2798d8cc9853fd0ea68a080"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "a8fc2ed25dddaa65e51e133ceb7a2531612a44d50de0e619dca6b12754cccd81"
+          }
+        ]
+      },
+      {
+        "name": "highCycleDry",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 685000000,
+              "seconds": "1796221198"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 69000000,
+              "seconds": "1796221200"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 69000000,
+              "seconds": "1796221200"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": false,
+            "occurrenceId": "cfbabc1d89ad74f1940dd2233bf01b4a2c342986e2798d8cc9853fd0ea68a080"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": "a8fc2ed25dddaa65e51e133ceb7a2531612a44d50de0e619dca6b12754cccd81"
+          }
+        ]
+      },
+      {
+        "name": "resyncedHigh",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 300000000,
+              "seconds": "1796221203"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 69000000,
+              "seconds": "1796221200"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": true,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 300000000,
+              "seconds": "1796221203"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": false,
+            "occurrenceId": "cfbabc1d89ad74f1940dd2233bf01b4a2c342986e2798d8cc9853fd0ea68a080"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": true,
+            "occurrenceId": "aa1584e99ddf03e15be2d792629ca9629db1314e9d09130936c37cf505336ddc"
+          }
+        ]
+      },
+      {
+        "name": "finalDry",
+        "points": [
+          {
+            "pointId": "well-high",
+            "bindingId": "well-high-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 525000000,
+              "seconds": "1796221210"
+            }
+          },
+          {
+            "pointId": "well-trench-wet",
+            "bindingId": "well-trench-wet-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 69000000,
+              "seconds": "1796221200"
+            }
+          },
+          {
+            "pointId": "well-trench-fault",
+            "bindingId": "well-trench-fault-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 629000000,
+              "seconds": "1796221193"
+            }
+          },
+          {
+            "pointId": "well-water-summary",
+            "bindingId": "well-water-summary-in",
+            "value": false,
+            "quality": {
+              "freshness": "fresh",
+              "raw": {
+                "bits": "0",
+                "protocol": "iec104"
+              },
+              "substituted": false,
+              "test": false,
+              "validity": "good"
+            },
+            "receivedTime": {
+              "nanos": 525000000,
+              "seconds": "1796221210"
+            }
+          }
+        ],
+        "occurrences": [
+          {
+            "ruleId": "well-trench-wet-alarm",
+            "active": false,
+            "occurrenceId": "cfbabc1d89ad74f1940dd2233bf01b4a2c342986e2798d8cc9853fd0ea68a080"
+          },
+          {
+            "ruleId": "well-trench-fault-alarm",
+            "active": false,
+            "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4"
+          },
+          {
+            "ruleId": "well-water-summary-alarm",
+            "active": false,
+            "occurrenceId": "aa1584e99ddf03e15be2d792629ca9629db1314e9d09130936c37cf505336ddc"
+          }
+        ]
+      }
+    ],
+    "localSteps": [
+      {
+        "scadaRunning": true,
+        "action": {
+          "atUtc": "2026-12-02T14:19:54.029Z",
+          "running": true,
+          "sequence": 1,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:19:55.268Z",
+          "running": true,
+          "sequence": 1,
+          "source": "motorContact"
+        }
+      },
+      {
+        "scadaRunning": true,
+        "action": {
+          "atUtc": "2026-12-02T14:19:55.730Z",
+          "running": false,
+          "sequence": 2,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:19:56.869Z",
+          "running": false,
+          "sequence": 2,
+          "source": "motorContact"
+        }
+      },
+      {
+        "scadaRunning": true,
+        "action": {
+          "atUtc": "2026-12-02T14:19:57.097Z",
+          "running": true,
+          "sequence": 3,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:19:58.268Z",
+          "running": true,
+          "sequence": 3,
+          "source": "motorContact"
+        }
+      },
+      {
+        "scadaRunning": true,
+        "action": {
+          "atUtc": "2026-12-02T14:19:58.681Z",
+          "running": false,
+          "sequence": 4,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:19:59.868Z",
+          "running": false,
+          "sequence": 4,
+          "source": "motorContact"
+        }
+      },
+      {
+        "scadaRunning": false,
+        "action": {
+          "atUtc": "2026-12-02T14:20:00.872Z",
+          "running": true,
+          "sequence": 5,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:20:02.068Z",
+          "running": true,
+          "sequence": 5,
+          "source": "motorContact"
+        }
+      },
+      {
+        "scadaRunning": false,
+        "action": {
+          "atUtc": "2026-12-02T14:20:02.083Z",
+          "running": false,
+          "sequence": 6,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:20:03.268Z",
+          "running": false,
+          "sequence": 6,
+          "source": "motorContact"
+        }
+      },
+      {
+        "scadaRunning": false,
+        "action": {
+          "atUtc": "2026-12-02T14:20:03.296Z",
+          "running": true,
+          "sequence": 7,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:20:04.468Z",
+          "running": true,
+          "sequence": 7,
+          "source": "motorContact"
+        }
+      },
+      {
+        "scadaRunning": true,
+        "action": {
+          "atUtc": "2026-12-02T14:20:10.522Z",
+          "running": false,
+          "sequence": 8,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T14:20:11.668Z",
+          "running": false,
+          "sequence": 8,
+          "source": "motorContact"
+        }
+      }
+    ],
+    "probe": {
+      "equipmentId": "well-trench-probe",
+      "areaId": "well-1-trench",
+      "floorId": "basement",
+      "slots": [
+        {
+          "pointId": "well-trench-wet",
+          "slotId": "wet",
+          "ioa": 1013
+        },
+        {
+          "pointId": "well-trench-fault",
+          "slotId": "probe-fault",
+          "ioa": 1014
+        }
+      ]
+    },
+    "terminal": {
+      "equipmentId": "well-drainage-terminal",
+      "areaId": "well-1",
+      "floorId": "basement",
+      "slots": [
+        {
+          "pointId": "well-water-summary",
+          "slotId": "water-summary",
+          "ioa": 1015
+        }
+      ]
+    },
+    "pump": {
+      "equipmentId": "well-pump",
+      "areaId": "well-1",
+      "floorId": "basement",
+      "slots": [
+        {
+          "pointId": "well-high",
+          "slotId": "well-high",
+          "ioa": 1008
+        },
+        {
+          "pointId": "pump-auto-mode",
+          "slotId": "auto-mode",
+          "ioa": 1016
+        }
+      ]
+    },
+    "localOwnership": [
+      {
+        "targetId": "pump-start",
+        "current": false,
+        "reasonCode": "CONTROL_REMOTE_REQUIRED"
+      },
+      {
+        "targetId": "pump-stop",
+        "current": false,
+        "reasonCode": "CONTROL_REMOTE_REQUIRED"
+      }
+    ],
+    "centerStopped": {
+      "scadaStopped": true,
+      "forwardRunning": true,
+      "deviceClients": 1
+    },
+    "maintenance": {
+      "high": true,
+      "waterSummary": true,
+      "driveWhileTagged": false,
+      "driveAfterRelease": false
+    },
+    "recoveredOwnership": [
+      {
+        "targetId": "pump-start",
+        "current": true,
+        "reasonCode": ""
+      },
+      {
+        "targetId": "pump-stop",
+        "current": true,
+        "reasonCode": ""
+      }
+    ],
+    "handoff": {
+      "initialHighReceived": {
+        "nanos": 300000000,
+        "seconds": "1796221203"
+      },
+      "repeatedHighReceived": {
+        "nanos": 770000000,
+        "seconds": "1796221208"
+      },
+      "terminalActions": 7,
+      "centerCommands": 0,
+      "controlFrames": 0
+    },
+    "alarmHistory": {
+      "well-trench-wet-alarm": [
+        {
+          "kind": "activated",
+          "transitionId": "28825a4001e005277c03e0d45265afadfc2744b299802c30cc852b829cd1ee78",
+          "occurrenceId": "fe63dba6794781f4c7847ea64476a36ca0fffba764c110e7641f1f0accd20b82",
+          "receivedTime": {
+            "nanos": 820000000,
+            "seconds": "1796221193"
+          }
+        },
+        {
+          "kind": "recovered",
+          "transitionId": "d247961616e27660dcc6d0daa7bae9f7bebaa89637c493b0de1213990a452209",
+          "occurrenceId": "fe63dba6794781f4c7847ea64476a36ca0fffba764c110e7641f1f0accd20b82",
+          "receivedTime": {
+            "nanos": 545000000,
+            "seconds": "1796221195"
+          }
+        },
+        {
+          "kind": "activated",
+          "transitionId": "196b606a9aaa86fc3db0eee5b740ebc79da1d162e275bfcd9fea31b83ed06558",
+          "occurrenceId": "cfbabc1d89ad74f1940dd2233bf01b4a2c342986e2798d8cc9853fd0ea68a080",
+          "receivedTime": {
+            "nanos": 489000000,
+            "seconds": "1796221198"
+          }
+        },
+        {
+          "kind": "recovered",
+          "transitionId": "338971299ba45df52db41df77e96197c022f2bb898ee74c4700bfac9f45bf457",
+          "occurrenceId": "cfbabc1d89ad74f1940dd2233bf01b4a2c342986e2798d8cc9853fd0ea68a080",
+          "receivedTime": {
+            "nanos": 69000000,
+            "seconds": "1796221200"
+          }
+        }
+      ],
+      "well-trench-fault-alarm": [
+        {
+          "kind": "activated",
+          "transitionId": "7c17271ed7da003fe659e9edca28ba8d0001f1f3331fcfba92461f88135ba806",
+          "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4",
+          "receivedTime": {
+            "nanos": 429000000,
+            "seconds": "1796221193"
+          }
+        },
+        {
+          "kind": "recovered",
+          "transitionId": "e9ba6d70cf16c2b0bca2e936179b9b62d26f3f9da05404b957659e2b8db615a6",
+          "occurrenceId": "f9625ce8bf46f51663f30c1cb59483a9a9af617d6f640b34054ab149d7fc8ef4",
+          "receivedTime": {
+            "nanos": 629000000,
+            "seconds": "1796221193"
+          }
+        }
+      ],
+      "well-water-summary-alarm": [
+        {
+          "kind": "activated",
+          "transitionId": "cefbc1922b5e4eeb7074fdb8172cb96ac5358097421b1cc7da7db7767f2b2c01",
+          "occurrenceId": "c677d8b6475650dca25ef4577a2589c6abd3e32ef6945c849db436be82ac1daa",
+          "receivedTime": {
+            "nanos": 820000000,
+            "seconds": "1796221193"
+          }
+        },
+        {
+          "kind": "recovered",
+          "transitionId": "974f6dcf5db10e939eb1b096a25324fd2a58bd8dc1ad4049da7e1d93089c3e4f",
+          "occurrenceId": "c677d8b6475650dca25ef4577a2589c6abd3e32ef6945c849db436be82ac1daa",
+          "receivedTime": {
+            "nanos": 735000000,
+            "seconds": "1796221195"
+          }
+        },
+        {
+          "kind": "activated",
+          "transitionId": "1a311b2a276756f739af3f25d1959e563d8c9b78f1779f5bb3e4cc837f3d1989",
+          "occurrenceId": "a8fc2ed25dddaa65e51e133ceb7a2531612a44d50de0e619dca6b12754cccd81",
+          "receivedTime": {
+            "nanos": 100000000,
+            "seconds": "1796221197"
+          }
+        },
+        {
+          "kind": "recovered",
+          "transitionId": "138e719c65bec5f95c197511e9716c8d1afa902b2f0ffcb836276339485ff756",
+          "occurrenceId": "a8fc2ed25dddaa65e51e133ceb7a2531612a44d50de0e619dca6b12754cccd81",
+          "receivedTime": {
+            "nanos": 69000000,
+            "seconds": "1796221200"
+          }
+        },
+        {
+          "kind": "recovered",
+          "transitionId": "68bb9331a60d5c7b1c172a9c91dfde99dc2c688e820622f36f9ead12ec3ea504",
+          "occurrenceId": "aa1584e99ddf03e15be2d792629ca9629db1314e9d09130936c37cf505336ddc",
+          "receivedTime": {
+            "nanos": 525000000,
+            "seconds": "1796221210"
+          }
+        }
+      ]
+    },
+    "localActions": 8,
+    "independentFeedbacks": 8,
+    "centerCommands": 0,
+    "controlFrames": 0
+  }
+}

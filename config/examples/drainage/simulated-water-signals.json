@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "pumpEquipmentId": "well-pump",
+  "probeEquipmentId": "well-trench-probe",
+  "terminalEquipmentId": "well-drainage-terminal",
+  "trenchAreaId": "well-1-trench",
+  "signals": {
+    "high": {"pointId":"well-high","bindingId":"well-high-in","slotId":"well-high","ioa":1008,"name":"集水井高水位"},
+    "wet": {"pointId":"well-trench-wet","bindingId":"well-trench-wet-in","slotId":"wet","ioa":1013,"name":"电缆沟水浸","ruleId":"well-trench-wet-alarm","severity":"major","activeValue":true,"guidance":"核查地下一层电缆沟水浸位置和对应的 1 号集水井。"},
+    "fault": {"pointId":"well-trench-fault","bindingId":"well-trench-fault-in","slotId":"probe-fault","ioa":1014,"name":"水浸探头故障","ruleId":"well-trench-fault-alarm","severity":"warning","activeValue":true,"guidance":"核查水浸探头的自检、供电和线路。"},
+    "motorPowerFault": {"pointId":"pump-motor-power-fault","bindingId":"pump-motor-power-fault-in","slotId":"pump-motor-power-fault","ioa":1017,"name":"水泵电机电源故障","ruleId":"well-pump-motor-power-fault-alarm","severity":"major","activeValue":true,"guidance":"核查地下一层 1 号集水井排水泵的电机电源和独立运行反馈。"},
+    "controlCircuitFault": {"pointId":"pump-control-circuit-fault","bindingId":"pump-control-circuit-fault-in","slotId":"pump-control-circuit-fault","ioa":1018,"name":"水泵控制回路故障","ruleId":"well-pump-control-circuit-fault-alarm","severity":"major","activeValue":true,"guidance":"核查地下一层 1 号集水井排水泵的控制回路和独立运行反馈。"},
+    "summary": {"pointId":"well-water-summary","bindingId":"well-water-summary-in","slotId":"water-summary","ioa":1015,"name":"终端水情总信号","ruleId":"well-water-summary-alarm","severity":"major","activeValue":true,"guidance":"核查集水井高水位和电缆沟水浸两个来源。"},
+    "auto": {"pointId":"pump-auto-mode","bindingId":"pump-auto-mode-in","slotId":"auto-mode","ioa":1016,"name":"泵柜自动模式"}
+  }
+}

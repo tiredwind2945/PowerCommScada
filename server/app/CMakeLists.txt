@@ -185,6 +185,13 @@ endif()
 install(FILES "${PROJECT_SOURCE_DIR}/config/server.example.json"
     "${PROJECT_SOURCE_DIR}/config/server.identity.example.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/powercommscada/config" COMPONENT Scada)
+install(FILES "${PROJECT_SOURCE_DIR}/config/examples/drainage/simulated-well-level.json"
+    "${PROJECT_SOURCE_DIR}/config/examples/drainage/simulated-water-signals.json"
+    "${PROJECT_SOURCE_DIR}/config/examples/drainage/README.md"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/powercommscada/config/examples/drainage" COMPONENT Scada)
+install(FILES "${PROJECT_SOURCE_DIR}/tools/ops/well-level-alarms.cjs"
+    "${PROJECT_SOURCE_DIR}/tools/ops/well-water-signals.cjs"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/powercommscada/tools/ops" COMPONENT Scada)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES
         "${PROJECT_SOURCE_DIR}/tools/ops/audit_archive.py"

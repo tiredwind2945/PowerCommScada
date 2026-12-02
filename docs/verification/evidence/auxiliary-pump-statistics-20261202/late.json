@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "result": "passed",
+  "environment": "loopback SCADA + Forward + simulated IEC104 device + disposable MySQL 8",
+  "initial": {
+    "highWater": false,
+    "pumpRunning": false,
+    "commands": 0
+  },
+  "projectId": "default-project",
+  "revisionId": "pump-statistics-revision",
+  "publicationId": "pump-statistics-publication",
+  "triggerPoint": "well-high",
+  "triggerIoa": 1008,
+  "pumpId": "well-pump",
+  "feedbackSource": "simulated motor after accepted IEC104 execute",
+  "feedbackMode": "late",
+  "distinctCommands": 1,
+  "deviceCommandFrames": 2,
+  "commandId": "s.well-start.fb829be077cabd9b6d1672e76ad65f18.0",
+  "status": "result_unknown",
+  "reason": "CONTROL_FEEDBACK_TIMEOUT",
+  "wire": [
+    {
+      "typeId": 45,
+      "ioa": 500,
+      "stage": "select",
+      "value": true
+    },
+    {
+      "typeId": 45,
+      "ioa": 500,
+      "stage": "execute",
+      "value": true
+    }
+  ],
+  "feedbackDeadline": "2026-12-02T09:37:26.704Z",
+  "protocolCompletedAt": "2026-12-02T09:37:23.526Z",
+  "commandFeedback": {},
+  "feedbackReview": {
+    "commandId": "s.well-start.fb829be077cabd9b6d1672e76ad65f18.0",
+    "configRevision": "pump-statistics-revision",
+    "deadline": "2026-12-02T09:37:26.704Z",
+    "equipmentId": "well-pump",
+    "feedbackPointId": "pump-feedback",
+    "historyReference": {
+      "bindingId": "pump-feedback-in",
+      "fromNanos": 704000000,
+      "fromSeconds": "1796204246",
+      "nodeId": "loop-node",
+      "sessionEpoch": "3",
+      "sourceGeneration": "1",
+      "streamId": "15687027-e494-4e4a-9535-7b66d6ebe2ec"
+    },
+    "location": {
+      "equipmentName": "1 号排水泵",
+      "floorId": "basement",
+      "floorName": "地下一层"
+    },
+    "pointId": "pump-state",
+    "projectId": "default-project",
+    "schemaVersion": 1,
+    "state": "pending_review",
+    "timeoutRecordedAt": "2026-12-02T09:37:26.718Z"
+  },
+  "lateSample": {
+    "pointId": "pump-feedback",
+    "received": {
+      "nanos": 12000000,
+      "seconds": "1796204247"
+    },
+    "sequence": "5"
+  },
+  "statistics": {
+    "bootstrapStream": {
+      "ackNextSequence": "4",
+      "captureOpen": true,
+      "lastStoreSequence": "6",
+      "nextSequence": "6",
+      "recordSchemaVersion": 2,
+      "streamId": "e8bbdc08-6e31-48f1-aa6b-d65ca2d13b60"
+    },
+    "initialStream": {
+      "ackNextSequence": "5",
+      "captureOpen": true,
+      "lastStoreSequence": "18",
+      "nextSequence": "7",
+      "recordSchemaVersion": 2,
+      "streamId": "2d79c7ef-1fb4-44ad-9454-b572c428bd95"
+    },
+    "baselineReadAt": {
+      "nanos": 813000000,
+      "seconds": "1796204240"
+    },
+    "stoppedBaseline": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-6d20ec6972fead039382a0b34c1f12812d9cc41b0156af46",
+        "resultVersion": "7",
+        "evidenceThroughNanos": "1796204240905878116",
+        "running": {
+          "activations": "0",
+          "activeNanos": "0",
+          "activeRate": 0,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.03636132014620512,
+          "deactivations": "0",
+          "inactiveNanos": "93014075",
+          "unknownNanos": "2465035925",
+          "unknownReasons": {
+            "awaitingBaseline": "973157304",
+            "awaitingEvidence": "84121884",
+            "sourceUnavailable": "1407756737"
+          }
+        }
+      }
+    ],
+    "commandTimedOut": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-6d20ec6972fead039382a0b34c1f12812d9cc41b0156af46",
+        "resultVersion": "27",
+        "evidenceThroughNanos": "1796204246655615918",
+        "running": {
+          "activations": "0",
+          "activeNanos": "0",
+          "activeRate": 0,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.6818435972482364,
+          "deactivations": "0",
+          "inactiveNanos": "5842751877",
+          "unknownNanos": "2726298123",
+          "unknownReasons": {
+            "awaitingBaseline": "973157304",
+            "awaitingEvidence": "345384082",
+            "sourceUnavailable": "1407756737"
+          }
+        }
+      }
+    ],
+    "lateRunningContact": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-6d20ec6972fead039382a0b34c1f12812d9cc41b0156af46",
+        "resultVersion": "29",
+        "evidenceThroughNanos": "1796204247155679123",
+        "running": {
+          "activations": "1",
+          "activeNanos": "142979983",
+          "activeRate": 0.022542038692844237,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.7167792115537827,
+          "deactivations": "0",
+          "inactiveNanos": "6199835099",
+          "unknownNanos": "2506234918",
+          "unknownReasons": {
+            "awaitingBaseline": "973157304",
+            "awaitingEvidence": "125320877",
+            "sourceUnavailable": "1407756737"
+          }
+        }
+      }
+    ],
+    "repeatedRunningAt": {
+      "nanos": 292000000,
+      "seconds": "1796204247"
+    },
+    "repeatedLateContact": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-6d20ec6972fead039382a0b34c1f12812d9cc41b0156af46",
+        "resultVersion": "29",
+        "evidenceThroughNanos": "1796204247155679123",
+        "running": {
+          "activations": "1",
+          "activeNanos": "142979983",
+          "activeRate": 0.022542038692844237,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.7133932529903667,
+          "deactivations": "0",
+          "inactiveNanos": "6199835099",
+          "unknownNanos": "2548234918",
+          "unknownReasons": {
+            "awaitingBaseline": "973157304",
+            "awaitingEvidence": "167320877",
+            "sourceUnavailable": "1407756737"
+          }
+        }
+      }
+    ]
+  },
+  "observedFeedback": true,
+  "observedFeedbackReceived": {
+    "nanos": 12000000,
+    "seconds": "1796204247"
+  },
+  "repeatedHighWaterReceived": {
+    "nanos": 333000000,
+    "seconds": "1796204247"
+  }
+}

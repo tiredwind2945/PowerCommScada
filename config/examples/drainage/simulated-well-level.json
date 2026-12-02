@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "equipmentId": "well-level-sensor",
+  "pointId": "well-level-mm",
+  "bindingId": "well-level-mm-in",
+  "unit": "mm",
+  "channelId": "well-level-channel",
+  "ioa": 1012,
+  "typeId": 13,
+  "slotId": "level",
+  "channelAlarm": {
+    "ruleId": "well-level-channel-loss",
+    "severity": "major",
+    "activationDelayMillis": 1000,
+    "recoveryDelayMillis": 0,
+    "guidance": "核查 1 号集水井液位采集通道、通信线路及液位采集装置的供电。"
+  },
+  "qualityAlarm": {
+    "ruleId": "well-level-quality",
+    "severity": "major",
+    "activationDelayMillis": 1000,
+    "recoveryDelayMillis": 1000,
+    "guidance": "核对 1 号集水井液位传感器及其采集品质，并通过独立高水位开关确认水位状态。"
+  },
+  "historyPolicy": {
+    "schemaVersion": 1,
+    "onValueChange": true,
+    "onQualityChange": true,
+    "periodicMillis": null,
+    "maximumGapMillis": null,
+    "floatDeadband": 0,
+    "inputSource": "realtime"
+  },
+  "rules": [
+    {
+      "ruleId": "well-level-warning",
+      "severity": "warning",
+      "threshold": 800,
+      "hysteresis": 50,
+      "activationDelayMillis": 1500,
+      "recoveryDelayMillis": 1500,
+      "guidance": "核对集水井液位和地下一层排水情况。"
+    },
+    {
+      "ruleId": "well-level-high",
+      "severity": "critical",
+      "threshold": 1000,
+      "hysteresis": 100,
+      "activationDelayMillis": 1500,
+      "recoveryDelayMillis": 1500,
+      "guidance": "核对集水井高水位开关、水泵实际运行反馈及排水情况。"
+    }
+  ]
+}

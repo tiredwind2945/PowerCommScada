@@ -1,0 +1,338 @@
+{
+  "schemaVersion": 1,
+  "result": "passed",
+  "environment": "loopback SCADA + Forward + simulated IEC104 device + disposable MySQL 8",
+  "initial": {
+    "highWater": false,
+    "pumpRunning": false,
+    "commands": 0
+  },
+  "projectId": "default-project",
+  "revisionId": "pump-statistics-revision",
+  "publicationId": "pump-statistics-publication",
+  "triggerPoint": "well-high",
+  "triggerIoa": 1008,
+  "pumpId": "well-pump",
+  "feedbackSource": "simulated motor after accepted IEC104 execute",
+  "statisticsMode": "reconnect",
+  "statistics": {
+    "bootstrapStream": {
+      "ackNextSequence": "4",
+      "captureOpen": true,
+      "lastStoreSequence": "6",
+      "nextSequence": "6",
+      "recordSchemaVersion": 2,
+      "streamId": "251c55ac-243d-4796-abba-12d2c62c8b3e"
+    },
+    "initialStream": {
+      "ackNextSequence": "5",
+      "captureOpen": true,
+      "lastStoreSequence": "18",
+      "nextSequence": "6",
+      "recordSchemaVersion": 2,
+      "streamId": "32c2fa1c-febd-48c2-b082-23b78a1b384c"
+    },
+    "baselineReadAt": {
+      "nanos": 479000000,
+      "seconds": "1796204240"
+    },
+    "stoppedBaseline": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-53d66d8037d35737a1298affe0bc7dc30b91dec7c04de330",
+        "resultVersion": "7",
+        "evidenceThroughNanos": "1796204240682882557",
+        "running": {
+          "activations": "0",
+          "activeNanos": "0",
+          "activeRate": 0,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.07341727601832518,
+          "deactivations": "0",
+          "inactiveNanos": "203186643",
+          "unknownNanos": "2564372357",
+          "unknownReasons": {
+            "awaitingBaseline": "1081370007",
+            "awaitingEvidence": "185117443",
+            "sourceUnavailable": "1297884907"
+          }
+        }
+      }
+    ],
+    "startAwaitingContact": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-53d66d8037d35737a1298affe0bc7dc30b91dec7c04de330",
+        "resultVersion": "18",
+        "evidenceThroughNanos": "1796204243432980245",
+        "running": {
+          "activations": "0",
+          "activeNanos": "0",
+          "activeRate": 0,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.5380800918783964,
+          "deactivations": "0",
+          "inactiveNanos": "2953284331",
+          "unknownNanos": "2535274669",
+          "unknownReasons": {
+            "awaitingBaseline": "1081370007",
+            "awaitingEvidence": "156019755",
+            "sourceUnavailable": "1297884907"
+          }
+        }
+      }
+    ],
+    "confirmedStart": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-53d66d8037d35737a1298affe0bc7dc30b91dec7c04de330",
+        "resultVersion": "21",
+        "evidenceThroughNanos": "1796204244182117444",
+        "running": {
+          "activations": "1",
+          "activeNanos": "582111935",
+          "activeRate": 0.15722465156472878,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.5753963138732584,
+          "deactivations": "0",
+          "inactiveNanos": "3120309595",
+          "unknownNanos": "2732137470",
+          "unknownReasons": {
+            "awaitingBaseline": "1081370007",
+            "awaitingEvidence": "352882556",
+            "sourceUnavailable": "1297884907"
+          }
+        }
+      }
+    ],
+    "repeatedRunningAt": {
+      "nanos": 544000000,
+      "seconds": "1796204244"
+    },
+    "repeatedRunning": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-53d66d8037d35737a1298affe0bc7dc30b91dec7c04de330",
+        "resultVersion": "22",
+        "evidenceThroughNanos": "1796204244432727338",
+        "running": {
+          "activations": "1",
+          "activeNanos": "832721829",
+          "activeRate": 0.21065398669595803,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.6106426810970595,
+          "deactivations": "0",
+          "inactiveNanos": "3120309595",
+          "unknownNanos": "2520527576",
+          "unknownReasons": {
+            "awaitingBaseline": "1081370007",
+            "awaitingEvidence": "141272662",
+            "sourceUnavailable": "1297884907"
+          }
+        }
+      }
+    ],
+    "reconnectedStream": {
+      "ackNextSequence": "6",
+      "captureOpen": true,
+      "lastStoreSequence": "6",
+      "nextSequence": "7",
+      "recordSchemaVersion": 2,
+      "streamId": "26d3a734-f423-4dd9-ad1d-43e460bc9ba2"
+    },
+    "recoveredRunningAt": {
+      "nanos": 957000000,
+      "seconds": "1796204245"
+    },
+    "afterDisconnection": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-53d66d8037d35737a1298affe0bc7dc30b91dec7c04de330",
+        "resultVersion": "27",
+        "evidenceThroughNanos": "1796204245867421212",
+        "running": {
+          "activations": "1",
+          "activeNanos": "832721829",
+          "activeRate": 0.21065398669595803,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.5002849974289884,
+          "deactivations": "0",
+          "inactiveNanos": "3120309595",
+          "unknownNanos": "3948527576",
+          "unknownReasons": {
+            "awaitingBaseline": "1193387757",
+            "awaitingEvidence": "134578788",
+            "captureStarted": "199024186",
+            "sourceUnavailable": "2421536845"
+          }
+        }
+      }
+    ],
+    "stopAwaitingContact": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-53d66d8037d35737a1298affe0bc7dc30b91dec7c04de330",
+        "resultVersion": "38",
+        "evidenceThroughNanos": "1796204248617810324",
+        "running": {
+          "activations": "1",
+          "activeNanos": "3493953301",
+          "activeRate": 0.528245301999257,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.6155345567410686,
+          "deactivations": "0",
+          "inactiveNanos": "3120309595",
+          "unknownNanos": "4131296104",
+          "unknownReasons": {
+            "awaitingBaseline": "1193387757",
+            "awaitingEvidence": "228189676",
+            "captureStarted": "199024186",
+            "sourceUnavailable": "2510694485"
+          }
+        }
+      }
+    ],
+    "confirmedStop": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-53d66d8037d35737a1298affe0bc7dc30b91dec7c04de330",
+        "resultVersion": "42",
+        "evidenceThroughNanos": "1796204249617964088",
+        "running": {
+          "activations": "1",
+          "activeNanos": "3727860216",
+          "activeRate": 0.4895792261517772,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.6431877950686397,
+          "deactivations": "1",
+          "inactiveNanos": "3886556444",
+          "unknownNanos": "4224142340",
+          "unknownReasons": {
+            "awaitingBaseline": "1193387757",
+            "awaitingEvidence": "321035912",
+            "captureStarted": "199024186",
+            "sourceUnavailable": "2510694485"
+          }
+        }
+      }
+    ],
+    "repeatedStoppedAt": {
+      "nanos": 952000000,
+      "seconds": "1796204249"
+    },
+    "repeatedStopped": [
+      {
+        "date": "2026-12-02",
+        "runId": "pump-53d66d8037d35737a1298affe0bc7dc30b91dec7c04de330",
+        "resultVersion": "42",
+        "evidenceThroughNanos": "1796204249617964088",
+        "running": {
+          "activations": "1",
+          "activeNanos": "3727860216",
+          "activeRate": 0.4895792261517772,
+          "confirmedCountsOnly": true,
+          "coverageRate": 0.6407522073143239,
+          "deactivations": "1",
+          "inactiveNanos": "3886556444",
+          "unknownNanos": "4269142340",
+          "unknownReasons": {
+            "awaitingBaseline": "1193387757",
+            "awaitingEvidence": "366035912",
+            "captureStarted": "199024186",
+            "sourceUnavailable": "2510694485"
+          }
+        }
+      }
+    ]
+  },
+  "distinctCommands": 2,
+  "deviceCommandFrames": 4,
+  "commands": [
+    {
+      "action": "start",
+      "highWater": true,
+      "triggerReceived": {
+        "nanos": 880000000,
+        "seconds": "1796204240"
+      },
+      "commandId": "s.well-start.8fe3f518071f8bd2c0b449bb5991999d.0",
+      "actor": "well-automatic",
+      "sceneId": "well-start",
+      "status": "protocol_completed",
+      "reason": "CONTROL_PROTOCOL_FEEDBACK_MATCHED",
+      "wire": [
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "select",
+          "value": true
+        },
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "execute",
+          "value": true
+        }
+      ],
+      "independentFeedback": {
+        "pointId": "pump-feedback",
+        "ioa": 1002,
+        "before": false,
+        "after": true,
+        "baseline": {
+          "seconds": "1796204240",
+          "nanos": 479000000
+        },
+        "protocolCompletedAt": "2026-12-02T09:37:23.369Z",
+        "received": {
+          "seconds": "1796204243",
+          "nanos": 600000000
+        },
+        "sequence": "5"
+      }
+    },
+    {
+      "action": "stop",
+      "highWater": false,
+      "triggerReceived": {
+        "nanos": 182000000,
+        "seconds": "1796204246"
+      },
+      "commandId": "s.well-stop.bba54e1135ce2ff1e6b83da95014405e.0",
+      "actor": "well-automatic",
+      "sceneId": "well-stop",
+      "status": "protocol_completed",
+      "reason": "CONTROL_PROTOCOL_FEEDBACK_MATCHED",
+      "wire": [
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "select",
+          "value": false
+        },
+        {
+          "typeId": 45,
+          "ioa": 500,
+          "stage": "execute",
+          "value": false
+        }
+      ],
+      "independentFeedback": {
+        "pointId": "pump-feedback",
+        "ioa": 1002,
+        "before": true,
+        "after": false,
+        "baseline": {
+          "seconds": "1796204245",
+          "nanos": 957000000
+        },
+        "protocolCompletedAt": "2026-12-02T09:37:28.611Z",
+        "received": {
+          "seconds": "1796204248",
+          "nanos": 852000000
+        },
+        "sequence": "5"
+      }
+    }
+  ]
+}
