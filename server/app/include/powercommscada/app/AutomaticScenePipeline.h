@@ -26,18 +26,23 @@ public:
     quint64 rejectedCount()const{return m_rejected.load();}
     quint64 completedCount()const{return m_completed.load();}
 private:
+    struct RecoveryWindow { QString stopSceneId; QByteArray fingerprint; quint64 sourceGeneration; QDateTime deadline; };
     struct Work { realtime::PointPartitionBatch batch; std::optional<alarm::AlarmTransition> transition; quint64 generation=0; qsizetype bytes=0; QString alarmPermit; QSet<QString> boundaryPoints; quint64 admission=0; QSet<realtime::PointDependencySource> alarmDependencies;
-        QVector<Work> steps;std::shared_ptr<realtime::EvidenceCommit> commit;qsizetype records=0; };
+        QVector<Work> steps;std::shared_ptr<realtime::EvidenceCommit> commit;qsizetype records=0;
+        std::shared_ptr<const RecoveryWindow> recovery; };
     struct SourceStamp { realtime::PointPartitionIdentity identity; quint64 epoch=0, sourceGeneration=0, sequence=0; QString bindingId; };
     struct ActiveRun { control::ControlSceneTrigger trigger; SourceStamp source; quint64 serial=0; bool valid=false; QSet<realtime::PointDependencySource> dependencies; };
     bool submit(Work);
     void observeLocked(const realtime::PointPartitionBatch &);
-    quint64 beginPointRun(const control::ControlSceneTrigger &,const Work &,const realtime::PointPartitionUpdate &,const QSet<realtime::PointDependencySource> &);
+    quint64 beginPointRunLocked(const control::ControlSceneTrigger &,const Work &,const realtime::PointPartitionUpdate &,
+        const QSet<realtime::PointDependencySource> &,const rules::AutomaticScenes::Edge &);
+    void markRecoveryWindow(const Work &,quint64 afterAdmission,const RecoveryWindow &);
     bool pointRunValid(quint64);
     void endPointRun(quint64);
     void drain();
     void process(const Work &);
-    void execute(IControlHttpBackend &,const control::ControlTargetSet &,const control::ControlScene &,const Work &,const realtime::PointPartitionUpdate &);
+    void execute(IControlHttpBackend &,const control::ControlTargetSet &,const control::ControlScene &,const Work &,
+        const realtime::PointPartitionUpdate &,const rules::AutomaticScenes::Edge &,quint64 continuity);
     ControlHttpBackendFactory m_backend;
     ControlHttpApi::RuntimeProvider m_runtime;
     ControlHttpApi::Dispatch m_dispatch;

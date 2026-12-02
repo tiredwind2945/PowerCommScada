@@ -43,18 +43,36 @@ std::optional<bool> AutomaticScenes::condition(const control::ControlSceneTrigge
 }
 bool AutomaticScenes::edge(const control::ControlTargetSet &set,const control::ControlScene &scene,
     const realtime::PointPartitionBatch &batch,const realtime::PointPartitionUpdate &update) {
+    return takeEdge(set,scene,batch,update,0,false,{}).has_value();
+}
+std::optional<AutomaticScenes::Edge> AutomaticScenes::takeEdge(const control::ControlTargetSet &set,
+    const control::ControlScene &scene,const realtime::PointPartitionBatch &batch,
+    const realtime::PointPartitionUpdate &update,quint64 admission,bool newerQueued,const QDateTime &recoveryDeadline) {
     if(!scene.enabled||!scene.trigger||scene.trigger->kind=="alarmActivated"||!batch.sessionEpoch||!update.sequence
        ||set.projectId!=batch.identity.projectId||set.revisionId!=batch.identity.configRevision
-       ||scene.trigger->nodeId!=batch.identity.nodeId||scene.trigger->pointId!=update.point.pointId)return false;
+       ||scene.trigger->nodeId!=batch.identity.nodeId||scene.trigger->pointId!=update.point.pointId)return {};
     const auto key=set.projectId+QChar(0x1f)+scene.sceneId;
     if(!m_baselines.contains(key)&&m_baselines.size()>=MaximumBaselines){m_baselines.clear();}
     auto &previous=m_baselines[key];
-    const bool same=previous.revision==set.revisionId&&previous.stream==batch.identity.streamId
+    const bool same=previous.revision==set.revisionId&&previous.instance==batch.identity.instanceId
+        &&previous.stream==batch.identity.streamId&&previous.binding==update.point.bindingId
         &&previous.epoch==batch.sessionEpoch&&previous.generation==update.point.sourceGeneration;
-    if(same&&update.sequence<=previous.sequence)return false;
+    if(same&&update.sequence<=previous.sequence)return {};
     auto current=condition(*scene.trigger,update.point);
-    const bool fire=same&&previous.value&&!*previous.value&&current&&*current;
-    previous={set.revisionId,batch.identity.streamId,batch.sessionEpoch,update.point.sourceGeneration,update.sequence,current};
-    return fire;
+    std::optional<Edge> candidate;
+    if(same&&current.value_or(false)&&previous.value.has_value()){
+        if(!*previous.value)candidate=Edge{update.sequence,admission,{}};
+        else candidate=previous.pending;
+    }
+    previous={set.revisionId,batch.identity.instanceId,batch.identity.streamId,update.point.bindingId,
+        batch.sessionEpoch,update.point.sourceGeneration,update.sequence,current,{}};
+    if(candidate&&newerQueued){
+        if(candidate->sequence==update.sequence)candidate->deadline=recoveryDeadline;
+        if(candidate->deadline.isValid()){
+            if(QDateTime::currentDateTimeUtc()<candidate->deadline)previous.pending=candidate;
+            return {};
+        }
+    }
+    return candidate;
 }
 }

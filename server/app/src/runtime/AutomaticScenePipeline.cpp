@@ -13,6 +13,28 @@ QString sourceKey(const realtime::PointPartitionIdentity &id,QStringView point){
 bool sameSource(const realtime::PointPartitionIdentity &a,const realtime::PointPartitionIdentity &b){
     return a.projectId==b.projectId&&a.nodeId==b.nodeId&&a.instanceId==b.instanceId&&a.configRevision==b.configRevision&&a.streamId==b.streamId;
 }
+QString recoveryStopScene(const ControlTargetSet &set,const ControlScene &startScene,const ControlTarget &start){
+    const auto &high=*startScene.trigger;
+    if(startScene.steps.size()!=1||high.kind!="pointBoolean"||high.value!="true"||start.action!=ControlAction::Start
+        ||start.equipmentId.isEmpty()||!start.feedback)return {};
+    QString matched;
+    for(const auto &scene:set.scenes){
+        if(!scene.enabled||scene.steps.size()!=1||!scene.trigger)continue;
+        const auto &low=*scene.trigger;
+        if(low.kind!="pointBoolean"||low.value!="false"||low.nodeId!=high.nodeId||low.pointId!=high.pointId
+            ||low.bindingId!=high.bindingId||low.systemId!=high.systemId)continue;
+        const auto stop=std::find_if(set.targets.cbegin(),set.targets.cend(),[&](const auto &t){return t.targetId==scene.steps.first().targetId;});
+        if(stop==set.targets.cend()||!stop->enabled||stop->action!=ControlAction::Stop||stop->equipmentId!=start.equipmentId
+            ||stop->nodeId!=start.nodeId||stop->pointId!=start.pointId||stop->targetBindingId!=start.targetBindingId
+            ||stop->sourceGeneration!=start.sourceGeneration||stop->executionMode!=start.executionMode||!stop->feedback)continue;
+        const auto &off=*stop->feedback;
+        const auto &on=*start.feedback;
+        if(off.pointId!=on.pointId||off.bindingId!=on.bindingId||off.sourceGeneration!=on.sourceGeneration||off.expectedValue==on.expectedValue)continue;
+        if(!matched.isEmpty())return {};
+        matched=scene.sceneId;
+    }
+    return matched;
+}
 }
 AutomaticScenePipeline::AutomaticScenePipeline(ControlHttpBackendFactory backend,ControlHttpApi::RuntimeProvider runtime,
     ControlHttpApi::Dispatch dispatch,bool enabled,AlarmPermit permit,bool protocolEnabled,AlarmDependencies dependencies):m_backend(std::move(backend)),m_runtime(std::move(runtime)),m_dispatch(std::move(dispatch)),m_enabled(enabled),m_protocolEnabled(protocolEnabled),m_alarmPermit(std::move(permit)),m_alarmDependencies(std::move(dependencies)) {
@@ -115,17 +137,30 @@ void AutomaticScenePipeline::observeLocked(const realtime::PointPartitionBatch &
         if(old==m_latestSources.cend()||!sameSource(old->identity,batch.identity)||old->epoch!=batch.sessionEpoch||update.sequence>old->sequence)m_latestSources.insert(key,next);
     }
 }
-quint64 AutomaticScenePipeline::beginPointRun(const ControlSceneTrigger &trigger,const Work &work,const realtime::PointPartitionUpdate &update,const QSet<realtime::PointDependencySource> &dependencies){
+void AutomaticScenePipeline::markRecoveryWindow(const Work &origin,quint64 afterAdmission,const RecoveryWindow &window){
+    const auto marker=std::make_shared<const RecoveryWindow>(window);
     QMutexLocker lock(&m_mutex);
+    const auto mark=[&](Work &item){
+        if(item.generation!=origin.generation||item.admission<=afterAdmission||item.transition||!item.boundaryPoints.isEmpty()
+            ||!sameSource(item.batch.identity,origin.batch.identity)||item.batch.sessionEpoch!=origin.batch.sessionEpoch)return;
+        item.recovery=marker;
+    };
+    for(auto &item:m_pending){
+        if(item.steps.isEmpty())mark(item);
+        else for(auto &step:item.steps)mark(step);
+    }
+}
+quint64 AutomaticScenePipeline::beginPointRunLocked(const ControlSceneTrigger &trigger,const Work &work,
+    const realtime::PointPartitionUpdate &update,const QSet<realtime::PointDependencySource> &dependencies,const rules::AutomaticScenes::Edge &edge){
     const auto latest=m_latestSources.constFind(sourceKey(work.batch.identity,update.point.pointId));
     if(m_stopping||work.generation!=m_generation.load()||latest==m_latestSources.cend()
         ||!sameSource(latest->identity,work.batch.identity)||latest->epoch!=work.batch.sessionEpoch
         ||latest->sourceGeneration!=update.point.sourceGeneration||latest->bindingId!=update.point.bindingId
         ||latest->sequence!=update.sequence||(!work.transition&&rules::AutomaticScenes::condition(trigger,update.point)!=std::optional<bool>(true))
-        ||m_runSerial==std::numeric_limits<quint64>::max())return 0;
+        ||(edge.deadline.isValid()&&QDateTime::currentDateTimeUtc()>=edge.deadline)||m_runSerial==std::numeric_limits<quint64>::max())return 0;
     for(const auto &dependency:dependencies){
         auto identity=work.batch.identity;identity.nodeId=dependency.nodeId;
-        if(m_scopeChanges.value(sourceKey(identity,dependency.pointId))>work.admission)return 0;
+        if(m_scopeChanges.value(sourceKey(identity,dependency.pointId))>edge.admission)return 0;
     }
     m_activeRun=ActiveRun{trigger,*latest,++m_runSerial,true,dependencies};return m_runSerial;
 }
@@ -134,7 +169,18 @@ void AutomaticScenePipeline::endPointRun(quint64 serial){QMutexLocker lock(&m_mu
 void AutomaticScenePipeline::drain(){
     for(;;){Work work;{QMutexLocker lock(&m_mutex);if(m_pending.empty()||m_stopping){m_running=false;return;}
         work=std::move(m_pending.front());m_pending.pop_front();m_updates-=work.steps.isEmpty()?work.batch.updates.size()+work.boundaryPoints.size():work.records;m_bytes-=work.bytes;}
-        if(work.commit&&!work.commit->wait())continue;
+        if(work.commit&&!work.commit->wait()){
+            // Aborted observations cannot bridge an edge to a later live refresh.
+            for(const auto &step:work.steps){
+                const auto plan=m_dependencyPlans.constFind(step.batch.identity.projectId);
+                if(plan==m_dependencyPlans.cend())continue;
+                QSet<realtime::PointDependencySource> affected;
+                for(const auto &p:step.boundaryPoints)affected.insert({step.batch.identity.nodeId,p});
+                for(const auto &u:step.batch.updates)affected.insert({step.batch.identity.nodeId,u.point.pointId});
+                m_edges.reset(step.batch.identity.projectId,plan->index->affected(affected));
+            }
+            continue;
+        }
         if(work.steps.isEmpty())process(work);else for(const auto &step:work.steps)process(step);
     }
 }
@@ -153,6 +199,11 @@ void AutomaticScenePipeline::process(const Work &work){
                 auto index=rules::AutomaticScenes::dependencyIndex(set);
                 if(!index){++m_rejected;invalidate();return;}
                 if(plan==m_dependencyPlans.cend()&&m_dependencyPlans.size()>=MaximumTrackedSources){++m_rejected;invalidate();return;}
+                if(plan!=m_dependencyPlans.cend()){
+                    QSet<QString> changedScenes;
+                    for(const auto &scene:set.scenes)changedScenes.insert(scene.sceneId);
+                    m_edges.reset(set.projectId,changedScenes);
+                }
                 m_dependencyPlans.insert(set.projectId,{fingerprint,std::make_shared<const realtime::PointDependencyIndex>(std::move(*index))});
                 plan=m_dependencyPlans.constFind(set.projectId);
             }
@@ -167,22 +218,37 @@ void AutomaticScenePipeline::process(const Work &work){
             }
             for(const auto &update:work.batch.updates)for(const auto &scene:set.scenes){
                 if(!scene.enabled||!scene.trigger)continue;const auto &t=*scene.trigger;
-                bool fire=false;
-                if(work.transition)fire=t.kind=="alarmActivated"&&t.ruleId==work.transition->ruleId
-                    &&t.nodeId==work.batch.identity.nodeId&&t.pointId==update.point.pointId&&t.bindingId==update.point.bindingId;
-                else fire=m_edges.edge(set,scene,work.batch,update);
-                if(fire)execute(*backend,set,scene,work,update);
+                if(t.nodeId!=work.batch.identity.nodeId||t.pointId!=update.point.pointId)continue;
+                const bool alarm=work.transition.has_value();
+                if(alarm&&(t.kind!="alarmActivated"||t.ruleId!=work.transition->ruleId||t.bindingId!=update.point.bindingId))continue;
+                std::optional<rules::AutomaticScenes::Edge> edge;
+                quint64 continuity=0;
+                {
+                    QMutexLocker lock(&m_mutex);
+                    if(alarm)edge=rules::AutomaticScenes::Edge{update.sequence,work.admission,{}};
+                    else {
+                        const auto latest=m_latestSources.constFind(sourceKey(work.batch.identity,t.pointId));
+                        const bool newer=latest!=m_latestSources.cend()&&sameSource(latest->identity,work.batch.identity)
+                            &&latest->epoch==work.batch.sessionEpoch&&latest->bindingId==update.point.bindingId
+                            &&latest->sourceGeneration==update.point.sourceGeneration&&latest->sequence>update.sequence;
+                        const auto deadline=work.recovery&&work.recovery->stopSceneId==scene.sceneId&&work.recovery->fingerprint==fingerprint
+                            &&work.recovery->sourceGeneration==update.point.sourceGeneration
+                            ?work.recovery->deadline:QDateTime{};
+                        edge=m_edges.takeEdge(set,scene,work.batch,update,work.admission,newer,deadline);
+                    }
+                    if(edge){
+                        auto dependencies=plan->index->sources(scene.sceneId);
+                        dependencies.unite(work.alarmDependencies);
+                        continuity=beginPointRunLocked(t,work,update,dependencies,*edge);
+                    }
+                }
+                if(edge)execute(*backend,set,scene,work,update,*edge,continuity);
             }
         } catch(...) {++m_rejected;invalidate();}
 }
 void AutomaticScenePipeline::execute(IControlHttpBackend &backend,const ControlTargetSet &set,const ControlScene &scene,
-    const Work &work,const realtime::PointPartitionUpdate &update){
+    const Work &work,const realtime::PointPartitionUpdate &update,const rules::AutomaticScenes::Edge &edge,quint64 continuity){
     const auto &trigger=*scene.trigger;
-    const auto plan=m_dependencyPlans.constFind(set.projectId);
-    if(plan==m_dependencyPlans.cend())return;
-    auto dependencies=plan->index->sources(scene.sceneId);
-    dependencies.unite(work.alarmDependencies);
-    const auto continuity=beginPointRun(trigger,work,update,dependencies);
     struct EndRun{std::function<void()> end;~EndRun(){if(end)end();}} guard{[&]{if(continuity)endPointRun(continuity);}};
     const auto actor=backend.systemActor(trigger.systemId,set.projectId);
     const auto reject=[&](QString reason){++m_rejected;backend.recordRejected(actor.value_or(ControlActor{trigger.systemId,{},0,true}),set.projectId,{}, {},u"control.request",reason,scene.sceneId);};
@@ -218,23 +284,28 @@ void AutomaticScenePipeline::execute(IControlHttpBackend &backend,const ControlT
     };
     if(!valid()){reject("CONTROL_AUTOMATIC_SOURCE_INVALID");return;}
     const auto input=QJsonDocument(QJsonArray{set.projectId,set.revisionId,scene.sceneId,work.batch.identity.nodeId,
-        work.batch.identity.instanceId,work.batch.identity.streamId,QString::number(update.sequence),
+        work.batch.identity.instanceId,work.batch.identity.streamId,QString::number(edge.sequence),
         work.transition?work.transition->transitionId:QString{}}).toJson(QJsonDocument::Compact);
     const auto run=QString::fromLatin1(QCryptographicHash::hash(input,QCryptographicHash::Sha256).toHex().first(32));
     // Any previously submitted step forbids replay of this event, even after a crash.
     auto existing=backend.repository().findCommand(set.projectId,controlSceneCommandId(scene.sceneId,run,0));
     if(!existing){reject("CONTROL_AUTOMATIC_STORAGE_UNAVAILABLE");return;}
     if(existing.value())return;
-    const auto deadline=QDateTime::currentDateTimeUtc().addSecs(120);
+    auto deadline=QDateTime::currentDateTimeUtc().addSecs(120);
+    if(edge.deadline.isValid())deadline=std::min(deadline,edge.deadline);
     for(qsizetype i=0;i<scene.steps.size();++i){
         if(!valid()){reject("CONTROL_AUTOMATIC_REVOKED");return;}
         QJsonObject receipt;
+        QString stopScene;
+        quint64 beforeSend=0;
         auto authorize=[&](const auto &a,QStringView p,const auto &t,QStringView project,const auto &now){return valid()&&backend.authorize(a,p,t,project,now);};
         ControlService service(backend.repository(),authorize,m_runtime,[&](const ControlCommand &command){
             const auto finalAuthorize=[&](){
                 return valid()&&service.dispatchAuthorizationBlockReason(command,QDateTime::currentDateTimeUtc()).isEmpty();
             };
             if(!finalAuthorize())return ControlDispatchOutcome::NotSent;
+            stopScene=recoveryStopScene(set,scene,command.target);
+            if(!stopScene.isEmpty()){QMutexLocker lock(&m_mutex);beforeSend=m_admission;}
             receipt=m_dispatch?m_dispatch(command,finalAuthorize):QJsonObject{};
             if(receipt.value("notSent").toBool())return ControlDispatchOutcome::NotSent;
             return receipt.isEmpty()||receipt.value("state")==QJsonValue("result_unknown")?ControlDispatchOutcome::ResultUnknown:ControlDispatchOutcome::Sent;
@@ -244,14 +315,33 @@ void AutomaticScenePipeline::execute(IControlHttpBackend &backend,const ControlT
             if(result.succeeded()&&result.command->status==ControlStatus::Sent){ControlStatus status;
                 if(!parseControlStatus(receipt.value("state").toString(),&status))status=ControlStatus::ResultUnknown;
                 result=service.receipt(set.projectId,result.command->commandId,result.command->executionGeneration,status,receipt.value("reasonCode").toString(),QDateTime::currentDateTimeUtc());}}
+        bool runRevoked=false;
         while(result.succeeded()&&result.command->status==ControlStatus::Sent&&result.command->feedbackEvidence
             &&result.command->feedbackEvidence->protocolCompletedAtUtc.isValid()){
-            if(!valid()){reject("CONTROL_AUTOMATIC_REVOKED");return;}
+            if(work.generation!=m_generation.load()){reject("CONTROL_AUTOMATIC_REVOKED");return;}
+            // A reversed trigger revokes further steps. Keep the FIFO behind the
+            // dispatched command until its independent feedback or deadline settles it.
+            if(!runRevoked)runRevoked=!valid();
             if(QDateTime::currentDateTimeUtc()>=result.command->feedbackEvidence->deadlineUtc){result=service.observeFeedback(set.projectId,result.command->commandId,nullptr,QDateTime::currentDateTimeUtc());break;}
             QThread::msleep(25);auto pending=backend.repository().findCommand(set.projectId,result.command->commandId);
             if(!pending||!pending.value()){reject("CONTROL_AUTOMATIC_STORAGE_UNAVAILABLE");return;}result.command=*pending.value();
         }
-        if(!result.succeeded()||result.command->status!=ControlStatus::ProtocolCompleted){reject(result.reasonCode.isEmpty()?QStringLiteral("CONTROL_AUTOMATIC_STOPPED"):result.reasonCode);return;}
+        if(!stopScene.isEmpty()&&result.succeeded()&&result.command->status==ControlStatus::ProtocolCompleted
+            &&result.command->feedbackEvidence&&!result.command->feedbackEvidence->sample.isEmpty()){
+            markRecoveryWindow(work,beforeSend,{stopScene,m_dependencyPlans.value(set.projectId).fingerprint,update.point.sourceGeneration,deadline});
+        }
+        if(runRevoked||!result.succeeded()||result.command->status!=ControlStatus::ProtocolCompleted){
+            QString reason=result.reasonCode;
+            if(reason.isEmpty()&&result.command)reason=result.command->reasonCode;
+            if(runRevoked)reason=QStringLiteral("CONTROL_AUTOMATIC_REVOKED");
+            if(reason.isEmpty())reason=QStringLiteral("CONTROL_AUTOMATIC_STOPPED");
+            const auto target=std::find_if(set.targets.cbegin(),set.targets.cend(),[&](const auto &t){return t.targetId==scene.steps[i].targetId;});
+            if(target==set.targets.cend()){reject(reason);return;}
+            ++m_rejected;
+            backend.recordSceneStepRejected(*actor,set.projectId,*target,
+                result.command?result.command->commandId:QString{},reason,scene.sceneId);
+            return;
+        }
     }
     ++m_completed;
 }

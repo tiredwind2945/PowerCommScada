@@ -472,16 +472,21 @@ ControlResult ControlService::observeFeedback(QStringView projectId,QStringView 
     if(!batch||!e.protocolCompletedAtUtc.isValid())return current;
     if(batch->identity.projectId!=projectId||batch->identity.nodeId!=source.nodeId)return current;
     if(batch->identity.configRevision!=command.target.configRevision||batch->identity.streamId!=e.streamId||batch->sessionEpoch!=command.executionGeneration)return unknown("CONTROL_FEEDBACK_SOURCE_CHANGED");
+    const auto inFeedbackWindow=[&](const realtime::UtcInstant &time){
+        const auto firstSecond=e.armedAtUtc.toSecsSinceEpoch();
+        const auto lastSecond=checked.toSecsSinceEpoch();
+        if(time.nanos>=1000000000||time.seconds<firstSecond||time.seconds>lastSecond)return false;
+        const int millis=int(time.nanos/1000000);
+        return (time.seconds!=firstSecond||millis>e.armedAtUtc.time().msec())
+            &&(time.seconds!=lastSecond||millis<=checked.time().msec());
+    };
     for(const auto &update:batch->updates){const auto &p=update.point;if(p.pointId!=f.pointId)continue;
         if(p.bindingId!=f.bindingId||QString::number(p.sourceGeneration)!=f.sourceGeneration||p.quality.validity!=realtime::Validity::Good
             ||p.quality.freshness!=realtime::Freshness::Fresh||p.quality.test||p.quality.substituted||!feedbackTypeValid(command,p.value))return unknown("CONTROL_FEEDBACK_INPUT_UNSAFE");
         const auto received=p.receivedTime;
-        if(received.nanos>=1000000000||received.seconds<e.armedAtUtc.toSecsSinceEpoch()||received.seconds>checked.toSecsSinceEpoch())continue;
-        const auto ms=received.seconds*1000+received.nanos/1000000;
-        if(ms<=e.armedAtUtc.toMSecsSinceEpoch()||ms>checked.toMSecsSinceEpoch()||ms>=e.deadlineUtc.toMSecsSinceEpoch()
-            ||received.seconds<e.baselineReceived.seconds||(received.seconds==e.baselineReceived.seconds&&received.nanos<=e.baselineReceived.nanos))continue;
-        if(p.sourceTime&&p.sourceTime->trusted&&(p.sourceTime->instant.seconds>checked.toSecsSinceEpoch()||p.sourceTime->instant.seconds<e.armedAtUtc.toSecsSinceEpoch()
-            ||p.sourceTime->instant.seconds==e.armedAtUtc.toSecsSinceEpoch()&&p.sourceTime->instant.nanos/1000000<=e.armedAtUtc.toMSecsSinceEpoch()%1000))continue;
+        if(!inFeedbackWindow(received)||received.seconds<e.baselineReceived.seconds
+            ||(received.seconds==e.baselineReceived.seconds&&received.nanos<=e.baselineReceived.nanos))continue;
+        if(p.sourceTime&&p.sourceTime->trusted&&!inFeedbackWindow(p.sourceTime->instant))continue;
         if(!feedbackValueMatches(command,p.value))continue;
         QJsonObject quality{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false}};
         if(p.quality.raw)quality["raw"]=QJsonObject{{"protocol",p.quality.raw->protocol},{"bits",QString::number(p.quality.raw->bits)}};

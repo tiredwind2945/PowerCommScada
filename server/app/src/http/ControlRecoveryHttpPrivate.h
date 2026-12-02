@@ -1,5 +1,43 @@
 #pragma once
 namespace {
+persistence::DbResult<QJsonObject> feedbackReview(const ControlCommand &c,const ControlActor &actor,IControlHttpBackend &backend){
+    using Result=persistence::DbResult<QJsonObject>;
+    if(c.status!=ControlStatus::ResultUnknown||c.reasonCode!=u"CONTROL_FEEDBACK_TIMEOUT"||!c.target.feedback||!c.feedbackEvidence)
+        return Result::success({});
+    const auto &feedback=*c.target.feedback;
+    const auto &evidence=*c.feedbackEvidence;
+    const auto end=evidence.deadlineUtc;
+    const QJsonObject history{{"fromSeconds",QString::number(end.toSecsSinceEpoch())},{"fromNanos",end.time().msec()*1000000},
+        {"nodeId",c.target.nodeId},{"bindingId",feedback.bindingId},{"sourceGeneration",feedback.sourceGeneration},
+        {"streamId",evidence.streamId},{"sessionEpoch",QString::number(c.executionGeneration)}};
+    QJsonObject review{{"schemaVersion",1},{"projectId",c.projectId},{"commandId",c.commandId},
+        {"configRevision",c.target.configRevision},{"equipmentId",c.target.equipmentId},{"pointId",c.target.pointId},
+        {"feedbackPointId",feedback.pointId},{"deadline",end.toString(Qt::ISODateWithMs)},
+        {"timeoutRecordedAt",c.updatedAtUtc.toString(Qt::ISODateWithMs)},{"historyReference",history}};
+    if(c.archived){
+        review["state"]="archived";
+        return Result::success(review);
+    }
+    review["state"]="pending_review";
+    auto records=backend.repository().recoveryRecords(c.projectId,c.commandId);
+    if(!records)return Result::failure(records.error());
+    for(const auto &record:records.value()){
+        if(record.kind!=u"release"||record.archived)continue;
+        if(review.contains("releaseOperationId")||record.projectId!=c.projectId||record.commandId!=c.commandId
+            ||!validateControlRecoveryRecord(record))
+            return Result::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("命令解除记录不一致"),QStringLiteral("CONTROL_RECOVERY_INCONSISTENT"),false});
+        const auto status=record.payload.value("status").toString();
+        review["state"]=status==u"completed"?QStringLiteral("released"):status;
+        review["releaseOperationId"]=record.recordId;
+    }
+    const auto location=backend.feedbackReviewLocation(actor,c);
+    if(!location)return Result::failure(location.error());
+    if(location.value()){
+        const auto &value=*location.value();
+        review["location"]=QJsonObject{{"equipmentName",value.equipmentName},{"floorId",value.floorId},{"floorName",value.floorName}};
+    }
+    return Result::success(review);
+}
 QJsonObject publicRelease(const ControlRecoveryRecord &r,const QJsonArray &actions){
     const auto p=r.payload;QJsonObject out;
     for(const auto key:{"schemaVersion","projectId","operationId","commandId","rowVersion","reviewVersion","status","requestedBy","approvedBy","deadline","verificationMethod","observedState","evidenceReference","reason","reasonCode"})out.insert(key,p[key]);

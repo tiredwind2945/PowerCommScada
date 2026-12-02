@@ -7,12 +7,23 @@
 #include <QMutex>
 #include <QThreadPool>
 namespace powercommscada::app {
+struct ControlFeedbackReviewLocation {
+    QString equipmentName, floorId, floorName;
+};
 class IControlHttpBackend {
 public:
     virtual ~IControlHttpBackend() = default;
     virtual control::IControlRepository &repository() = 0;
     virtual std::optional<control::ControlActor> systemActor(QStringView,QStringView){return {};}
     virtual persistence::DbResult<void> recordRejected(const control::ControlActor &,QStringView project,QStringView targetId,QStringView commandId,QStringView action,QStringView reason,QStringView requestId) = 0;
+    virtual persistence::DbResult<void> recordSceneStepRejected(const control::ControlActor &actor,QStringView project,
+        const control::ControlTarget &originalTarget,QStringView commandId,QStringView reason,QStringView sceneId) {
+        return recordRejected(actor,project,originalTarget.targetId,commandId,u"control.request",reason,sceneId);
+    }
+    virtual persistence::DbResult<std::optional<ControlFeedbackReviewLocation>> feedbackReviewLocation(
+        const control::ControlActor &,const control::ControlCommand &) {
+        return persistence::DbResult<std::optional<ControlFeedbackReviewLocation>>::success(std::nullopt);
+    }
     // One bounded request phase uses a fresh identity/session/role snapshot.
     // The caller refreshes before final response/commit; no cross-request cache.
     virtual bool beginAuthorizationSnapshot(const control::ControlActor &,QStringView,const QDateTime &) { return true; }

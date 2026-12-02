@@ -2,6 +2,7 @@
 #include "powercommscada/control/ControlRecoveryService.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/persistence/mysql/MySqlControlRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEquipmentRepository.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
@@ -50,6 +51,25 @@ transport::HttpResponse domain(const transport::HttpRequest &r,const ControlResu
     return publicError(r,status,v.reasonCode.isEmpty()?QStringLiteral("CONTROL_REJECTED"):v.reasonCode,
         status==503?QStringLiteral("结果尚未确定，请按原命令 ID 查询"):QStringLiteral("控制未满足当前授权、版本、期限或状态条件"));
 }
+using EquipmentRepository=persistence::mysql::MySqlEquipmentRepository;
+using EquipmentConnection=persistence::DbResult<std::unique_ptr<EquipmentRepository>>;
+
+std::optional<ControlFeedbackReviewLocation> equipmentFloor(const equipment::EquipmentDirectory &directory,
+                                                            const QString &equipmentId) {
+    const auto device=std::find_if(directory.equipment.cbegin(),directory.equipment.cend(),
+        [&](const auto &entry){return entry.equipmentId==equipmentId;});
+    if(device==directory.equipment.cend())return {};
+    auto areaId=device->areaId;
+    for(int depth=0;!areaId.isEmpty()&&depth<equipment::MaximumEquipmentAreaDepth;++depth){
+        const auto area=std::find_if(directory.areas.cbegin(),directory.areas.cend(),
+            [&](const auto &entry){return entry.areaId==areaId&&entry.stationId==device->stationId;});
+        if(area==directory.areas.cend())return {};
+        if(area->type==equipment::AreaType::Floor)return ControlFeedbackReviewLocation{device->name,area->areaId,area->name};
+        areaId=area->parentAreaId;
+    }
+    return {};
+}
+
 class MySqlBackend final:public IControlHttpBackend {
 public:
     std::unique_ptr<IControlRepository> control;
@@ -57,29 +77,64 @@ public:
     std::unique_ptr<identity::IAuthorizationRepository> roles;
     std::unique_ptr<identity::ISessionRepository> sessions;
     std::unique_ptr<persistence::mysql::MySqlAuditRepository> audit;
+    std::function<EquipmentConnection()> openEquipment;
     IControlRepository &repository()override{return *control;}
     persistence::DbResult<void> recordRejected(const ControlActor &actor,QStringView project,QStringView targetId,QStringView commandId,QStringView action,QStringView reason,QStringView requestId)override {
+        std::optional<ControlTarget> target;
+        if(isControlIdentifier(targetId)){
+            const auto published=control->findPublishedTarget(project,targetId);
+            if(published)target=published.value();
+        }
+        return writeRejection(actor,project,target?&*target:nullptr,commandId,action,reason,requestId);
+    }
+    persistence::DbResult<void> recordSceneStepRejected(const ControlActor &actor,QStringView project,
+        const ControlTarget &originalTarget,QStringView commandId,QStringView reason,QStringView sceneId) override {
+        return writeRejection(actor,project,&originalTarget,commandId,u"control.request",reason,sceneId);
+    }
+private:
+    persistence::DbResult<void> writeRejection(const ControlActor &actor,QStringView project,const ControlTarget *target,
+        QStringView commandId,QStringView action,QStringView reason,QStringView requestId) {
         identity::audit::AuditEvent event;event.projectId=project.toString();event.actorId=actor.actorId;event.action=action.toString();event.moduleId=QStringLiteral("control");
         event.subjectType=QStringLiteral("project");event.subjectId=project.toString();event.outcome=QStringLiteral("denied");event.occurredAtUtc=QDateTime::currentDateTimeUtc();
         event.context.requestId=requestId.toString();event.context.sessionId=actor.sessionId;event.context.authzVersion=actor.authzVersion;event.context.sourceId=actor.system?QStringLiteral("rules.automatic"):QStringLiteral("control.http");event.context.reasonCode=reason.toString();
         if(isControlIdentifier(commandId))event.context.commandId=commandId.toString();
-        if(isControlIdentifier(targetId)){auto target=control->findPublishedTarget(project,targetId);if(target&&target.value()){event.subjectType=QStringLiteral("point");event.subjectId=target.value()->pointId;event.context.configRevision=target.value()->configRevision;}}
+        if(target){event.subjectType=QStringLiteral("point");event.subjectId=target->pointId;event.context.configRevision=target->configRevision;}
         auto written=audit->append(event);if(!written)return persistence::DbResult<void>::failure(written.error());return persistence::DbResult<void>::success();
     }
 
+public:
     std::optional<ControlActor> systemActor(QStringView id,QStringView project)override {
         auto snapshot=roles->loadForInternalSystem(id,project);if(!snapshot||!snapshot.value().authzVersion)return {};
         return ControlActor{id.toString(),{},snapshot.value().authzVersion,true};
     }
     bool beginAuthorizationSnapshot(const ControlActor &actor,QStringView project,const QDateTime &now)override {
         authorizationSnapshot.reset();snapshotProject.clear();
-        if(actor.system)return false;
-        auto user=users->findById(actor.actorId);auto session=sessions->findById(actor.sessionId);auto authorization=roles->loadForHumanUser(actor.actorId);
-        if(!user||!user.value()||!session||!session.value()||!authorization
-            ||user.value()->user.authzVersion!=actor.authzVersion||authorization.value().authzVersion!=actor.authzVersion
-            ||session.value()->userId!=actor.actorId
-            ||identity::SessionTokenService{}.evaluate(*session.value(),user.value()->user,now)!=identity::SessionState::Active)return false;
-        authorizationSnapshot=authorization.value();snapshotActor=actor;snapshotProject=project.toString();snapshotTime=now;return true;
+        authorizationSnapshot=humanAuthorization(actor,now);
+        if(!authorizationSnapshot)return false;
+        snapshotActor=actor;snapshotProject=project.toString();snapshotTime=now;return true;
+    }
+    persistence::DbResult<std::optional<ControlFeedbackReviewLocation>> feedbackReviewLocation(
+        const ControlActor &actor,const ControlCommand &command) override {
+        using Result=persistence::DbResult<std::optional<ControlFeedbackReviewLocation>>;
+        if(command.archived||command.target.equipmentId.isEmpty()||!directoryVisible(actor,command.projectId))
+            return Result::success(std::nullopt);
+        auto repository=openEquipment();
+        if(!repository)return Result::failure(repository.error());
+        auto published=repository.value()->findPublished(command.projectId);
+        if(!published)return Result::failure(published.error());
+        if(!published.value()||published.value()->revisionId!=command.target.configRevision)return Result::success(std::nullopt);
+        equipment::EquipmentDirectory directory;
+        if(!equipment::decodeEquipmentDirectory(published.value()->directoryJson,&directory)||directory.projectId!=command.projectId)
+            return Result::failure({persistence::DbErrorCode::InvalidData,QStringLiteral("正式设备目录无效"),QStringLiteral("CONTROL_REVIEW_DIRECTORY_INVALID")});
+        auto location=equipmentFloor(directory,command.target.equipmentId);
+        if(!location)return Result::success(std::nullopt);
+        // Published revisions are immutable. Recheck the active revision before disclosing names.
+        const auto target=control->findPublishedTarget(command.projectId,command.target.targetId);
+        if(!target)return Result::failure(target.error());
+        if(!target.value()||target.value()->configRevision!=command.target.configRevision
+            ||target.value()->equipmentId!=command.target.equipmentId||!directoryVisible(actor,command.projectId))
+            return Result::success(std::nullopt);
+        return Result::success(std::move(location));
     }
     bool authorize(const ControlActor &actor,QStringView permission,const ControlTarget &target,QStringView project,const QDateTime &now)override {
         if(actor.system){
@@ -93,12 +148,9 @@ public:
             if(snapshotProject!=project||snapshotActor.actorId!=actor.actorId||snapshotActor.sessionId!=actor.sessionId
                 ||snapshotActor.authzVersion!=actor.authzVersion||now<snapshotTime||now>snapshotTime.addSecs(15))return false;
         }else{
-            auto user=users->findById(actor.actorId);auto session=sessions->findById(actor.sessionId);auto authorization=roles->loadForHumanUser(actor.actorId);
-            if(!user||!user.value()||!session||!session.value()||!authorization
-                ||user.value()->user.authzVersion!=actor.authzVersion||authorization.value().authzVersion!=actor.authzVersion
-                ||session.value()->userId!=actor.actorId
-                ||identity::SessionTokenService{}.evaluate(*session.value(),user.value()->user,now)!=identity::SessionState::Active)return false;
-            current=authorization.value();
+            const auto authorization=humanAuthorization(actor,now);
+            if(!authorization)return false;
+            current=*authorization;
         }
         identity::ResourceContext resource;resource.projectId=project.toString();
         // Equipment/ancestor scope cannot be inferred from a display reference.
@@ -111,6 +163,29 @@ public:
         }return false;
     }
 private:
+    std::optional<identity::AuthorizationSnapshot> humanAuthorization(const ControlActor &actor,const QDateTime &now) {
+        if(actor.system)return {};
+        auto user=users->findById(actor.actorId);auto session=sessions->findById(actor.sessionId);auto authorization=roles->loadForHumanUser(actor.actorId);
+        if(!user||!user.value()||!session||!session.value()||!authorization
+            ||user.value()->user.authzVersion!=actor.authzVersion||authorization.value().authzVersion!=actor.authzVersion
+            ||session.value()->userId!=actor.actorId
+            ||identity::SessionTokenService{}.evaluate(*session.value(),user.value()->user,now)!=identity::SessionState::Active)return {};
+        return authorization.takeValue();
+    }
+    bool directoryVisible(const ControlActor &actor,QStringView project) {
+        const auto now=QDateTime::currentDateTimeUtc();
+        const auto authorization=humanAuthorization(actor,now);
+        if(!authorization)return false;
+        identity::ResourceContext resource;resource.projectId=project.toString();
+        const identity::AuthorizationEvaluator evaluator;
+        for(const auto &binding:authorization->bindings){
+            const QVector<identity::RoleBinding> one{binding};
+            if(evaluator.allows(actor.actorId,one,u"workspace.ops.enter",resource,now)
+                &&evaluator.allows(actor.actorId,one,u"equipment.read",resource,now)
+                &&evaluator.allows(actor.actorId,one,u"point.read",resource,now))return true;
+        }
+        return false;
+    }
     std::optional<identity::AuthorizationSnapshot> authorizationSnapshot;
     ControlActor snapshotActor;QString snapshotProject;QDateTime snapshotTime;
 };
@@ -129,7 +204,19 @@ ControlHttpBackendFactory createMySqlControlHttpBackendFactory(AppConfig::Identi
         auto sessions=persistence::mysql::MySqlSessionRepository::connect(c,password);
         auto audit=persistence::mysql::MySqlAuditRepository::connect(c,password);
         if(!commands||!users||!roles||!sessions||!audit)return {};
-        auto backend=std::make_unique<MySqlBackend>();backend->control=commands.takeValue();backend->users=users.takeValue();backend->roles=roles.takeValue();backend->sessions=sessions.takeValue();backend->audit=audit.takeValue();return backend;
+        auto backend=std::make_unique<MySqlBackend>();backend->control=commands.takeValue();backend->users=users.takeValue();backend->roles=roles.takeValue();backend->sessions=sessions.takeValue();backend->audit=audit.takeValue();
+        backend->openEquipment=[c,secrets,empty=s.mysql.allowEmptyPassword,reference=s.mysql.passwordSecretRef] {
+            QString password;Wipe clear{password};
+            if(!empty){
+                auto secret=secrets->resolve(reference);
+                if(!secret.succeeded()||!secret.value)return EquipmentConnection::failure({persistence::DbErrorCode::Unavailable,
+                    QStringLiteral("设备目录连接不可用"),QStringLiteral("CONTROL_REVIEW_DIRECTORY_UNAVAILABLE")});
+                const auto bytes=secret.value->bytes();
+                password=QString::fromUtf8(bytes.data(),bytes.size());
+            }
+            return EquipmentRepository::connect(c,password);
+        };
+        return backend;
     };
 }
 ControlHttpApi::ControlHttpApi(identity::BoundedAuthenticationWorker&a,AuthenticationHttpPolicy p,ControlHttpBackendFactory b,RuntimeProvider r,Dispatch d,bool enabled,bool protocolEnabled,bool automaticProtocolEnabled,bool releaseEnabled,RecoveryExchange recovery)
@@ -160,6 +247,7 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
         if(!valid){wipe(cookieValue.value);return ready(publicError(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败")));}}
     QJsonObject body;QString project,revision,commandId,operationId,equipmentId,afterTargetId;
     quint64 pageVersion=0;int pageLimit=100;
+    bool includeFeedbackReview=false;
     bool valid=true;
     if(write){QJsonParseError e;auto doc=QJsonDocument::fromJson(r.body,&e);valid=r.query.isEmpty()&&contentTypeIsJson(r)&&!r.body.isEmpty()&&r.body.size()<=(mode==Mode::PatchTargets?MaximumControlPatchBytes:mode==Mode::Save?MaximumControlTargetSetBytes+4096:MaximumControlCommandBytes)&&e.error==QJsonParseError::NoError&&doc.isObject();body=doc.object();project=body.value("projectId").toString();}
     else if(mode==Mode::TargetPage){
@@ -179,13 +267,15 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
             &&(afterTargetId.isEmpty()||(isControlIdentifier(afterTargetId)&&pageVersion>0));
     }
     else{valid=r.body.isEmpty()&&r.query.size()<=512;QSet<QString>keys;for(auto pair:QUrlQuery(r.query).queryItems(QUrl::FullyDecoded)){if(keys.contains(pair.first)||!isControlIdentifier(pair.second))valid=false;keys.insert(pair.first);
+        if(mode==Mode::Commands&&pair.first=="includeFeedbackReview"){includeFeedbackReview=true;valid=valid&&pair.second==u"1";continue;}
         if(pair.first=="schemaVersion"){if(pair.second!=(mode==Mode::PatchOperation?"2":"1"))valid=false;}else if(pair.first=="projectId")project=pair.second;else if(mode==Mode::Targets&&pair.first=="revisionId")revision=pair.second;else if((mode==Mode::Commands||mode==Mode::Investigation)&&pair.first=="commandId")commandId=pair.second;else if((mode==Mode::PatchOperation||mode==Mode::Operation||mode==Mode::ReleaseOperation)&&pair.first=="operationId")operationId=pair.second;else valid=false;}}
+    if(includeFeedbackReview&&commandId.isEmpty())valid=false;
     valid=valid&&isControlIdentifier(project)&&(mode!=Mode::Targets||isControlIdentifier(revision))&&(mode!=Mode::PatchOperation&&mode!=Mode::Operation&&mode!=Mode::ReleaseOperation||isControlIdentifier(operationId))&&(mode!=Mode::Investigation||isControlIdentifier(commandId));
     if(!valid){wipe(cookieValue.value);return ready(publicError(context,400,"CONTROL_INVALID_REQUEST",QStringLiteral("控制请求字段无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker l(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(cookieValue.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
     QString token=QString::fromLatin1(cookieValue.value);wipe(cookieValue.value);
-    m_pool.start([this,promise,context,mode,body,project,revision,commandId,operationId,equipmentId,afterTargetId,pageVersion,pageLimit,token=std::move(token)]()mutable{
+    m_pool.start([this,promise,context,mode,body,project,revision,commandId,operationId,equipmentId,afterTargetId,pageVersion,pageLimit,includeFeedbackReview,token=std::move(token)]()mutable{
         struct End{ControlHttpApi*self;QString&t;~End(){wipe(t);QMutexLocker l(&self->m_mutex);--self->m_inFlight;}}guard{this,token};
         auto execute=[&]()->transport::HttpResponse {
             QDeadlineTimer deadline(15000);
@@ -289,7 +379,30 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
             if(mode==Mode::Commands){
                 QVector<ControlCommand> rows;if(commandId.isEmpty()){auto found=repo.listCommands(project,50);if(!found)return storage(context,found.error());rows=found.value();}
                 else{auto found=repo.findCommand(project,commandId);if(!found)return storage(context,found.error());if(!found.value())return publicError(context,404,"CONTROL_COMMAND_NOT_FOUND",QStringLiteral("命令尚无已提交证据"));rows.append(*found.value());}
-                QJsonArray commands;for(auto &c:rows)if(authorize(actor,QStringLiteral("control.read"),c.target,project,QDateTime::currentDateTimeUtc())){if(c.deadlineUtc<=QDateTime::currentDateTimeUtc()&&(c.status==ControlStatus::AwaitingApproval||c.status==ControlStatus::Ready)){auto expired=service.expire(project,c.commandId,QDateTime::currentDateTimeUtc());if(!expired.succeeded())return domain(context,expired);c=*expired.command;}auto v=view(c);QJsonArray actions;for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel"),QStringLiteral("control.release"),QStringLiteral("control.release.approve")})if(authorize(actor,permission,c.target,project,QDateTime::currentDateTimeUtc()))actions.append(permission);v["availableActions"]=actions;commands.append(v);}
+                QJsonArray commands;
+                for(auto &c:rows){
+                    if(!authorize(actor,u"control.read",c.target,project,QDateTime::currentDateTimeUtc())){
+                        if(includeFeedbackReview)return denied();
+                        continue;
+                    }
+                    if(!includeFeedbackReview&&c.deadlineUtc<=QDateTime::currentDateTimeUtc()&&(c.status==ControlStatus::AwaitingApproval||c.status==ControlStatus::Ready)){
+                        auto expired=service.expire(project,c.commandId,QDateTime::currentDateTimeUtc());
+                        if(!expired.succeeded())return domain(context,expired);
+                        c=*expired.command;
+                    }
+                    auto v=view(c);
+                    QJsonArray actions;
+                    for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel"),QStringLiteral("control.release"),QStringLiteral("control.release.approve")})
+                        if(authorize(actor,permission,c.target,project,QDateTime::currentDateTimeUtc()))actions.append(permission);
+                    v["availableActions"]=actions;
+                    if(includeFeedbackReview){
+                        auto review=feedbackReview(c,actor,*backend);
+                        if(!review)return storage(context,review.error());
+                        if(!authorize(actor,u"control.read",c.target,project,QDateTime::currentDateTimeUtc()))return denied();
+                        if(!review.value().isEmpty())v["feedbackReview"]=review.value();
+                    }
+                    commands.append(v);
+                }
                 if(commands.isEmpty()&&!authorize(actor,QStringLiteral("control.read"),empty,project,QDateTime::currentDateTimeUtc()))return denied();
                 return transport::HttpResponse::json({{"schemaVersion",1},{"commands",commands}});
             }

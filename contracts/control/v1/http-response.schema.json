@@ -158,6 +158,47 @@
         },
         "feedbackEvidence": {
           "$ref": "command.schema.json#/properties/feedbackEvidence"
+        },
+        "feedbackReview": {
+          "$ref": "#/$defs/feedbackReview"
+        }
+      }
+    },
+    "feedbackReview": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "projectId", "commandId", "configRevision", "equipmentId", "pointId", "feedbackPointId", "deadline", "timeoutRecordedAt", "state", "historyReference"],
+      "properties": {
+        "schemaVersion": {"const": 1},
+        "projectId": {"$ref": "target-set.schema.json#/$defs/id"},
+        "commandId": {"$ref": "target-set.schema.json#/$defs/id"},
+        "configRevision": {"$ref": "target-set.schema.json#/$defs/id"},
+        "equipmentId": {"$ref": "target-set.schema.json#/$defs/id"},
+        "pointId": {"$ref": "target-set.schema.json#/$defs/id"},
+        "feedbackPointId": {"$ref": "target-set.schema.json#/$defs/id"},
+        "deadline": {"type": "string", "format": "date-time"},
+        "timeoutRecordedAt": {"type": "string", "format": "date-time"},
+        "state": {"enum": ["pending_review", "awaiting_approval", "applying", "node_released", "reconciliation_required", "released", "archived"]},
+        "releaseOperationId": {"$ref": "target-set.schema.json#/$defs/id"},
+        "location": {
+          "type": "object", "additionalProperties": false, "required": ["equipmentName", "floorId", "floorName"],
+          "properties": {
+            "equipmentName": {"type": "string"},
+            "floorId": {"$ref": "target-set.schema.json#/$defs/id"},
+            "floorName": {"type": "string"}
+          }
+        },
+        "historyReference": {
+          "type": "object", "additionalProperties": false,
+          "required": ["nodeId", "bindingId", "sourceGeneration", "streamId", "sessionEpoch", "fromSeconds", "fromNanos"],
+          "properties": {
+            "nodeId": {"$ref": "target-set.schema.json#/$defs/id"},
+            "bindingId": {"$ref": "target-set.schema.json#/$defs/id"},
+            "sourceGeneration": {"$ref": "target-set.schema.json#/$defs/version"},
+            "streamId": {"type": "string"},
+            "sessionEpoch": {"$ref": "target-set.schema.json#/$defs/version"},
+            "fromSeconds": {"type": "string", "pattern": "^-?[0-9]+$"},
+            "fromNanos": {"type": "integer", "minimum": 0, "maximum": 999999999}
+          }
         }
       }
     },

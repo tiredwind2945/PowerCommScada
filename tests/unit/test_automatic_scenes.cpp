@@ -137,6 +137,7 @@ private slots:
  void boundedQueueFailsClosed();
  void pointRunContinuity();
  void supersededTriggerNeverStarts();
+ void repeatedLowWaterWhilePumpStartFeedbackIsPending();
  void protocolPipelineRequiresExplicitPolicyAndFeedback();
 };
 void AutomaticScenesTest::typedSceneAdmissionDoesNotReplayRecovery(){
@@ -260,6 +261,74 @@ void AutomaticScenesTest::supersededTriggerNeverStarts(){
     [&](const ControlCommand&,std::function<bool()>){++s.sends;return QJsonObject{{"state","protocol_completed"},{"reasonCode","SIMULATED"}};},true);
  worker.live(batch(false,1));QVERIFY(entered.tryAcquire(1,2000));worker.live(batch(true,2));worker.live(batch(true,3));release.release();
  QTRY_VERIFY(s.rejects.load()>0);worker.stop();QCOMPARE(s.sends.load(),0);QVERIFY(s.repository.commands.isEmpty());
+}
+void AutomaticScenesTest::repeatedLowWaterWhilePumpStartFeedbackIsPending(){
+    Shared s;
+    auto &set=s.repository.published;
+    auto start=set.targets.first();
+    start.targetId="start";start.action=ControlAction::Start;start.equipmentId="pump";
+    start.pointId="pump-command";start.targetBindingId="pump-command-binding";
+    start.feedback=ControlFeedback{"pump-running","running-binding","7",true,10000};
+    auto stop=start;
+    stop.targetId="stop";stop.action=ControlAction::Stop;stop.feedback->expectedValue=false;
+    set.targets={start,stop};
+    const auto high=*set.scenes.first().trigger;
+    auto low=high;low.value="false";
+    set.scenes={{"start-pump","启泵",true,{{"start",{}}},high},
+                {"stop-pump","停泵",true,{{"stop",{}}},low}};
+
+    std::atomic<bool> highWater{true};
+    bool pumpRunning=false;
+    QStringList events;
+    QSemaphore startAwaitingFeedback,releaseStartFeedback,stopConfirmed;
+    auto runtime=[&](QStringView,const ControlTarget &target){
+        ControlRuntimeState state{"revision","7",5,true,true,true,true,true};
+        state.streamId="stream";
+        auto point=batch(target.pointId==high.pointId?highWater.load():pumpRunning,1).updates.first().point;
+        point.pointId=target.pointId;point.bindingId=target.targetBindingId;
+        point.receivedTime.seconds-=1;state.observation=point;
+        return std::optional<ControlRuntimeState>{state};
+    };
+    app::AutomaticScenePipeline worker([&]{return std::make_unique<Backend>(s);},runtime,
+        [&](const ControlCommand &command,std::function<bool()> authorize){
+            if(!authorize())return QJsonObject{{"notSent",true}};
+            events.append(command.target.targetId);++s.sends;
+            return QJsonObject{{"state","protocol_completed"},{"reasonCode","SIMULATED"}};
+        },true);
+    s.repository.afterTransition=[&](const ControlCommand &command){
+        if(command.status!=ControlStatus::Sent||command.reasonCode!="CONTROL_FEEDBACK_PENDING")return;
+        const bool starting=command.target.action==ControlAction::Start;
+        if(starting){
+            startAwaitingFeedback.release();
+            if(!releaseStartFeedback.tryAcquire(1,5000))return;
+        }
+        pumpRunning=starting;
+        auto feedback=batch(pumpRunning,starting?5:6);
+        auto &point=feedback.updates.first().point;
+        point.pointId="pump-running";point.bindingId="running-binding";
+        const auto confirmedAt=command.feedbackEvidence->protocolCompletedAtUtc.addMSecs(1);
+        point.receivedTime={confirmedAt.toSecsSinceEpoch(),quint32(confirmedAt.time().msec())*1000000u};
+        ControlService service(s.repository,{},runtime,{},false);
+        const auto result=service.observeFeedback(set.projectId,command.commandId,&feedback,confirmedAt);
+        if(!result.succeeded()||result.command->status!=ControlStatus::ProtocolCompleted)return;
+        events.append(pumpRunning?"running":"stopped");
+        if(!starting)stopConfirmed.release();
+    };
+
+    QVERIFY(worker.live(batch(false,1)));
+    QVERIFY(worker.live(batch(true,2)));
+    QVERIFY(startAwaitingFeedback.tryAcquire(1,3000));
+    highWater=false;
+    const bool firstLow=worker.live(batch(false,3));
+    const bool repeatedLow=worker.live(batch(false,4));
+    const int sendsBeforeStartFeedback=s.sends.load();
+    releaseStartFeedback.release();
+    QVERIFY(firstLow&&repeatedLow);
+    QCOMPARE(sendsBeforeStartFeedback,1);
+    QVERIFY(stopConfirmed.tryAcquire(1,3000));
+    worker.stop();
+    QCOMPARE(events,(QStringList{"start","running","stop","stopped"}));
+    QCOMPARE(s.repository.commands.size(),2);
 }
 void AutomaticScenesTest::protocolPipelineRequiresExplicitPolicyAndFeedback(){
  for(bool enabled:{false,true}){Shared s;s.protocol=true;s.provideFeedback=true;
