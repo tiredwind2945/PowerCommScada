@@ -156,8 +156,13 @@ std::optional<identity::ResourceContext> ScopeRuntime::resolve(QStringView proje
     return view->index?view->index->resolve(type,id):std::nullopt;
 }
 std::optional<ScopeGraphStamp> ScopeRuntime::currentStamp(QStringView project)const{
+    quint64 directoryRowVersion = 0;
+    return currentEquipmentStamp(project,directoryRowVersion);
+}
+std::optional<ScopeGraphStamp> ScopeRuntime::currentEquipmentStamp(QStringView project,quint64 &directoryRowVersion)const{
     QMutexLocker lock(&m_mutex);const auto view=m_views.constFind(project.toString());
     if(!isOpen(project)||view==m_views.cend())return {};
+    directoryRowVersion=view->graph.directoryRowVersion;
     return ScopeGraphStamp{view->graph.projectId,view->graph.revisionId,view->graph.graphVersion,view->graph.iamVersion};
 }
 bool ScopeRuntime::stillCurrent(const ScopeGraphStamp &stamp)const{const auto current=currentStamp(stamp.projectId);return current&&*current==stamp;}

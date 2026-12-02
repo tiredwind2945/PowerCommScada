@@ -25,6 +25,8 @@ PointAssignment 是唯一持久点主归属：ownerType=unassigned|station|area|
 | POST | /scope-installation | projectId、publicationId；仅当原任务 Completed、activeRevision 与安全头一致且无待安装任务时，重新装载中心缓存。不发送 Prepare/Activate；受理或响应未知后查询安装状态。 |
 | GET | /operations | projectId、operationId；按当前权限查询原操作回执，不恢复执行资格。 |
 
+无筛选 equipment 目录的各页携带同一 projectionVersion。客户端持有完整投影后，可用 projectId、kind=equipment、ifProjectionVersion 单独复核。200 响应包含 schemaVersion、projectId、unchanged、projectionValidUntil；仅 unchanged=true 时可继续使用原目录。版本绑定当前会话、主体、有效角色范围、工程修订及安全图/IAM 版本。projectionValidUntil 为下次有效期边界的 UTC 时间，无边界时为空字符串。到期、复核失败或版本变化后撤下旧投影。其他筛选/详情与复核不能组合。
+
 主归属修改要求同一工程范围绑定覆盖 workspace.engineering.enter、project.edit、project.structure.edit、point.edit、equipment.edit。草稿配置读取保持原工程范围要求。范围扩张确认要求同条工程绑定的 workspace.engineering.enter、iam.role.manage、明确的 delegablePermissions、目标范围和期限；角色权限、绑定及对象存在性在共享安全头锁内重核。无扩张计划仍经过发布校验，但不凭空要求额外 IAM 扩权确认。
 
 请求/响应 schema 见 equipment-scope.schema.json，完整路由见 openapi.json。响应至少携带 schemaVersion、projectId、相关 revisionId、scopeGraphVersion 与自身用途的必要字段；运行投影与配置请求是不同类型。游标为服务端不透明版本化值，绑定主体、用途、查询、authzVersion、scopeGraphVersion；变化返回 409 并要求重新加载。

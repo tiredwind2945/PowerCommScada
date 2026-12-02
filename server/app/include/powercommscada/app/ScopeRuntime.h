@@ -36,6 +36,7 @@ public:
     QJsonObject installation(QStringView projectId) const;
     std::optional<identity::ResourceContext> resolve(QStringView,identity::ScopeType,QStringView) const override;
     std::optional<identity::ScopeGraphStamp> currentStamp(QStringView) const override;
+    std::optional<identity::ScopeGraphStamp> currentEquipmentStamp(QStringView, quint64 &directoryRowVersion) const;
     bool stillCurrent(const identity::ScopeGraphStamp &) const override;
     ScopeReadAccess readAccess();
     transport::OutboundGuard guard(quint64 generation,QString projectId={},bool requireOpen=false) const;

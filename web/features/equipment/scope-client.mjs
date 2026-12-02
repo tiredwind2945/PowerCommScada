@@ -1,6 +1,12 @@
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId,validVersion} from './model.mjs';
 const base='/api/v2/equipment/';
+function checkProjectionDeadline(value){
+  if(value==null||value==='')return;
+  const until=typeof value==='string'&&value.endsWith('Z')?Date.parse(value):NaN;
+  if(!Number.isFinite(until))throw new ScadaApiError(502,'设备目录授权期限无效。');
+  if(until<=Date.now())throw new ScadaApiError(409,'设备目录授权已变化，请重新加载。');
+}
 export function createEquipmentScopeClient(context,fetcher=globalThis.fetch){
   const request=createScadaRequester(fetcher);
   const query=fields=>new URLSearchParams({projectId:context.projectId,...fields}).toString();
@@ -21,7 +27,16 @@ export function createEquipmentScopeClient(context,fetcher=globalThis.fetch){
     operation:(operationId,signal)=>get('operations',{operationId},signal),
     catalog:(fields={},signal)=>get('catalog',{kind:'equipment',...fields},signal),
     detail:(equipmentId,signal)=>get('detail',{equipmentId},signal),
-    async runtimePublished(signal){
+    async runtimePublished(signal,previous,onVersionChanged){
+      if(previous?.projectId===context.projectId&&previous.projectionVersion){
+        const status=await get('catalog',{kind:'equipment',ifProjectionVersion:previous.projectionVersion},signal);
+        if(typeof status.unchanged!=='boolean'||typeof status.projectionValidUntil!=='string')throw new ScadaApiError(502,'设备目录版本响应无效。');
+        if(status.unchanged){
+          checkProjectionDeadline(status.projectionValidUntil);
+          return previous.projectionValidUntil===status.projectionValidUntil?previous:{...previous,projectionValidUntil:status.projectionValidUntil};
+        }
+        onVersionChanged?.();
+      }
       // The native renderer consumes an explicitly bounded read projection.
       // Never pass this object to the complete-directory configuration client.
       const stations=new Map(),areas=new Map(),equipment=new Map(),calculatedPoints=new Set();let cursor='',first,pageSize=200;
@@ -35,12 +50,14 @@ export function createEquipmentScopeClient(context,fetcher=globalThis.fetch){
           value=await get('catalog',{...fields,limit:pageSize},signal);
         }
         if(!validId(value.revisionId)||!validVersion(value.scopeGraphVersion)||!value.projectionOnly||!value.directory||!['stations','areas','equipment'].every(key=>Array.isArray(value.directory[key])))throw new ScadaApiError(502,'设备运行投影无效。');
-        if(first&&(first.revisionId!==value.revisionId||first.scopeGraphVersion!==value.scopeGraphVersion))throw new ScadaApiError(409,'设备安全版本已变化，请重新加载。');
+        if(value.projectionVersion!==undefined&&!(typeof value.projectionVersion==='string'&&/^[a-f0-9]{64}$/.test(value.projectionVersion)))throw new ScadaApiError(502,'设备目录版本无效。');
+        checkProjectionDeadline(value.projectionValidUntil);
+        if(first&&(first.revisionId!==value.revisionId||first.scopeGraphVersion!==value.scopeGraphVersion||first.projectionVersion!==value.projectionVersion))throw new ScadaApiError(409,'设备安全版本已变化，请重新加载。');
         first ||= value;
         for(const id of value.calculatedPoints||[]){if(!validId(id))throw new ScadaApiError(502,'计算点身份无效。');calculatedPoints.add(id);}
         for(const [list,key,map]of[['stations','stationId',stations],['areas','areaId',areas],['equipment','equipmentId',equipment]])for(const item of value.directory[list]){if(!validId(item[key]))throw new ScadaApiError(502,'设备运行身份无效。');map.set(item[key],item);}
         if(equipment.size>2000)throw new ScadaApiError(503,'设备运行目录超过本轮浏览预算，请缩小范围。');
-        cursor=value.nextCursor;if(!cursor)return {...first,calculatedPoints:[...calculatedPoints],directory:{...first.directory,stations:[...stations.values()],areas:[...areas.values()],equipment:[...equipment.values()]}};
+        cursor=value.nextCursor;if(!cursor)return {...first,projectionValidUntil:value.projectionValidUntil,calculatedPoints:[...calculatedPoints],directory:{...first.directory,stations:[...stations.values()],areas:[...areas.values()],equipment:[...equipment.values()]}};
       }
       throw new ScadaApiError(503,'设备运行目录超过本轮浏览预算，请缩小范围。');
     }

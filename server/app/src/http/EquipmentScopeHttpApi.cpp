@@ -59,6 +59,65 @@ std::optional<QJsonObject> decodeCursor(QStringView value,const QByteArray &key)
     if(!constantTimeEqual(pieces[1].toLatin1(),QMessageAuthenticationCode::hash(bytes,key,QCryptographicHash::Sha256).toHex()))return {};
     const auto doc=QJsonDocument::fromJson(bytes);if(!doc.isObject())return {};return doc.object();
 }
+
+struct DirectoryProjection {
+    QString version;
+    QDateTime validUntil;
+};
+
+DirectoryProjection directoryProjection(const identity::CurrentSessionResult &session,
+    const identity::ScopeGraphStamp &stamp, quint64 directoryRowVersion, const QByteArray &key)
+{
+    const auto &user=session.success->user;
+    const auto &record=session.success->session;
+    const auto now=session.evaluatedAtUtc;
+    DirectoryProjection result;
+    auto rememberBoundary=[&](const QDateTime &boundary){
+        if(boundary.isValid() && boundary>now && (!result.validUntil.isValid() || boundary<result.validUntil))
+            result.validUntil=boundary;
+    };
+    for(const auto &expiry:{record.idleExpiresAtUtc,record.absoluteExpiresAtUtc})
+        if(expiry!=identity::SessionTokenService::noTimeoutMarker())rememberBoundary(expiry);
+
+    bool equipmentGranted=false;
+    QStringList effective;
+    const identity::AuthorizationEvaluator evaluator;
+    for(const auto &binding:session.success->authorization.bindings){
+        if(binding.projectId!=stamp.projectId || binding.subjectId!=user.userId || !binding.enabled ||
+           !binding.permissions.contains("workspace.ops.enter"))continue;
+        const bool devices=binding.permissions.contains("equipment.read"), points=binding.permissions.contains("point.read");
+        if(!devices && !points)continue;
+        rememberBoundary(binding.validFrom);
+        rememberBoundary(binding.validUntil);
+        if(!evaluator.allowsInAnyScope(user.userId,{binding},u"workspace.ops.enter",now))continue;
+        using identity::ScopeType;
+        if(devices && (binding.scopeType==ScopeType::Project || binding.scopeType==ScopeType::Equipment ||
+           ((binding.scopeType==ScopeType::Area || binding.scopeType==ScopeType::Station) &&
+             binding.scopeMatchPolicy==identity::ScopeMatchPolicy::DescendantReadV1)))equipmentGranted=true;
+        QJsonArray values{binding.roleId,int(binding.scopeType),binding.scopeId,int(binding.scopeMatchPolicy),devices,points};
+        effective.append(QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Compact)));
+    }
+    if(!equipmentGranted)return result;
+    effective.sort();
+    QJsonArray fields{"equipment-directory-v1",stamp.projectId,stamp.revisionId,QString::number(stamp.graphVersion),
+        QString::number(stamp.iamVersion),QString::number(directoryRowVersion),user.userId,record.sessionId,
+        QString::number(user.authzVersion),QJsonArray::fromStringList(effective)};
+    const auto bytes=QJsonDocument(fields).toJson(QJsonDocument::Compact);
+    result.version=QString::fromLatin1(QMessageAuthenticationCode::hash(bytes,key,QCryptographicHash::Sha256).toHex());
+    return result;
+}
+
+void fenceProjectionBoundary(transport::HttpResponse &response,const QDateTime &boundary)
+{
+    if(!boundary.isValid())return;
+    auto guard=std::move(response.outboundGuard);
+    response.outboundGuard=[guard=std::move(guard),boundary](const auto &enqueue){
+        bool sent=false;
+        return guard([&]{
+            if(QDateTime::currentDateTimeUtc()<boundary){enqueue();sent=true;}
+        }) && sent;
+    };
+}
 }
 EquipmentScopeHttpApi::EquipmentScopeHttpApi(identity::BoundedAuthenticationWorker&a,AuthenticationHttpPolicy policy,AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider>secrets,std::shared_ptr<ScopeRuntime>runtime,std::function<bool(const project::PublicationTask &)> recoverInstallation)
     :m_auth(a),m_policy(std::move(policy)),m_settings(std::move(settings)),m_secrets(std::move(secrets)),m_runtime(std::move(runtime)),m_recoverInstallation(std::move(recoverInstallation)){m_pool.setMaxThreadCount(2);m_cursorKey.resize(32);for(int i=0;i<32;i+=4){const quint32 random=QRandomGenerator::system()->generate();for(int j=0;j<4;++j)m_cursorKey[i+j]=char((random>>(8*j))&255U);}}
@@ -93,6 +152,31 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
                 return allowed?transport::HttpResponse::json(m_runtime->installation(project)):denied();
             }
             const bool runtime=path.endsWith("/catalog")||path.endsWith("/detail");
+            const bool checkProjection=path.endsWith("/catalog") && input.contains("ifProjectionVersion");
+            const bool equipmentProjection=path.endsWith("/catalog") && input.value("kind").toString("equipment")=="equipment" &&
+                !input.contains("parentId") && !input.contains("q");
+            if(checkProjection && (!keys(input,{"projectId","kind","ifProjectionVersion"}) ||
+                input.value("kind").toString()!="equipment"))return invalid();
+            quint64 directoryRowVersion=0;
+            const auto stamp=runtime?m_runtime->currentEquipmentStamp(project,directoryRowVersion):std::nullopt;
+            if(runtime && !stamp)return publicError(context,503,"EQUIPMENT_SCOPE_CLOSED",QStringLiteral("中心范围尚未就绪，请查看安装状态"));
+            DirectoryProjection projectionProof;
+            if(equipmentProjection){
+                projectionProof=directoryProjection(session,*stamp,directoryRowVersion,m_cursorKey);
+                if(projectionProof.version.isEmpty())return denied();
+            }
+            if(checkProjection){
+                const auto expected=input.value("ifProjectionVersion").toString();
+                if(expected.size()!=64 || !std::all_of(expected.cbegin(),expected.cend(),[](QChar c){
+                    return (c>=u'0' && c<=u'9') || (c>=u'a' && c<=u'f');
+                }))return invalid();
+                auto response=transport::HttpResponse::json({{"schemaVersion",2},{"projectId",project},
+                    {"unchanged",expected==projectionProof.version},
+                    {"projectionValidUntil",projectionProof.validUntil.toUTC().toString(Qt::ISODateWithMs)}});
+                if(!m_runtime->readAccess().protect(response,session,{*stamp}))return unavailable();
+                fenceProjectionBoundary(response,projectionProof.validUntil);
+                return response;
+            }
             if(!runtime&&!projectAllows(session,project,{"project.edit","equipment.read","point.edit"})&&!path.endsWith("/scope-change-confirmations")&&!path.endsWith("/operations")&&!path.endsWith("/scope-installation")&&!(path.endsWith("/scope-change-plans")&&method=="GET"))return denied();
             QString password;if(!m_settings.mysql.allowEmptyPassword){auto secret=m_secrets->resolve(m_settings.mysql.passwordSecretRef);if(!secret.succeeded()||!secret.value)return unavailable();const auto b=secret.value->bytes();password=QString::fromUtf8(b.data(),b.size());}
             persistence::mysql::MySqlProbeConfig config;config.host=m_settings.mysql.host;config.port=m_settings.mysql.port;config.databaseName=m_settings.mysql.databaseName;config.username=m_settings.mysql.username;config.connectOptions=m_settings.mysql.connectOptions;
@@ -181,8 +265,9 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             }
             if(!runtime)return invalid();
             if(!keys(input,path.endsWith("/detail")?QStringList{"projectId","equipmentId"}:QStringList{"projectId","kind","parentId","q","cursor","limit"}))return invalid();
-            const auto stamp=m_runtime->currentStamp(project);if(!stamp)return publicError(context,503,"EQUIPMENT_SCOPE_CLOSED",QStringLiteral("中心范围尚未就绪，请查看安装状态"));
             auto directory=directories.value()->find(project,stamp->revisionId);if(!directory)return failure(context,directory.error());equipment::EquipmentDirectory model;model.projectId=project;
+            if(equipmentProjection && ((directory.value()?directory.value()->rowVersion:0)!=directoryRowVersion || !engineering))
+                return unavailable();
             if(directory.value()&&!equipment::decodeEquipmentDirectory(directory.value()->directoryJson,&model))return unavailable();
             if(!calculations)return unavailable();
             const auto calculationRecord=calculations.value()->find(project,stamp->revisionId);if(!calculationRecord)return failure(context,calculationRecord.error());
@@ -192,7 +277,7 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
                 for(const auto &definition:configuration.definitions)calculationDependencies.insert(definition.pointId,plan->dependencyClosure(definition.pointId));}
             auto allowed=[&](identity::ScopeType type,const QString&id,QStringView permission){
                 const auto resource=m_runtime->resolve(project,type,id);if(!resource)return false;
-                const identity::AuthorizationEvaluator evaluator;const auto now=QDateTime::currentDateTimeUtc();
+                const identity::AuthorizationEvaluator evaluator;const auto now=equipmentProjection?session.evaluatedAtUtc:QDateTime::currentDateTimeUtc();
                 for(const auto &binding:session.success->authorization.bindings){
                     bool dependencies=true;
                     if(type==identity::ScopeType::Point&&calculationDependencies.contains(id))for(const auto &dependency:calculationDependencies[id]){
@@ -237,7 +322,8 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             const auto kind=input.value("kind").toString("equipment");if(!QStringList{"equipment","stations","areas"}.contains(kind))return invalid();QJsonArray selected=kind=="stations"?stations:kind=="areas"?areas:devices;
             const auto key=kind=="stations"?QStringLiteral("stationId"):kind=="areas"?QStringLiteral("areaId"):QStringLiteral("equipmentId");
             QVector<QJsonObject> sorted;for(const auto &v:selected)sorted.append(v.toObject());std::sort(sorted.begin(),sorted.end(),[&](const auto&a,const auto&b){return a.value(key).toString()<b.value(key).toString();});
-            QString after;const auto cursor=input.value("cursor").toString();const auto cursorBase=QJsonObject{{"v",1},{"projectId",project},{"subject",session.success->user.userId},{"purpose","equipment.runtime"},{"kind",kind},{"parentId",parent},{"q",q},{"revisionId",stamp->revisionId},{"authzVersion",QString::number(session.success->user.authzVersion)},{"scopeGraphVersion",QString::number(stamp->graphVersion)},{"iamVersion",QString::number(stamp->iamVersion)}};
+            QString after;const auto cursor=input.value("cursor").toString();auto cursorBase=QJsonObject{{"v",1},{"projectId",project},{"subject",session.success->user.userId},{"purpose","equipment.runtime"},{"kind",kind},{"parentId",parent},{"q",q},{"revisionId",stamp->revisionId},{"authzVersion",QString::number(session.success->user.authzVersion)},{"scopeGraphVersion",QString::number(stamp->graphVersion)},{"iamVersion",QString::number(stamp->iamVersion)}};
+            if(equipmentProjection)cursorBase.insert("projectionVersion",projectionProof.version);
             if(!cursor.isEmpty()){auto decoded=decodeCursor(cursor,m_cursorKey);if(!decoded)return invalid();after=decoded->take("after").toString();if(*decoded!=cursorBase||!equipment::isEquipmentIdentifier(after))return publicError(context,409,"EQUIPMENT_SCOPE_CURSOR_CHANGED",QStringLiteral("目录或授权已变化，请重新加载"));}
             const int maximumPageSize = kind == "equipment" ? 200 : 100;
             int limit=50;if(input.contains("limit")){bool ok=false;limit=input.value("limit").toString().toInt(&ok);if(!ok||limit<1||limit>maximumPageSize)return invalid();}
@@ -252,8 +338,18 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             QJsonArray calculatedPoints;QSet<QString> disclosed;
             for(const auto &device:projection["equipment"].toArray())for(const auto &binding:device.toObject()["pointBindings"].toArray()){
                 const auto id=binding.toObject()["pointId"].toString();if(calculationDependencies.contains(id)&&!disclosed.contains(id)){disclosed.insert(id);calculatedPoints.append(id);}}
-            auto response=transport::HttpResponse::json({{"schemaVersion",2},{"projectId",project},{"revisionId",stamp->revisionId},{"scopeGraphVersion",QString::number(stamp->graphVersion)},{"rowVersion",QString::number(directory.value()?directory.value()->rowVersion:0)},{"items",page},{"directory",projection},{"nextCursor",next},{"projectionOnly",true},{"calculatedPoints",calculatedPoints},{"projectScheme",scheme},{"revisionRowVersion",QString::number(revisionRecord.value()->rowVersion)}});
-            if(!m_runtime->readAccess().protect(response,latest,{*stamp}))return unavailable();return response;
+            QJsonObject body{{"schemaVersion",2},{"projectId",project},{"revisionId",stamp->revisionId},{"scopeGraphVersion",QString::number(stamp->graphVersion)},{"rowVersion",QString::number(directory.value()?directory.value()->rowVersion:0)},{"items",page},{"directory",projection},{"nextCursor",next},{"projectionOnly",true},{"calculatedPoints",calculatedPoints},{"projectScheme",scheme},{"revisionRowVersion",QString::number(revisionRecord.value()->rowVersion)}};
+            if(equipmentProjection){
+                const auto fresh=directoryProjection(latest,*stamp,directoryRowVersion,m_cursorKey);
+                if(fresh.version!=projectionProof.version)return denied();
+                body.insert("projectionVersion",fresh.version);
+                body.insert("projectionValidUntil",fresh.validUntil.toUTC().toString(Qt::ISODateWithMs));
+                projectionProof=fresh;
+            }
+            auto response=transport::HttpResponse::json(body);
+            if(!m_runtime->readAccess().protect(response,latest,{*stamp}))return unavailable();
+            if(equipmentProjection)fenceProjectionBoundary(response,projectionProof.validUntil);
+            return response;
         };
         try{auto response=execute();disableCaching(&response);promise->addResult(std::move(response));}catch(...){promise->addResult(unavailableResponse(context,false));}promise->finish();
     });return future;
