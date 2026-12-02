@@ -107,7 +107,10 @@ export function ScreenRuntime({context}) {
     if(!document||document.scene.collector||!context.visible||!foreground)return;
     setReadings({});setLastUpdated(null);previousReadings.current={};
     return subscribeScene(document.scene,document.revisionId,next=>{
-      const advanced=Object.entries(next).some(([key,item])=>item.confirmed&&item.state!==previousReadings.current[key]?.state);
+      const advanced=Object.entries(next).some(([key,item])=>{
+        const previous=previousReadings.current[key]?.state;
+        return item.confirmed&&(item.state?.point!==previous?.point||item.state?.availability!==previous?.availability);
+      });
       const displayed=advanceMeasurementReadings(previousReadings.current,next);
       previousReadings.current=displayed;setReadings(displayed);if(advanced)setLastUpdated(new Date());
     },error);

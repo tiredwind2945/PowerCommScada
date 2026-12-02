@@ -39,13 +39,12 @@ export function advanceMeasurementReadings(previous, next) {
     const old = previous[key], numeric = measurementValue(reading);
     let trail = [];
     if (numeric !== null) {
-      trail = old?.confirmed && measurementValue(old) !== null ? [...(old.trail || [])] : [];
-      if (old?.state !== reading.state || !trail.length) {
+      trail = old?.confirmed && measurementValue(old) !== null ? old.trail || [] : [];
+      if (old?.state?.point !== reading.state.point || !trail.length) {
         const point = reading.state.point;
-        trail.push({value: numeric, raw: structuredClone(point.value), sourceTime: point.sourceTime ?? null,
-          receivedTime: point.receivedTime ?? null, quality: structuredClone(point.quality)});
+        trail = [...trail.slice(-63), {value: numeric, raw: structuredClone(point.value), sourceTime: point.sourceTime ?? null,
+          receivedTime: point.receivedTime ?? null, quality: structuredClone(point.quality)}];
       }
-      trail = trail.slice(-64);
     }
     result[key] = {...reading, trail};
   }

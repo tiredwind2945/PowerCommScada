@@ -96,14 +96,18 @@ test('invalid roles, properties, meanings, scripts and real bindings in template
   assert.equal(cleared.elements[0].statusBindings, undefined); assert.deepEqual(collectBindings(cleared), []);
 });
 
-test('status-only points enter the real subscription orchestration and denied authorization clears them', async () => {
+test('status-only points enter the real subscription orchestration and denied authorization clears them', () => {
   const e = {...createElement('scCamera'), statusBindings: {alarm: binding('alarm')}};
-  let requested = '', denied, last;
+  let socket, denied, last;
   const stop = subscribeScene(scene(e), 'revision', result => {last = result;}, error => {denied = error;}, {
-    baseUrl: 'http://localhost/', fetch: async url => {requested = url; return {status: 403, ok: false};},
+    baseUrl: 'http://localhost/', WebSocket: class extends EventTarget {
+      constructor(url) {super();this.url=new URL(url);socket=this;}
+      close() {}
+    },
   });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  assert.match(requested, /pointId=alarm/); assert.equal(denied.status, 403);
+  assert.deepEqual(JSON.parse(socket.url.searchParams.get('points')),[{nodeId:'node',pointId:'alarm'}]);
+  socket.dispatchEvent(Object.assign(new Event('close'),{code:1008}));
+  assert.equal(denied.status, 403);
   assert.equal(last[readingKey(binding('alarm'))].state, null);
   assert.equal(last[readingKey(binding('alarm'))].confirmed, false); stop();
 });
