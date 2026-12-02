@@ -51,3 +51,14 @@ find_package(Threads REQUIRED)
 add_executable(powercommscada-realtime-sustained-benchmark realtime_sustained_benchmark.cpp)
 target_link_libraries(powercommscada-realtime-sustained-benchmark PRIVATE
     powercommscada_realtime Qt6::Core Threads::Threads)
+
+# GNU ld lock-step probes are confined to the optional Linux benchmark target.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT BUILD_SHARED_LIBS)
+    add_executable(powercommscada-report-monthly-benchmark report_monthly_benchmark.cpp)
+    target_link_libraries(powercommscada-report-monthly-benchmark PRIVATE powercommscada_persistence_mysql powercommscada_report Qt6::Sql)
+    foreach(symbol IN ITEMS _ZN9QSqlQuery7prepareERK7QString _ZN9QSqlQuery4execEv _ZN9QSqlQuery4nextEv _ZNK9QSqlQuery5valueEi
+            _ZN14powercommscada8realtime14pointStateJsonERKNS0_10PointStateE
+            _ZN14powercommscada7history18HistorySampleCodec6decodeE14QByteArrayViewPNS0_13HistorySampleEP7QString)
+        target_link_options(powercommscada-report-monthly-benchmark PRIVATE "LINKER:--wrap=${symbol}")
+    endforeach()
+endif()

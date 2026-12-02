@@ -1,0 +1,10 @@
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : MySqlReportsTest::initTestCase()
+QINFO  : MySqlReportsTest::capacity() 100k report catalog bounded/search checks passed, elapsed ms 2047
+QINFO  : MySqlReportsTest::capacity() Report capacity seeded points 20 elapsed ms 60328
+QINFO  : MySqlReportsTest::capacity() Report capacity seeded points 40 elapsed ms 552318
+QINFO  : MySqlReportsTest::capacity() Report capacity seeded points 60 elapsed ms 633435
+QINFO  : MySqlReportsTest::capacity() Report capacity seeded points 80 elapsed ms 733359
+QINFO  : MySqlReportsTest::capacity() Report capacity seeded points 100 elapsed ms 835655
+QINFO  : MySqlReportsTest::capacity() Report capacity seed rows 4464000 milliseconds 835655
+Benchmark driver intentionally stopped the legacy seed-only invocation after all 100 source-point transactions committed. The final census is in seed-census.tsv.

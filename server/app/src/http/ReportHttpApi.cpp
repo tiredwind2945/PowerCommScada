@@ -92,7 +92,17 @@ void ReportHttpApi::generate(QJsonObject task,QString token){
  auto writeRow=[&](QJsonObject row){if(++total>report::MaximumRows||deadline.hasExpired())return false;resultBytes+=QJsonDocument(row).toJson(QJsonDocument::Compact).size();if(resultBytes>128*1024*1024)return false;chunk.append(row);all.append(row);return chunk.size()<100||flush();};
  for(auto v:frozen.value()["points"].toArray()){
   auto point=v.toObject();auto id=point["pointId"].toString();report::Reducer reducer(spec,point,generated,writeRow);
-  auto result=source.value()->scan(spec,id,generated.toSecsSinceEpoch(),[&](const report::Sample &sample){return closure(id,sample.evidence)&&reducer.consume(sample);},[&](const QJsonObject &event){auto row=event;row["name"]=point["name"];row["unit"]=point["unit"];return closure(id,row["evidence"].toObject())&&writeRow(row);},checkpoint,quint32(generated.time().msec())*1000000+1);
+  bool acquiredPointIncluded=false;
+  auto consumeSample=[&](const report::Sample &sample){
+   if(sample.makeAcquiredEvidence){
+    // An acquired sample contains exactly its indexed point. Its validated
+    // source cannot contribute another point to the authorization closure.
+    if(!acquiredPointIncluded && !closure(id,QJsonObject{{"pointId",id}}))return false;
+    acquiredPointIncluded=true;
+   }else if(!closure(id,sample.evidence))return false;
+   return reducer.consume(sample);
+  };
+  auto result=source.value()->scan(spec,id,generated.toSecsSinceEpoch(),consumeSample,[&](const QJsonObject &event){auto row=event;row["name"]=point["name"];row["unit"]=point["unit"];return closure(id,row["evidence"].toObject())&&writeRow(row);},checkpoint,quint32(generated.time().msec())*1000000+1,Repo::EvidenceMode::Deferred);
   if(!result){fail(deadline.hasExpired()?"REPORT_TIME_BUDGET":result.error().diagnosticCode);return;}if((spec.kind=="hourly"||spec.kind=="statistics")&&!reducer.finish()){fail("REPORT_RESULT_BUDGET");return;}
  }
  if(!flush()||!checkpoint()){fail(deadline.hasExpired()?"REPORT_TIME_BUDGET":"REPORT_CANCELLED_OR_REVOKED");return;}task["closures"]=closures;task["rowCount"]=total;

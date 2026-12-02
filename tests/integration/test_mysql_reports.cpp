@@ -3,6 +3,7 @@
 #include "powercommscada/alarm/AlarmEventRecovery.h"
 #include "powercommscada/persistence/mysql/MySqlHistoryRetentionRepository.h"
 #include <QElapsedTimer>
+#include <QUuid>
 #include <QFile>
 #include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
 #include "powercommscada/persistence/mysql/MySqlEventHistorySampleRepository.h"
@@ -39,7 +40,19 @@ class MySqlReportsTest:public QObject {
 
  MySqlProbeConfig config;QSqlDatabase sql;
 private slots:
- void initTestCase(){const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_reports_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable report MySQL required");config.host="127.0.0.1";config.port=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT");config.databaseName=database;config.username="root";config.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60";auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="report-test";options.backupConfirmed=true;auto applied=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode));QCOMPARE(applied.value().versionAfter,quint64(migrations.value().last().logicalVersion));sql=QSqlDatabase::addDatabase("QMYSQL","report-test");sql.setHostName(config.host);sql.setPort(config.port);sql.setDatabaseName(database);QVERIFY(sql.open("root",{}));QSqlQuery q(sql);
+ void initTestCase(){const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_reports_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable report MySQL required");config.host="127.0.0.1";config.port=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT");config.databaseName=database;config.username="root";config.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60";
+  // The dense HTTP probe reopens only the isolated seed instance. It neither
+  // migrates the database nor seeds another project before measuring.
+  const auto monthlyServer=qEnvironmentVariable("POWERCOMMSCADA_REPORT_HTTP_DATASET_UUID");
+  if (!monthlyServer.isEmpty()) {
+   sql=QSqlDatabase::addDatabase("QMYSQL","report-test");
+   sql.setHostName(config.host);sql.setPort(config.port);sql.setDatabaseName(database);
+   QVERIFY(sql.open("root",{}));
+   QSqlQuery server(sql);QVERIFY(server.exec("SELECT @@server_uuid"));QVERIFY(server.next());
+   QCOMPARE(server.value(0).toString(),monthlyServer);
+   return;
+  }
+  auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="report-test";options.backupConfirmed=true;auto applied=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode));QCOMPARE(applied.value().versionAfter,quint64(migrations.value().last().logicalVersion));sql=QSqlDatabase::addDatabase("QMYSQL","report-test");sql.setHostName(config.host);sql.setPort(config.port);sql.setDatabaseName(database);QVERIFY(sql.open("root",{}));QSqlQuery q(sql);
  QVERIFY2(q.exec("INSERT INTO projects(project_id,name,project_status,row_version,created_at,updated_at) VALUES('report-p','报表测试','pending_activation',1,NOW(),NOW())"),qPrintable(q.lastError().text()));
  QVERIFY2(q.exec("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('report-r','report-p',1,'published','reports',1,NOW(),NOW())"),qPrintable(q.lastError().text()));QVERIFY(q.exec("UPDATE projects SET active_revision_id='report-r',project_status='active' WHERE project_id='report-p'"));
  QVERIFY2(q.exec("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at) VALUES('report-r','p1','analog','电压','kV',1,NOW(),NOW())"),qPrintable(q.lastError().text()));
@@ -110,11 +123,47 @@ private slots:
  }
  void httpLifecycleAndRevocation(){
   // Exercise generation/download/print/revocation using an auxiliary project.
+  const bool monthly = !qEnvironmentVariableIsEmpty("POWERCOMMSCADA_REPORT_HTTP_DATASET_UUID");
+  if (!monthly) {
   QSqlQuery setupQuery(sql);auto auxiliarySetup=project::emptyEngineeringSetup(u"report-p",u"auxiliary");auxiliarySetup["historyRecordingEnabled"]=true;
   setupQuery.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id='report-r'");setupQuery.addBindValue(QJsonDocument(auxiliarySetup).toJson(QJsonDocument::Compact));QVERIFY(setupQuery.exec());
+  }
   auto state=std::make_shared<AuthState>();auto now=QDateTime::currentDateTimeUtc();state->user.userId="report-user";state->user.username="admin";state->user.normalizedUsername="admin";state->user.displayName="测试";state->user.authzVersion=1;state->user.rowVersion=1;state->user.createdAtUtc=now;state->user.updatedAtUtc=now;auto issued=identity::SessionTokenService{}.issue(state->user,now);QVERIFY(issued);state->issued=*issued;identity::RoleBinding binding;binding.subjectId=state->user.userId;binding.roleId="report-role";binding.projectId="report-p";binding.scopeType=identity::ScopeType::Project;binding.scopeId="report-p";binding.permissions={"workspace.ops.enter","history.read","history.export","alarm.read","alarm.export","event.read","event.export"};state->grants={1,{binding}};
  identity::BoundedAuthenticationWorker auth([state](QString *){return std::make_unique<Auth>(state);});QVERIFY(auth.start());app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.mysql.host=config.host;settings.mysql.port=config.port;settings.mysql.databaseName=config.databaseName;settings.mysql.username=config.username;settings.mysql.allowEmptyPassword=true;app::AuthenticationHttpPolicy policy;policy.allowedOrigins.insert("https://report.test");app::ReportHttpApi api(auth,policy,settings,std::make_shared<app::EnvironmentSecretProvider>());
  auto call=[&](QString method,QString path,QJsonObject body={},QString query={}){transport::HttpRequest request;request.method=method;request.path=path;request.query=query;request.headers={{"cookie",QString::fromLatin1(app::session_http::kSessionCookieName)+"="+state->issued.rawToken},{"origin","https://report.test"},{"content-type","application/json"},{"x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(state->issued.rawToken.toLatin1()))}};if(method=="POST")request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);auto f=api.handle(request);f.waitForFinished();return f.result();};
+ if (monthly) {
+  const auto operation = QStringLiteral("monthly-http-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+  QStringList points;
+  for (int i = 0; i < 100; ++i) points.append(QString("scale-%1").arg(i, 6, 10, QChar('0')));
+  const report::Request spec{"report-p", operation, "hourly", QDate(2026,10,1), QDate(2026,10,31), points, 5};
+  auto body = report::requestJson(spec);
+  body["action"] = "create";
+  const QString query = "projectId=report-p&operationId=" + operation;
+  QElapsedTimer timer;timer.start();
+  const auto submitted = call("POST","/api/v1/reports",body);
+  QVERIFY2(submitted.status == 200, submitted.body.constData());
+  QJsonObject task;
+  // Poll the stored task once a second. The worker retains its own 120 s deadline.
+  do {
+   const auto response = call("GET","/api/v1/reports/task",{},query);
+   QVERIFY2(response.status == 200, response.body.constData());
+   task = QJsonDocument::fromJson(response.body).object();
+   if (task["state"] != "queued" && task["state"] != "running") break;
+   QTest::qWait(1000);
+  } while (timer.elapsed() < 150000);
+  QJsonObject measurement{{"operation",operation},{"state",task["state"]},{"errorCode",task["errorCode"]},
+   {"observedMillis",timer.elapsed()},{"elapsedMillis",task["elapsedMillis"]},{"rowCount",task["rowCount"]},
+   {"scannedRows",task["scannedRows"]},{"readBytes",task["readBytes"]}};
+  qInfo().noquote() << "MONTHLY_HTTP" << QJsonDocument(measurement).toJson(QJsonDocument::Compact);
+  QVERIFY2(task["state"] == "completed", qPrintable(task["errorCode"].toString()));
+  QCOMPARE(task["rowCount"].toInt(),74400);
+  QCOMPARE(task["scannedRows"].toString().toLongLong(),4464000);
+  QVERIFY(task["elapsedMillis"].toString().toInt()<=120000);
+  const auto lastPage = call("GET","/api/v1/reports/rows",{},query+"&offset=74300");
+  QVERIFY2(lastPage.status == 200, lastPage.body.constData());
+  QCOMPARE(QJsonDocument::fromJson(lastPage.body).object()["rows"].toArray().size(),100);
+  return;
+ }
  auto catalog=call("GET","/api/v1/reports/catalog",{},"projectId=report-p&kind=hourly");QVERIFY2(catalog.status==200,catalog.body.constData());QCOMPARE(QJsonDocument::fromJson(catalog.body).object()["points"].toArray().size(),1);
  auto selectedCatalog=call("GET","/api/v1/reports/catalog",{},"projectId=report-p&kind=hourly&selected=1");QVERIFY2(selectedCatalog.status==200,selectedCatalog.body.constData());QVERIFY(QJsonDocument::fromJson(selectedCatalog.body).object()["points"].toArray()[0].toObject()["historySelected"].toBool());
  QCOMPARE(call("GET","/api/v1/reports/catalog",{},"projectId=report-p&kind=hourly&selected=invalid").status,400);
@@ -153,7 +202,9 @@ private slots:
    for(int minute=0;minute<31*1440;){QStringList placeholders;QVariantList binds;for(int n=0;n<500&&minute<31*1440;++n,++minute){sample.sequence=quint64(point)*31*1440+minute+1;sample.point.receivedTime={start+minute*60,0};sample.point.value=qint64(minute);QByteArray raw;QVERIFY(history::HistorySampleCodec::encode(sample,&raw));placeholders.append("('report-p','scale-node','scale-instance','scale-stream',1,?,'report-r',?,?,0,?)");binds.append(QString::number(sample.sequence));binds.append(sample.point.pointId);binds.append(sample.point.receivedTime.seconds);binds.append(raw);}q.prepare("INSERT INTO history_samples(project_id,node_id,instance_id,stream_id,session_epoch,sequence,config_revision,point_id,received_seconds,received_nanos,sample_bytes) VALUES "+placeholders.join(','));for(const auto &v:binds)q.addBindValue(v);QVERIFY2(q.exec(),qPrintable(q.lastError().text()));}
    QVERIFY(sql.commit());if(point%20==19)qInfo()<<"Report capacity seeded points"<<point+1<<"elapsed ms"<<timer.elapsed();
   }
-  qInfo()<<"Report capacity seed rows"<<4464000<<"milliseconds"<<timer.elapsed();timer.restart();auto source=MySqlReportRepository::connect(config,{});QVERIFY(source);QVERIFY(source.value()->beginSnapshot());auto frozen=source.value()->freeze(request);QVERIFY(frozen);QJsonArray rows;bool stopped=false;QString code;
+  qInfo()<<"Report capacity seed rows"<<4464000<<"milliseconds"<<timer.elapsed();
+  if(qEnvironmentVariableIntValue("POWERCOMMSCADA_REPORT_SEED_ONLY")==1)return;
+  timer.restart();auto source=MySqlReportRepository::connect(config,{});QVERIFY(source);QVERIFY(source.value()->beginSnapshot());auto frozen=source.value()->freeze(request);QVERIFY(frozen);QJsonArray rows;bool stopped=false;QString code;
   for(auto item:frozen.value()["points"].toArray()){auto point=item.toObject();report::Reducer reducer(request,point,QDateTime::fromSecsSinceEpoch(start+31*86400,Qt::UTC),[&](const auto &r){rows.append(r);return rows.size()<=100000;});auto result=source.value()->scan(request,point["pointId"].toString(),start+31*86400,[&](const auto &s){return reducer.consume(s);},[](const auto &){return true;},[&]{return timer.elapsed()<120000;});if(!result){stopped=true;code=result.error().diagnosticCode;break;}QVERIFY(reducer.finish());}
   QFile memory("/proc/self/status");if(memory.open(QIODevice::ReadOnly))for(const auto &line:memory.readAll().split('\n'))if(line.startsWith("VmHWM:"))qInfo()<<"Report capacity peak process memory"<<line;
   qInfo()<<"Report capacity scan rows"<<source.value()->scannedRows()<<"bytes"<<source.value()->scannedBytes()<<"elapsed ms"<<timer.elapsed()<<"result rows"<<rows.size()<<"stopped"<<stopped<<code;

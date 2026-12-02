@@ -1,0 +1,39 @@
+{
+  "measurement": {
+    "elapsedMillis": null,
+    "errorCode": "REPORT_TIME_BUDGET",
+    "observedMillis": 121001,
+    "operation": "monthly-http-46364ca0-6919-403c-bfc6-ff2ab9b6a3fb",
+    "readBytes": null,
+    "rowCount": 0,
+    "scannedRows": null,
+    "state": "failed"
+  },
+  "exit": 1,
+  "executableSha256": "afbb8ff290f51662d10f35228a1179bf56b1adb6227775a0c9e0cc4f750d6e88",
+  "warmSeconds": 7.844409248325974,
+  "warmRows": 4464000,
+  "warmBytes": 1546785792,
+  "wallSeconds": 121.13741187518463,
+  "bufferDelta": {
+    "Innodb_buffer_pool_read_requests": 13610764,
+    "Innodb_buffer_pool_reads": 31540
+  },
+  "tableDeltas": {
+    "history_samples": {
+      "fetch": 3575674,
+      "fetchPs": 11244286766874,
+      "insert": 0
+    },
+    "calculated_history_samples": {
+      "fetch": 80,
+      "fetchPs": 259642908,
+      "insert": 0
+    },
+    "report_chunks": {
+      "fetch": 595,
+      "fetchPs": 5084417646,
+      "insert": 594
+    }
+  }
+}

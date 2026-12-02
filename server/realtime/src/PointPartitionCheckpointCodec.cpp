@@ -1,4 +1,5 @@
 #include "powercommscada/realtime/PointPartitionCheckpointCodec.h"
+#include "PointPartitionValidation_p.h"
 
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -166,18 +167,12 @@ bool readPoint(QDataStream &stream, PointState *point)
     return stream.status() == QDataStream::Ok;
 }
 
-bool validSnapshot(const PointPartitionSnapshot &snapshot)
-{
-    PointPartitionStore validator;
-    return validator.restoreStale(snapshot);
-}
-
 }  // namespace
 
 bool PointPartitionCheckpointCodec::encode(
     const PointPartitionSnapshot &snapshot, QByteArray *bytes, QString *error)
 {
-    if (!bytes || !validSnapshot(snapshot))
+    if (!bytes || !validPointPartitionSnapshot(snapshot))
         return fail(u"检查点快照无效", error);
     QByteArray body;
     QDataStream stream(&body, QIODevice::WriteOnly);
@@ -226,15 +221,14 @@ bool PointPartitionCheckpointCodec::decode(
 {
     if (!snapshot || bytes.size() <= HeaderBytes || bytes.size() > MaximumBytes)
         return fail(u"检查点载荷大小无效", error);
-    const QByteArray frame = bytes.toByteArray();
-    const bool coverage = frame.left(8) == QByteArray(CoverageMagic, 8);
-    if (!coverage && frame.left(8) != QByteArray(Magic, 8))
+    const bool coverage = bytes.first(8) == QByteArrayView(CoverageMagic, 8);
+    if (!coverage && bytes.first(8) != QByteArrayView(Magic, 8))
         return fail(u"检查点版本无效", error);
-    QByteArray body = frame.mid(HeaderBytes);
-    if (frame.mid(8, 32)
-        != QCryptographicHash::hash(body, QCryptographicHash::Sha256))
+    const auto bodyView = bytes.sliced(HeaderBytes);
+    if (bytes.sliced(8, 32) != QByteArrayView(QCryptographicHash::hash(bodyView, QCryptographicHash::Sha256)))
         return fail(u"检查点摘要不匹配", error);
-    QDataStream stream(&body, QIODevice::ReadOnly);
+    const auto body = QByteArray::fromRawData(bodyView.data(),bodyView.size());
+    QDataStream stream(body);
     configure(&stream);
     PointPartitionSnapshot result;
     quint8 exhausted = 0;
@@ -296,7 +290,7 @@ bool PointPartitionCheckpointCodec::decode(
         result.coverage = std::move(directory);
     }
     if (stream.status() != QDataStream::Ok || !stream.atEnd()
-        || !validSnapshot(result))
+        || !validPointPartitionSnapshot(result))
         return fail(u"检查点内容无效", error);
     result.availability = PartitionAvailability::Stale;
     *snapshot = std::move(result);

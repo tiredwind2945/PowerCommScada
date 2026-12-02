@@ -1,0 +1,6 @@
+points=5 elapsed_ms=2777 decode_ms=945.4 sql_exec_ms=635.2
+points=20 elapsed_ms=11394 decode_ms=3884.0 sql_exec_ms=2832.6
+points=40 elapsed_ms=23241 decode_ms=8032.6 sql_exec_ms=5940.8
+points=60 elapsed_ms=34633 decode_ms=12212.7 sql_exec_ms=9064.8
+points=80 elapsed_ms=46195 decode_ms=16433.3 sql_exec_ms=12290.7
+points=100 elapsed_ms=57574 decode_ms=20600.0 sql_exec_ms=15308.7

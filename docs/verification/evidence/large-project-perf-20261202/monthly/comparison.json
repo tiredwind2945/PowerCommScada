@@ -1,0 +1,57 @@
+{
+  "sourceRows": 4464000,
+  "sourceBytes": 1546785792,
+  "rows": 74400,
+  "verifiedValuesAndSampleSequences": 74400,
+  "sha256Rows": "f71cd87933857df3cf76c24cd05e5f6bce4c035110e5908d57bd68fe514dcdb3",
+  "xlsxBytes": 7591452,
+  "sha256Xlsx": "99cd8528b53045d9739bf31b097b54a8a0212909ebaddca2674c0c1ca08ccdb2",
+  "matching": {
+    "scannedRows": true,
+    "scannedBytes": true,
+    "emittedRowsIncludingIntermediate": true,
+    "verifiedHourlyValuesAndSourceSequences": true,
+    "resultRowsSha256": true,
+    "workbookBytes": true,
+    "workbookSha256": true
+  },
+  "baseline": {
+    "prepareExecNextColumnsMs": 21871.681166,
+    "decodeMs": 34142.229807,
+    "pointJsonDuringScanMs": 18382.125033,
+    "mergeNormalizationRemainingMs": 23422.936575,
+    "reduceEmitIncludingChunkPersistenceMs": 16969.94295,
+    "chunkPersistMs": 14809.778212,
+    "xlsxMs": 3097.132387,
+    "generateThroughXlsxMs": 117953,
+    "generateThroughFinalTaskCommitMs": 118821,
+    "peakRssKiB": 663916,
+    "historyTableFetch": 4472900
+  },
+  "candidate": {
+    "prepareExecNextColumnsMs": 18938.925908,
+    "decodeMs": 20600.048598,
+    "pointJsonDuringScanMs": 0,
+    "mergeNormalizationRemainingMs": 7755.826284,
+    "reduceEmitIncludingChunkPersistenceMs": 10223.647591,
+    "chunkPersistMs": 7994.10579,
+    "xlsxMs": 3124.82315,
+    "generateThroughXlsxMs": 60699,
+    "generateThroughFinalTaskCommitMs": 61504,
+    "peakRssKiB": 689392,
+    "historyTableFetch": 4472900
+  },
+  "changePercent": {
+    "prepareExecNextColumnsMs": -13.41,
+    "decodeMs": -39.66,
+    "pointJsonDuringScanMs": -100.0,
+    "mergeNormalizationRemainingMs": -66.89,
+    "reduceEmitIncludingChunkPersistenceMs": -39.75,
+    "chunkPersistMs": -46.02,
+    "xlsxMs": 0.89,
+    "generateThroughXlsxMs": -48.54,
+    "generateThroughFinalTaskCommitMs": -48.24,
+    "peakRssKiB": 3.84,
+    "historyTableFetch": 0.0
+  }
+}

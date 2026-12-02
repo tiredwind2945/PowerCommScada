@@ -73,3 +73,19 @@ python3 tests/acceptance/run_realtime_sustained.py \
 工具按绝对时间开放环计划给定速率，来不及处理时显式计拒绝或待排空，不通过放慢输入隐藏积压。按固定分区属主设1/4写线程和2个并发读者，混合bool/double/int64/精确uint64并校验全部点与旧视图。写线程并行只是组件候选模型，不代表当前生产Ingress已并行化；积压是虚拟计划，不是实际TLS接收载荷队列。
 
 结果分开记录稳态/排空、批次计划释放到完成/apply延迟、每批最早点的拼批等待、每秒窗口、RSS及计数守恒。`scheduledToApplied`按点数加权但起点是整批计划释放，不含拼批等待；`batchEarliestPointAssemblyWait`单列每批最早点的计划等待，不能把前者称作逐点产生到完成。`complete/validated=true`表示证据完成且语义通过；`capacityTargetMet=false`仍是有效的过载/延迟超标证据，runner不会把它冒充达标。20ms门槛只用于批次释放到完成，另要求各读者实际跨写验证、在排空期限内完成；`systemAcceptance`恒false。`--help`列出资源上限，普通CTest只验证证据核验器，不自动运行负载。
+
+### Release 高密度月报
+
+Linux GNU 工具链打开 `POWERCOMMSCADA_BUILD_TESTS` 和 `POWERCOMMSCADA_BUILD_CAPACITY_BENCHMARKS`。保留优化前构建的月报探针，再构建优化后的同名探针和 `powercommscada_integration_mysql_reports`。
+
+```bash
+python3 tests/acceptance/run_monthly_report_capacity.py \
+  --seed <Release集成测试目录>/powercommscada_integration_mysql_reports \
+  --baseline <原Release性能目录>/powercommscada-report-monthly-benchmark \
+  --candidate <新Release性能目录>/powercommscada-report-monthly-benchmark \
+  --output <新的结果目录>
+```
+
+运行器新建 MySQL 8，100 个点在 31 天内各产生每分钟一个整数样本，共 4,464,000 条。两份二进制共用同一份历史。120 秒为仓储到工作簿的计时窗口，超时后单列诊断全量运行。每次运行记录 SQL 准备/缓冲读取/游标和驱动取列、点值 JSON 构造、历史载荷解码、聚合、100 行批次写入、XLSX、MySQL 表计数及可用语句摘要。聚合时间包含其中的写入，剩余时间包含取列后的类型转换、交叉校验、来源归并和证据转换。最终行摘要和固定生成时刻的工作簿摘要用于比较，诊断耗时及中间行数均单列。正式 HTTP 任务的授权复核、计算依赖收集和 120 秒超时需另外用 HTTP 入口衡量。
+
+需要同库测正式 HTTP 任务时，同一命令增加 `--http-baseline <原Release集成测试>` 和 `--http-candidate <新Release集成测试>`，两份文件均为支持 `POWERCOMMSCADA_REPORT_HTTP_DATASET_UUID` 的 `powercommscada_integration_mysql_reports`。运行器在隔离实例里调用正式提交与任务查询处理器，记录原版超时或完成、候选终态与提交至读到终态的时间。身份后端采用测试会话，工作线程使用生产期限和实际 MySQL。

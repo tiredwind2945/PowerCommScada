@@ -8,7 +8,9 @@ QJsonObject instant(const realtime::UtcInstant &time)
             {QStringLiteral("nanos"), static_cast<int>(time.nanos)}};
 }
 
-QJsonObject value(const realtime::TypedValue &input)
+}  // namespace
+
+QJsonObject pointValueJson(const realtime::TypedValue &input)
 {
     return std::visit([](const auto &item) -> QJsonObject {
         using T = std::decay_t<decltype(item)>;
@@ -41,7 +43,6 @@ QJsonObject value(const realtime::TypedValue &input)
     }, input);
 }
 
-}
 QJsonObject pointStateJson(const realtime::PointState &point)
 {
     const char *validity[] = {"good", "suspect", "bad"};
@@ -69,7 +70,7 @@ QJsonObject pointStateJson(const realtime::PointState &point)
             {QStringLiteral("bindingId"), point.bindingId},
             {QStringLiteral("channelId"), point.channelId},
             {QStringLiteral("sourceGeneration"), QString::number(point.sourceGeneration)},
-            {QStringLiteral("value"), value(point.value)},
+            {QStringLiteral("value"), pointValueJson(point.value)},
             {QStringLiteral("quality"), quality},
             {QStringLiteral("sourceTime"), sourceTime},
             {QStringLiteral("receivedTime"), instant(point.receivedTime)}};

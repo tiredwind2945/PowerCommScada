@@ -1,0 +1,7 @@
+{
+  "serverUuidMatched": true,
+  "isolatedMysqldStopped": true,
+  "privateSocketRemoved": true,
+  "temporaryDatabaseDirectoryRemoved": true,
+  "productionInstanceUsed": false
+}

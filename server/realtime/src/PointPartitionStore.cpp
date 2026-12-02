@@ -1,4 +1,5 @@
 #include "powercommscada/realtime/PointPartitionStore.h"
+#include "PointPartitionValidation_p.h"
 
 #include <QReadLocker>
 #include <QRegularExpression>
@@ -94,8 +95,12 @@ bool validPointAvailability(PointAvailability value)
     return value >= PointAvailability::Current && value <= PointAvailability::AwaitingBaseline;
 }
 
-bool validSnapshot(const PointPartitionSnapshot &candidate)
+}  // namespace
+
+bool validPointPartitionSnapshot(const PointPartitionSnapshot &candidate)
 {
+    static_assert(PointPartitionStore::MaximumPoints <=
+                  PointPartitionStore::MaximumResidentPages * PointPartitionStore::SlotsPerPage);
     if (!validIdentity(candidate.identity) || !stableId(candidate.snapshotId)
         || candidate.sessionEpoch == 0
         || candidate.points.size() > PointPartitionStore::MaximumPoints
@@ -148,8 +153,6 @@ bool validSnapshot(const PointPartitionSnapshot &candidate)
     }
     return true;
 }
-
-}  // namespace
 
 namespace detail {
 struct PointPartitionBudget {
@@ -414,7 +417,7 @@ bool PointPartitionStore::installResynchronizedSnapshot(PointPartitionSnapshot c
 
 bool PointPartitionStore::install(PointPartitionSnapshot candidate, bool partitionResync, QString *error)
 {
-    if (!validSnapshot(candidate) || candidate.sequenceExhausted
+    if (!validPointPartitionSnapshot(candidate) || candidate.sequenceExhausted
         || candidate.availability != PartitionAvailability::Current)
         return fail(u"实时分区快照身份或容量无效", error);
     QWriteLocker lock(&m_lock);
@@ -450,7 +453,7 @@ bool PointPartitionStore::install(PointPartitionSnapshot candidate, bool partiti
 
 bool PointPartitionStore::restoreStale(PointPartitionSnapshot candidate, QString *error)
 {
-    if (!validSnapshot(candidate)) return fail(u"恢复快照身份、点值或容量无效", error);
+    if (!validPointPartitionSnapshot(candidate)) return fail(u"恢复快照身份、点值或容量无效", error);
     candidate.availability = PartitionAvailability::Stale; candidate.sessionEpoch = 0;
     QWriteLocker lock(&m_lock);
     if (m_state) return fail(u"恢复快照只能装入空分区", error);

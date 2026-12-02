@@ -1,0 +1,64 @@
+{
+  "host": "Linux-6.8.0-147-generic-x86_64-with-glibc2.39",
+  "logicalCpuCount": 16,
+  "cpuModel": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics",
+  "memoryTotal": "MemTotal:       31931020 kB",
+  "buildType": "Release",
+  "cxxFlags": "-O3 -DNDEBUG",
+  "compiler": "13.3.0",
+  "qt": "6.10.0",
+  "mysql": "8.0.46",
+  "innodbBufferPoolBytes": 2147483648,
+  "flushLogAtTrxCommit": 1,
+  "binlog": false,
+  "schema": "new disposable MySQL 8",
+  "payloadSource": "Original 100 analog points from the existing 100000-point report fixture, integers 0..44639 in minute order, source sequence = pointIndex * 44640 + minute + 1, receivedTime = UTC+8 2026-10-01 midnight + minute*60. Same immutable input for every timing.",
+  "productionHttpAcceptance": false,
+  "baselineSources": {
+    "server/app/src/http/ReportHttpApi.cpp": {
+      "saved": "6d3d48ab991a4f5f384e772327f7a96c6050e07ab988c71be3ba9d05ab384a18",
+      "donor": "6d3d48ab991a4f5f384e772327f7a96c6050e07ab988c71be3ba9d05ab384a18",
+      "donorMatches": true
+    },
+    "server/persistence/adapters/mysql/src/repositories/MySqlReportRepository.cpp": {
+      "saved": "82d1206d5a66dbf7359598f50c1ab384ef814dbc92cb037883a0afd9e30ec836",
+      "donor": "82d1206d5a66dbf7359598f50c1ab384ef814dbc92cb037883a0afd9e30ec836",
+      "donorMatches": true
+    },
+    "server/history/src/HistorySample.cpp": {
+      "saved": "417fc3301640714935b94bb3eb208727490c2b0a9fd6ae99d783207d54873858",
+      "donor": "417fc3301640714935b94bb3eb208727490c2b0a9fd6ae99d783207d54873858",
+      "donorMatches": true
+    },
+    "server/realtime/src/PointPartitionCheckpointCodec.cpp": {
+      "saved": "4fcae519680fd42addff393c5a8516c27cb94ded8194f63c14a1d9355f6b1d85",
+      "donor": "4fcae519680fd42addff393c5a8516c27cb94ded8194f63c14a1d9355f6b1d85",
+      "donorMatches": true
+    },
+    "server/realtime/src/PointPartitionStore.cpp": {
+      "saved": "2559503b2b72ad904a08f9b10d8e6f3d6395dc01b30638c1792f752c5c464079",
+      "donor": "2559503b2b72ad904a08f9b10d8e6f3d6395dc01b30638c1792f752c5c464079",
+      "donorMatches": true
+    },
+    "tests/integration/test_mysql_reports.cpp": {
+      "saved": "97817441ccff3828ed2fbab4fc567e8eddeb3ca132775d4aa374262334e192d1",
+      "donor": "97817441ccff3828ed2fbab4fc567e8eddeb3ca132775d4aa374262334e192d1",
+      "donorMatches": true
+    }
+  },
+  "seedBinarySha256": "2d036948a2da0ea3e603a9c578bbd9a7f52b48fc8dff746d782180462f00d566",
+  "candidateSha256": {
+    "server/realtime/src/PointPartitionCheckpointCodec.cpp": "3c3bc012fe4f85f6ff7220fa7368d3c5a263cf97b187204e980f902c3577d407",
+    "server/realtime/src/PointPartitionStore.cpp": "a25b87218a4ab037f795c6527c9b77f6b5bea108de22588b2b69966d78be7e11",
+    "server/realtime/src/PointPartitionValidation_p.h": "b0983baec4862498ee21358a81f47e1b8f58708524abf9022ad16f5bff6522fd",
+    "server/persistence/adapters/mysql/src/repositories/MySqlReportRepository.cpp": "32c02ce84256684aca5dc046f0f544d78a9de39433e13dbc567f3cf44318c3b2",
+    "server/persistence/adapters/mysql/include/powercommscada/persistence/mysql/MySqlReportRepository.h": "a97a09d337f15fcbfe5622326b6fe6ea5c3abf94036b5b4d0d060c90aa8af6f1",
+    "server/report/src/Report.cpp": "6ae0a215739e3718da83cb9e9018e4115dd49f984d8d5865c39cda521f3c564b",
+    "server/report/include/powercommscada/report/Report.h": "3365e4a1d9979401f6f73b8071896e78a878adb224a30af95170584814b61a92",
+    "server/app/src/http/ReportHttpApi.cpp": "16ec5bd76e47bdbdc658deb800b75b7370e3af87f6fdd3bc6c290a49b66acf68",
+    "server/realtime/src/PointStateJson.cpp": "f0ebcaa32712beee0651c6b600a2b62541b90a16abac93c94854f2ba907327b2",
+    "server/realtime/include/powercommscada/realtime/PointStateJson.h": "2ba0aa1580fcc152fc066f5a61c7ae19b083621df986ae729986fb5a9e706155"
+  },
+  "benchmarkSourceSha256": "af5bd9862ba01547fde78adf8417430ca06934f42fd3a1c58e41c1accf130d32",
+  "probeOverhead": "GNU ld wraps prepare(), buffered exec(), next(), result column retrieval, HistorySampleCodec::decode and realtime::pointStateJson. All figures include probe overhead. Actual HTTP task is independent."
+}

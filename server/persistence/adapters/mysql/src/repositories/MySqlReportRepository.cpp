@@ -25,6 +25,12 @@ QByteArray bytes(QJsonObject o){return QJsonDocument(o).toJson(QJsonDocument::Co
 QString hash(QByteArray b){return QString::fromLatin1(QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex());}
 DbError failure(DbErrorCode c=DbErrorCode::Unavailable,QString d="REPORT_STORAGE_FAILED"){return {c,QStringLiteral("报表操作未完成，请查询原任务"),d,false};}
 bool exec(QSqlQuery &q,QString sql,QVariantList values={}){q.prepare(sql);for(auto &v:values)q.addBindValue(v);return q.exec();}
+QJsonObject acquiredReportEvidence(const history::HistorySample &sample,const QString &unit,QJsonObject point)
+{
+ return {{"nodeId",sample.identity.nodeId},{"instanceId",sample.identity.instanceId},{"streamId",sample.identity.streamId},
+     {"configRevision",sample.identity.configRevision},{"sessionEpoch",QString::number(sample.sessionEpoch)},
+     {"sequence",QString::number(sample.sequence)},{"point",point},{"unit",unit}};
+}
 }
 class MySqlReportRepository::Impl:public event_storage::Connection {
 public:std::unique_ptr<MySqlHistoryRetentionRepository> retention;QString pinId;
@@ -88,7 +94,7 @@ DbResult<QJsonObject> MySqlReportRepository::freeze(const report::Request &r){us
  if(!exec(q,"SELECT record_bytes FROM history_retention_heads WHERE project_id=? AND point_id=? AND kind=?",{r.projectId,id,r.kind=="soe"?"soe":"history"}))return R::failure(failure());if(q.next()){history::HistoryRetentionRecord record;if(!history::decodeHistoryRetentionRecord(q.value(0).toByteArray(),&record)||record.tableKind!="head"||record.projectId!=r.projectId||record.pointId!=id)return R::failure(failure(DbErrorCode::InvalidData));auto head=record.payload;p["retention"]=head;if(head["retainedFrom"].isObject()){p["retainedFrom"]=head["retainedFrom"].toObject()["seconds"];p["retainedNanos"]=head["retainedFrom"].toObject()["nanos"];}}
  points.append(p);}frozen["points"]=points;frozen["closures"]=closures;return R::success(frozen);
 }
-DbResult<void> MySqlReportRepository::scan(const report::Request &r,QString point,qint64 cutoff,Consumer consume,EventConsumer event,std::function<bool()> checkpoint,quint32 cutoffNanos){using R=DbResult<void>;if(!m->snapshot)return R::failure(failure());const qint64 from=report::midnight(r.fromDate);const auto periodEnd=report::midnight(r.throughDate.addDays(1));if(cutoff>=periodEnd){cutoff=periodEnd;cutoffNanos=0;}if(cutoff<from||(cutoff==from&&!cutoffNanos))return R::success();const auto sqlEnd=cutoff+(cutoffNanos?1:0);auto inside=[&](qint64 seconds,quint32 nanos){return seconds<cutoff||(seconds==cutoff&&nanos<cutoffNanos);};
+DbResult<void> MySqlReportRepository::scan(const report::Request &r,QString point,qint64 cutoff,Consumer consume,EventConsumer event,std::function<bool()> checkpoint,quint32 cutoffNanos,EvidenceMode evidenceMode){using R=DbResult<void>;if(!m->snapshot)return R::failure(failure());const qint64 from=report::midnight(r.fromDate);const auto periodEnd=report::midnight(r.throughDate.addDays(1));if(cutoff>=periodEnd){cutoff=periodEnd;cutoffNanos=0;}if(cutoff<from||(cutoff==from&&!cutoffNanos))return R::success();const auto sqlEnd=cutoff+(cutoffNanos?1:0);auto inside=[&](qint64 seconds,quint32 nanos){return seconds<cutoff||(seconds==cutoff&&nanos<cutoffNanos);};
  QString scanError="REPORT_SOURCE_INVALID";
  auto budget=[&](qint64 size){++m->scanned;m->scannedBytes+=size;if(m->scanned>report::MaximumScanRows){scanError="REPORT_SCAN_ROWS_LIMIT";return false;}if(m->scannedBytes>report::MaximumScanBytes){scanError="REPORT_SCAN_BYTES_LIMIT";return false;}return true;};
  if(r.kind=="alarms"){
@@ -115,22 +121,39 @@ DbResult<void> MySqlReportRepository::scan(const report::Request &r,QString poin
  auto fill=[&](Reader &stream)->bool {if(stream.position<stream.rows.size()||stream.done)return true;if(!checkpoint()){scanError="REPORT_CANCELLED_OR_REVOKED";return false;}stream.rows.clear();stream.position=0;
   const auto time=stream.calculated?QString("calculated"):QString("received");const auto tuple=stream.calculated?QString("calculated_seconds,calculated_nanos,execution_id,sequence"):QString("received_seconds,received_nanos,node_id,instance_id,stream_id,session_epoch,sequence");const auto columns=tuple+",sample_bytes";QVariantList binds{r.projectId,point,from-r.toleranceMinutes*60,sqlEnd};QString sql="SELECT /*+ MAX_EXECUTION_TIME(5000) */ "+columns+" FROM "+(stream.calculated?"calculated_history_samples":"history_samples")+" WHERE project_id=? AND point_id=? AND "+time+"_seconds>=? AND "+time+"_seconds<? ";
   if(!stream.cursor.isEmpty()){sql+="AND "+time+"_seconds>=? AND ("+tuple+")>(";binds.append(stream.cursor.first());QStringList placeholders;for(auto v:stream.cursor){Q_UNUSED(v);placeholders.append("?");}sql+=placeholders.join(',')+") ";binds+=stream.cursor;}sql+="ORDER BY "+tuple+" LIMIT 500";QSqlQuery q(m->db);if(!exec(q,sql,binds))return false;
-  while(q.next()){int count=stream.calculated?4:7;auto raw=q.value(count).toByteArray();if(!budget(raw.size()))return false;history::HistorySample s;if(!history::HistorySampleCodec::decode(raw,&s)||s.identity.projectId!=r.projectId||s.point.pointId!=point||s.point.receivedTime.seconds!=q.value(0).toLongLong()||s.point.receivedTime.nanos!=q.value(1).toUInt()||bool(s.calculated)!=stream.calculated)return false;
+  int fetched=0;
+  while(q.next()){++fetched;int count=stream.calculated?4:7;auto raw=q.value(count).toByteArray();if(!budget(raw.size()))return false;history::HistorySample s;if(!history::HistorySampleCodec::decode(raw,&s)||s.identity.projectId!=r.projectId||s.point.pointId!=point||s.point.receivedTime.seconds!=q.value(0).toLongLong()||s.point.receivedTime.nanos!=q.value(1).toUInt()||bool(s.calculated)!=stream.calculated)return false;
    if(stream.calculated){if((*s.calculated)["executionId"].toString()!=q.value(2).toString()||s.sequence!=q.value(3).toULongLong())return false;}else if(s.identity.nodeId!=q.value(2).toString()||s.identity.instanceId!=q.value(3).toString()||s.identity.streamId!=q.value(4).toString()||s.sessionEpoch!=q.value(5).toULongLong()||s.sequence!=q.value(6).toULongLong())return false;
-   stream.cursor.clear();for(int i=0;i<count;++i)stream.cursor.append(q.value(i));if(inside(s.point.receivedTime.seconds,s.point.receivedTime.nanos))stream.rows.append(s);
-  }stream.done=stream.rows.size()<500;return true;
+   if(fetched==report::MaximumPage){stream.cursor.clear();for(int i=0;i<count;++i)stream.cursor.append(q.value(i));}
+   if(inside(s.point.receivedTime.seconds,s.point.receivedTime.nanos))stream.rows.append(std::move(s));
+  }if(q.lastError().isValid())return false;stream.done=stream.rows.size()<report::MaximumPage;return true;
  };
  QHash<QString,QString> units;
  for(;;){if(!fill(a)||!fill(b))return R::failure(failure(DbErrorCode::InvalidData,scanError));const bool hasA=a.position<a.rows.size(),hasB=b.position<b.rows.size();if(!hasA&&!hasB)break;Reader *chosen=&a;if(!hasA)chosen=&b;else if(hasB){const auto &x=a.rows[a.position].point.receivedTime,&y=b.rows[b.position].point.receivedTime;if(std::tie(y.seconds,y.nanos)<std::tie(x.seconds,x.nanos))chosen=&b;}
-  const auto &s=chosen->rows[chosen->position++];auto p=realtime::pointStateJson(s.point);const auto &quality=s.point.quality;
-  report::Sample normalized;normalized.seconds=s.point.receivedTime.seconds;normalized.nanos=s.point.receivedTime.nanos;normalized.value=s.calculated?(*s.calculated)["value"].toObject():p["value"].toObject();normalized.valid=quality.validity==realtime::Validity::Good&&quality.freshness==realtime::Freshness::Fresh&&!quality.test&&!quality.substituted&&!normalized.value.isEmpty();
+  auto &s=chosen->rows[chosen->position++];const auto &quality=s.point.quality;
+  report::Sample normalized;normalized.seconds=s.point.receivedTime.seconds;normalized.nanos=s.point.receivedTime.nanos;
+  QJsonObject pointJson;
+  if(s.calculated)normalized.value=(*s.calculated)["value"].toObject();
+  else if(evidenceMode==EvidenceMode::Deferred)normalized.value=realtime::pointValueJson(s.point.value);
+  else {pointJson=realtime::pointStateJson(s.point);normalized.value=pointJson["value"].toObject();}
+  normalized.valid=quality.validity==realtime::Validity::Good&&quality.freshness==realtime::Freshness::Fresh&&!quality.test&&!quality.substituted&&!normalized.value.isEmpty();
   const auto unitKey=s.identity.configRevision+(s.calculated?"/calculated":"/acquired");
   if(!units.contains(unitKey)){if(units.size()>=1024)return R::failure(failure(DbErrorCode::InvalidData,"REPORT_SEGMENT_BUDGET"));QSqlQuery q(m->db);
    if(s.calculated){if(!exec(q,"SELECT configuration_json FROM project_calculation_configs WHERE revision_id=?",{s.identity.configRevision})||!q.next())return R::failure(failure(DbErrorCode::InvalidData));project::CalculationConfiguration config;if(!project::decodeCalculationConfiguration(q.value(0).toByteArray(),&config)||config.projectId!=r.projectId||config.revisionId!=s.identity.configRevision)return R::failure(failure(DbErrorCode::InvalidData));auto definition=std::find_if(config.definitions.begin(),config.definitions.end(),[&](const auto &d){return d.pointId==point;});if(definition==config.definitions.end())return R::failure(failure(DbErrorCode::InvalidData));units[unitKey]=definition->unit;}
    else {if(!exec(q,"SELECT unit FROM logical_points WHERE revision_id=? AND point_id=?",{s.identity.configRevision,point})||!q.next())return R::failure(failure(DbErrorCode::InvalidData));units[unitKey]=q.value(0).toString();}
   }
-  normalized.evidence=s.calculated?*s.calculated:QJsonObject{{"nodeId",s.identity.nodeId},{"instanceId",s.identity.instanceId},{"streamId",s.identity.streamId},{"configRevision",s.identity.configRevision},{"sessionEpoch",QString::number(s.sessionEpoch)},{"sequence",QString::number(s.sequence)},{"point",p}};normalized.evidence["unit"]=units[unitKey];
-  normalized.segment=s.identity.configRevision+"/"+units[unitKey]+"/"+normalized.value["kind"].toString()+"/"+(s.calculated?(*s.calculated)["definitionSha256"].toString():s.identity.nodeId+"/"+s.point.bindingId+"/"+QString::number(s.point.sourceGeneration));if(!consume(normalized))return R::failure(failure(DbErrorCode::InvalidData,"REPORT_RESULT_BUDGET"));
+  const auto unit=units.value(unitKey);
+  normalized.segment=s.identity.configRevision+"/"+unit+"/"+normalized.value["kind"].toString()+"/"+(s.calculated?(*s.calculated)["definitionSha256"].toString():s.identity.nodeId+"/"+s.point.bindingId+"/"+QString::number(s.point.sourceGeneration));
+  if(s.calculated){
+   normalized.evidence=*s.calculated;
+   normalized.evidence["unit"]=unit;
+  }else if(evidenceMode==EvidenceMode::Deferred){
+   normalized.acquiredUnit=unit;
+   normalized.makeAcquiredEvidence=[sample=std::move(s),unit]{
+    return acquiredReportEvidence(sample,unit,realtime::pointStateJson(sample.point));
+   };
+  }else normalized.evidence=acquiredReportEvidence(s,unit,std::move(pointJson));
+  if(!consume(normalized))return R::failure(failure(DbErrorCode::InvalidData,"REPORT_RESULT_BUDGET"));
  }
  return R::success();
 }

@@ -1,0 +1,6 @@
+{
+  "rows": 4464000,
+  "payloadBytes": 1546785792,
+  "wallSecondsExcludedFromMeasurement": 8.647867039311677,
+  "order": "forced point-time index, fetch every source payload length"
+}

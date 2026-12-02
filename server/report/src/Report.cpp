@@ -51,7 +51,7 @@ struct Reducer::Impl {
  QString date(qint64 t){return localTime(t).left(10);}
  QJsonObject base(QString type){return {{"type",type},{"pointId",point["pointId"]},{"name",point["name"]},{"unit",point["unit"]}};}
  QString segmentLabel() const {return latest?QString::number(segmentIndex)+":"+segment:QString{};}
- QJsonValue unit(const Sample &s) const {return s.evidence.contains("unit")?s.evidence["unit"]:point["unit"];}
+ QJsonValue unit(const Sample &s) const {if(s.makeAcquiredEvidence)return s.acquiredUnit;return s.evidence.contains("unit")?s.evidence["unit"]:point["unit"];}
  Stat &stat(const QString &date){
   auto &result=stats[{date,latest?segmentIndex:-1}];
   result.segment=segmentLabel();
@@ -69,7 +69,7 @@ struct Reducer::Impl {
    reason=!inTolerance?"expired":!sample.valid?"badQuality":"valid";
    row["unit"]=unit(sample);
    row["sampleTime"]=localTime(sample.seconds,sample.nanos);
-   row["evidence"]=sample.evidence;
+   row["evidence"]=sample.sourceEvidence();
    row["segment"]=segmentLabel();
   }
   if(point.contains("retainedFrom")){
@@ -136,8 +136,8 @@ bool Reducer::finish(){
   row["maximum"]=result.max?QJsonValue(result.max->value):QJsonValue(QJsonValue::Null);
   row["minimumTime"]=result.min?localTime(result.min->seconds,result.min->nanos):QString{};
   row["maximumTime"]=result.max?localTime(result.max->seconds,result.max->nanos):QString{};
-  QJsonObject evidence{{"minimum",result.min?QJsonValue(result.min->evidence):QJsonValue(QJsonValue::Null)},
-                       {"maximum",result.max?QJsonValue(result.max->evidence):QJsonValue(QJsonValue::Null)},
+  QJsonObject evidence{{"minimum",result.min?QJsonValue(result.min->sourceEvidence()):QJsonValue(QJsonValue::Null)},
+                       {"maximum",result.max?QJsonValue(result.max->sourceEvidence()):QJsonValue(QJsonValue::Null)},
                        {"meanRounding","18 decimal places, half away from zero"}};
   if(key.first!="total")evidence["hours"]=result.hours;
   row["evidence"]=evidence;

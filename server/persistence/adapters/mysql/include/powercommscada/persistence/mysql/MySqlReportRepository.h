@@ -23,7 +23,9 @@ public:
  DbResult<QJsonObject> freeze(const report::Request &);
  using Consumer=std::function<bool(const report::Sample &)>;
  using EventConsumer=std::function<bool(const QJsonObject &)>;
- DbResult<void> scan(const report::Request &,QString point,qint64 cutoff,Consumer,EventConsumer,std::function<bool()> checkpoint,quint32 cutoffNanos=0);
+ enum class EvidenceMode { Materialized, Deferred };
+ DbResult<void> scan(const report::Request &,QString point,qint64 cutoff,Consumer,EventConsumer,std::function<bool()> checkpoint,
+                     quint32 cutoffNanos=0,EvidenceMode evidenceMode=EvidenceMode::Materialized);
 private:class Impl;explicit MySqlReportRepository(std::unique_ptr<Impl>);std::unique_ptr<Impl> m;
 };
 }

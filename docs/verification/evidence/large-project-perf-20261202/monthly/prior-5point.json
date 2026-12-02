@@ -1,0 +1,76 @@
+{
+  "code": "",
+  "elapsedMsBeforeTerminalBookkeeping": 5580,
+  "elapsedMsThroughTerminalCommit": 5629,
+  "emittedRowsIncludingIntermediate": 3720,
+  "fixture": "repository+reducer+100-row MySQL chunks+XLSX",
+  "label": "prior-5point",
+  "limitMs": 120000,
+  "points": 5,
+  "pointsFinished": 5,
+  "productionHttpAcceptance": false,
+  "resultRowsSha256": "894a5a15f93f44e08afa977dcaa977d8bb7049794fd1cec9f6d2c6f34525daa0",
+  "scannedBytes": 76781790,
+  "scannedRows": 223200,
+  "schemaVersion": 1,
+  "stages": {
+    "appendRowsToMemory": {
+      "calls": 3720,
+      "milliseconds": 1.237159
+    },
+    "consumerAndReducerInclusive": {
+      "calls": 223205,
+      "milliseconds": 858.729963
+    },
+    "decodeAndValidatePayload": {
+      "calls": 223200,
+      "milliseconds": 1532.777645
+    },
+    "driverValuesIdentityChecksMergeNormalizeOtherMs": 2051.223793,
+    "persistChunks": {
+      "calls": 38,
+      "milliseconds": 761.09744
+    },
+    "scanAndReducerFinishMs": 5387.100198,
+    "sqlExecBuffered": {
+      "calls": 460,
+      "milliseconds": 789.954378
+    },
+    "sqlNext": {
+      "calls": 223660,
+      "milliseconds": 30.042807
+    },
+    "sqlPrepare": {
+      "calls": 460,
+      "milliseconds": 124.371612
+    },
+    "xlsxGeneration": {
+      "calls": 1,
+      "milliseconds": 158.743107
+    }
+  },
+  "terminal": "completed",
+  "verifiedHourlyValuesAndSourceSequences": 3720,
+  "workbookBytes": 383721,
+  "workbookSha256": "75bc61ca805f33f4992cf41df03284a925492bc19ea58b1c044d5ab8c1d2c048",
+  "binarySha256": "78b32b853af099f1f8bd561500e53b8d03fcd6e40902fdfcfcffb96268c7ec59",
+  "processWallSeconds": 5.774784159846604,
+  "tableIODelta": {
+    "history_samples": {
+      "fetch": 223645,
+      "fetchPicoseconds": 647644944198,
+      "insert": 0
+    },
+    "calculated_history_samples": {
+      "fetch": 5,
+      "fetchPicoseconds": 28618338,
+      "insert": 0
+    },
+    "report_chunks": {
+      "fetch": 38,
+      "fetchPicoseconds": 2209695054,
+      "insert": 38
+    }
+  },
+  "statementDigestDelta": []
+}

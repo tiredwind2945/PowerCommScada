@@ -1,0 +1,90 @@
+{
+  "code": "",
+  "deferredEvidence": false,
+  "elapsedMsBeforeTerminalBookkeeping": 117953,
+  "elapsedMsThroughTerminalCommit": 118821,
+  "emittedRowsIncludingIntermediate": 74400,
+  "fixture": "repository+reducer+100-row MySQL chunks+XLSX",
+  "label": "baseline-120s",
+  "limitMs": 120000,
+  "points": 100,
+  "pointsFinished": 100,
+  "productionHttpAcceptance": false,
+  "resultRowsSha256": "f71cd87933857df3cf76c24cd05e5f6bce4c035110e5908d57bd68fe514dcdb3",
+  "scannedBytes": 1546785792,
+  "scannedRows": 4464000,
+  "schemaVersion": 1,
+  "stages": {
+    "appendRowsToMemory": {
+      "calls": 74400,
+      "milliseconds": 23.218791
+    },
+    "columnConversionsIdentityChecksMergeNormalizeOtherMs": 23422.936575,
+    "consumerAndReducerInclusive": {
+      "calls": 4464100,
+      "milliseconds": 16969.94295
+    },
+    "decodeAndValidatePayload": {
+      "calls": 4464000,
+      "milliseconds": 34142.229807
+    },
+    "persistChunks": {
+      "calls": 744,
+      "milliseconds": 14809.778212
+    },
+    "pointJsonDuringScan": {
+      "calls": 4464000,
+      "milliseconds": 18382.125033
+    },
+    "scanAndReducerFinishMs": 114788.915531,
+    "sqlColumnValues": {
+      "calls": 66960100,
+      "milliseconds": 2907.62425
+    },
+    "sqlExecBuffered": {
+      "calls": 9200,
+      "milliseconds": 16229.102131
+    },
+    "sqlNext": {
+      "calls": 4473200,
+      "milliseconds": 523.148212
+    },
+    "sqlPrepare": {
+      "calls": 9200,
+      "milliseconds": 2211.806573
+    },
+    "xlsxGeneration": {
+      "calls": 1,
+      "milliseconds": 3097.132387
+    }
+  },
+  "terminal": "completed",
+  "verifiedHourlyValuesAndSourceSequences": 74400,
+  "workbookBytes": 7591452,
+  "workbookSha256": "99cd8528b53045d9739bf31b097b54a8a0212909ebaddca2674c0c1ca08ccdb2",
+  "binarySha256": "49f5b9dc578c1e8c8453b5aa50fd9928931a237d64c8c597fab7dc92fc7f0fb7",
+  "processWallSeconds": 119.88972688885406,
+  "processPeakRssKiB": 663916,
+  "tableIODelta": {
+    "history_samples": {
+      "fetch": 4472900,
+      "fetchPicoseconds": 13572939850134,
+      "insert": 0
+    },
+    "calculated_history_samples": {
+      "fetch": 100,
+      "fetchPicoseconds": 389273640,
+      "insert": 0
+    },
+    "report_chunks": {
+      "fetch": 745,
+      "fetchPicoseconds": 41661715200,
+      "insert": 744
+    }
+  },
+  "statementDigestDelta": [],
+  "isolatedServerBufferCounters": {
+    "Innodb_buffer_pool_read_requests": 17122194,
+    "Innodb_buffer_pool_reads": 7173
+  }
+}
