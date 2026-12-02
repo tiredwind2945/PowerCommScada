@@ -301,3 +301,14 @@ Forward 进程重启、入口停止期间持续采集与恢复。该宿主仅装
 `run_minimal_loop.py --package-capture` 在浏览器流程成功后，用新建的 SELECT-only 账号捕获同一临时实例的全部31参与器，并原生认证清单/计数；历史断言按原配置的inputSource选择，仍核验不重复记录。可与 `--cad --equipment --forwarding --alarms --reconcile` 或独立 `--control` 组合。新增 `run_package_snapshot_mysql.py` 专项验证全球身份/多工程/NULL审计/并发MVCC和拒绝故障，另以生产CLI密文及独立Python AESGCM/JSON Schema核对。本轮不执行导入、恢复或激活。
 
 源数据库 v31 起，捕获增加 `project.packageJobs` 归档参与器，共 32 项；此前 v30/31 项的验收保留原语境。runner 根据 sourceSchemaVersion 核对集合，旧完整捕获继续兼容。当前专项按“原快照夹具 → 目标一致性目录与恢复计划 → 持久任务与真实准备服务 → SELECT-only 完整捕获”顺序执行。目标目录测试验证全载荷元数据属于同一原生 RR 视图、可信部署绑定、配置/身份/授权摘要变化，以及持续事件/审计追加与完整库存摘要变化的区分；真实私有暂存、会话、受保护实例 grant、持久 Staged 任务接入恢复计划与重新授权门禁，独立 Python 核对原生计划报告。任务专项覆盖 ascii_bin 归属/幂等、独占工件、中断与审计故障回滚；独立新目标库仍只走到 Staged，目标工程数始终为零。重启收口、撤权查询拒绝、取消/拒绝密文清理及来源版本策略另行核对，不执行 SQL 领域恢复或激活，计划执行资格固定关闭。实际通过结果见相应验证记录。
+
+### 独立采集转发 Codex MCP
+
+```bash
+POWERCOMMSCADA_TEST_CODEX="$(command -v codex)" \
+node tests/e2e/run_forward_mcp.cjs .build/linux \
+  .build/linux/tests/forward/powercommforwarder_local_iec104_fixture
+```
+
+测试新建私有临时实例，使用桌面尺寸的 Chrome 和本机模拟装置。可通过
+`POWERCOMMSCADA_TEST_PREVIOUS_SERVER` 指定上一版程序，验证程序回退仍能读取同一份 SQLite 配置。

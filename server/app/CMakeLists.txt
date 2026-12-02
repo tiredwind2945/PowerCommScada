@@ -122,7 +122,7 @@ add_library(powercommscada_app STATIC
     src/http/WebShellHttpApi.cpp
 )
 
-target_include_directories(powercommscada_app PUBLIC include)
+target_include_directories(powercommscada_app PUBLIC include PRIVATE src)
 
 # Forward-only configuration work owns its SQLite connection and blocking local
 # runtime client on one dedicated worker thread.
@@ -135,8 +135,10 @@ target_sources(powercommscada_app PRIVATE
     include/powercommscada/app/InstanceConfigurationStore.h src/runtime/InstanceConfigurationStore.cpp
     include/powercommscada/app/LocalForwardHttpApi.h src/http/LocalForwardHttpApi.cpp
     include/powercommscada/app/LocalForwardRealtimeApi.h src/http/LocalForwardRealtimeApi.cpp
-    include/powercommscada/app/LocalForwardMain.h src/composition/LocalForwardMain.cpp)
-target_link_libraries(powercommscada_app PRIVATE powercommscada_local_forward_worker powercommscada_local_forward_identity Qt6::Sql)
+    include/powercommscada/app/LocalForwardMain.h src/composition/LocalForwardMain.cpp
+    src/mcp/LocalForwardMcp.h src/mcp/LocalForwardMcp.cpp
+    src/mcp/LocalForwardMcpPlan.h src/mcp/LocalForwardMcpPlan.cpp)
+target_link_libraries(powercommscada_app PRIVATE powercommscada_local_forward_worker powercommscada_local_forward_identity Qt6::Sql Qt6::Concurrent)
 
 # 组合根是唯一装配具体传输实现的地方（REQ-CPP-05）。
 target_link_libraries(powercommscada_app
@@ -173,6 +175,13 @@ target_link_libraries(powercommscada-server PRIVATE powercommscada_app)
 include(GNUInstallDirs)
 install(TARGETS powercommscada-server
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Scada)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(PROGRAMS "${PROJECT_SOURCE_DIR}/tools/ops/powercommscada-mcp"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Scada)
+    install(FILES "${PROJECT_SOURCE_DIR}/contracts/forward/mcp/v1/tools.json"
+        "${PROJECT_SOURCE_DIR}/packaging/product/codex.example.toml"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/powercommscada/mcp" COMPONENT Scada)
+endif()
 install(FILES "${PROJECT_SOURCE_DIR}/config/server.example.json"
     "${PROJECT_SOURCE_DIR}/config/server.identity.example.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/powercommscada/config" COMPONENT Scada)

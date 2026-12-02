@@ -2,6 +2,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -225,6 +226,15 @@ bool LocalForwardConfigStore::open(QString *error) {
         *error="draft schema unavailable"; return false;
     }
     drafts.finish();
+    // The MCP extension has its own schema version. Older binaries can still
+    // open the unchanged v2 configuration schema during a program rollback.
+    if (!db.transaction() ||
+        !execute(db, "CREATE TABLE IF NOT EXISTS mcp_grant (id INTEGER PRIMARY KEY CHECK(id=1), schema_version INTEGER NOT NULL CHECK(schema_version=1), authz_version INTEGER NOT NULL, enabled INTEGER NOT NULL, actor TEXT NOT NULL)") ||
+        !execute(db, "INSERT OR IGNORE INTO mcp_grant VALUES(1,1,0,0,'')") ||
+        !execute(db, "CREATE TABLE IF NOT EXISTS mcp_audit (ordinal INTEGER PRIMARY KEY, time TEXT NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL, authz_version INTEGER NOT NULL, job_id TEXT UNIQUE, receipt BLOB)") ||
+        !db.commit()) {
+        db.rollback(); *error="cannot migrate MCP schema"; return false;
+    }
     const auto result = read();
     if (!result.ok()) { *error = result.error; return false; }
     return true;
@@ -364,7 +374,7 @@ bool LocalForwardConfigStore::validDraftId(const QString &id) {
 LocalForwardConfigStore::DraftResult LocalForwardConfigStore::readDraft(const QString &id) {
     if (!d->onOwner() || !d->db.isOpen()) return {Status::Unavailable,{},"DRAFT_STORAGE_UNAVAILABLE"};
     if (!validDraftId(id)) return {Status::Invalid,{},"DRAFT_ID_INVALID"};
-    QSqlQuery q(d->db); q.prepare("SELECT base_generation,sha256,data,state,published_generation FROM configuration_drafts WHERE id=?"); q.addBindValue(id);
+    QSqlQuery q(d->db); q.prepare("SELECT base_generation,sha256,data,state,published_generation,EXISTS(SELECT 1 FROM mcp_audit WHERE job_id=configuration_drafts.id) FROM configuration_drafts WHERE id=?"); q.addBindValue(id);
     if (!q.exec()) return {Status::Unavailable,{},"DRAFT_READ_FAILED"};
     if (!q.next()) return {Status::Conflict,{},"DRAFT_NOT_FOUND"};
     const auto bytes=q.value(2).toByteArray();
@@ -377,14 +387,55 @@ LocalForwardConfigStore::DraftResult LocalForwardConfigStore::readDraft(const QS
         || base<0 || !QStringList{"draft","publishing","published","failed"}.contains(state)
         || (state=="published" ? (published<base || (published>base && published-base!=1)) : published!=-1))
         return {Status::Unavailable,{},"DRAFT_INTEGRITY_FAILED"};
-    return {Status::Ok,{id,state,candidate.snapshot,base,published},{}};
+    return {Status::Ok,{id,state,candidate.snapshot,base,published,q.value(5).toBool()},{}};
 }
-LocalForwardConfigStore::DraftResult LocalForwardConfigStore::saveDraft(const QString &id, const QJsonObject &configuration, qint64 base) {
+std::optional<LocalForwardConfigStore::McpGrant> LocalForwardConfigStore::mcpGrant() {
+    if (!d->onOwner() || !d->db.isOpen()) return std::nullopt;
+    QSqlQuery q(d->db);
+    if (!q.exec("SELECT authz_version,enabled,actor FROM mcp_grant WHERE id=1 AND schema_version=1") || !q.next())
+        return std::nullopt;
+    return McpGrant{q.value(0).toLongLong(),q.value(2).toString(),q.value(1).toBool()};
+}
+
+bool LocalForwardConfigStore::setMcpGrant(bool enabled, const QString &actor) {
+    if (!d->onOwner() || !d->db.isOpen() || actor.isEmpty() || !d->db.transaction()) return false;
+    auto &db=d->db;
+    QSqlQuery change(db);
+    change.prepare("UPDATE mcp_grant SET authz_version=authz_version+1,enabled=?,actor=? WHERE id=1 AND schema_version=1 AND authz_version<9223372036854775807");
+    change.addBindValue(enabled);
+    change.addBindValue(actor);
+    const bool changed=change.exec() && change.numRowsAffected()==1;
+    change.finish();
+    const auto grant=changed ? mcpGrant() : std::nullopt;
+    QSqlQuery audit(db);
+    audit.prepare("INSERT INTO mcp_audit(time,action,actor,authz_version) VALUES(?,?,?,?)");
+    audit.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+    audit.addBindValue(enabled ? "mcp.enable" : "mcp.revoke");
+    audit.addBindValue(actor);
+    audit.addBindValue(grant ? grant->version : 0);
+    if (!grant || !audit.exec() || !db.commit()) { db.rollback(); return false; }
+    return true;
+}
+
+std::optional<QJsonObject> LocalForwardConfigStore::mcpReceipt(const QString &id) {
+    if (!d->onOwner() || !d->db.isOpen() || !validDraftId(id)) return std::nullopt;
+    QSqlQuery q(d->db);
+    q.prepare("SELECT receipt FROM mcp_audit WHERE job_id=? AND action='mcp.save-draft'");
+    q.addBindValue(id);
+    if (!q.exec()) return std::nullopt;
+    if (!q.next()) return QJsonObject{};
+    const auto value=QJsonDocument::fromJson(q.value(0).toByteArray()).object();
+    return value.isEmpty() ? std::nullopt : std::optional<QJsonObject>(value);
+}
+
+LocalForwardConfigStore::DraftResult LocalForwardConfigStore::saveDraft(const QString &id, const QJsonObject &configuration, qint64 base, const McpSave *mcp) {
     if (!d->onOwner() || !d->db.isOpen()) return {Status::Unavailable,{},"DRAFT_STORAGE_UNAVAILABLE"};
     const auto candidate=validate(configuration);
     if (!validDraftId(id) || base<0 || !candidate.ok()) return {Status::Invalid,{},"DRAFT_INVALID"};
+    if (mcp && candidate.snapshot.sha256!=mcp->sha256) return {Status::Conflict,{},"PLAN_DIGEST_CHANGED"};
     const auto existing=readDraft(id);
     if (existing.ok()) {
+        if (mcp) return {Status::Conflict,{},"DRAFT_ID_REUSED"};
         if (existing.draft.baseGeneration==base && existing.draft.candidate.sha256==candidate.snapshot.sha256) return existing;
         return {Status::Conflict,{},"DRAFT_ID_REUSED"};
     }
@@ -395,7 +446,25 @@ LocalForwardConfigStore::DraftResult LocalForwardConfigStore::saveDraft(const QS
     QSqlQuery meta(db);
     if (!meta.exec("SELECT generation FROM metadata WHERE id=1") || !meta.next()) return fail(Status::Unavailable,"DRAFT_SAVE_FAILED");
     if (meta.value(0).toLongLong()!=base) return fail(Status::Conflict,"GENERATION_CONFLICT");
-    meta.finish(); const auto bytes=serialize(candidate.snapshot.configuration);
+    meta.finish();
+    if (mcp) {
+        const auto grant=mcpGrant();
+        if (!grant || !grant->enabled || grant->version!=mcp->grantVersion)
+            return fail(Status::Conflict,"MCP_GRANT_CHANGED");
+        if (!mcp->parentDraftId.isEmpty()) {
+            const auto parent=readDraft(mcp->parentDraftId);
+            if (!parent.ok() || parent.draft.state!="draft" || parent.draft.baseGeneration!=base ||
+                parent.draft.candidate.sha256!=mcp->parentSha256)
+                return fail(Status::Conflict,"BASE_DRAFT_CHANGED");
+        }
+        QSqlQuery audit(db);
+        audit.prepare("INSERT INTO mcp_audit(time,action,actor,authz_version,job_id,receipt) VALUES(?,'mcp.save-draft',?,?,?,?)");
+        audit.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        audit.addBindValue(grant->actor); audit.addBindValue(grant->version);
+        audit.addBindValue(id); audit.addBindValue(serialize(mcp->receipt));
+        if (!audit.exec()) return fail(Status::Unavailable,"MCP_AUDIT_FAILED");
+    }
+    const auto bytes=serialize(candidate.snapshot.configuration);
     for (;;) {
         QSqlQuery budget(db);
         if (!budget.exec("SELECT count(*),coalesce(sum(length(data)),0) FROM configuration_drafts") || !budget.next()) return fail(Status::Unavailable,"DRAFT_SAVE_FAILED");

@@ -31,6 +31,7 @@ public:
         QString id, state;
         Snapshot candidate;
         qint64 baseGeneration = 0, publishedGeneration = -1;
+        bool fromMcp = false;
     };
     struct DraftResult {
         Status status = Status::Unavailable;
@@ -38,7 +39,23 @@ public:
         QString error;
         bool ok() const { return status == Status::Ok; }
     };
-    DraftResult saveDraft(const QString &id, const QJsonObject &configuration, qint64 baseGeneration);
+    struct McpGrant {
+        qint64 version = 0;
+        QString actor;
+        bool enabled = false;
+    };
+    struct McpSave {
+        qint64 grantVersion;
+        QByteArray sha256;
+        QJsonObject receipt;
+        QString parentDraftId;
+        QByteArray parentSha256;
+    };
+    std::optional<McpGrant> mcpGrant();
+    bool setMcpGrant(bool enabled, const QString &actor);
+    std::optional<QJsonObject> mcpReceipt(const QString &id);
+    DraftResult saveDraft(const QString &id, const QJsonObject &configuration, qint64 baseGeneration,
+                          const McpSave *mcp = nullptr);
     DraftResult readDraft(const QString &id);
     struct DraftListResult {
         Status status = Status::Unavailable;

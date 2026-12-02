@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from instance_backup import BackupError
-from instance_storage import LOCAL_FORWARD_SCHEMA_V2, restore_local_forward_sqlite
+from instance_storage import LOCAL_FORWARD_MCP_SCHEMA_V1, LOCAL_FORWARD_SCHEMA_V2, restore_local_forward_sqlite
 
 class SqliteInstallation(unittest.TestCase):
     def setUp(self):
@@ -73,11 +73,27 @@ class SqliteInstallation(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, 'DESTINATION_EXISTS'):
             self.install()
         self.assertEqual(target.read_bytes(), b'old instance')
+    def test_mcp_audit_round_trip_does_not_reenable_grant(self):
+        with sqlite3.connect(self.source) as db:
+            for sql in LOCAL_FORWARD_MCP_SCHEMA_V1:
+                db.execute(sql)
+            db.execute("INSERT INTO mcp_grant VALUES(1,1,3,1,'local-admin')")
+            db.execute("INSERT INTO mcp_audit VALUES(1,'2026-12-01','mcp.save-draft','local-admin',3,'draft-1',?)",
+                       (b'{"state":"saved"}',))
+        db.close()
+        self.assertEqual(self.install()['status'], 'candidate_verified')
+        with sqlite3.connect(self.root/'candidate.db') as db:
+            self.assertEqual(db.execute('SELECT authz_version,enabled,actor FROM mcp_grant').fetchall(), [(4,0,'')])
+            self.assertEqual(db.execute("SELECT receipt FROM mcp_audit WHERE job_id='draft-1'").fetchone()[0],
+                             b'{"state":"saved"}')
+        db.close()
+
     def test_schema_coverage_matches_native_adapter(self):
         root = Path(__file__).resolve().parents[3]
         source = (root/'server/forward/infrastructure/repositories/LocalForwardConfigStore.cpp').read_text()
         statements = re.findall(r'"(CREATE TABLE [^"\n]+)"', source)
-        self.assertEqual(tuple(statements), LOCAL_FORWARD_SCHEMA_V2,
+        statements = tuple(sql.replace(' IF NOT EXISTS','') for sql in statements)
+        self.assertEqual(statements, LOCAL_FORWARD_SCHEMA_V2 + LOCAL_FORWARD_MCP_SCHEMA_V1,
                          'New SQLite schema needs an explicit backup/restore adapter update')
         self.assertIn('PRAGMA user_version=2', source)
 

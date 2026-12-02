@@ -248,7 +248,8 @@ def main(argv=None) -> int:
             "Forward": ["bin/powercomm-forwarderd", "bin/powercomm-launch", "bin/powercomm-runtime-probe",
                         "bin/powercomm-product-runtime-probe", "plugins/sqldrivers/libqsqlite.so",
                         "plugins/tls/libqopensslbackend.so"],
-            "Scada": ["bin/powercommscada-server", "bin/powercomm-scada-launch", "bin/powercomm-product-runtime-probe",
+            "Scada": ["bin/powercommscada-mcp", "share/powercommscada/mcp/tools.json",
+                      "share/powercommscada/mcp/codex.example.toml", "bin/powercommscada-server", "bin/powercomm-scada-launch", "bin/powercomm-product-runtime-probe",
                       "bin/powercommscada-migrate-mysql", "bin/powercommscada-package-capture", "bin/powercommscada-audit-retention",
                       "plugins/sqldrivers/libqsqlmysql.so", "plugins/tls/libqopensslbackend.so"],
         }

@@ -3,7 +3,7 @@ export const permissionNames = {
   'iam.user.reset_password': '重置临时口令', 'iam.member.manage': '管理工程成员', 'iam.session.read': '查看登录会话', 'iam.session.revoke': '退出登录会话', 'iam.role.read': '查看角色与范围', 'iam.system.read': '查看系统主体', 'iam.user.read': '查询用户', 'iam.user.manage': '管理用户', 'iam.role.manage': '管理角色与范围', 'iam.system.manage': '管理系统主体', 'iam.import': '导入身份', 'iam.export': '导出身份',
   'identity.password.change_self': '修改自己的密码', 'audit.read': '查询审计', 'audit.export': '导出审计', 'audit.instance.read': '查询系统与安全日志', 'audit.instance.export': '导出系统与安全日志',
   'equipment.read': '查看设备', 'equipment.edit': '编辑设备', 'project.structure.edit': '编辑工程结构', 'project.read': '查询工程', 'project.edit': '编辑工程', 'project.validate': '校验工程', 'project.publish': '发布工程', 'project.rollback': '回滚工程', 'project.activate': '激活工程', 'project.import': '导入工程', 'project.export': '导出工程',
-  'point.read': '读取点值', 'point.edit': '编辑点表', 'channel.edit': '编辑通道', 'forwarding.read': '查看转发', 'forwarding.edit': '编辑转发', 'screen.view': '查看画面', 'screen.edit': '编辑画面', 'rule.edit': '编辑规则',
+  'point.read': '读取点值', 'point.edit': '编辑点表', 'channel.edit': '编辑通道', 'forwarding.read': '查看转发', 'forwarding.edit': '编辑转发', 'forward.mcp.manage': '管理 Codex 接入', 'screen.view': '查看画面', 'screen.edit': '编辑画面', 'rule.edit': '编辑规则',
   'equipment.template.read': '读取设备模板', 'equipment.template.edit': '编辑设备模板',
   'alarm.recovery.install': '安装告警恢复结果',
   'history.retention.manage': '管理历史保留策略', 'history.retention.execute': '执行历史清理',

@@ -31,6 +31,7 @@ import {ProjectRebuildPanel} from './ProjectRebuildPanel.jsx';
 import {AcquisitionChannels,AcquisitionChannelActions,AcquisitionChannelDialog} from './AcquisitionChannels.jsx';
 import {MmsAcquisitionEditor} from './MmsAcquisitionEditor.jsx';
 import {AcquisitionHeader,AcquisitionAdvancedSettings} from './AcquisitionHeader.jsx';
+import {McpDraftReview,McpGrantSettings} from './McpDraftReview.jsx';
 import {AuxiliaryDrawingImport} from '../../features/auxiliary/engineering/AuxiliaryDrawingImport.jsx';
 import {BatchPointImport} from './BatchPointImport.jsx';
 import {backupTitle} from './BackupTabs.jsx';
@@ -125,6 +126,9 @@ export function ProjectSetup({context}) {
   const [setupReadFailure,setSetupReadFailure]=useState(false);
   const [localRuntime,setLocalRuntime]=useState(null);
   const [configurationRecovery,setConfigurationRecovery]=useState([]),[recoveryError,setRecoveryError]=useState('');
+  const [mcpReview,setMcpReview]=useState('');
+  const openMcpDraft=context.localForward&&(mcpReview||context.mcpDraft);
+  function closeMcpDraft(){setMcpReview('');context.clearMcpDraft?.();}
   const [pipelineProgress,setPipelineProgress]=useState(null);
   const pipelinePublication=useRef(false),publicationChannel=useRef(''),pipelinePhase=useRef('saving');
   function publicationStage(phase,text){pipelinePhase.current=phase;setMessage(text);if(pipelinePublication.current){const value={phase,message:text,canContinue:false};setPipelineProgress(value);callbacks.current.onPublicationProgress?.(value);}}
@@ -241,7 +245,8 @@ export function ProjectSetup({context}) {
         const setup=await client.resumeDraft(record);if(!current.current)return;setInput(editable(setup));setDirty(true);setMessage('已恢复原草稿内容，可以继续编辑后保存。');
       }else if(action==='discard')await client.discardDraft(record);
       await refreshConfigurationRecovery();
-    }catch(error){errorMessage(error);await refreshConfigurationRecovery();}
+      return true;
+    }catch(error){errorMessage(error);await refreshConfigurationRecovery();return false;}
     finally{busyRef.current=false;if(current.current)setBusy(false);}
   }
   async function refreshLocalRuntime(){
@@ -667,9 +672,10 @@ export function ProjectSetup({context}) {
     {message&&(!context.localForward||setupReadFailure)&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}
     {setupReadFailure&&<button type="button" className="eg-button" disabled={busy||context.locked} onClick={()=>void load()}>重新读取工程</button>}
   </>;
+  const localSettings=context.localForward&&<McpGrantSettings csrfToken={context.csrfToken} onSessionExpired={context.onSessionExpired}/>;
   const backupControl=ready&&(context.localForward||(backupOnly&&supportsProjectBackup))&&<ForwardBackupPanel
     key={JSON.stringify([project.projectId,business==='auxiliary'?project.activeRevisionId:context.revisionId,context.actorUserId,context.epoch])}
-    auxiliary={business==='auxiliary'} localForward={context.localForward} backupOnly={backupOnly}
+    auxiliary={business==='auxiliary'} localForward={context.localForward} backupOnly={backupOnly} localSettings={localSettings}
     projectId={project.projectId} revisionId={context.revisionId||''} publishedRevisionId={project.activeRevisionId||''} actorId={context.actorUserId}
     csrfToken={context.csrfToken} expectedGeneration={loaded?.revisionRowVersion} disabled={backupControlsBusy||uncertain}
     rebuildDisabled={backupControlsBusy||(uncertain&&!localDraftsReadyForRebuild)} dirty={dirty}
@@ -733,14 +739,9 @@ export function ProjectSetup({context}) {
     busyRef.current=true;setBusy(true);
     try{await withPendingWriteLock(`state-defaults:${context.project.projectId}:${revision.current}`,async()=>{const pending=readPendingWrite(stateSaveKey());if(!pending||JSON.stringify(pending)!==JSON.stringify(stateSaveUnknown)||pending.corrupt)throw Error('待核查记录已变化或无法读取。');await finishStateSave(pending);});}catch(error){errorMessage(error);}finally{if(current.current){busyRef.current=false;setBusy(false);}}
   }
-  if(!context.visible)return null;
-  if(!backupOnly&&context.revisionId&&setupReadFailure)return <section className="project-setup" aria-label="采集配置读取失败"><p className="ps-message ps-error" role="alert">{message||'采集配置读取失败，请重新读取。'}</p><button type="button" disabled={busy||context.locked} onClick={()=>void load()}>重新读取采集配置</button></section>;
-  const stateEditor=statePage&&<StateDefaultsPage key={`${revision.current}:${loaded.setupRowVersion}`} value={data.stateDefaults} onReset={()=>{setStatePageDirty(false);setMessage('');setFailure(false);}} onDirty={setStatePageDirty} onSave={saveStateDefaults} busy={busy||context.locked} unknown={!!stateSaveUnknown} onReconcile={reconcileStateDefaults} message={message} failure={failure} applyPending={stateApplyPending}>
+  const stateEditor=statePage&&loaded?.setup&&<StateDefaultsPage key={`${revision.current}:${loaded.setupRowVersion}`} value={data.stateDefaults} onReset={()=>{setStatePageDirty(false);setMessage('');setFailure(false);}} onDirty={setStatePageDirty} onSave={saveStateDefaults} busy={busy||context.locked} unknown={!!stateSaveUnknown} onReconcile={reconcileStateDefaults} message={message} failure={failure} applyPending={stateApplyPending}>
     <StateDefaultsApply channelOptions={(loaded?.setup?.sources||[]).map(source=>({id:source.channelId,name:source.name||source.channelId}))} onReload={()=>void load(revision.current,{preserveMessage:true})} onConfigure={()=>{setStatePage(false);setMessage('');setFailure(false);}} recoveryVersion={stateStorageVersion} context={{projectId:project.projectId,actorUserId:context.actorUserId,csrfToken:context.csrfToken,onSessionExpired:context.onSessionExpired}} setupClient={client} revisionId={revision.current} revisionRowVersion={loaded.revisionRowVersion} setupRowVersion={loaded.setupRowVersion} disabled={busy||context.locked||uncertain||statePageDirty||!!stateSaveUnknown} onPending={setStateApplyPending} onChanged={async()=>{const latest=await client.read(revision.current);if(!current.current)return;setLoaded(latest);setInput(editable(latest.setup));callbacks.current.onCommitted?.({revisionId:latest.revisionId,projectName:latest.projectName,revisionRowVersion:latest.revisionRowVersion,generated:false});}}/>
   </StateDefaultsPage>;
-  if(business&&scheme&&scheme!==business)return <section className="project-setup"><h1>当前工程类型与所选业务不一致</h1><p>请联系管理员核对当前业务设置。已有工程类型与配置保持原样。</p><button type="button" disabled={disabled} onClick={()=>context.onAdvanced?.('acquisition')}>查看公共采集配置</button></section>;
-  if(context.auxiliarySetup&&context.revisionId&&!loaded)return <p role="status">正在读取辅控工程资料…</p>;
-  if(context.auxiliarySetup&&ready&&!needsDraft&&!preview&&scheme==='auxiliary'&&(!loaded?.setup||loaded.setup.auxiliaryDraft||(!loaded.setup.sources.length&&!loaded.setup.drawings.length&&!loaded.generationCurrent)))return <AuxiliaryCreation context={{...context,setupClient:client,onRecoveryChanged:refreshConfigurationRecovery}} initialState={loaded} onBack={()=>context.onCloseAuxiliary?.()} onPreview={async state=>{await load(state.revisionId);}}/>;
   const stateAvailable=sharedAcquisition&&context.revisionId&&loaded?.setup;
   const stateNavigationBlocked=statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending;
   const pageNavigationBlocked=disabled||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||stateNavigationBlocked;
@@ -775,6 +776,11 @@ export function ProjectSetup({context}) {
     if(!context.visible||!buildAcquisition||!context.buildStationRequested||buildNavigationBlocked||dirty||!loaded?.setup||loaded.revisionId!==context.revisionId)return;
     if(callbacks.current.takeBuildStationRequest?.(context.revisionId))setStationEditing(true);
   },[context.visible,buildAcquisition,context.buildStationRequested,buildNavigationBlocked,dirty,loaded,context.revisionId]);
+  if(!context.visible)return null;
+  if(!backupOnly&&context.revisionId&&setupReadFailure)return <section className="project-setup" aria-label="采集配置读取失败"><p className="ps-message ps-error" role="alert">{message||'采集配置读取失败，请重新读取。'}</p><button type="button" disabled={busy||context.locked} onClick={()=>void load()}>重新读取采集配置</button></section>;
+  if(business&&scheme&&scheme!==business)return <section className="project-setup"><h1>当前工程类型与所选业务不一致</h1><p>请联系管理员核对当前业务设置。已有工程类型与配置保持原样。</p><button type="button" disabled={disabled} onClick={()=>context.onAdvanced?.('acquisition')}>查看公共采集配置</button></section>;
+  if(context.auxiliarySetup&&context.revisionId&&!loaded)return <p role="status">正在读取辅控工程资料…</p>;
+  if(context.auxiliarySetup&&ready&&!needsDraft&&!preview&&scheme==='auxiliary'&&(!loaded?.setup||loaded.setup.auxiliaryDraft||(!loaded.setup.sources.length&&!loaded.setup.drawings.length&&!loaded.generationCurrent)))return <AuxiliaryCreation context={{...context,setupClient:client,onRecoveryChanged:refreshConfigurationRecovery}} initialState={loaded} onBack={()=>context.onCloseAuxiliary?.()} onPreview={async state=>{await load(state.revisionId);}}/>;
   if(backupOnly)return <section className="project-setup project-setup--central pc-module-page" aria-label={backupTitle}>
     {backupControl||<div className="pc-module-body pc-module-body--inset ps-backup-dialog ps-backup-page">
       <p role="status">{!supportsProjectBackup?'集控业务暂未开放备份与还原。':context.loading?'正在读取工程…':context.directoryMessage||'当前没有可读取的工程。'}</p>
@@ -840,6 +846,7 @@ export function ProjectSetup({context}) {
         toolbarActions={<>{context.localForward&&backupControl}{!context.localForward&&<IconButton label="高级配置" className="ps-advanced-button" icon={<GearSix size={18}/>} help="站点信息、状态含义和历史设置" disabled={pageNavigationBlocked||dirty} onClick={()=>setAdvancedOpen(true)}/>}</>}
         onAdd={addSource} onBatchImport={()=>setBatchImport(true)}/>}/>}
     {advancedOpen&&<AcquisitionAdvancedSettings business={business} blocked={pageNavigationBlocked||dirty}
+      localSettings={localSettings}
       stateDisabled={!stateAvailable&&!canPrepareSettings}
       onStationInfo={canPrepareSettings||stateAvailable?()=>editSetupSection('station'):undefined}
       historyRecordingEnabled={data.historyRecordingEnabled===true}
@@ -879,7 +886,11 @@ export function ProjectSetup({context}) {
       </div></section>}
     </section>}
     {auxiliaryPage==='drawings'&&!statePage?<AuxiliaryDrawingImport key={`${project.projectId}:${context.revisionId}:${context.epoch}`} context={{...context,projectId:project.projectId,revisionId:context.revisionId,setupClient:client}} onClose={closeAuxiliary} onPendingChange={setAuxiliaryPending} onSaved={info=>{setLoaded(info);setInput(editable(info.setup));callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:false});}}/>:auxiliaryPage&&!statePage&&<ProjectSetup context={{...context,auxiliarySetup:true,onPendingChange:setAuxiliaryPending,onCloseAuxiliary:closeAuxiliary}}/>}
-    {(configurationRecovery.length>0||recoveryError)&&<section className="ps-card ps-publication-recovery" aria-label="配置草稿与任务恢复"><h2>配置草稿与任务恢复</h2><p>{recoveryError||'发现原配置操作。核查只读取原状态，不会自动保存或发布。'}</p><button type="button" disabled={busy} onClick={()=>void (context.localForward?refreshConfigurationRecovery():recoverConfiguration('query'))}>核查原操作</button>{context.localForward&&configurationRecovery.map(record=><div key={record.draftId}><p>草稿 {record.draftId} · {record.state}</p>{!record.dispatchUncertain&&!record.replacementPending&&record.state==='draft'&&<button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>void recoverConfiguration('publish',record)}>继续发布已保存草稿</button>}{['draft','failed'].includes(record.state)&&!record.dispatchUncertain&&<><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>void recoverConfiguration('edit',record)}>恢复草稿编辑</button><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending} onClick={()=>void recoverConfiguration('discard',record)}>丢弃未发布草稿</button></>}</div>)}</section>}
+    {(configurationRecovery.length>0||recoveryError)&&<section className="ps-card ps-publication-recovery" aria-label="配置草稿与任务恢复"><h2>配置草稿与任务恢复</h2><p>{recoveryError||'发现原配置操作。核查只读取原状态，不会自动保存或发布。'}</p><button type="button" disabled={busy} onClick={()=>void (context.localForward?refreshConfigurationRecovery():recoverConfiguration('query'))}>核查原操作</button>{context.localForward&&configurationRecovery.map(record=><div key={record.draftId}><p>草稿 {record.draftId} · {record.state}</p>{!record.dispatchUncertain&&!record.replacementPending&&record.state==='draft'&&<button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>record.source==='codexMcp'?setMcpReview(record.draftId):void recoverConfiguration('publish',record)}>{record.source==='codexMcp'?'核对 Codex 草稿':'继续发布已保存草稿'}</button>}{['draft','failed'].includes(record.state)&&!record.dispatchUncertain&&<><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>void recoverConfiguration('edit',record)}>恢复草稿编辑</button><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending} onClick={()=>void recoverConfiguration('discard',record)}>丢弃未发布草稿</button></>}</div>)}</section>}
+    {openMcpDraft&&loaded&&!backupOnly&&<McpDraftReview key={openMcpDraft} draftId={openMcpDraft}
+      csrfToken={context.csrfToken} onSessionExpired={context.onSessionExpired} onClose={closeMcpDraft} busy={busy} publishError={failure?message:recoveryError}
+      blocked={dirty||pointEditing||statePageDirty||auxiliaryPending||context.locked||!!recoveryError}
+      onPublish={async record=>{if(await recoverConfiguration('publish',record))closeMcpDraft();}}/>}
     <div className="ps-acquisition-content" hidden={(pointPage||statePage||auxiliaryPage)&&sharedAcquisition}>
     {!context.auxiliarySetup&&<header className="ps-heading" hidden={(context.singlePage&&needsDraft)||!!(centralHeaderSlot&&sharedAcquisition)}>{!sharedAcquisition&&<div>{!context.singlePage&&<div className="ps-eyebrow">工程配置</div>}<div className="ps-title-row"><h1>{preview?'工程预览':scheme?'配置工程资料':'开始配置当前工程'}</h1></div><p>{preview?'以下画面来自已保存的工程草稿，数值在发布并完成同步后显示。':'先提供点表，系统自动检查并生成基础配置。需要补充的信息会在检查后展开。'}</p></div>}
       {!centralHeaderSlot&&projectHeader}</header>}

@@ -178,6 +178,18 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const [state, setState] = useState({phase: 'loading', session: null, context: null, host: null, message: '', busy: false});
   const stateRef = useRef(state); stateRef.current = state;
   const [path, setPath] = useState(browser.location.pathname);
+  const [mcpDraft, setMcpDraft] = useState(() => {
+    if (!localForward || browser.location.pathname !== '/engineering') return '';
+    const value = new URLSearchParams(browser.location.search).get('mcpDraft') || '';
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value) ? value : '';
+  });
+  const initialMcpDraft = useRef(mcpDraft);
+  const clearMcpDraft = useCallback(() => {
+    initialMcpDraft.current = '';
+    setMcpDraft('');
+    if (browser.location.pathname === '/engineering' && new URLSearchParams(browser.location.search).has('mcpDraft'))
+      browser.history.replaceState(browser.history.state,'','/engineering');
+  }, [browser]);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(null);
   const [maintenanceTab, setMaintenanceTab] = useState('audit');
   const [lastWorkspace, setLastWorkspace] = useState(null);
@@ -222,13 +234,14 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   }, [browser, canNavigate]);
   const expire = useCallback((message = '登录已失效，请重新登录。') => {
     runtimeSelection.current = null;
+    if (stateRef.current.session) clearMcpDraft();
     scope.advance(); guards.current.clear(); setSelectedWorkspaceId(null); setLastWorkspace(null);
     setSelectedBusiness(null);
     setContextNotice(''); setAuthorityPaused(false);setWorkspaceNavigationLock(false);
     setStationChecked('');
     setState(current => ({...current, phase: 'ready', session: null, context: null, message: typeof message === 'string' ? message : '登录已失效，请重新登录。', busy: false}));
     router.current?.navigate('/login', {replace: true, force: true});
-  }, [scope]);
+  }, [scope,clearMcpDraft]);
 
   useEffect(()=>subscribeAuthorityInvalidation(options=>{if(registry.authKind!=='sessionCookie')return;scope.advance();guards.current.clear();setAuthorityInvalidation(value=>value+1);setAuthorityPaused(true);setPublicationAuthorityRecheck(true);setContextNotice('正在自动核验当前权限并同步发布状态…');}),[registry.authKind,scope,browser]);
 
@@ -250,7 +263,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         if (scope.current(generation)) {
           const requestedPath = browser.location.pathname;
           const business = setting.state === 'fixed' ? setting.business : null;
-          const restored = business === 'auxiliary' && registry.documentRoutes.includes(requestedPath)
+          const restored = (business === 'auxiliary' || (localForward && initialMcpDraft.current)) && registry.documentRoutes.includes(requestedPath)
             ? workspaceForPath(context, registry, requestedPath) : null;
           const target = restored || (requestedPath === '/password' ? null : await defaultWorkspace(registry, context, business, transport, {localForward}));
           if (!scope.current(generation)) return;
@@ -332,7 +345,8 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       const context = await client.context(session);
       if (!scope.current(generation)) return;
       const selected = registry.hostKind === 'scada' ? setting.business : null;
-      const target = await defaultWorkspace(registry, context, selected, transport, {localForward});
+      const target = (localForward && initialMcpDraft.current && workspaceForPath(context,registry,'/engineering'))
+        || await defaultWorkspace(registry, context, selected, transport, {localForward});
       if (!scope.current(generation)) return;
       setSelectedWorkspaceId(target?.id || null); setLastWorkspace(null);
       if (registry.hostKind === 'scada') setSelectedBusiness(selected);
@@ -394,8 +408,8 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const requestGeneration = scope.generation;
   const workspaceContext = useMemo(() => state.context && ({...state.context, business: selectedBusiness, localForward,
     modules: registry.hostKind === 'scada' ? businessModules(state.context.modules, selectedBusiness) : state.context.modules,
-    maintenanceTab, onMaintenanceTabChanged:setMaintenanceTab, requestGeneration, registerNavigationGuard, setWorkspaceNavigationLock, onAuthorizationChanged: refreshAuthorizationContext, runtimeSelection, auxiliaryRuntimeView}),
-    [state.context, selectedBusiness, maintenanceTab, registry.hostKind, requestGeneration, registerNavigationGuard, refreshAuthorizationContext, localForward, auxiliaryRuntimeView]);
+    maintenanceTab, onMaintenanceTabChanged:setMaintenanceTab, mcpDraft, clearMcpDraft, requestGeneration, registerNavigationGuard, setWorkspaceNavigationLock, onAuthorizationChanged: refreshAuthorizationContext, runtimeSelection, auxiliaryRuntimeView}),
+    [state.context, selectedBusiness, maintenanceTab, registry.hostKind, requestGeneration, registerNavigationGuard, refreshAuthorizationContext, localForward, auxiliaryRuntimeView, mcpDraft, clearMcpDraft]);
   const Workspace = registry.Workspace;
   const rawNavigation = registry.navigation || state.context?.workspaces.map(item => ({id: item.id, label: item.name, path: item.entryPath})) || [];
   const maintenanceEntries = rawNavigation.filter(item => ['/engineering','/diagnostics'].includes(item.path));

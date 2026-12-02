@@ -40,6 +40,12 @@ public:
     bool start(QString *error);
     void stop();
     QFuture<Reply> read();
+    QFuture<Reply> mcpGrant(std::optional<bool> enabled = std::nullopt, QString actor = {});
+    QFuture<Reply> mcpSnapshot(QString baseDraftId);
+    QFuture<Reply> mcpReceipt(QString jobId);
+    QFuture<Reply> mcpSave(QString jobId, QJsonObject configuration, qint64 baseGeneration,
+                          PowerCommForwarder::LocalForwardConfigStore::McpSave save);
+    QFuture<Reply> mcpDraftStatus(QString draftId);
     QFuture<Reply> saveDraft(QString id, QJsonObject configuration, qint64 baseGeneration);
     QFuture<Reply> readDraft(QString id, bool includeConfiguration = false);
     QFuture<Reply> listDrafts();

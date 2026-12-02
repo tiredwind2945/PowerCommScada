@@ -76,6 +76,7 @@ public:
             reply.draft={{"draftId",draft.id},{"state",draft.state},{"baseGeneration",QString::number(draft.baseGeneration)},
                 {"sha256",QString::fromLatin1(draft.candidate.sha256)},
                 {"publishedGeneration",draft.publishedGeneration<0?QJsonValue(QJsonValue::Null):QJsonValue(QString::number(draft.publishedGeneration))}};
+            if (draft.fromMcp) reply.draft.insert("source","codexMcp");
         }
         return reply;
     }
@@ -86,6 +87,63 @@ public:
                 return {Coordinator::Status::Invalid,{}, {},"SOURCE_BASELINE_INVALID",error,false,{}};
         }
         return draftReply(m_store->saveDraft(id,configuration,base));
+    }
+    Reply mcpGrant(std::optional<bool> enabled, const QString &actor) {
+        if (enabled && !m_store->setMcpGrant(*enabled,actor))
+            return {Coordinator::Status::StorageError,{},{},"MCP_GRANT_WRITE_FAILED"};
+        const auto grant=m_store->mcpGrant();
+        if (!grant) return {Coordinator::Status::StorageError,{},{},"MCP_GRANT_UNAVAILABLE"};
+        Reply reply{Coordinator::Status::Ok,{},{},"OK"};
+        reply.catalog={{"enabled",grant->enabled},{"authzVersion",QString::number(grant->version)}};
+        return reply;
+    }
+    Reply mcpSnapshot(const QString &baseDraftId) {
+        auto current=read();
+        if (current.status!=Coordinator::Status::Ok || baseDraftId.isEmpty()) return current;
+        auto parent=readDraft(baseDraftId,true);
+        if (parent.status!=Coordinator::Status::Ok) return parent;
+        if (parent.draft.value("state")!="draft" ||
+            parent.draft.value("baseGeneration")!=QString::number(current.snapshot.generation))
+            return {Coordinator::Status::Conflict,{},{},"BASE_DRAFT_CHANGED"};
+        parent.snapshot.generation=current.snapshot.generation;
+        return parent;
+    }
+    Reply mcpReceipt(const QString &id) {
+        const auto value=m_store->mcpReceipt(id);
+        if (!value) return {Coordinator::Status::StorageError,{},{},"MCP_RECEIPT_UNAVAILABLE"};
+        Reply reply{Coordinator::Status::Ok,{},{},"OK"};
+        reply.catalog=*value;
+        if (!value->isEmpty()) {
+            const auto current=readDraft(id);
+            if (current.status==Coordinator::Status::Ok) reply.catalog.insert("draft",current.draft);
+            else if (current.code=="DRAFT_NOT_FOUND") reply.catalog.insert("draftAvailable",false);
+            else return current;
+        }
+        return reply;
+    }
+    Reply mcpSave(const QString &id,const QJsonObject &configuration,qint64 base,const Store::McpSave &save) {
+        auto original=mcpReceipt(id);
+        if (original.status!=Coordinator::Status::Ok || !original.catalog.isEmpty()) return original;
+        const auto result=m_store->saveDraft(id,configuration,base,&save);
+        return result.ok()?mcpReceipt(id):draftReply(result);
+    }
+    Reply mcpDraftStatus(const QString &id) {
+        auto reply=readDraft(id);
+        if (reply.status!=Coordinator::Status::Ok) return reply;
+        const auto runtime=m_coordinator->inspectSnapshot(m_snapshot);
+        const auto published=reply.draft.value("publishedGeneration").toString();
+        const auto digest=reply.draft.value("sha256").toString();
+        reply.catalog={{"draft",reply.draft},{"published",!published.isEmpty()},
+            {"savedGeneration",QString::number(m_snapshot.generation)},
+            {"savedSha256",QString::fromLatin1(m_snapshot.sha256)},
+            {"runtimeCode",runtime.code},{"runtimeState",runtime.runtimeState},
+            {"runtimeMatchesDraft",runtime.actualGeneration>=0 && published==QString::number(runtime.actualGeneration)
+                && digest==runtime.actualSha256}};
+        if (runtime.actualGeneration>=0) {
+            reply.catalog.insert("runtimeGeneration",QString::number(runtime.actualGeneration));
+            reply.catalog.insert("runtimeSha256",runtime.actualSha256);
+        }
+        return reply;
     }
     Reply readDraft(const QString &id,bool includeConfiguration=false) {
         const auto value=m_store->readDraft(id);auto reply=draftReply(value);
@@ -351,6 +409,23 @@ QFuture<Reply> LocalForwardWorker::submit(std::function<Reply(Worker &)> action)
     },Qt::QueuedConnection);
     if (!queued) { --m_pending; promise->addResult({Coordinator::Status::RuntimeError,{}, {},"WORKER_UNAVAILABLE",{},false,{}}); promise->finish(); }
     return future;
+}
+QFuture<Reply> LocalForwardWorker::mcpGrant(std::optional<bool> enabled,QString actor) {
+    return submit([enabled,actor=std::move(actor)](Worker &w){return w.mcpGrant(enabled,actor);});
+}
+QFuture<Reply> LocalForwardWorker::mcpSnapshot(QString baseDraftId) {
+    return submit([id=std::move(baseDraftId)](Worker &w){return w.mcpSnapshot(id);});
+}
+QFuture<Reply> LocalForwardWorker::mcpReceipt(QString jobId) {
+    return submit([id=std::move(jobId)](Worker &w){return w.mcpReceipt(id);});
+}
+QFuture<Reply> LocalForwardWorker::mcpSave(QString jobId,QJsonObject configuration,qint64 base,Store::McpSave save) {
+    return submit([id=std::move(jobId),configuration=std::move(configuration),base,save=std::move(save)](Worker &w){
+        return w.mcpSave(id,configuration,base,save);
+    });
+}
+QFuture<Reply> LocalForwardWorker::mcpDraftStatus(QString draftId) {
+    return submit([id=std::move(draftId)](Worker &w){return w.mcpDraftStatus(id);});
 }
 QFuture<Reply> LocalForwardWorker::saveDraft(QString id,QJsonObject configuration,qint64 base) { return submit([id=std::move(id),configuration=std::move(configuration),base](Worker &w){return w.saveDraft(id,configuration,base);}); }
 QFuture<Reply> LocalForwardWorker::readDraft(QString id,bool includeConfiguration) { return submit([id=std::move(id),includeConfiguration](Worker &w){return w.readDraft(id,includeConfiguration);}); }

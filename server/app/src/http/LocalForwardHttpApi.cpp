@@ -55,6 +55,8 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     if ((action==Action::Read || action==Action::Directory || action==Action::Selection || action==Action::Preview || action==Action::Import) && successful)
         object.insert("configuration",reply.snapshot.configuration);
     if (action==Action::Catalog && successful) object.insert("catalog",reply.catalog);
+    if ((action==Action::ReadMcpGrant || action==Action::SetMcpGrant) && successful)
+        object.insert("grant",reply.catalog);
     if ((action==Action::Points || action==Action::Changes || action==Action::Events) && successful) {
         object.insert("points",reply.points); object.insert("streamEpoch",reply.streamEpoch);
         object.insert("nextSequence",QString::number(reply.nextSequence));
@@ -67,11 +69,26 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     if (!successful) object.insert("requestId",context.requestId);
     auto response=HttpResponse::json(object,code); S::disableCaching(&response); return response;
 }
-bool isWrite(Action a) { return a==Action::DiscardDraft || a==Action::SaveDraft || a==Action::PublishDraft || a==Action::Rebuild || a==Action::Apply || a==Action::Retry || a==Action::Import || a==Action::Preview || a==Action::Restore; }
+bool isWrite(Action a) { return a==Action::SetMcpGrant || a==Action::DiscardDraft || a==Action::SaveDraft || a==Action::PublishDraft || a==Action::Rebuild || a==Action::Apply || a==Action::Retry || a==Action::Import || a==Action::Preview || a==Action::Restore; }
 bool active(const identity::CurrentSessionResult &current) {
     if (!current.succeeded() || !current.evaluatedAtUtc.isValid() || current.evaluatedAtUtc.timeSpec()!=Qt::UTC) return false;
     const auto age=current.evaluatedAtUtc.msecsTo(QDateTime::currentDateTimeUtc());
     return age>=0 && age<=2000 && current.success->user.username=="admin" && current.success->user.enabled;
+}
+bool mcpGrantAction(Action action) { return action==Action::ReadMcpGrant || action==Action::SetMcpGrant; }
+
+bool canManageMcp(const identity::CurrentSessionResult &current) {
+    const auto &session=*current.success;
+    const identity::ResourceContext project{"local-project",{{identity::ScopeType::Project,"local-project"}}};
+    const identity::AuthorizationEvaluator evaluator;
+    for (const auto &binding:session.authorization.bindings) {
+        const QVector<identity::RoleBinding> singleBinding{binding};
+        bool allowed=true;
+        for (const auto permission:{u"forward.mcp.manage",u"point.read",u"point.edit",u"channel.edit",u"forwarding.read",u"forwarding.edit"})
+            allowed=allowed && evaluator.allows(session.user.userId,singleBinding,permission,project,current.evaluatedAtUtc);
+        if (allowed) return true;
+    }
+    return false;
 }
 }
 
@@ -93,15 +110,15 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         S::wipe(actual); S::wipe(expected);
         if (!valid) { S::wipe(session.value); return S::ready(bad(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败"))); }
     }
-    if ((action==Action::ListDrafts || action==Action::ReadDraft || action==Action::Backup || action==Action::Read || action==Action::Directory || action==Action::Selection || action==Action::Catalog || action==Action::Status || action==Action::Points || action==Action::Changes || action==Action::Events || action==Action::Channels || action==Action::Diagnostics)
+    if ((action==Action::ListDrafts || action==Action::ReadDraft || action==Action::Backup || action==Action::Read || action==Action::Directory || action==Action::Selection || action==Action::Catalog || action==Action::Status || action==Action::Points || action==Action::Changes || action==Action::Events || action==Action::Channels || action==Action::Diagnostics || action==Action::ReadMcpGrant)
         && !request.body.isEmpty()) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求内容无效"))); }
     if (action!=Action::Directory && action!=Action::ReadDraft && action!=Action::Catalog && action!=Action::Selection && action!=Action::Points && action!=Action::Changes && action!=Action::Events && action!=Action::Channels && !request.query.isEmpty()) {
         S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求参数无效")));
     }
     QJsonObject input; qint64 expectedGeneration=0; QStringList pointIds; QString epoch; quint64 after=0;
     integration::forward_::LocalForwardPointImportRequest pointRequest;
-    if (action==Action::DiscardDraft || action==Action::SaveDraft || action==Action::PublishDraft || action==Action::Rebuild || action==Action::Apply || action==Action::Retry || action==Action::Import) {
-        const auto maximum=action==Action::Rebuild ? 2048 : action==Action::Import
+    if (action==Action::SetMcpGrant || action==Action::DiscardDraft || action==Action::SaveDraft || action==Action::PublishDraft || action==Action::Rebuild || action==Action::Apply || action==Action::Retry || action==Action::Import) {
+        const auto maximum=action==Action::SetMcpGrant || action==Action::Rebuild ? 2048 : action==Action::Import
             ? MaximumConfigurationBytes+((MaximumPointTableBytes+2)/3)*4+64*1024 : MaximumConfigurationBytes;
         QJsonParseError error;
         if (!S::contentTypeIsJson(request) || request.body.isEmpty() || request.body.size()>maximum) {
@@ -112,6 +129,8 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
             S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求格式无效")));
         }
         input=doc.object(); bool valid=input.value("schemaVersion")==1;
+        if (action==Action::SetMcpGrant)
+            valid=valid && exactKeys(input,{"schemaVersion","enabled"}) && input.value("enabled").isBool();
         if (action==Action::Apply) valid=valid && exactKeys(input,{"schemaVersion","expectedGeneration","configuration"})
             && generation(input.value("expectedGeneration"),&expectedGeneration) && input.value("configuration").isObject();
         if (action==Action::SaveDraft) valid=valid && exactKeys(input,{"schemaVersion","draftId","expectedGeneration","configuration"})
@@ -237,6 +256,10 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
             pointRequest=std::move(pointRequest),pointIds=std::move(pointIds),epoch=std::move(epoch),after,bytes=request.body,token=std::move(token)](identity::CurrentSessionResult current) mutable -> QFuture<HttpResponse> {
         if (!active(current)) return S::ready(bad(context,current.outcome==identity::CurrentSessionOutcome::InvalidSession?401:503,
             current.outcome==identity::CurrentSessionOutcome::InvalidSession?"AUTH_SESSION_INVALID":"AUTH_UNAVAILABLE",QStringLiteral("登录会话无效或认证暂不可用")));
+        if (mcpGrantAction(action) && !canManageMcp(current)) {
+            S::wipe(token);
+            return S::ready(bad(context,403,"MCP_GRANT_FORBIDDEN",QStringLiteral("当前账号无权管理 Codex 接入")));
+        }
         if (action==Action::Diagnostics) {
             auto response=HttpResponse::json(PowerComm::ForwardWire::LocalMemoryLog::snapshot()); S::disableCaching(&response); return S::ready(response);
         }
@@ -263,6 +286,8 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         case Action::Changes: pending=m_worker.readChanges(std::move(epoch),after); break;
         case Action::Events: pending=m_worker.readSoe(std::move(epoch),after); break;
         case Action::Channels: pending=m_worker.readChannels(std::move(pointIds)); break;
+        case Action::ReadMcpGrant: pending=m_worker.mcpGrant(); break;
+        case Action::SetMcpGrant: pending=m_worker.mcpGrant(input.value("enabled").toBool(),current.success->user.userId); break;
         case Action::Diagnostics: break;
         }
         return pending.then(this,[this,context,action,token=std::move(token)](const Reply &reply) mutable -> QFuture<HttpResponse> {
@@ -271,6 +296,8 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
             return checked.result.then(this,[context,action,reply,instanceId=m_instanceId](identity::CurrentSessionResult final) {
                 if (!active(final)) return bad(context,final.outcome==identity::CurrentSessionOutcome::InvalidSession?401:503,
                     final.outcome==identity::CurrentSessionOutcome::InvalidSession?"AUTH_SESSION_INVALID":"AUTH_UNAVAILABLE",QStringLiteral("登录会话无效或认证暂不可用"));
+                if (mcpGrantAction(action) && !canManageMcp(final))
+                    return bad(context,403,"MCP_GRANT_FORBIDDEN",QStringLiteral("当前账号无权管理 Codex 接入"));
                 return output(context,action,reply,instanceId);
             });
         }).unwrap();

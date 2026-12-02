@@ -21,7 +21,7 @@ export class LocalForwardError extends Error {
 }
 export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,isCurrent=()=>true,onRecovery=()=>{},recoveryDelays=[1000,2000,5000,10000,10000,15000,15000,15000,15000,15000],journalOptions}={}) {
   let instanceId='';
-  async function request(endpoint,{method='GET',json,body,contentType,headers={},signal}={}) {
+  async function request(endpoint,{method='GET',json,body,contentType,headers={},signal,retryIndex=0}={}) {
     if (!isCurrent()) throw new LocalForwardError('会话或页面已经切换。',{code:'CONTEXT_CHANGED'});
     const outgoing={Accept:'application/json',...headers};
     if(method!=='GET'){
@@ -36,6 +36,12 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
     if (!isCurrent()) throw new LocalForwardError('会话或页面已经切换。',{code:'CONTEXT_CHANGED'});
     if(response.ok && response.headers.get('content-type')?.startsWith('application/zip'))return response.blob();
     let result;try {result=await response.json();}catch{throw new LocalForwardError('服务响应无效。',{status:response.status,code:'INVALID_RESPONSE'});}
+    const busyRetryDelays=[100,250,500,1000];
+    if(method==='GET'&&response.status===503&&result.code==='WORKER_BUSY'&&retryIndex<busyRetryDelays.length){
+      await new Promise(resolve=>setTimeout(resolve,busyRetryDelays[retryIndex]));
+      if(signal?.aborted)throw signal.reason;
+      return request(endpoint,{headers,signal,retryIndex:retryIndex+1});
+    }
     if(!response.ok)throw new LocalForwardError(result.detail||result.message||result.code||'请求失败。',{
       status:response.status,code:result.code||'HTTP_ERROR',saved:result.configurationSaved===true,unknown:result.configurationSaved===true&&uncertainRuntime(result.code),runtimeState:result.runtimeState||'',generation:result.generation||'',sha256:result.sha256||'',check:result.check,reimportReport:result.reimportReport});
     if(result.schemaVersion!==1||result.ok!==true)throw new LocalForwardError('服务响应无法核验。',{status:response.status,code:'INVALID_RESPONSE'});
@@ -191,6 +197,12 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
   }
   return {
     read,apply,saveDraft,publishDraft,
+    async readMcpGrant(signal) {
+      return (await request('mcp/grant',{signal})).grant;
+    },
+    async setMcpGrant(enabled) {
+      return (await request('mcp/grant',{method:'POST',json:{schemaVersion:1,enabled}})).grant;
+    },
     async saveAndPublish(candidate,expectedGeneration){return publishDraft(await saveDraft(candidate,expectedGeneration));},
     async rebuild({operationId, expectedGeneration}) {
       await deadlineRequest(signal=>request('rebuild',{method:'POST',signal,json:{
@@ -239,7 +251,7 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
         return list.drafts.filter(d=>d.state!=='published');
       });
     },
-    readDraft:async draftId=>{const result=await request('draft?'+new URLSearchParams({draftId,includeConfiguration:'true'}));if(!validDraft(result.draft)||result.draft.draftId!==draftId||!configuration(result.configuration))throw Error('原草稿内容无法核验。');return result;},
+    readDraft:async (draftId,signal)=>{const result=await request('draft?'+new URLSearchParams({draftId,includeConfiguration:'true'}),{signal});if(!validDraft(result.draft)||result.draft.draftId!==draftId||!configuration(result.configuration))throw Error('原草稿内容无法核验。');return result;},
     async discardDraft(draft){
       if(!validDraft(draft)||!['draft','failed'].includes(draft.state))throw Error('草稿状态不允许丢弃。');
       const log=await pendingJournal();return log.lock(async()=>{

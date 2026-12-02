@@ -1,4 +1,5 @@
 #include "powercommscada/app/LocalForwardMain.h"
+#include "mcp/LocalForwardMcp.h"
 #include "powercommscada/app/InstanceRequestFence.h"
 #include <QFileInfo>
 #include <QCryptographicHash>
@@ -71,7 +72,11 @@ int runLocalForwardMain(QCoreApplication &application) {
     AuthenticationHttpApi identityApi(auth,policy);
     SystemInfoService systemInfo(directory,QString{}, {}, true);
     SystemInfoHttpApi systemInfoApi(auth,systemInfo);
-    LocalForwardHttpApi localApi(auth,worker,policy,nullptr,instanceId.isEmpty()?"legacy-"+QString::fromLatin1(QCryptographicHash::hash(directory.toUtf8(),QCryptographicHash::Sha256).toHex()):instanceId);
+    const auto identity=instanceId.isEmpty()?"legacy-"+QString::fromLatin1(QCryptographicHash::hash(directory.toUtf8(),QCryptographicHash::Sha256).toHex()):instanceId;
+    LocalForwardHttpApi localApi(auth,worker,policy,nullptr,identity);
+    LocalForwardMcp mcp(worker,directory,identity,parser.value(origin));
+    const bool mcpAvailable=mcp.start();
+    if (!mcpAvailable) qWarning("local MCP listener unavailable");
     LocalForwardRealtimeApi realtime(localApi,policy);
     WebShellHttpApi web;
     if (!web.buildValid()) { qCritical("web resources unavailable"); worker.stop(); auth.stop(); return 3; }
@@ -104,6 +109,12 @@ int runLocalForwardMain(QCoreApplication &application) {
     };
     route("GET","configuration",Action::Read); route("GET","directory",Action::Directory); route("GET","selection",Action::Selection); route("GET","catalog",Action::Catalog); route("GET","status",Action::Status);
     route("POST","draft",Action::SaveDraft); route("GET","draft",Action::ReadDraft); route("POST","publish",Action::PublishDraft); route("GET","drafts",Action::ListDrafts); route("POST","draft/discard",Action::DiscardDraft);
+#ifdef Q_OS_LINUX
+    if (mcpAvailable) {
+        route("GET","mcp/grant",Action::ReadMcpGrant);
+        route("POST","mcp/grant",Action::SetMcpGrant);
+    }
+#endif
     route("POST","apply",Action::Apply); route("POST","retry",Action::Retry);
     route("POST","rebuild",Action::Rebuild);
     route("POST","point-table/parse",Action::Import); route("GET","backup",Action::Backup);

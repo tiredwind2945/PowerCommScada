@@ -35,7 +35,7 @@ function BackupFeedback({busy,message,failure}) {
   return <p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>;
 }
 
-function LocalForwardBackupPanel({csrfToken,disabled,rebuildDisabled,dirty,onPendingChange,onOpenChange,onImported,expectedGeneration,backupOnly,notice}) {
+function LocalForwardBackupPanel({csrfToken,disabled,rebuildDisabled,dirty,onPendingChange,onOpenChange,onImported,expectedGeneration,backupOnly,notice,localSettings}) {
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
   const [archive,setArchive]=useState(null),[preview,setPreview]=useState(null),[generation,setGeneration]=useState(null),[fileName,setFileName]=useState(''),[unknown,setUnknown]=useState(false);
   const [view,setView]=useState('advanced'),[clearSnapshot,setClearSnapshot]=useState(null),[confirmation,setConfirmation]=useState('');
@@ -141,7 +141,7 @@ function LocalForwardBackupPanel({csrfToken,disabled,rebuildDisabled,dirty,onPen
   }}/>{rebuildDialog}</>;
   return <><button type="button" className="eg-button ps-advanced-button" aria-label="高级配置" title="高级配置" disabled={open||(rebuildDisabled&&!unknown)} onClick={()=>setOpen(true)}><Icon name="gear"/></button>
     {open&&view==='advanced'&&<Dialog title="高级配置" onClose={close} busy={busy||unknown} footer={<button type="button" className="eg-button" disabled={busy||unknown} onClick={close}>关闭</button>}>
-      <div className="ps-backup-dialog">{rebuildEntry}
+      <div className="ps-backup-dialog">{localSettings}{rebuildEntry}
       {dirty&&<p className="ps-backup-notice" role="status">页面有未保存的修改，请先保存并生效。</p>}{message&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}</div>
     </Dialog>}
     {rebuildDialog}</>;

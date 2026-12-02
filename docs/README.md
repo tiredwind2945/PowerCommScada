@@ -19,3 +19,5 @@
 - [版本化契约](../contracts/README.md)与 [Forward 服务](forward/README.md)。各模块说明链接到相关接口。
 - [需求设计基线](PowerCommSCADA_需求设计_完整合订版_v1.0.md)记录设计要求及验收指标。现行部署和操作流程见上方模块说明。
 - [专项验收](verification/README.md)记录已有验证范围。外部参考规范原件在 [标准规范](标准规范/)。
+
+- [采集转发 Codex 接入](interfaces/采集转发Codex接入.md)

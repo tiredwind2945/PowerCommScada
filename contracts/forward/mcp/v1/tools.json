@@ -1,0 +1,281 @@
+[
+  {
+    "name": "forward_list_context",
+    "description": "读取实例的采集通道和转发目标。按目标名称匹配，重名时向用户确认目标 ID。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "forward_prepare_draft",
+    "description": "准备导入及选点方案。使用文件助手返回的批次 ID。按每表或整批取点有歧义时先询问用户。准备完成后查任务。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "batchId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "baseDraftId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fileId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "address": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 45
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "commonAddress": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "timeZone": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "sheetName": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "headerRow": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "autoRecognize": {
+                "type": "boolean"
+              },
+              "mapping": {
+                "type": "object"
+              },
+              "defaults": {
+                "type": "object"
+              },
+              "ioaStart": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16777215
+              },
+              "dataEndRow": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 11000
+              }
+            },
+            "required": [
+              "fileId"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        },
+        "fileOrder": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "maxItems": 100
+        },
+        "channelIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 100
+        },
+        "useFilenameIp": {
+          "type": "boolean"
+        },
+        "selection": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "perFile",
+                "wholeBatch"
+              ]
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "targetId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "pointTypes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "single_point",
+                  "double_point",
+                  "analog",
+                  "counter"
+                ]
+              },
+              "maxItems": 4
+            },
+            "nameContains": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "startIoa": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16777215
+            }
+          },
+          "required": [
+            "mode",
+            "count",
+            "targetId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "forward_get_job",
+    "description": "查询原方案和分页明细。列表按 offset 和 limit 分页。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "files",
+            "issues",
+            "mappings"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "jobId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "forward_save_draft",
+    "description": "保存已通过检查的原方案，返回网页核对链接。只有用户要求保存时调用。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      },
+      "required": [
+        "jobId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "forward_get_draft_status",
+    "description": "查询原草稿、发布记录及当前节点版本。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "draftId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      },
+      "required": [
+        "draftId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]

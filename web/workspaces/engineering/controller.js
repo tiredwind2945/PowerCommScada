@@ -542,7 +542,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     const {flow} = data;
     const showPublicationProgress = flow.inline && (flow.phase !== 'completed' || flow.message || flow.partitionProgress);
     ui?.updateProjectSetup?.({
-      business:host.context?.business, localForward:!!host.context?.localForward, patrolUdpSimulation:host.context?.patrolUdpSimulation, actorUserId:host.session?.user?.userId,
+      business:host.context?.business, localForward:!!host.context?.localForward,
+      mcpDraft:host.context?.mcpDraft, clearMcpDraft:host.context?.clearMcpDraft, patrolUdpSimulation:host.context?.patrolUdpSimulation, actorUserId:host.session?.user?.userId,
       buildPath:canUseBuildPath(),
       buildPublishing:!!data.flow.openMonitor&&data.flow.phase!=='idle',
       canOpenBuildEquipment:canUseBuildPath()&&canSelectEngineeringView('equipment'),

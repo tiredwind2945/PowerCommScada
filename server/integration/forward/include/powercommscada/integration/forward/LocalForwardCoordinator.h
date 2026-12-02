@@ -21,6 +21,8 @@ public:
         QString soeEpoch;
         quint64 soeFirst=0,soeNext=0;
         quint64 soeRejected=0;
+        qint64 actualGeneration=-1;
+        QString actualSha256;
     };
     struct PointReadResult { Result status; QJsonArray points; QString streamEpoch; quint64 nextSequence=0, droppedEvents=0; };
     LocalForwardCoordinator(PowerCommForwarder::LocalForwardConfigStore &store, QString socketPath);

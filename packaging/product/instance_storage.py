@@ -289,6 +289,13 @@ LOCAL_FORWARD_SCHEMA_V2 = (
 )
 
 
+# Additive extension. SQLite stores CREATE TABLE without IF NOT EXISTS.
+LOCAL_FORWARD_MCP_SCHEMA_V1 = (
+    "CREATE TABLE mcp_grant (id INTEGER PRIMARY KEY CHECK(id=1), schema_version INTEGER NOT NULL CHECK(schema_version=1), authz_version INTEGER NOT NULL, enabled INTEGER NOT NULL, actor TEXT NOT NULL)",
+    "CREATE TABLE mcp_audit (ordinal INTEGER PRIMARY KEY, time TEXT NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL, authz_version INTEGER NOT NULL, job_id TEXT UNIQUE, receipt BLOB)",
+)
+
+
 def restore_local_forward_sqlite(source, destination, *, maximum_bytes=1024**3, control=None):
     """Typed independent reconstruction; uploaded SQLite DDL is never executed.
 
@@ -351,12 +358,14 @@ def restore_local_forward_sqlite(source, destination, *, maximum_bytes=1024**3, 
             writer = sqlite3.connect(temporary)
             writer.execute('PRAGMA trusted_schema=OFF')
             writer.execute('PRAGMA synchronous=FULL')
-            for statement in LOCAL_FORWARD_SCHEMA_V2:
+            actual = objects(reader)
+            has_mcp = any(name in {'mcp_grant', 'mcp_audit'} for _, name, _, _ in actual)
+            for statement in LOCAL_FORWARD_SCHEMA_V2 + (LOCAL_FORWARD_MCP_SCHEMA_V1 if has_mcp else ()):
                 writer.execute(statement)
             writer.execute('PRAGMA user_version=2')
             writer.commit()
             expected = objects(writer)
-            if objects(reader) != expected:
+            if actual != expected:
                 raise BackupError('SQLITE_RESTORE_SCHEMA_MISMATCH')
             if reader.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
                 raise BackupError('SQLITE_RESTORE_INTEGRITY')
@@ -398,6 +407,13 @@ def restore_local_forward_sqlite(source, destination, *, maximum_bytes=1024**3, 
             if (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != (original.st_dev, original.st_ino, original.st_size, original.st_mtime_ns):
                 raise BackupError('SQLITE_SOURCE_CHANGED')
             check_control(control)
+            if has_mcp:
+                # Keep audit evidence. The new instance owner explicitly grants
+                # access after candidate restoration and activation.
+                grant = writer.execute('SELECT schema_version,authz_version,enabled FROM mcp_grant WHERE id=1').fetchone()
+                if grant is None or grant[0] != 1 or type(grant[1]) is not int or not 0 <= grant[1] < 2**63-1 or grant[2] not in (0, 1):
+                    raise BackupError('SQLITE_RESTORE_MCP_GRANT_INVALID')
+                writer.execute("UPDATE mcp_grant SET authz_version=authz_version+1,enabled=0,actor='' WHERE id=1")
             writer.commit()
             if writer.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
                 raise BackupError('SQLITE_RESTORE_INTEGRITY')

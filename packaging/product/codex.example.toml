@@ -1,0 +1,3 @@
+[mcp_servers.powercommscada-forward]
+command = "/absolute/forward-instance/install/current/bin/powercommscada-mcp"
+args = ["--instance", "/absolute/forward-instance"]

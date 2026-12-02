@@ -295,9 +295,9 @@ def main():
             assert status == 200 and json.loads(body)['generation'] == '2', (status, body)
             db = sqlite3.connect(f'file:{data}/forward-config.sqlite?mode=ro',uri=True)
             tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-            assert tables=={'metadata','channels','points','destinations','mappings','configuration_drafts'}, tables
+            assert tables=={'metadata','channels','points','destinations','mappings','configuration_drafts','mcp_grant','mcp_audit'}, tables
             before_version=db.execute('PRAGMA data_version').fetchone()[0]
-            before_rows=[list(db.execute(f'SELECT * FROM {table} ORDER BY id')) for table in sorted(tables)]
+            before_rows=[list(db.execute(f'SELECT * FROM {table} ORDER BY rowid')) for table in sorted(tables)]
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 frame = json.loads(ws.recv())
@@ -348,9 +348,9 @@ def main():
                 assert udp_value() is bool(value)
             assert observed == [True, False, True], observed
             assert db.execute('PRAGMA data_version').fetchone()[0]==before_version
-            assert [list(db.execute(f'SELECT * FROM {table} ORDER BY id')) for table in sorted(tables)]==before_rows
+            assert [list(db.execute(f'SELECT * FROM {table} ORDER BY rowid')) for table in sorted(tables)]==before_rows
             db.close()
-            allowed={'forward-config.sqlite','forward-config.sqlite-wal','forward-config.sqlite-shm','runtime.sock','runtime.sock.lock'}
+            allowed={'forward-config.sqlite','forward-config.sqlite-wal','forward-config.sqlite-shm','runtime.sock','runtime.sock.lock','codex-mcp.sock'}
             assert {p.name for p in Path(data).iterdir()}<=allowed
             forward.kill(); forward.wait(timeout=5)
             deadline=time.monotonic()+10

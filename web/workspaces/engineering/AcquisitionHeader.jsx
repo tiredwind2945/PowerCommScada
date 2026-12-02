@@ -10,7 +10,7 @@ export function AcquisitionHeader({page,blocked,pointsDisabled,onAcquisition,onP
   </nav><div hidden={page!=='acquisition'}>{actions}</div></div>;
 }
 
-export function AcquisitionAdvancedSettings({business,blocked,stateDisabled,onStateDefaults,onStationInfo,historyRecordingEnabled=false,onHistoryRecordingChange,historyRetentionDays=1095,historyAutoCleanupEnabled=false,onHistoryRetentionDays,editingRequired=false,onEditHistory,onClose}) {
+export function AcquisitionAdvancedSettings({business,blocked,stateDisabled,onStateDefaults,onStationInfo,historyRecordingEnabled=false,onHistoryRecordingChange,historyRetentionDays=1095,historyAutoCleanupEnabled=false,onHistoryRetentionDays,editingRequired=false,onEditHistory,onClose,localSettings}) {
   const [days,setDays]=useState(String(historyRetentionDays)),[error,setError]=useState('');
   const [automatic,setAutomatic]=useState(historyAutoCleanupEnabled);
   function applyRetention(){
@@ -20,6 +20,7 @@ export function AcquisitionAdvancedSettings({business,blocked,stateDisabled,onSt
   }
   return <Dialog title="高级配置" onClose={onClose} footer={<button type="button" className="eg-button" onClick={onClose}>关闭</button>}>
     <div className="ps-backup-dialog">
+      {localSettings}
       {editingRequired&&<p>选择下方配置后，可继续已有草稿或创建编辑版本。</p>}
       {onStationInfo&&<section className="ps-advanced-action"><div><h3>站点信息</h3><p>修改变电站名称、电压等级和所在城市。</p></div><button type="button" className="eg-button" disabled={blocked||stateDisabled} onClick={onStationInfo}>站点信息</button></section>}
       <section className="ps-advanced-action"><div><h3>状态含义预设</h3><p>设置采集点的状态文字和含义。</p></div><button type="button" className="eg-button" disabled={blocked||stateDisabled} onClick={onStateDefaults}>状态含义预设</button></section>

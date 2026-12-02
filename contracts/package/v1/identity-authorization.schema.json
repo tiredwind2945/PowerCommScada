@@ -79,6 +79,7 @@
                 "point.edit",
                 "forwarding.read",
                 "forwarding.edit",
+                "forward.mcp.manage",
                 "screen.edit",
                 "rule.edit",
                 "project.validate",
