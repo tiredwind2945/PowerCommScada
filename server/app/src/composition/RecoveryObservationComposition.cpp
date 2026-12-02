@@ -2,6 +2,8 @@
 #include "powercommscada/persistence/mysql/MySqlRecoveryObservationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include <powercomm/forwardwire/RecoveryObservation.h>
+#include "powercommscada/persistence/mysql/MySqlStatisticsRepository.h"
+#include "powercommscada/statistics/PumpFeedbackEvidence.h"
 #include <QDebug>
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -18,15 +20,59 @@ Q_LOGGING_CATEGORY(inputTiming, "powercommscada.recovery.inputTiming", QtWarning
 struct InputWorkerRepositories {
     std::unique_ptr<persistence::mysql::MySqlLogicalPointRepository> points;
     std::unique_ptr<persistence::mysql::MySqlRecoveryObservationRepository> inbox;
+    std::unique_ptr<persistence::mysql::MySqlStatisticsRepository> stats;
     QByteArray credentialFingerprint;
     const QByteArray salt=QUuid::createUuid().toRfc4122();
-    void reset(){inbox.reset();points.reset();credentialFingerprint.clear();}
+    void reset(){stats.reset();inbox.reset();points.reset();credentialFingerprint.clear();}
 };
 struct InputWorkerState { QThreadStorage<InputWorkerRepositories *> repositories; };
 void observationRejected(const char *stage,QString code={}){
  if(code.isEmpty()||code.size()>96||std::any_of(code.cbegin(),code.cend(),[](QChar c){return !(c>=u'A'&&c<=u'Z')&&!(c>=u'0'&&c<=u'9')&&c!=u'_';}))code=QStringLiteral("UNAVAILABLE");
  qWarning().noquote()<<"RECOVERY_OBSERVATION_REJECTED"<<stage<<code;
 }
+bool persistPumpStatistics(persistence::mysql::MySqlStatisticsRepository &repository,
+                           const PowerComm::ForwardWire::Recovery::ValidatedGroup &group, QString *error) {
+    const auto &frame=group.frames().first().object();
+    const auto ctx=group.records().first().toObject()["context"].toObject();
+    const auto project=ctx["projectId"].toString(), node=ctx["nodeId"].toString();
+    auto loaded=repository.publishedPumpPlan(project,ctx["configRevision"].toString(),node);
+    if (!loaded) { *error=loaded.error().diagnosticCode; return false; }
+    if (!loaded.value()) return true;
+    const auto &published=*loaded.value();
+    const auto &plan=published.plan;
+    const auto id=statistics::pumpRunId(plan,published.enabledFromNanos);
+    auto run=repository.find(project,id);
+    if (!run) { *error=run.error().diagnosticCode; return false; }
+    if (!run.value()) { *error=QStringLiteral("PUMP_STATISTICS_RUN_MISSING"); return false; }
+    QJsonObject position;
+    for (const auto &v : run.value()->checkpoint["consumer"].toObject()["positions"].toArray())
+        if (v.toObject()["nodeId"]==node) position=v.toObject();
+    if (!position.isEmpty() && position["streamId"]!=frame["streamId"]) {
+        // Previously closed capture streams can be resent after the active capture
+        // advances. Only the raw inbox checks/acknowledges those deliveries.
+        auto seen=repository.hasInputStream(project,id,node,frame["streamId"].toString());
+        if (!seen) { *error=seen.error().diagnosticCode; return false; }
+        if (seen.value()) return true;
+    }
+    auto version=run.value()->rowVersion;
+    const auto rows=group.records();
+    for (qsizetype start=0; start<rows.size(); start+=128) {
+        QJsonArray slice;
+        for (auto i=start;i<std::min(start+128,rows.size());++i) slice.append(rows[i]);
+        statistics::EvidenceBatch batch;
+        if (!statistics::projectPumpFeedback(plan,published.enabledFromNanos,frame,slice,position,&batch,error)) return false;
+        if (batch.records.isEmpty()) continue;
+        auto result=repository.commit(plan,id,batch,version);
+        if (!result) { *error=result.error().diagnosticCode; return false; }
+        version=result.value().rowVersion;
+        const auto &last=batch.records.last().input;
+        position={{"streamId",batch.streamId},{"epoch",batch.epoch},{"captureSessionId",batch.captureSessionId},
+            {"nextSequence",QString::number(result.value().nextSequence)},{"lastUtcNanos",QString::number(last.utcNanos)},
+            {"lastMonotonicNanos",QString::number(last.monotonicNanos)}};
+    }
+    return true;
+}
+
 }
 
 RecoveryObservationInputPersister createMySqlRecoveryObservationPersister(const AppConfig::IdentitySettings &settings,std::shared_ptr<const ISecretProvider> secrets,std::function<bool(const QJsonObject &)> committed){
@@ -45,10 +91,10 @@ ValidatedRecoveryObservationPersister createMySqlValidatedRecoveryObservationPer
         return persist(PowerComm::ForwardWire::Recovery::ValidatedGroup(batch));
     };
 }
-ValidatedRecoveryObservationGroupPersister createMySqlRecoveryObservationGroupPersister(const AppConfig::IdentitySettings &settings,std::shared_ptr<const ISecretProvider> secrets,std::function<bool(const QJsonObject &)> committed){
+ValidatedRecoveryObservationGroupPersister createMySqlRecoveryObservationGroupPersister(const AppConfig::IdentitySettings &settings,std::shared_ptr<const ISecretProvider> secrets,std::function<bool(const QJsonObject &)> committed,bool pumpStatistics){
     if(!settings.enabled||!secrets)return {};
     auto state=std::make_shared<InputWorkerState>();
-    return [settings,secrets=std::move(secrets),committed=std::move(committed),state](const PowerComm::ForwardWire::Recovery::ValidatedGroup &input)->RecoveryObservationInputResult{
+    return [settings,secrets=std::move(secrets),committed=std::move(committed),state,pumpStatistics](const PowerComm::ForwardWire::Recovery::ValidatedGroup &input)->RecoveryObservationInputResult{
         QElapsedTimer timing;const bool timed=inputTiming().isDebugEnabled();if(timed)timing.start();
         if(!settings.enabled||!secrets){observationRejected("configuration");return std::nullopt;}
         const auto &batch=input.frames().first().object();
@@ -98,6 +144,15 @@ ValidatedRecoveryObservationGroupPersister createMySqlRecoveryObservationGroupPe
         // The consumer retains its original single-frame budget and FIFO. An
         // uncertain/failed handoff cannot acknowledge any part of this group.
         if(committed)for(const auto &frame:input.frames())if(!committed(frame.object())){observationRejected("live_consumer");return std::nullopt;}
+        if(pumpStatistics && batch["schemaVersion"]==2) {
+            if(!worker.stats) {
+                auto stats=persistence::mysql::MySqlStatisticsRepository::connect(c,password);
+                if(!stats){observationRejected("statistics_connection",stats.error().diagnosticCode);return std::nullopt;}
+                worker.stats=stats.takeValue();
+            }
+            QString error;
+            if(!persistPumpStatistics(*worker.stats,input,&error)){observationRejected("statistics_commit",error);return std::nullopt;}
+        }
         if(timed)qCDebug(inputTiming)<<"RECOVERY_INPUT_TIMING"<<"frames"<<input.frameCount()<<"records"<<rows.size()
             <<"handoff_us"<<receivedNanos/1000<<"connect_us"<<(connectedNanos-receivedNanos)/1000<<"validate_us"<<(validatedNanos-connectedNanos)/1000
             <<"persist_us"<<(persistedNanos-validatedNanos)/1000<<"consumer_us"<<(timing.nsecsElapsed()-persistedNanos)/1000;

@@ -2,6 +2,7 @@
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/SessionHttpSecurity.h"
 #include "powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h"
+#include "powercommscada/persistence/mysql/MySqlStatisticsRepository.h"
 #include "powercommscada/persistence/mysql/MySqlEquipmentRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
@@ -36,6 +37,24 @@ transport::HttpResponse failure(const transport::HttpRequest&r,const persistence
     return publicError(r,status,code,status==409?QStringLiteral("版本或计划已变化，请重新核对"):status==503?QStringLiteral("范围操作不可用或结果未知，请按原操作ID查证"):QStringLiteral("设备范围请求无效或无权访问"));
 }
 bool valid(const identity::CurrentSessionResult&s){return s.succeeded()&&s.success->authorization.authzVersion&&s.success->authorization.authzVersion==s.success->user.authzVersion&&identity::SessionTokenService{}.evaluate(s.success->session,s.success->user,QDateTime::currentDateTimeUtc())==identity::SessionState::Active;}
+bool canReadPumpDay(const identity::CurrentSessionResult &session,const identity::ResourceContext &equipment,
+                    const identity::ResourceContext *feedback) {
+    if(!valid(session))return false;
+    const auto now=QDateTime::currentDateTimeUtc();
+    const identity::AuthorizationEvaluator evaluator;
+    const auto &user=session.success->user.userId;
+    for(const auto &binding:session.success->authorization.bindings){
+        const QVector<identity::RoleBinding> one{binding};
+        if(!evaluator.allowsRead(user,one,u"workspace.ops.enter",equipment,now)
+            ||!evaluator.allowsRead(user,one,u"equipment.read",equipment,now))continue;
+        if(feedback){
+            if(evaluator.allowsRead(user,one,u"workspace.ops.enter",*feedback,now)
+                &&evaluator.allowsRead(user,one,u"point.read",*feedback,now)
+                &&evaluator.allowsRead(user,one,u"history.read",*feedback,now))return true;
+        }else if(binding.permissions.contains("point.read")&&binding.permissions.contains("history.read"))return true;
+    }
+    return false;
+}
 bool projectAllows(const identity::CurrentSessionResult&s,QStringView p,const QStringList&permissions){
     if(!valid(s))return false;identity::ResourceContext resource;resource.projectId=p.toString();
     const identity::AuthorizationEvaluator evaluator;const auto now=QDateTime::currentDateTimeUtc();
@@ -151,7 +170,18 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
                 for(const auto &binding:session.success->authorization.bindings)if(binding.projectId==project&&identity::AuthorizationEvaluator{}.allowsInAnyScope(session.success->user.userId,{binding},u"equipment.read",QDateTime::currentDateTimeUtc())&&identity::AuthorizationEvaluator{}.allowsInAnyScope(session.success->user.userId,{binding},u"workspace.ops.enter",QDateTime::currentDateTimeUtc()))allowed=true;
                 return allowed?transport::HttpResponse::json(m_runtime->installation(project)):denied();
             }
-            const bool runtime=path.endsWith("/catalog")||path.endsWith("/detail");
+            const bool pumpDay=path==u"/api/v1/equipment-statistics";
+            const bool runtime=pumpDay||path.endsWith("/catalog")||path.endsWith("/detail");
+            QDate day;
+            identity::ResourceContext projectScope;projectScope.projectId=project;
+            if(pumpDay){
+                const auto date=input.value("date").toString();
+                day=QDate::fromString(date,Qt::ISODate);
+                if(!keys(input,{"projectId","equipmentId","date"})||!equipment::isEquipmentIdentifier(input["equipmentId"].toString())
+                    ||!day.isValid()||day.toString(Qt::ISODate)!=date||day<QDate(1970,1,1)||day>QDate(2262,4,10))return invalid();
+                const auto device=m_runtime->resolve(project,identity::ScopeType::Equipment,input["equipmentId"].toString());
+                if(!canReadPumpDay(session,device.value_or(projectScope),nullptr))return denied();
+            }
             const bool checkProjection=path.endsWith("/catalog") && input.contains("ifProjectionVersion");
             const bool equipmentProjection=path.endsWith("/catalog") && input.value("kind").toString("equipment")=="equipment" &&
                 !input.contains("parentId") && !input.contains("q");
@@ -180,6 +210,44 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             if(!runtime&&!projectAllows(session,project,{"project.edit","equipment.read","point.edit"})&&!path.endsWith("/scope-change-confirmations")&&!path.endsWith("/operations")&&!path.endsWith("/scope-installation")&&!(path.endsWith("/scope-change-plans")&&method=="GET"))return denied();
             QString password;if(!m_settings.mysql.allowEmptyPassword){auto secret=m_secrets->resolve(m_settings.mysql.passwordSecretRef);if(!secret.succeeded()||!secret.value)return unavailable();const auto b=secret.value->bytes();password=QString::fromUtf8(b.data(),b.size());}
             persistence::mysql::MySqlProbeConfig config;config.host=m_settings.mysql.host;config.port=m_settings.mysql.port;config.databaseName=m_settings.mysql.databaseName;config.username=m_settings.mysql.username;config.connectOptions=m_settings.mysql.connectOptions;
+            if(pumpDay){
+                auto repository=persistence::mysql::MySqlStatisticsRepository::connect(config,password);wipe(password);
+                if(!repository)return unavailable();
+                const auto published=repository.value()->publishedPumpPlan(project,stamp->revisionId);
+                if(!published)return failure(context,published.error());
+                const auto id=input.value("equipmentId").toString();
+                if(!published.value()||!published.value()->plan.devices.contains(id)){
+                    const auto latest=current();
+                    if(!canReadPumpDay(latest,projectScope,&projectScope))return denied();
+                    auto response=publicError(context,404,"PUMP_STATISTICS_NOT_CONFIGURED",QStringLiteral("当前修订未启用该泵的运行统计"));
+                    if(!m_runtime->readAccess().protect(response,latest,{*stamp}))return unavailable();
+                    return response;
+                }
+                const auto &config=*published.value();
+                const auto &feedbackId=config.plan.devices.constFind(id)->runningPointId;
+                const auto visible=[&](const identity::CurrentSessionResult &who){
+                    const auto device=m_runtime->resolve(project,identity::ScopeType::Equipment,id);
+                    const auto feedback=m_runtime->resolve(project,identity::ScopeType::Point,feedbackId);
+                    return device&&feedback&&canReadPumpDay(who,*device,&*feedback);
+                };
+                if(!visible(session))return denied();
+                const auto run=statistics::pumpRunId(config.plan,config.enabledFromNanos);
+                const auto asOf=QDateTime::currentMSecsSinceEpoch()*1000000;
+                const auto result=repository.value()->pumpDay(config.plan,run,id,config.enabledFromNanos,day,asOf);
+                if(!result)return failure(context,result.error());
+                const auto latest=current();
+                if(!visible(latest))return denied();
+                const auto &value=result.value();
+                auto response=transport::HttpResponse::json({{"schemaVersion",1},{"projectId",project},{"equipmentId",id},
+                    {"revisionId",stamp->revisionId},{"date",day.toString(Qt::ISODate)},{"timeZone","Asia/Shanghai"},
+                    {"runId",run},{"feedbackPointId",feedbackId},
+                    {"resultVersion",QString::number(value.resultVersion)},{"enabledFromNanos",QString::number(config.enabledFromNanos)},
+                    {"fromNanos",QString::number(value.fromNanos)},{"throughNanos",QString::number(value.throughNanos)},
+                    {"evidenceThroughNanos",value.evidenceThroughNanos?QJsonValue(QString::number(*value.evidenceThroughNanos)):QJsonValue(QJsonValue::Null)},
+                    {"running",value.running.toJson()}});
+                if(!m_runtime->readAccess().protect(response,latest,{*stamp}))return unavailable();
+                return response;
+            }
             auto scope = runtime ? std::nullopt : std::optional{persistence::mysql::MySqlEquipmentScopeRepository::connect(config,password)};
             auto directories=persistence::mysql::MySqlEquipmentRepository::connect(config,password);
             auto projects = runtime ? std::nullopt : std::optional{persistence::mysql::MySqlProjectRepository::connect(config,password)};

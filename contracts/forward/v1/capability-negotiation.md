@@ -53,3 +53,5 @@ Forward 不发送 anchor，原始 SOE 持久交接仍继续。模拟控制须显
 2026-11-19：辅控可协商独立的 [pointDisplaySubsetV1](point-display-subset.md)。已观测子集仅用于实时显示，不替代完整业务快照，不产生恢复锚点或完整检查点。全部首值齐备后沿原完整恢复流程；Hello 容量不足时先省略此新增能力，旧节点保持原门禁。
 
 2026-11-16：新增可选 `largeSingleModelV1`。仅在中心与节点协商成功时允许单体模型超过旧 Framework 的 16 MiB 解码上限；新模型上限 256 MiB、Prepare 帧上限 384 MiB。未协商时中心拒绝发送超旧限模型，节点保留 64 MiB 帧上限。Hello 仍最多 32 项，超限时先省略此新增能力。该能力不表示节点资源充足、发布已成功或备份可恢复。
+
+已应用修订的受管节点可同时启用协议控制、模拟控制和单调原始观测。若按既有顺序省略部分显示快照、大单体工件、网络诊断和协议事件后，Hello 仍超出 32 项，按需再省略空节点状态证明 `configEmptyStateV1` 和首次应用 `configFirstApply`。已应用修订使用 `configStateQuery` 核查，使用 `configReplace` 换版。满配节点若仍超限，完整恢复观测优先于与之互斥的普通子集快照 `pointSnapshotSubsetV1`。控制能力、恢复依赖和 32 项协议上限保持原约定。

@@ -161,6 +161,42 @@ class CapabilityNegotiationTests final : public QObject
     Q_OBJECT
 
 private slots:
+    void restoredControlAndObservationCapabilitiesFitTheWireBudget()
+    {
+        auto hello = managedHello();
+        hello.appliedConfigRevision = "restored";
+        const QSet<QString> control{"controlContextV1","controlProtocolV1","controlProtocolFeedbackV1",
+            "controlProtocolSceneV1","controlAutomaticProtocolV1","controlProtocolJournalQueryV1",
+            "controlProtocolReleaseV1","controlSimulationV1","controlAutomaticSimulationV1"};
+        const QSet<QString> recovery{"channelStateV1","pointUpdateBatch","pointSnapshotCursor","eventBatch",
+            "capabilityNegotiationV1","recoveryObservationTransportV2","alarmRecoveryAnchorV1",
+            "recoveryObservationsV1","recoveryObservationBoundariesV1","recoveryObservationsV2"};
+        hello.capabilities.unite(control); hello.capabilities.unite(recovery);
+        hello.capabilities.unite({"configReplace","configStateQuery","configEmptyStateV1","pointSnapshotSubsetV1",
+            "pointDisplaySubsetV1","largeSingleModelV1","networkDiagnosticsV1","protocolEventsV1",
+            "iec61850ResourcesV1","iec61850BundleV1","iec61850EngineeringV1","iec61850DataV1",
+            "derivedPointInputV1","ev8000PointOutputV1","pointSnapshotCompactV2","runtimeBundleV1",
+            "partitionedPointStreamV1","publicationQuiesceV1","forwardingStateV1"});
+        QCOMPARE(hello.capabilities.size(),39);
+        QByteArray payload;
+        QVERIFY(!ForwardHandshakeCodec::encodeHello(hello,&payload));
+        auto previous = hello;
+        previous.capabilities.subtract({"derivedPointInputV1","controlProtocolReleaseV1","controlAutomaticProtocolV1"});
+        auto expected = previous.capabilities;
+        expected.subtract({"pointDisplaySubsetV1","largeSingleModelV1","networkDiagnosticsV1","protocolEventsV1"});
+        ForwardHandshakeCodec::fitManagedCapabilityBudget(previous);
+        QCOMPARE(previous.capabilities,expected);
+        ForwardHandshakeCodec::fitManagedCapabilityBudget(hello);
+        QCOMPARE(hello.capabilities.size(),ForwardHandshakeCodec::MaximumCapabilities);
+        QVERIFY(hello.capabilities.contains(control) && hello.capabilities.contains(recovery));
+        QVERIFY(hello.capabilities.contains("configReplace") && hello.capabilities.contains("configStateQuery"));
+        QVERIFY(ForwardHandshakeCodec::encodeHello(hello,&payload));
+        auto empty = managedHello();
+        empty.capabilities.unite({"configEmptyStateV1","configReplace","configStateQuery"});
+        const auto emptyOffer = empty.capabilities;
+        ForwardHandshakeCodec::fitManagedCapabilityBudget(empty);
+        QCOMPARE(empty.capabilities,emptyOffer);
+    }
     void explicitNegotiationRequiresBothMarkers_data();
     void explicitNegotiationRequiresBothMarkers();
     void decodedCapabilitiesStillRequireBothMarkers_data();

@@ -48,6 +48,9 @@ public:
     project::CurrentPublicationSource current = source();
     int reads = 0;
     bool stampValid = true;
+    QByteArray witnessedPumpModel;
+    void rememberPumpObservationCapability(QStringView, QByteArrayView model) override
+    { witnessedPumpModel = model.toByteArray(); }
 
     persistence::DbResult<project::PublicationRecoverySummary>
     reconcileInterrupted() override
@@ -195,6 +198,7 @@ private slots:
         declared.insert("pointDependencyIsolationV1");auto current=gate.authorize(u"publication-1",session(),node,declared,now);QVERIFY(current);
         QVERIFY(current.value().publication.requiredCapabilities.contains("pointDependencyIsolationV1"));
     }
+    void pumpStatisticsRequiresActualV2BeforeAuthorization();
     void acceptsCurrentSourceAndSession();
     void derivedModelRequiresBothDeclaredAndNegotiatedCapability();
     void ev8000ModelRequiresBothDeclaredAndNegotiatedCapability();
@@ -429,6 +433,34 @@ void TestPublicationPreparationGate::combinedModelRequiresEveryCapability()
     QVERIFY(result);
     for (const auto &name : required)
         QVERIFY(result.value().publication.requiredCapabilities.contains(name));
+}
+
+void TestPublicationPreparationGate::pumpStatisticsRequiresActualV2BeforeAuthorization()
+{
+    FakeTasks tasks;
+    tasks.current.requiresPumpObservationV2 = true;
+    tasks.current.task.activationRequired = false;
+    tasks.current.task.expectedActualRevision = "base-revision";
+    project::PublicationPreparationGate gate(tasks);
+    const QString capability = QStringLiteral("recoveryObservationsV2");
+    auto node = nodeSession();
+    node.expectedConfigRevisions[tasks.current.task.projectId] = tasks.current.task.expectedActualRevision;
+    const QSet<QString> required{"configReplace","pointSnapshotCompactV2"};
+    auto declared = required;
+    declared.insert(capability);
+    auto checkMissing = [&](const auto &welcome, const auto &advertised) {
+        const auto result = gate.authorize(u"publication-1",session(),welcome,advertised,now);
+        QVERIFY(!result);
+        QCOMPARE(result.error().diagnosticCode,QStringLiteral("PUMP_STATISTICS_NODE_OBSERVATION_V2_REQUIRED"));
+        QVERIFY(tasks.witnessedPumpModel.isEmpty());
+    };
+    checkMissing(node,declared);
+    node.negotiatedCapabilities.insert(capability);
+    checkMissing(node,required);
+    const auto allowed = gate.authorize(u"publication-1",session(),node,declared,now);
+    QVERIFY(allowed);
+    QVERIFY(allowed.value().publication.requiredCapabilities.contains(capability));
+    QCOMPARE(tasks.witnessedPumpModel,tasks.current.artifact.modelSha256);
 }
 
 void TestPublicationPreparationGate::acceptsCurrentSourceAndSession()

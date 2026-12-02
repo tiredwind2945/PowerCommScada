@@ -10,7 +10,7 @@ bool fail(QString *e,const char *code){if(e)*e=QString::fromLatin1(code);return 
 bool number(const QJsonValue &v,quint64 *n){bool ok=false;if(!v.isString())return false;*n=v.toString().toULongLong(&ok);return ok&&QString::number(*n)==v.toString();}
 bool instant(const QJsonValue &v,qint64 *n){quint64 value=0;if(!number(v,&value)||value>quint64(std::numeric_limits<qint64>::max()))return false;*n=qint64(value);return true;}
 QByteArray hash(const QJsonObject &o){return QCryptographicHash::hash(QJsonDocument(o).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256);}
-const QStringList kinds{"baseline","observation","fence","unavailable","gap","end"};
+const QStringList kinds{"baseline","observation","fence","unavailable","gap","end","skip"};
 const QStringList validities{"good","suspect","bad"},freshnesses{"fresh","stale","unknown"};
 QJsonObject qualityJson(const realtime::Quality &q){return {{"validity",validities.value(int(q.validity))},{"freshness",freshnesses.value(int(q.freshness))},{"test",q.test},{"substituted",q.substituted},
     {"raw",q.raw?QJsonValue(QJsonObject{{"protocol",q.raw->protocol},{"bits",QString::number(q.raw->bits)}}):QJsonValue(QJsonValue::Null)}};}
@@ -26,20 +26,27 @@ QJsonObject evidenceBatchJson(const EvidenceBatch &b){
     QJsonArray rows;for(const auto &r:b.records){const auto &i=r.input;rows.append(QJsonObject{{"kind",kinds.value(int(i.kind))},{"sequence",QString::number(i.sequence)},
         {"monotonicNanos",QString::number(i.monotonicNanos)},{"utcNanos",QString::number(i.utcNanos)},{"sourceGeneration",QString::number(i.sourceGeneration)},
         {"pointId",r.pointId},{"channelId",r.channelId},{"bindingId",r.bindingId},{"value",i.value},{"quality",qualityJson(i.quality)},{"reason",i.reason},{"original",i.original}});}
-    return {{"schemaVersion",1},{"projectId",b.projectId},{"revisionId",b.revisionId},{"nodeId",b.nodeId},{"streamId",b.streamId},{"epoch",b.epoch},
+    QJsonObject encoded{{"schemaVersion",b.captureSessionId.isEmpty()?1:2},{"projectId",b.projectId},{"revisionId",b.revisionId},{"nodeId",b.nodeId},{"streamId",b.streamId},{"epoch",b.epoch},
         {"planSha256",QString::fromLatin1(b.planSha256.toHex())},{"records",rows}};
+    if (!b.captureSessionId.isEmpty()) encoded["captureSessionId"] = b.captureSessionId;
+    return encoded;
 }
 bool decodeEvidenceBatch(QByteArrayView payload,EvidenceBatch *out,QString *error){
     if(!out||payload.isEmpty()||payload.size()>1024*1024)return fail(error,"STATISTICS_BATCH_BUDGET");
-    QJsonParseError parse;const auto doc=QJsonDocument::fromJson(payload.toByteArray(),&parse);const auto o=doc.object();
-    if(parse.error!=QJsonParseError::NoError||!exact(o,{"schemaVersion","projectId","revisionId","nodeId","streamId","epoch","planSha256","records"})||o["schemaVersion"]!=1||!o["records"].isArray())return fail(error,"STATISTICS_BATCH_INVALID");
-    EvidenceBatch b;b.projectId=o["projectId"].toString();b.revisionId=o["revisionId"].toString();b.nodeId=o["nodeId"].toString();b.streamId=o["streamId"].toString();b.epoch=o["epoch"].toString();
+    QJsonParseError parse;const auto doc=QJsonDocument::fromJson(payload.toByteArray(),&parse);auto o=doc.object();
+    QString session;
+    if (o.contains("captureSessionId")) {
+        session = o.take("captureSessionId").toString();
+        if (!equipment::isEquipmentIdentifier(session)) return fail(error,"STATISTICS_BATCH_IDENTITY");
+    }
+    if(parse.error!=QJsonParseError::NoError||!exact(o,{"schemaVersion","projectId","revisionId","nodeId","streamId","epoch","planSha256","records"})||o["schemaVersion"]!=(session.isEmpty()?1:2)||!o["records"].isArray())return fail(error,"STATISTICS_BATCH_INVALID");
+    EvidenceBatch b;b.captureSessionId=session;b.projectId=o["projectId"].toString();b.revisionId=o["revisionId"].toString();b.nodeId=o["nodeId"].toString();b.streamId=o["streamId"].toString();b.epoch=o["epoch"].toString();
     for(const auto &id:{b.projectId,b.revisionId,b.nodeId,b.streamId,b.epoch})if(!equipment::isEquipmentIdentifier(id))return fail(error,"STATISTICS_BATCH_IDENTITY");
     const auto sha=o["planSha256"].toString();b.planSha256=QByteArray::fromHex(sha.toLatin1());if(b.planSha256.size()!=32||QString::fromLatin1(b.planSha256.toHex())!=sha)return fail(error,"STATISTICS_BATCH_IDENTITY");
     const auto rows=o["records"].toArray();if(rows.isEmpty()||rows.size()>1024)return fail(error,"STATISTICS_BATCH_BUDGET");
     for(const auto &v:rows){const auto r=v.toObject();EvidenceRecord x;auto &i=x.input;
         if(!exact(r,{"kind","sequence","monotonicNanos","utcNanos","sourceGeneration","pointId","channelId","bindingId","value","quality","reason","original"}))return fail(error,"STATISTICS_RECORD_INVALID");
-        const auto kind=kinds.indexOf(r["kind"].toString());if(kind<0||!number(r["sequence"],&i.sequence)||!i.sequence||!number(r["monotonicNanos"],&i.monotonicNanos)
+        const auto kind=kinds.indexOf(r["kind"].toString());if(kind<0||(kind==int(InputKind::Skip)&&session.isEmpty())||!number(r["sequence"],&i.sequence)||!i.sequence||!number(r["monotonicNanos"],&i.monotonicNanos)
             ||!instant(r["utcNanos"],&i.utcNanos)||!number(r["sourceGeneration"],&i.sourceGeneration)||!r["value"].isObject()||!r["quality"].isObject()||!r["original"].isObject()
             ||!r["reason"].isString()||r["reason"].toString().size()>128||!qualityDecode(r["quality"].toObject(),&i.quality))return fail(error,"STATISTICS_RECORD_INVALID");
         i.kind=InputKind(kind);i.epoch=b.epoch;i.value=r["value"].toObject();i.original=r["original"].toObject();i.reason=r["reason"].toString();
@@ -63,8 +70,16 @@ bool StatisticsConsumer::apply(const EvidenceBatch &batch,ConsumerStep *out,QStr
     EvidenceBatch b;if(!decodeEvidenceBatch(QJsonDocument(evidenceBatchJson(batch)).toJson(QJsonDocument::Compact),&b,error))return false;
     if(!out||b.projectId!=m_plan.projectId||b.revisionId!=m_plan.revisionId||b.planSha256!=m_plan.sha256||!m_byNode.contains(b.nodeId))return fail(error,"STATISTICS_PLAN_MISMATCH");
     auto position=m_positions.value(b.nodeId);const auto digest=hash(evidenceBatchJson(b));
-    if(position.started&&(position.streamId!=b.streamId||position.epoch!=b.epoch))return fail(error,"STATISTICS_STREAM_CHANGED");
-    const auto first=b.records.front().input.sequence;
+    const auto &initial=b.records.front().input;
+    const auto first=initial.sequence;
+    const bool changed=position.started&&(position.streamId!=b.streamId||position.epoch!=b.epoch);
+    if (changed || (!position.started && !b.captureSessionId.isEmpty())) {
+        // Only a native capture with an explicit discontinuity can start a new cursor.
+        if (b.captureSessionId.isEmpty() || (initial.kind!=InputKind::Gap && initial.kind!=InputKind::Baseline)
+            || (changed && position.epoch==b.epoch)) return fail(error,"STATISTICS_STREAM_CHANGED");
+        position=ConsumerPosition{};
+        position.nextSequence=first;
+    }
     if(position.started&&position.lastBatchFrom==first&&position.lastBatchSha256==digest){*out={b.nodeId,b.streamId,position.nextSequence,{},true};return true;}
     if(first!=position.nextSequence)return fail(error,"STATISTICS_SEQUENCE_GAP");
     auto signalStates=m_signals;ConsumerStep result{b.nodeId,b.streamId,position.nextSequence,{},false};
@@ -86,7 +101,10 @@ bool StatisticsConsumer::apply(const EvidenceBatch &batch,ConsumerStep *out,QStr
             if(!record.pointId.isEmpty()||!record.channelId.isEmpty()||!record.bindingId.isEmpty()||i.sourceGeneration)return fail(error,"STATISTICS_SCOPE_INVALID");
             targets=m_byNode.value(b.nodeId);
         }
-        if(targets.isEmpty())return fail(error,"STATISTICS_SCOPE_INVALID");
+        if(i.kind==InputKind::Skip){
+            if(b.captureSessionId.isEmpty())return fail(error,"STATISTICS_SCOPE_INVALID");
+            targets.clear();
+        }else if(targets.isEmpty())return fail(error,"STATISTICS_SCOPE_INVALID");
         for(const auto &key:targets){auto &signal=signalStates[key];const auto before=signal.machine.checkpoint();Step step;auto input=i;
             // A node clock fence cannot seed an unobserved point. Keep its first
             // interval unknown until a real baseline arrives.
@@ -95,7 +113,7 @@ bool StatisticsConsumer::apply(const EvidenceBatch &batch,ConsumerStep *out,QStr
             if(!changeIndex.contains(key)){changeIndex.insert(key,result.changes.size());result.changes.append({signal.equipmentId,signal.role,before,signal.machine.checkpoint(),std::move(step)});}
             else{auto &change=result.changes[changeIndex[key]];change.after=signal.machine.checkpoint();change.step.intervals+=step.intervals;change.step.edges+=step.edges;}
         }
-        position.started=true;position.streamId=b.streamId;position.epoch=b.epoch;position.nextSequence=i.sequence+1;
+        position.captureSessionId=b.captureSessionId;position.started=true;position.streamId=b.streamId;position.epoch=b.epoch;position.nextSequence=i.sequence+1;
         position.lastMonotonicNanos=i.monotonicNanos;position.lastUtcNanos=i.utcNanos;
     }
     position.lastBatchFrom=first;position.lastBatchSha256=digest;result.nextSequence=position.nextSequence;
@@ -103,17 +121,26 @@ bool StatisticsConsumer::apply(const EvidenceBatch &batch,ConsumerStep *out,QStr
 }
 QJsonObject StatisticsConsumer::checkpoint()const{
     QJsonArray signalStates,positions;
+    bool native=false;
     for(auto i=m_signals.begin();i!=m_signals.end();++i)signalStates.append(QJsonObject{{"key",i.key()},{"pointId",i->pointId},{"state",checkpointJson(i->machine.checkpoint())}});
-    for(auto i=m_positions.begin();i!=m_positions.end();++i){const auto &p=i.value();positions.append(QJsonObject{{"nodeId",i.key()},{"streamId",p.streamId},{"epoch",p.epoch},{"nextSequence",QString::number(p.nextSequence)},
-        {"lastMonotonicNanos",QString::number(p.lastMonotonicNanos)},{"lastUtcNanos",QString::number(p.lastUtcNanos)},{"lastBatchFrom",QString::number(p.lastBatchFrom)},{"lastBatchSha256",QString::fromLatin1(p.lastBatchSha256.toHex())}});}
-    return {{"schemaVersion",1},{"planSha256",QString::fromLatin1(m_plan.sha256.toHex())},{"enabledFromNanos",QString::number(m_enabledFrom)},{"signals",signalStates},{"positions",positions}};
+    for(auto i=m_positions.begin();i!=m_positions.end();++i){const auto &p=i.value();QJsonObject position{{"nodeId",i.key()},{"streamId",p.streamId},{"epoch",p.epoch},{"nextSequence",QString::number(p.nextSequence)},
+        {"lastMonotonicNanos",QString::number(p.lastMonotonicNanos)},{"lastUtcNanos",QString::number(p.lastUtcNanos)},{"lastBatchFrom",QString::number(p.lastBatchFrom)},{"lastBatchSha256",QString::fromLatin1(p.lastBatchSha256.toHex())}};
+        if(!p.captureSessionId.isEmpty()){native=true;position["captureSessionId"]=p.captureSessionId;}
+        positions.append(position);}
+    return {{"schemaVersion",native?2:1},{"planSha256",QString::fromLatin1(m_plan.sha256.toHex())},{"enabledFromNanos",QString::number(m_enabledFrom)},{"signals",signalStates},{"positions",positions}};
 }
 bool StatisticsConsumer::restore(const QJsonObject &o,QString *error){
-    qint64 from;if(!exact(o,{"schemaVersion","planSha256","enabledFromNanos","signals","positions"})||o["schemaVersion"]!=1
+    const bool native=o["schemaVersion"]==2;
+    qint64 from;if(!exact(o,{"schemaVersion","planSha256","enabledFromNanos","signals","positions"})||(!native&&o["schemaVersion"]!=1)
         ||o["planSha256"]!=QString::fromLatin1(m_plan.sha256.toHex())||!instant(o["enabledFromNanos"],&from)||from!=m_enabledFrom
         ||!o["signals"].isArray()||!o["positions"].isArray()||o["signals"].toArray().size()!=m_signals.size()||o["positions"].toArray().size()>m_byNode.size())return fail(error,"STATISTICS_CHECKPOINT_INVALID");
     auto signalStates=m_signals;QSet<QString> seen;QMap<QString,ConsumerPosition> positions;
-    for(const auto &v:o["positions"].toArray()){const auto x=v.toObject();ConsumerPosition p;const auto node=x["nodeId"].toString();
+    for(const auto &v:o["positions"].toArray()){auto x=v.toObject();ConsumerPosition p;
+        if(x.contains("captureSessionId")){
+            p.captureSessionId=x.take("captureSessionId").toString();
+            if(!native||!equipment::isEquipmentIdentifier(p.captureSessionId))return fail(error,"STATISTICS_CHECKPOINT_INVALID");
+        }
+        const auto node=x["nodeId"].toString();
         if(!exact(x,{"nodeId","streamId","epoch","nextSequence","lastMonotonicNanos","lastUtcNanos","lastBatchFrom","lastBatchSha256"})||!m_byNode.contains(node)||positions.contains(node)
             ||!equipment::isEquipmentIdentifier(x["streamId"].toString())||!equipment::isEquipmentIdentifier(x["epoch"].toString())
             ||!number(x["nextSequence"],&p.nextSequence)||p.nextSequence<2||!number(x["lastMonotonicNanos"],&p.lastMonotonicNanos)||!instant(x["lastUtcNanos"],&p.lastUtcNanos)||p.lastUtcNanos<from

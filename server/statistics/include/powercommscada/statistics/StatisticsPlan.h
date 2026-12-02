@@ -26,6 +26,7 @@ struct Plan {
 /// not permitted. Construction is all-or-nothing, including capacity failures.
 bool compilePlan(const equipment::EquipmentDirectory &, QString revisionId,
                  const QHash<QString, QVector<Source>> &, Plan *, QString *error = nullptr);
+QString pumpRunId(const Plan &, qint64 enabledFromNanos);
 QJsonObject planJson(const Plan &);
 bool decodePlan(const QJsonObject &, Plan *, QString *error = nullptr);
 } // namespace powercommscada::statistics

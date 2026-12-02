@@ -21,7 +21,7 @@ constexpr std::array kPermissionKeys = {
     "alarm.shelve",
     "event.read",
     "event.export",
-    "history.read",
+    "history.read", // Pump day queries require one binding covering both the device and its trusted feedback point.
     "history.export",
     "control.request",
     "control.read",

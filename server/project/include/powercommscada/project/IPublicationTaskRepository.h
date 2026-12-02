@@ -24,6 +24,7 @@ struct CurrentPublicationSource
     std::optional<RuntimeBundleArtifact> runtimeBundle;
     // Read-only metadata for reconciliation, never a dispatchable artifact.
     bool reconciliationMetadataOnly = false;
+    bool requiresPumpObservationV2 = false;
 };
 
 struct PublicationRecoverySummary
@@ -87,6 +88,7 @@ class IPublicationTaskRepository
 {
 public:
     virtual ~IPublicationTaskRepository() = default;
+    virtual void rememberPumpObservationCapability(QStringView, QByteArrayView) {}
     virtual void rememberScopeAuthorization(QStringView publicationId, const identity::CurrentSessionResult &session)
     { Q_UNUSED(publicationId); Q_UNUSED(session); }
     // Called before a single-instance worker accepts new requests. An old

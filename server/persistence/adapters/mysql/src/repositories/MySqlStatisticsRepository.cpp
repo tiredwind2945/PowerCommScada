@@ -80,6 +80,40 @@ DbResult<std::unique_ptr<MySqlStatisticsRepository>> MySqlStatisticsRepository::
     if(!impl->open(config,password))return R::failure(failure());
     return R::success(std::unique_ptr<MySqlStatisticsRepository>(new MySqlStatisticsRepository(std::move(impl))));
 }
+DbResult<std::optional<PublishedPlan>> MySqlStatisticsRepository::publishedPumpPlan(
+    QStringView project, QStringView revision, QStringView node)
+{
+    using R = DbResult<std::optional<PublishedPlan>>;
+    const auto access = m->owner.verifyAccess(u"published-pump-statistics");
+    if (!access) return R::failure(access.error());
+    if (!event_storage::id(project) || !event_storage::id(revision) || (!node.isEmpty() && !event_storage::id(node)))
+        return R::failure(failure(DbErrorCode::InvalidData));
+    QSqlQuery q(m->db);
+    const auto requestedNode = node.isEmpty() ? QStringLiteral("") : node.toString();
+    if (!execute(q,"SELECT s.run_id,s.enabled_from_ns,s.plan_sha256,s.plan_bytes,t.node_id "
+        "FROM projects p JOIN project_revisions r ON r.project_id=p.project_id AND r.revision_id=p.active_revision_id "
+        "JOIN project_publication_tasks t ON t.project_id=p.project_id AND t.revision_id=r.revision_id "
+        "JOIN project_node_runtime_artifacts a ON a.revision_id=t.revision_id AND a.node_id=t.node_id "
+        "AND a.row_version=t.artifact_row_version AND a.source_row_version=t.source_row_version AND a.model_sha256=t.model_sha256 "
+        "JOIN equipment_statistics_runs s ON s.project_id=p.project_id AND s.revision_id=r.revision_id "
+        "AND s.run_id LIKE 'pump-%' AND s.enabled_from_ns=TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',r.updated_at)*1000 "
+        "WHERE p.project_id=? AND r.revision_id=? AND p.project_status='active' AND r.revision_status='published' "
+        "AND t.task_status='completed' AND t.artifact_format='legacy' AND (?='' OR t.node_id=?) LIMIT 2",
+        {project.toString(),revision.toString(),requestedNode,requestedNode})) return R::failure(failure());
+    if (!q.next()) return q.lastError().isValid() ? R::failure(failure()) : R::success(std::nullopt);
+    PublishedPlan result;
+    result.enabledFromNanos = q.value(1).toLongLong();
+    const auto bytes = q.value(3).toByteArray();
+    if (result.enabledFromNanos <= 0 || bytes.size() > equipment::MaximumEquipmentDirectoryBytes
+        || sha(bytes).toHex() != q.value(2).toByteArray()
+        || !decodePlan(QJsonDocument::fromJson(bytes).object(),&result.plan)
+        || result.plan.projectId != project || result.plan.revisionId != revision
+        || result.plan.devices.size() != 1 || result.plan.sources.size() != 1
+        || result.plan.devices.first().config.fault || result.plan.sources.first().nodeId != q.value(4).toString()
+        || pumpRunId(result.plan,result.enabledFromNanos) != q.value(0).toString() || q.next() || q.lastError().isValid())
+        return R::failure(failure(DbErrorCode::InvalidData,QStringLiteral("PUMP_STATISTICS_PUBLICATION_INVALID")));
+    return R::success(std::move(result));
+}
 DbResult<std::optional<RunRecord>> MySqlStatisticsRepository::find(QStringView project,QStringView id) {
     using R=DbResult<std::optional<RunRecord>>;
     auto access=m->owner.verifyAccess(u"statistics-find");if(!access)return R::failure(access.error());
@@ -110,6 +144,17 @@ DbResult<RunRecord> MySqlStatisticsRepository::begin(const Plan &plan,QString id
         return R::failure(failure(DbErrorCode::CommitResultUnknown));
     }
     return R::success({plan.projectId,plan.revisionId,id,plan.sha256,from,1,frozen,checkpoint});
+}
+DbResult<bool> MySqlStatisticsRepository::hasInputStream(QStringView project,QStringView id,QStringView node,QStringView stream) {
+    auto access=m->owner.verifyAccess(u"statistics-input-stream");
+    if(!access)return DbResult<bool>::failure(access.error());
+    QSqlQuery q(m->db);
+    if(!execute(q,"SELECT 1 FROM equipment_statistics_batches WHERE project_id=? AND run_id=? AND node_id=? AND stream_id=? LIMIT 1",
+                {project.toString(),id.toString(),node.toString(),stream.toString()}))
+        return DbResult<bool>::failure(failure());
+    const bool found=q.next();
+    if(q.lastError().isValid())return DbResult<bool>::failure(failure());
+    return DbResult<bool>::success(found);
 }
 DbResult<std::optional<CommitReceipt>> MySqlStatisticsRepository::receipt(QStringView project,QStringView id,QStringView node,QStringView stream,quint64 first) {
     using R=DbResult<std::optional<CommitReceipt>>;
@@ -214,5 +259,91 @@ DbResult<QJsonArray> MySqlStatisticsRepository::totals(QStringView project,const
         auto row=t.toJson();row["equipmentId"]=q.value(0).toString();row["role"]=q.value(1).toString();rows.append(row);
     }
     return R::success(rows);
+}
+
+DbResult<PumpDay> MySqlStatisticsRepository::pumpDay(const Plan &plan,QStringView runId,QStringView equipmentId,
+    qint64 enabledFrom,QDate date,qint64 asOf) {
+    using R=DbResult<PumpDay>;
+    const auto access=m->owner.verifyAccess(u"pump-day");
+    if(!access)return R::failure(access.error());
+    const auto device=plan.devices.constFind(equipmentId.toString());
+    const auto days=QDate(1970,1,1).daysTo(date);
+    if(!date.isValid()||days<0||days>=std::numeric_limits<qint64>::max()/Day||enabledFrom<0||asOf<0
+        ||device==plan.devices.cend()||!event_storage::id(runId))return R::failure(failure(DbErrorCode::InvalidData));
+    // The query uses the same fixed UTC+08:00 calendar as persisted daily totals.
+    const auto midnight=days*Day-Offset;
+    PumpDay result;
+    result.throughNanos=std::min(midnight+Day,asOf);
+    result.fromNanos=std::min(result.throughNanos,std::max(midnight,enabledFrom));
+    QSqlQuery q(m->db);
+    if(!q.exec("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")||!m->db.transaction())return R::failure(failure());
+    // Read the run, intervals and transitions from the same InnoDB snapshot.
+    struct CloseRead { QSqlDatabase &db; ~CloseRead(){db.rollback();} } close{m->db};
+    const auto record=find(plan.projectId,runId);
+    if(!record)return R::failure(record.error());
+    if(!record.value()||record.value()->revisionId!=plan.revisionId||record.value()->planSha256!=plan.sha256
+        ||record.value()->enabledFromNanos!=enabledFrom)return R::failure(failure(DbErrorCode::Conflict,"STATISTICS_RUN_MISMATCH"));
+    result.resultVersion=record.value()->rowVersion;
+    const auto signalKey=device->equipmentId+"/running";
+    std::optional<Checkpoint> checkpoint;
+    for(const auto &value:record.value()->checkpoint["consumer"].toObject()["signals"].toArray()){
+        const auto signal=value.toObject();
+        if(signal["key"]!=signalKey)continue;
+        Checkpoint state;
+        if(checkpoint||signal["pointId"]!=device->runningPointId||!decodeCheckpoint(signal["state"].toObject(),&state)
+            ||state.enabledFromNanos!=enabledFrom)return R::failure(failure(DbErrorCode::InvalidData,"STATISTICS_CHECKPOINT_INVALID"));
+        checkpoint=state;
+    }
+    if(!checkpoint)return R::failure(failure(DbErrorCode::InvalidData,"STATISTICS_CHECKPOINT_MISSING"));
+    if(checkpoint->started)result.evidenceThroughNanos=checkpoint->lastUtcNanos;
+    if(checkpoint->ended){
+        result.throughNanos=std::min(result.throughNanos,checkpoint->lastUtcNanos);
+        result.fromNanos=std::min(result.fromNanos,result.throughNanos);
+    }
+    if(result.fromNanos==result.throughNanos)return R::success(result);
+    const QVariantList key{plan.projectId,runId.toString(),device->equipmentId};
+    const QString selector=" WHERE project_id=? AND run_id=? AND equipment_id=? AND signal_role='running'";
+    // Include the latest interval starting before midnight, which may span multiple days.
+    const QString intervalSql="SELECT /*+ MAX_EXECUTION_TIME(4000) */ from_ns,through_ns,CAST(duration_ns AS CHAR),"
+        "signal_state,unknown_reason FROM equipment_statistics_intervals"+selector+
+        " AND from_ns>=COALESCE((SELECT MAX(from_ns) FROM equipment_statistics_intervals"+selector+
+        " AND from_ns<=?),?) AND from_ns<? AND through_ns>? ORDER BY from_ns LIMIT 100001";
+    if(!execute(q,intervalSql,key+key+QVariantList{result.fromNanos,result.fromNanos,result.throughNanos,result.fromNanos}))
+        return R::failure(failure());
+    QVector<Interval> intervals;
+    qint64 cursor=result.fromNanos;
+    const auto addGap=[&](qint64 through,QString reason){
+        if(through>cursor)intervals.append({cursor,through,quint64(through-cursor),State::Unknown,std::move(reason),0,0});
+        cursor=through;
+    };
+    qsizetype count=0;
+    while(q.next()){
+        if(++count>100000)return R::failure(failure(DbErrorCode::CapacityExceeded,"PUMP_DAY_ROW_LIMIT"));
+        const qint64 from=q.value(0).toLongLong(),through=q.value(1).toLongLong();
+        const auto state=q.value(3).toString();
+        bool ok=false;const auto duration=q.value(2).toString().toULongLong(&ok);
+        if(!ok||(state!="active"&&state!="inactive"&&state!="unknown")||through>checkpoint->lastUtcNanos)
+            return R::failure(failure(DbErrorCode::InvalidData,"STATISTICS_INTERVAL_INVALID"));
+        if(from>cursor)addGap(from,QStringLiteral("missingCoverage"));
+        intervals.append({from,through,duration,state=="active"?State::Active:state=="inactive"?State::Inactive:State::Unknown,
+            q.value(4).toString(),0,0});
+        cursor=std::min(through,result.throughNanos);
+    }
+    if(q.lastError().isValid())return R::failure(failure());
+    q.finish();
+    if(cursor<result.throughNanos){
+        if(cursor<checkpoint->lastUtcNanos)addGap(std::min(checkpoint->lastUtcNanos,result.throughNanos),QStringLiteral("missingCoverage"));
+        addGap(result.throughNanos,checkpoint->started?QStringLiteral("awaitingEvidence"):QStringLiteral("awaitingBaseline"));
+    }
+    if(!aggregate(intervals,{},result.fromNanos,result.throughNanos,&result.running))
+        return R::failure(failure(DbErrorCode::InvalidData,"STATISTICS_INTERVAL_INVALID"));
+    if(!execute(q,"SELECT /*+ MAX_EXECUTION_TIME(4000) */ active,COUNT(*) FROM equipment_statistics_edges"+selector+
+        " AND utc_ns>=? AND utc_ns<? GROUP BY active",key+QVariantList{result.fromNanos,result.throughNanos}))return R::failure(failure());
+    while(q.next()){
+        if(q.value(0).toBool())result.running.activations=q.value(1).toULongLong();
+        else result.running.deactivations=q.value(1).toULongLong();
+    }
+    if(q.lastError().isValid())return R::failure(failure());
+    return R::success(std::move(result));
 }
 }

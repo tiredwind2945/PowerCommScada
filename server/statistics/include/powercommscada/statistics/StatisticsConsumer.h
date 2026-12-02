@@ -12,6 +12,7 @@ struct EvidenceBatch {
     QString projectId, revisionId, nodeId, streamId, epoch;
     QByteArray planSha256;
     QVector<EvidenceRecord> records;
+    QString captureSessionId;
 };
 struct SignalChange {
     QString equipmentId, role;
@@ -31,6 +32,7 @@ struct ConsumerPosition {
     bool started = false;
     quint64 lastBatchFrom = 0;
     QByteArray lastBatchSha256;
+    QString captureSessionId;
 };
 /// A frozen plan plus authenticated, complete raw batches. This is independent
 /// of alarm rule state, selected history policies, and display subscriptions.

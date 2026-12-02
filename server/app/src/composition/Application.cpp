@@ -628,7 +628,7 @@ bool Application::start(QString *error)
                         // already consume the independent point stream.
                         return batch["schemaVersion"] == QJsonValue(1)
                             || m_alarmPipeline->observeObservationBatch(batch);
-                    }))) {
+                    }, m_businessProfile.business == u"auxiliary"))) {
             if (error) *error = QStringLiteral("恢复观测持久化装配失败");
             return false;
         }
@@ -1463,6 +1463,8 @@ void Application::registerRoutes()
         if (m_businessProfile.fullScada()) {
         m_equipmentScopeHttpApi=std::make_unique<EquipmentScopeHttpApi>(*m_authentication,policy,m_config.identity,m_secrets,m_scopeRuntime,
             [this](const project::PublicationTask &task){return m_forwardIngress&&m_forwardIngress->adoptCommittedSingleNode(task);});
+        if(m_businessProfile.business==u"auxiliary")
+            m_transport->addAsyncRoute("GET","/api/v1/equipment-statistics",[this](const auto&r){return m_equipmentScopeHttpApi->handle(r);});
         for(const auto &path:QStringList{"catalog","detail","point-assignments","scope-change-plans","scope-installation","operations"})
             m_transport->addAsyncRoute("GET","/api/v2/equipment/"+path,[this](const auto&r){return m_equipmentScopeHttpApi->handle(r);});
         for(const auto &path:QStringList{"scope-change-plans","scope-change-confirmations","scope-installation"})

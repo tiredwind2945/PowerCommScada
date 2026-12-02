@@ -112,7 +112,7 @@ bool SignalMachine::advance(const Input &i, Step *out, QString *error) {
     c.started = true; c.ended = i.kind == InputKind::End;
     c.epoch = i.epoch; c.lastSequence = i.sequence; c.lastInputSha256 = hash;
     c.lastUtcNanos = i.utcNanos; c.lastMonotonicNanos = i.monotonicNanos;
-    if (i.sourceGeneration) c.sourceGeneration = i.sourceGeneration;
+    if (!sameEpoch || i.sourceGeneration) c.sourceGeneration = i.sourceGeneration;
     c.state = next; c.reason = std::move(reason);
     m_checkpoint = std::move(c); *out = std::move(result); return true;
 }

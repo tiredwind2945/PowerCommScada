@@ -543,12 +543,8 @@ int main(int argc, char *argv[])
             if(parser.isSet("control-protocol-journal"))hello.capabilities.insert("controlProtocolJournalQueryV1");
             if(parser.isSet("control-protocol-automatic")&&hello.capabilities.contains("controlProtocolSceneV1"))hello.capabilities.insert("controlAutomaticProtocolV1");
             if(parser.isSet("control-protocol-release")&&hello.capabilities.contains("controlProtocolJournalQueryV1"))hello.capabilities.insert("controlProtocolReleaseV1");
-            // Preserve the v1 hello bound and all existing control capabilities.
             if(protocolQueue&&protocolQueue->status()["ready"].toBool())hello.capabilities.insert("protocolEventsV1");
-            if(hello.capabilities.size()>32)hello.capabilities.remove("pointDisplaySubsetV1");
-            if(hello.capabilities.size()>32)hello.capabilities.remove("largeSingleModelV1");
-            if(hello.capabilities.size()>32)hello.capabilities.remove("networkDiagnosticsV1");
-            if(hello.capabilities.size()>32)hello.capabilities.remove("protocolEventsV1");
+            PowerCommForwarder::Scada::ForwardHandshakeCodec::fitManagedCapabilityBudget(hello);
             scadaClient = std::make_unique<PowerCommForwarder::Scada::ManagedScadaTlsClient>();
             if(parser.isSet("control-protocol-journal"))scadaClient->setProtocolControlJournal(parser.value("control-protocol-journal"));
             scadaClient->setProtocolControlOptions(parser.isSet("control-protocol-automatic"),parser.isSet("control-protocol-release"));

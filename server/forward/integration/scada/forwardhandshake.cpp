@@ -52,6 +52,29 @@ bool decodeId(const QJsonValue &value, QString *output)
 
 } // namespace
 
+void ForwardHandshakeCodec::fitManagedCapabilityBudget(ForwardHello &hello)
+{
+    auto &capabilities = hello.capabilities;
+    if (hello.mode != ForwardMode::Managed || capabilities.size() <= MaximumCapabilities) return;
+    // Keep the existing offer for every combination previously accepted.
+    for (const auto *name : {"pointDisplaySubsetV1", "largeSingleModelV1", "networkDiagnosticsV1", "protocolEventsV1"}) {
+        capabilities.remove(QLatin1StringView(name));
+        if (capabilities.size() <= MaximumCapabilities) return;
+    }
+    if (hello.appliedConfigRevision.isEmpty()) return;
+    // This session already has a committed revision. Reconciliation uses
+    // configStateQuery and subsequent publications use configReplace.
+    for (const auto *name : {"configEmptyStateV1", "configFirstApply"}) {
+        capabilities.remove(QLatin1StringView(name));
+        if (capabilities.size() <= MaximumCapabilities) return;
+    }
+    // The ordinary incomplete snapshot is incompatible with recovery input.
+    // Never discard a required observation or control capability to make room.
+    if (capabilities.contains("recoveryObservationsV2") && capabilities.contains("recoveryObservationsV1")
+        && capabilities.contains("recoveryObservationBoundariesV1") && capabilities.contains("alarmRecoveryAnchorV1"))
+        capabilities.remove("pointSnapshotSubsetV1");
+}
+
 bool ForwardHandshakeCodec::encodeHello(const ForwardHello &hello,
                                         QByteArray *payload, QString *error)
 {
@@ -60,7 +83,7 @@ bool ForwardHandshakeCodec::encodeHello(const ForwardHello &hello,
         || (!hello.appliedConfigRevision.isEmpty()
             && !stableId(hello.appliedConfigRevision))
         || hello.maxBatchBytes < 1 || hello.maxBatchBytes > MaximumBatchBytes
-        || !validSet(hello.capabilities, 32)
+        || !validSet(hello.capabilities, MaximumCapabilities)
         || !validSet(hello.supportedValueKinds, 32)
         || !validSet(hello.sourceProtocols, 64)) {
         return fail(u"ForwardHello 参数无效", error);

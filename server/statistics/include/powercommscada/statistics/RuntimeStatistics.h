@@ -10,7 +10,7 @@ namespace powercommscada::statistics {
 inline constexpr qsizetype MaximumStatisticsPoints = 4000;
 inline constexpr qsizetype MaximumStatisticsPage = 100;
 enum class State { Unknown, Inactive, Active };
-enum class InputKind { Baseline, Observation, Fence, Unavailable, Gap, End };
+enum class InputKind { Baseline, Observation, Fence, Unavailable, Gap, End, Skip };
 
 /// Passed only by the authenticated, contiguous raw-evidence consumer. Sequence
 /// is the raw stream position; unrelated points may occupy intervening positions.

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "powercommscada/equipment/EquipmentDirectory.h"
+#include "PumpStatisticsPublicationPrivate.h"
 #include "powercommscada/persistence/DbContracts.h"
 #include "powercommscada/project/LogicalPoint.h"
 #include <QSqlDatabase>
@@ -12,7 +12,8 @@ namespace powercommscada::persistence::mysql {
 /// Adapter-only validation, on the caller's thread/transaction with the revision
 /// lock held. A prospective point update must preserve all equipment references.
 inline DbResult<void> validateEquipmentReferences(QSqlDatabase &database,
-    QStringView projectId, QStringView revisionId, const project::LogicalPoint *replacement = nullptr)
+    QStringView projectId, QStringView revisionId, const project::LogicalPoint *replacement = nullptr,
+    const PumpPublicationInput &pump = {})
 {
     QDeadlineTimer deadline(20000);
     const auto invalid = [](QString diagnostic) {
@@ -29,14 +30,9 @@ inline DbResult<void> validateEquipmentReferences(QSqlDatabase &database,
     if (!equipment::decodeEquipmentDirectory(directory.value(0).toByteArray(),&decoded)
         || decoded.projectId!=projectId) return invalid(QStringLiteral("EQUIPMENT_DIRECTORY_INVALID"));
     directory.finish();
-    // A saved statistics draft is not an installed producer/consumer. Keep all
-    // artifact/publication paths closed until the durable runtime capability is
-    // composed. A prospective point edit still performs ordinary reference checks.
-    if (!replacement) for (const auto &device : decoded.equipment) {
-        if (device.runtimeStatistics && device.runtimeStatistics->enabled)
-            return DbResult<void>::failure({DbErrorCode::Conflict,
-                QStringLiteral("设备运行统计的持久运行链路尚未开放，不能发布已启用的统计配置"),
-                QStringLiteral("EQUIPMENT_STATISTICS_RUNTIME_UNAVAILABLE"), false});
+    if (!replacement) {
+        const auto statistics = validatePumpPublication(database, decoded, revisionId, pump);
+        if (!statistics) return statistics;
     }
     QHash<QString,QPair<QString,QString>> pointCache;
     for (const auto &reference : equipment::equipmentPointReferences(decoded)) {

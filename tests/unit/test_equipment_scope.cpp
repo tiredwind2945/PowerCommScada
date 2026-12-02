@@ -105,6 +105,43 @@ private slots:
     a=assignments();a.assignments.append(a.assignments[0]);QVERIFY(equipment::encodePointAssignments(a).isEmpty());
     a=assignments();QVERIFY(!equipment::validatePointAssignments(a,directory(),{"other"}));
  }
+ void pumpStatisticsScopesRequireFeedbackOwnership() {
+    using namespace identity;
+    auto model=directory();
+    model.areas[0].type=equipment::AreaType::Floor;
+    equipment::Area otherFloor=model.areas[0];otherFloor.areaId="other-floor";otherFloor.name="其他楼层";model.areas.append(otherFloor);
+    auto &pump=model.equipment[0];
+    pump.category="pump";
+    pump.pointSlots={{"running","运行反馈",{equipment::PointSemantic::SinglePoint},"",true}};
+    pump.pointBindings={{"pump-slot","running","point"}};
+    equipment::Equipment remote;remote.equipmentId="other-owner";remote.name="其他设备";remote.category="sensor";
+    remote.stationId="station";remote.areaId=otherFloor.areaId;model.equipment.append(remote);
+    const auto now=QDateTime::currentDateTimeUtc();
+    const AuthorizationEvaluator evaluator;
+    for(bool owned:{true,false}){
+        auto owners=assignments();
+        if(!owned)owners.assignments[0].ownerId=remote.equipmentId;
+        equipment::SecurityGraphRecord record;QString error;
+        QVERIFY2(equipment::buildSecurityGraph(model,owners,{"point"},{},{4,1,2,3,1},&record,&error),qPrintable(error));
+        ScopeGraph graph;QVERIFY(decodeScopeGraph(record.graphJson,&graph));
+        const auto device=resolveScopeGraphResource(graph,ScopeType::Equipment,u"device");
+        const auto feedback=resolveScopeGraphResource(graph,ScopeType::Point,u"point");
+        QVERIFY(device&&feedback);
+        for(auto scope:{ScopeType::Equipment,ScopeType::Area,ScopeType::Project}){
+            RoleBinding binding;binding.subjectId="reader";binding.roleId="pump-reader";binding.projectId="project";
+            binding.scopeType=scope;
+            binding.scopeId=scope==ScopeType::Equipment?"device":scope==ScopeType::Area?"area":"project";
+            binding.scopeMatchPolicy=ScopeMatchPolicy::DescendantReadV1;
+            binding.permissions={"workspace.ops.enter","equipment.read","history.read","point.read"};
+            const QVector<RoleBinding> one{binding};
+            QVERIFY(evaluator.allowsRead(u"reader",one,u"workspace.ops.enter",*device,now));
+            QVERIFY(evaluator.allowsRead(u"reader",one,u"equipment.read",*device,now));
+            const bool mayReadFeedback=owned||scope==ScopeType::Project;
+            for(auto key:{u"workspace.ops.enter",u"point.read",u"history.read"})
+                QCOMPARE(evaluator.allowsRead(u"reader",one,key,*feedback,now),mayReadFeedback);
+        }
+    }
+ }
  void graphSeparatesUnassignedAndRetiredPoints() {
     const auto before=graph();QVERIFY(equipment::validateSecurityGraph(before));identity::ScopeGraph decoded;QVERIFY(identity::decodeScopeGraph(before.graphJson,&decoded));
     const auto point=identity::resolveScopeGraphResource(decoded,identity::ScopeType::Point,u"point");QVERIFY(point);QVERIFY(point->trustedAncestorIds.value(identity::ScopeType::Equipment).contains("device"));

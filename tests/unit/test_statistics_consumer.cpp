@@ -1,5 +1,6 @@
 #include "powercommscada/statistics/StatisticsConsumer.h"
 #include "powercommscada/statistics/StatisticsLedger.h"
+#include "powercommscada/statistics/PumpFeedbackEvidence.h"
 #include <QJsonDocument>
 #include <QTest>
 using namespace powercommscada;
@@ -28,6 +29,7 @@ class StatisticsConsumerTest final:public QObject{
     Q_OBJECT
 private slots:
     void contiguousBatchIsAtomicAndIdempotent();
+    void pumpFeedbackUsesIndependentSamplesAndRestartsAtBaseline();
     void channelFailureOnlyChangesItsDependencies();
     void checkpointRequiresExactPlanAndPositions();
     void malformedAndCrossScopeRecordsFailClosed();
@@ -43,6 +45,58 @@ void StatisticsConsumerTest::contiguousBatchIsAtomicAndIdempotent(){
     QVERIFY(!c.apply(input,&s));QCOMPARE(c.checkpoint(),before);
     input.records[1].input.sequence=6;QVERIFY(c.apply(input,&s));QCOMPARE(s.changes.size(),2);QCOMPARE(s.changes[0].step.edges.size(),1);
     QCOMPARE(s.nextSequence,7ULL);auto conflict=input;conflict.records[0].input.value["value"]=false;QVERIFY(!c.apply(conflict,&s));
+}
+void StatisticsConsumerTest::pumpFeedbackUsesIndependentSamplesAndRestartsAtBaseline(){
+    auto p=plan(1);
+    p.devices.first().config.fault.reset(); p.devices.first().faultPointId.clear();
+    p.sources.remove("e0-fault");
+    const auto source=p.sources.first();
+    QJsonObject context{{"nodeId","node"},{"projectId","p"},{"configRevision","r"},{"monotonicEpoch","epoch"},{"captureId","capture"}};
+    QJsonObject frame{{"schemaVersion",2},{"instanceId","f"},{"streamId","stream"},{"sessionEpoch","1"}};
+    auto obs=[&](int seq,int mono,int utc,bool on,bool unrelated=false,bool bad=false) {
+        QJsonObject point{{"pointId",unrelated?QStringLiteral("level"):source.pointId},{"bindingId",source.bindingId},
+            {"channelId",source.channelId},{"sourceGeneration","1"},{"receivedTime",QJsonObject{{"seconds",QString::number(utc)},{"nanos",0}}},
+            {"quality",QJsonObject{{"validity",bad?"bad":"good"},{"freshness","fresh"},{"raw",QJsonValue::Null}}},
+            {"value",QJsonObject{{"kind","singlePoint"},{"value",on}}}};
+        return QJsonObject{{"kind","observation"},{"context",context},{"sequence",QString::number(seq)},
+            {"monotonicNanos",QString::number(mono*S)},{"point",point}};
+    };
+    StatisticsConsumer c(p,10*S);
+    auto position=[&](){auto a=c.checkpoint()["positions"].toArray();return a.isEmpty()?QJsonObject{}:a.first().toObject();};
+    auto project=[&](QJsonArray rows,EvidenceBatch *batch){return projectPumpFeedback(p,10*S,frame,rows,position(),batch,nullptr);};
+    EvidenceBatch b;
+    ConsumerStep result;
+    QJsonArray first{obs(3,1,11,false),obs(4,2,12,true,true),obs(5,3,13,true),obs(6,4,14,true)};
+    QVERIFY(project(first,&b));QCOMPARE(evidenceBatchJson(b)["schemaVersion"].toInt(),2);QVERIFY(c.apply(b,&result));
+    QCOMPARE(c.checkpoint()["schemaVersion"].toInt(),2);
+    QCOMPARE(result.changes.size(),1);QCOMPARE(result.changes.first().step.edges.size(),1);
+    QCOMPARE(result.changes.first().step.edges.first().utcNanos,13*S);
+    QVERIFY(project(first,&b));QVERIFY(b.records.isEmpty());
+    QVERIFY(project({obs(7,5,15,false,false,true),obs(8,6,16,true)},&b));QVERIFY(c.apply(b,&result));
+    QVERIFY(result.changes.first().step.edges.isEmpty());
+    frame["streamId"]="next";context["monotonicEpoch"]="new";frame["sessionEpoch"]="2";
+    QVERIFY(project({obs(1,0,27,true),obs(2,1,28,false)},&b));QVERIFY(c.apply(b,&result));
+    QCOMPARE(result.changes.first().step.edges.size(),1);QVERIFY(!result.changes.first().step.edges.first().active);
+    const auto &gap=result.changes.first().step.intervals.first();
+    QCOMPARE(gap.state,State::Unknown);QCOMPARE(gap.durationNanos,11ULL*S);
+    StatisticsConsumer restored(p,10*S);QVERIFY(restored.restore(c.checkpoint()));
+    auto fence=[&](int seq,int mono,bool healthy) {
+        const auto channel=QJsonObject{{"channelId",source.channelId},{"generation","1"},
+            {"state",healthy?"running":"disconnected"}};
+        const auto proof=QJsonObject{{"pointId",source.pointId},{"channelId",source.channelId},
+            {"bindingId",source.bindingId},{"sourceGeneration","1"},{"validity","valid"}};
+        const QJsonObject stamp{{"seconds",QString::number(27+mono)},{"nanos",0}};
+        return QJsonObject{{"context",context},{"kind","clockFence"},{"sequence",QString::number(seq)},
+            {"monotonicNanos",QString::number(mono*S)},{"fence",QJsonObject{{"nodeState","running"},
+                {"observedTime",stamp},{"channels",QJsonArray{channel}},{"sources",QJsonArray{proof}}}}};
+    };
+    QVERIFY(project({fence(3,2,true),fence(4,3,false),obs(5,4,31,true)},&b));QVERIFY(c.apply(b,&result));
+    QVERIFY(result.changes.first().step.edges.isEmpty());
+    const auto spans=result.changes.first().step.intervals;
+    QCOMPARE(spans.size(),3);QCOMPARE(spans[0].state,State::Inactive);
+    QCOMPARE(spans[1].state,State::Unknown);QCOMPARE(spans[2].state,State::Unknown);
+    frame["streamId"]="older";context["monotonicEpoch"]="older-epoch";
+    QVERIFY(project({obs(1,0,18,true)},&b));QVERIFY(b.records.isEmpty());
 }
 void StatisticsConsumerTest::channelFailureOnlyChangesItsDependencies(){
     const auto p=plan();StatisticsConsumer c(p,0);ConsumerStep s;QVERIFY(c.apply(baseline(p),&s));

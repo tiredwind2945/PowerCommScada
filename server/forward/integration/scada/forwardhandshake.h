@@ -41,6 +41,8 @@ public:
     static constexpr qsizetype MaximumHelloBytes = 16 * 1024;
     static constexpr qsizetype MaximumWelcomeBytes = 256 * 1024;
     static constexpr int MaximumBatchBytes = 1024 * 1024;
+    static constexpr qsizetype MaximumCapabilities = 32;
+    static void fitManagedCapabilityBudget(ForwardHello &hello);
 
     static bool encodeHello(const ForwardHello &hello, QByteArray *payload,
                             QString *error = nullptr);

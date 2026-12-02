@@ -446,7 +446,8 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_statistics_mig
     PREFIX "/powercommscada/migrations/mysql" FILES ${_statistics_migrations})
 target_sources(powercommscada_persistence_mysql PRIVATE
     include/powercommscada/persistence/mysql/MySqlStatisticsRepository.h
-    src/repositories/MySqlStatisticsRepository.cpp)
+    src/repositories/MySqlStatisticsRepository.cpp
+    src/infrastructure/PumpStatisticsPublication.cpp)
 target_link_libraries(powercommscada_persistence_mysql PUBLIC powercommscada_statistics)
 
 target_sources(powercommscada_persistence_mysql PRIVATE src/package/PackageSnapshotStatistics.cpp)

@@ -1,6 +1,8 @@
 #include "powercommscada/persistence/mysql/MySqlStatisticsRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
+#include "powercommscada/control/Control.h"
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include <QTest>
 #include "../../server/persistence/adapters/mysql/src/infrastructure/EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h"
@@ -59,6 +61,84 @@ private slots:
         QVERIFY(q.exec("DELETE FROM project_equipment_directories WHERE revision_id='statistics-r'"));
         QVERIFY(sql.transaction());QVERIFY(validateEquipmentReferences(sql,u"statistics-p",u"statistics-r"));QVERIFY(sql.rollback());
     }
+    void pumpPublicationRequiresMatchingFeedbackAndV2BeforeFreezing(){
+        using namespace integration::forward_;
+        const QString projectId="pump-publication", revision="pump-revision", node="node", channel="channel";
+        QVERIFY(sql.transaction());
+        QSqlQuery q(sql);
+        auto write=[&](const QString &statement,const QVariantList &values) {
+            if(!q.prepare(statement))return false;
+            for(const auto &v:values)q.addBindValue(v);
+            if(q.exec())return true;
+            qWarning().noquote()<<q.lastError().text();
+            return false;
+        };
+        QVERIFY(write("INSERT INTO projects(project_id,name,project_status,row_version,created_at,updated_at) VALUES(?,'水泵','pending_activation',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",{projectId}));
+        QVERIFY(write("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES(?,?,1,'draft','泵',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",{revision,projectId}));
+        const QString controlChannel="control-channel";
+        for(const QString &id:{channel,controlChannel})
+            QVERIFY(write("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at) VALUES(?,?,?,'acquisition','iec104',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",{revision,id,node}));
+        auto directory=makeDirectory(); directory.projectId=projectId;
+        directory.equipment[0].runtimeStatistics->fault.reset();
+        QVERIFY(write("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?)",
+                      {revision,equipment::encodeEquipmentDirectory(directory)}));
+        const auto requested=pumpStatisticsRequested(sql,revision);
+        QVERIFY(requested && requested.value());
+        RuntimeModelSource model; model.projectId=projectId;
+        RuntimeIec104ChannelSource client; client.channelId=client.name=channel; client.nodeId=node; client.protocolId="iec104";
+        client.acquisitionRole=client.enabled=client.configured=true; client.remoteAddress="127.0.0.1"; client.stationTimeZone="UTC";
+        model.channels.append(client);
+        client.channelId=client.name=controlChannel; client.port=2405;
+        model.channels.append(client);
+        for(const auto &id:{QStringLiteral("run"),QStringLiteral("fault"),QStringLiteral("state")}){
+            const auto ioa=quint32(model.points.size()+1);
+            const auto binding="input-"+id;
+            RuntimePointSource point; point.pointId=point.name=id; point.type=RuntimePointType::SinglePoint;
+            const auto sourceChannel=id==u"state"?controlChannel:channel;
+            point.inputs={{binding,sourceChannel,ioa,1,true}}; model.points.append(point);
+            QVERIFY(write("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs) VALUES(?,?,'single_point',?,'',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)",
+                          {revision,id,id,QString::fromUtf8(project::encodeIec104InputBindings({{binding,sourceChannel,ioa,1,true}}))}));
+        }
+        const auto built=FrameworkAppRuntimeModelBuilder{}.build(model,node);
+        QVERIFY2(built.valid(),qPrintable(built.diagnosticCode));
+        control::ControlTargetSet targets; targets.projectId=projectId; targets.revisionId=revision;
+        for(bool start:{true,false}){
+            control::ControlTarget target; target.targetId=start?"start":"stop"; target.equipmentId="pump"; target.nodeId=node;
+            target.pointId="state"; target.targetBindingId="input-state"; target.sourceGeneration="1"; target.configRevision=revision;
+            target.action=start?control::ControlAction::Start:control::ControlAction::Stop;
+            target.executionMode="protocol"; target.enabled=true; target.protocolControl=control::ControlProtocol{controlChannel,1,500,start};
+            target.feedback=control::ControlFeedback{"run","input-run","1",start}; targets.targets.append(target);
+        }
+        // Both feedback points have valid, independent input bindings. Only
+        // the selected running contact can represent this pump's stop evidence.
+        const auto correct=targets.targets[1].feedback;
+        targets.targets[1].feedback->pointId="fault"; targets.targets[1].feedback->bindingId="input-fault";
+        QVERIFY(write("INSERT INTO project_control_targets(revision_id,row_version,targets_json) VALUES(?,1,?)",
+                      {revision,control::encodeControlTargetSet(targets)}));
+        std::optional<Plan> frozen;
+        auto rejected=validateEquipmentReferences(sql,projectId,revision,nullptr,{node,built.modelJson,true,&frozen});
+        QVERIFY(!rejected); QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("PUMP_STATISTICS_INDEPENDENT_FEEDBACK_REQUIRED")); QVERIFY(!frozen);
+        targets.targets[1].feedback=correct;
+        targets.targets[0].protocolControl->ioa=1; // The feedback IOA on the other channel.
+        QVERIFY(write("UPDATE project_control_targets SET targets_json=? WHERE revision_id=?",{control::encodeControlTargetSet(targets),revision}));
+        rejected=validateEquipmentReferences(sql,projectId,revision,nullptr,{node,built.modelJson,true,&frozen});
+        QVERIFY(!rejected); QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("PUMP_STATISTICS_INDEPENDENT_FEEDBACK_REQUIRED")); QVERIFY(!frozen);
+        targets.targets[0].protocolControl->ioa=500;
+        QVERIFY(write("UPDATE project_control_targets SET targets_json=? WHERE revision_id=?",{control::encodeControlTargetSet(targets),revision}));
+        auto echoModel=model;
+        echoModel.points.last().inputs[0].ioa=1; // A separate status point echoing the feedback IOA across channels.
+        const auto echoArtifact=FrameworkAppRuntimeModelBuilder{}.build(echoModel,node);
+        QVERIFY2(echoArtifact.valid(),qPrintable(echoArtifact.diagnosticCode));
+        rejected=validateEquipmentReferences(sql,projectId,revision,nullptr,{node,echoArtifact.modelJson,true,&frozen});
+        QVERIFY(!rejected); QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("PUMP_STATISTICS_INDEPENDENT_FEEDBACK_REQUIRED")); QVERIFY(!frozen);
+        rejected=validateEquipmentReferences(sql,projectId,revision,nullptr,{node,built.modelJson,false,&frozen});
+        QVERIFY(!rejected); QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("PUMP_STATISTICS_NODE_OBSERVATION_V2_REQUIRED")); QVERIFY(!frozen);
+        QVERIFY(write("SELECT COUNT(*) FROM equipment_statistics_runs WHERE project_id=?",{projectId})); QVERIFY(q.next()); QCOMPARE(q.value(0).toInt(),0); q.finish();
+        const auto approved=validateEquipmentReferences(sql,projectId,revision,nullptr,{node,built.modelJson,true,&frozen});
+        QVERIFY2(approved,approved?"":qPrintable(approved.error().diagnosticCode)); QVERIFY(frozen);
+        QCOMPARE(frozen->devices.first().runningPointId,QStringLiteral("run"));
+        QVERIFY(sql.rollback());
+    }
     void replayAndRestartAreExactlyOnce(){
         auto repo=MySqlStatisticsRepository::connect(config,{});QVERIFY(repo);
         auto begun=repo.value()->begin(p,"replay",0);QVERIFY(begun);QCOMPARE(begun.value().rowVersion,1ULL);
@@ -115,6 +195,31 @@ private slots:
         });
         QVERIFY2(result,result?"":qPrintable(result.error().diagnosticCode));
         for(const auto &kind:project::StatisticsPackageCodec::kinds())QVERIFY2(counts["statistics."+kind]>0,qPrintable(kind));
+    }
+    void pumpDaySeparatesRevisionMidnightAndUncoveredTail(){
+        constexpr int midnight=16*3600; // UTC+08:00 midnight of 1970-01-02.
+        constexpr auto enabled=(midnight-30)*Second,asOf=(midnight+15)*Second;
+        auto repo=MySqlStatisticsRepository::connect(config,{});QVERIFY(repo);
+        const QString run="pump-midnight";
+        QVERIFY(repo.value()->begin(p,run,enabled));
+        const auto evidence=batch(p,{record(InputKind::Baseline,1,midnight-30,"run"),
+            record(InputKind::Baseline,2,midnight-30,"fault"),record(InputKind::Observation,3,midnight-10,"run",true),
+            record(InputKind::Observation,4,midnight,"run",false),record(InputKind::Fence,5,midnight+10)});
+        QVERIFY(repo.value()->commit(p,run,evidence,1));
+        const auto yesterday=repo.value()->pumpDay(p,run,u"pump",enabled,QDate(1970,1,1),asOf);
+        QVERIFY(yesterday);const auto &first=yesterday.value().running;
+        QCOMPARE(first.activeNanos,10ULL*Second);QCOMPARE(first.inactiveNanos,20ULL*Second);
+        QCOMPARE(first.activations,1ULL);QCOMPARE(first.deactivations,0ULL);
+        const auto today=repo.value()->pumpDay(p,run,u"pump",enabled,QDate(1970,1,2),asOf);
+        QVERIFY(today);const auto &second=today.value().running;
+        QCOMPARE(second.activeNanos,0ULL);QCOMPARE(second.inactiveNanos,10ULL*Second);
+        QCOMPARE(second.unknownReasons.value("awaitingEvidence"),5ULL*Second);
+        QCOMPARE(second.activations,0ULL);QCOMPARE(second.deactivations,1ULL);
+        QCOMPARE(today.value().resultVersion,2ULL);
+        const auto future=repo.value()->pumpDay(p,run,u"pump",enabled,QDate(1970,1,3),asOf);
+        QVERIFY(future);QCOMPARE(future.value().running.unknownNanos,0ULL);
+        auto different=p;different.revisionId="another-revision";
+        QVERIFY(!repo.value()->pumpDay(different,run,u"pump",enabled,QDate(1970,1,2),asOf));
     }
     void cleanupTestCase(){sql.close();sql={};QSqlDatabase::removeDatabase("statistics-test");}
 };

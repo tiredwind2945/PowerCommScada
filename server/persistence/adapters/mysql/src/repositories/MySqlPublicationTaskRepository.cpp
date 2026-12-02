@@ -138,7 +138,11 @@ public:
     ThreadBoundResource owner;
     QString connectionName;
     QSqlDatabase database;
-    QHash<QString,equipment::ScopeAuthorization> scopeActors;
+    struct PublicationAuthorization {
+        equipment::ScopeAuthorization actor;
+        QByteArray pumpObservationModelDigest;
+    };
+    QHash<QString,PublicationAuthorization> authorizations;
 };
 
 MySqlPublicationTaskRepository::MySqlPublicationTaskRepository(
@@ -178,6 +182,13 @@ MySqlPublicationTaskRepository::connect(const MySqlProbeConfig &config,
         new MySqlPublicationTaskRepository(std::move(impl))));
 }
 
+void MySqlPublicationTaskRepository::rememberPumpObservationCapability(QStringView publicationId, QByteArrayView modelDigest)
+{
+    auto authorization = m_impl->authorizations.find(publicationId.toString());
+    if (authorization != m_impl->authorizations.end())
+        authorization->pumpObservationModelDigest = modelDigest.toByteArray();
+}
+
 void MySqlPublicationTaskRepository::rememberScopeAuthorization(QStringView publicationId,const identity::CurrentSessionResult &session)
 {
     if (!session.succeeded()) return;
@@ -186,7 +197,7 @@ void MySqlPublicationTaskRepository::rememberScopeAuthorization(QStringView publ
     actor.sessionId=session.success->session.sessionId;
     actor.authzVersion=session.success->user.authzVersion;
     actor.publicationAllowed=true; // SQL rechecks current same-binding authority.
-    m_impl->scopeActors.insert(publicationId.toString(),std::move(actor));
+    m_impl->authorizations.insert(publicationId.toString(),{std::move(actor),{}});
 }
 
 DbResult<project::PublicationRecoverySummary>
@@ -660,7 +671,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     const auto controlReferences = validateControlReferences(m_impl->database,artifact.projectId,artifact.revisionId);
     if (!controlReferences) return fail(controlReferences.error());
     const auto equipmentReferences = validateEquipmentReferences(m_impl->database,
-        artifact.projectId, artifact.revisionId);
+        artifact.projectId, artifact.revisionId, nullptr, bundle ? PumpPublicationInput{}
+            : PumpPublicationInput{artifact.nodeId, artifact.modelJson});
     if (!equipmentReferences) return fail(equipmentReferences.error());
     const auto forwardingReferences = validateForwardingReferences(m_impl->database,
         artifact.projectId, artifact.revisionId);
@@ -831,6 +843,9 @@ MySqlPublicationTaskRepository::loadLegacyReconciliationSource(QStringView publi
     source.artifact.projectId=task.projectId;source.artifact.revisionId=task.revisionId;source.artifact.nodeId=task.nodeId;
     source.artifact.sourceRowVersion=task.sourceRowVersion;source.artifact.rowVersion=task.artifactRowVersion;
     source.artifact.modelSha256=task.modelSha256;
+    const auto pump = pumpStatisticsRequested(m_impl->database,task.revisionId);
+    if (!pump) return Result::failure(pump.error());
+    source.requiresPumpObservationV2 = pump.value();
     return Result::success(std::move(source));
 }
 
@@ -1065,6 +1080,9 @@ MySqlPublicationTaskRepository::loadCurrentSource(
         return Result::failure(error(DbErrorCode::Conflict,
             QStringLiteral("发布任务来源、工程状态或版本已变化"),
             QStringLiteral("PUBLICATION_SOURCE_CONFLICT")));
+    const auto pump = pumpStatisticsRequested(m_impl->database,task.revisionId);
+    if (!pump) return Result::failure(pump.error());
+    source.requiresPumpObservationV2 = pump.value();
     return Result::success(std::move(source));
 }
 
@@ -1308,7 +1326,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::transition(
         const auto task=find(publicationId);
         if(!task)return fail(task.error());
         if(!task.value())return fail(error(DbErrorCode::NotFound,QStringLiteral("发布任务不存在"),QStringLiteral("PUBLICATION_SCOPE_TASK_MISSING")));
-        const auto actor=m_impl->scopeActors.value(publicationId.toString());
+        const auto actor=m_impl->authorizations.value(publicationId.toString()).actor;
         QString installationId=publicationId.toString();QSqlQuery membership(m_impl->database);
         membership.prepare(QStringLiteral("SELECT batch_id FROM project_publication_batch_nodes WHERE publication_id=?"));membership.addBindValue(publicationId.toString());
         if(!membership.exec())return fail(sqlError(QStringLiteral("无法核对批次归属"),membership.lastError(),QStringLiteral("PUBLICATION_BATCH_MEMBERSHIP_FAILED")));
@@ -1484,7 +1502,10 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     if (!nodes) return fail(nodes.error());
     if (nodes.value().size() != 1 || !nodes.value().contains(nodeId)) return conflict();
 
-    const auto equipmentReferences=validateEquipmentReferences(m_impl->database,projectId,revisionId);
+    std::optional<statistics::Plan> pumpPlan;
+    const bool witnessedV2 = m_impl->authorizations.value(publicationId.toString()).pumpObservationModelDigest == digest.toLatin1();
+    const auto equipmentReferences=validateEquipmentReferences(m_impl->database,projectId,revisionId,nullptr,
+        isBundle ? PumpPublicationInput{} : PumpPublicationInput{nodeId,candidateModel,witnessedV2,&pumpPlan});
     if (!equipmentReferences) return fail(equipmentReferences.error());
     const auto forwardingReferences = validateForwardingReferences(m_impl->database,
         projectId, revisionId);
@@ -1516,7 +1537,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
         m_impl->database,projectId,revisionId,publicationId);
     if(!scopePlan)return fail(scopePlan.error());
     if(!scopePlan.value())return conflict();
-    const auto actor=m_impl->scopeActors.value(publicationId.toString());
+    const auto actor=m_impl->authorizations.value(publicationId.toString()).actor;
     const auto scopeInstalled=MySqlEquipmentScopeRepository::installInTransaction(m_impl->database,
         projectId,revisionId,scopePlan.value()->planId,publicationId,
         scopePlan.value()->versions.graphVersion,[actor]{return actor;});
@@ -1534,6 +1555,10 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
             QStringLiteral("PUBLICATION_COMMIT_REVISION_FAILED")));
     if (revisionUpdate.numRowsAffected() != 1) return conflict();
     revisionUpdate.finish();
+    if (pumpPlan) {
+        const auto installed = installPublishedPumpRun(m_impl->database,*pumpPlan);
+        if (!installed) return fail(installed.error());
+    }
 
     QSqlQuery projectUpdate(m_impl->database);
     projectUpdate.prepare(QStringLiteral(
@@ -1582,6 +1607,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
         return Result::failure(error(DbErrorCode::CommitResultUnknown,
             QStringLiteral("发布确认结果未知，请按任务与工程版本查证"),
             QStringLiteral("PUBLICATION_COMMIT_RESULT_UNKNOWN")));
+    m_impl->authorizations.remove(publicationId.toString());
     const auto stored = find(publicationId);
     if (!stored || !stored.value())
         return Result::failure(error(DbErrorCode::CommitResultUnknown,

@@ -9,6 +9,11 @@ bool fail(QString *e, const char *code) { if(e)*e=QString::fromLatin1(code);retu
 QByteArray hash(const QJsonObject &o) { return QCryptographicHash::hash(QJsonDocument(o).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256); }
 QJsonObject sourceJson(const Source &s) {return {{"pointId",s.pointId},{"bindingId",s.bindingId},{"nodeId",s.nodeId},{"channelId",s.channelId},{"valueKind",s.valueKind}};}
 }
+QString pumpRunId(const Plan &plan, qint64 enabledFromNanos) {
+    const QJsonObject identity{{"project", plan.projectId}, {"revision", plan.revisionId},
+        {"definition", QString::fromLatin1(plan.sha256.toHex())}, {"from", QString::number(enabledFromNanos)}};
+    return QStringLiteral("pump-") + QString::fromLatin1(hash(identity).toHex().left(48));
+}
 QJsonObject planJson(const Plan &p) {
     QJsonArray devices,sources;
     for(const auto &s:p.sources)sources.append(sourceJson(s));

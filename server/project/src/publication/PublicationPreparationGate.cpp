@@ -206,6 +206,13 @@ PublicationPreparationGate::authorize(
     publication.projectModelJson = source.artifact.modelJson;
     publication.runtimeBundle = source.runtimeBundle;
     publication.requiredCapabilities.insert(capability);
+    const auto pumpCapability = QStringLiteral("recoveryObservationsV2");
+    if (source.requiresPumpObservationV2) {
+        if (source.runtimeBundle || !admittedSession.negotiatedCapabilities.contains(pumpCapability)
+            || !admittedCapabilities.contains(pumpCapability))
+            return Result::failure(conflict(QStringLiteral("PUMP_STATISTICS_NODE_OBSERVATION_V2_REQUIRED")));
+        publication.requiredCapabilities.insert(pumpCapability);
+    }
     if(!source.runtimeBundle&&admittedSession.negotiatedCapabilities.contains("pointDependencyIsolationV1")){
         if(!admittedCapabilities.contains("pointDependencyIsolationV1"))
             return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_DEPENDENCY_ISOLATION_REQUIRED")));
@@ -278,6 +285,8 @@ PublicationPreparationGate::authorize(
     publication.projectRowVersion = source.projectRowVersion;
     publication.revisionRowVersion = source.revisionRowVersion;
     m_tasks.rememberScopeAuthorization(publicationId, currentSession);
+    if (publication.requiredCapabilities.contains(pumpCapability))
+        m_tasks.rememberPumpObservationCapability(publicationId, task.modelSha256);
     return Result::success({std::move(publication), current.authorization,
                             task.status, task.rowVersion, artifactVersion,
                             currentSession.evaluatedAtUtc});
