@@ -79,21 +79,24 @@ inline DbResult<void> lockGuard(QSqlDatabase &db) {
         return DbResult<void>::failure(error(DbErrorCode::InvalidData,"HISTORY_RETENTION_GUARD_INVALID"));
     return DbResult<void>::success();
 }
+inline DbResult<void> checkAppendHead(const QByteArray &bytes,const history::HistoryRetentionKey &key,realtime::UtcInstant received) {
+    history::HistoryRetentionRecord record;
+    if(!history::decodeHistoryRetentionRecord(bytes,&record)||record.tableKind!=u"head"||record.projectId!=key.projectId||record.pointId!=key.pointId||record.kind!=key.kind)
+        return DbResult<void>::failure(error(DbErrorCode::InvalidData,"HISTORY_RETENTION_HEAD_INVALID"));
+    const auto lower=record.payload.value("retainedFrom");
+    if(lower.isObject()) {
+        const auto at=lower.toObject();const auto seconds=at.value("seconds").toString().toLongLong();const auto nanos=quint32(at.value("nanos").toInt());
+        if(received.seconds<seconds||(received.seconds==seconds&&received.nanos<nanos))
+            return DbResult<void>::failure(error(DbErrorCode::Conflict,"HISTORY_RETAINED_INPUT_GAP"));
+    }
+    return DbResult<void>::success();
+}
 inline DbResult<void> allowAppend(QSqlDatabase &db,const history::HistoryRetentionKey &key,realtime::UtcInstant received) {
     QSqlQuery q(db);q.prepare(QStringLiteral("SELECT record_bytes FROM history_retention_heads WHERE project_id=? AND point_id=? AND kind=?"));
     q.addBindValue(key.projectId);q.addBindValue(key.pointId);q.addBindValue(key.kind);
     if(!q.exec())return DbResult<void>::failure(error(DbErrorCode::Unavailable,"HISTORY_RETENTION_HEAD_UNAVAILABLE"));
-    if(q.next()) {
-        history::HistoryRetentionRecord record;
-        if(!history::decodeHistoryRetentionRecord(q.value(0).toByteArray(),&record)||record.projectId!=key.projectId||record.pointId!=key.pointId||record.kind!=key.kind)
-            return DbResult<void>::failure(error(DbErrorCode::InvalidData,"HISTORY_RETENTION_HEAD_INVALID"));
-        const auto lower=record.payload.value("retainedFrom");
-        if(lower.isObject()) {
-            const auto at=lower.toObject();const auto seconds=at.value("seconds").toString().toLongLong();const auto nanos=quint32(at.value("nanos").toInt());
-            if(received.seconds<seconds||(received.seconds==seconds&&received.nanos<nanos))
-                return DbResult<void>::failure(error(DbErrorCode::Conflict,"HISTORY_RETAINED_INPUT_GAP"));
-        }
-    }
+    if(q.next())return checkAppendHead(q.value(0).toByteArray(),key,received);
+    if(q.lastError().isValid())return DbResult<void>::failure(error(DbErrorCode::Unavailable,"HISTORY_RETENTION_HEAD_UNAVAILABLE"));
     return DbResult<void>::success();
 }
 }

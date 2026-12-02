@@ -5,6 +5,7 @@
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
 #include <QHash>
+#include <QMap>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSqlDatabase>
@@ -68,6 +69,147 @@ QString keyOf(const history::HistorySample &sample)
         + id.instanceId + QChar(u'\x1f') + id.streamId + QChar(u'\x1f')
         + QString::number(sample.sessionEpoch) + QChar(u'\x1f')
         + QString::number(sample.sequence);
+}
+
+constexpr qsizetype MaximumStatementRows = 64;
+constexpr qsizetype MaximumStatementBytes = 512 * 1024;
+// Six ASCII identifiers of at most 64 bytes plus numeric fields, placeholders
+// and binary protocol framing. The encoded sample is budgeted separately.
+constexpr qsizetype RowOverheadBudget = 1024;
+
+QString rowPlaceholders(int columns, qsizetype rows)
+{
+    const QString row = QStringLiteral("(") + QStringLiteral("?,").repeated(columns).chopped(1) + QStringLiteral("),");
+    return row.repeated(rows).chopped(1);
+}
+
+DbResult<void> checkRetentionHeads(QSqlDatabase &database, const QVector<history::HistorySample> &samples)
+{
+    using Result = DbResult<void>;
+    using PointKey = QPair<QString, QString>;
+    QMap<PointKey, realtime::UtcInstant> earliest;
+    for (const auto &sample : samples) {
+        const PointKey key{sample.identity.projectId, sample.point.pointId};
+        auto found = earliest.find(key);
+        if (found == earliest.end()) earliest.insert(key, sample.point.receivedTime);
+        else if (before(sample.point.receivedTime, found.value())) found.value() = sample.point.receivedTime;
+    }
+    const auto keys = earliest.keys();
+    for (qsizetype start = 0; start < keys.size(); start += MaximumStatementRows) {
+        const auto count = std::min(MaximumStatementRows, keys.size() - start);
+        QSqlQuery query(database);
+        query.setForwardOnly(true);
+        const QString sql = QStringLiteral("SELECT project_id,point_id,record_bytes FROM history_retention_heads "
+            "WHERE kind='history' AND (project_id,point_id) IN (") + rowPlaceholders(2,count) + QLatin1Char(')');
+        if (!query.prepare(sql))
+            return Result::failure(history_retention::error(DbErrorCode::Unavailable,"HISTORY_RETENTION_HEAD_UNAVAILABLE"));
+        for (qsizetype i = start; i < start + count; ++i) {
+            query.addBindValue(keys[i].first);
+            query.addBindValue(keys[i].second);
+        }
+        if (!query.exec())
+            return Result::failure(history_retention::error(DbErrorCode::Unavailable,"HISTORY_RETENTION_HEAD_UNAVAILABLE"));
+        while (query.next()) {
+            const PointKey key{query.value(0).toString(), query.value(1).toString()};
+            const auto lower = earliest.constFind(key);
+            if (lower == earliest.cend())
+                return Result::failure(history_retention::error(DbErrorCode::InvalidData,"HISTORY_RETENTION_HEAD_INVALID"));
+            const auto allowed = history_retention::checkAppendHead(query.value(2).toByteArray(),
+                {key.first, key.second, QStringLiteral("history")}, lower.value());
+            if (!allowed) return allowed;
+        }
+        if (query.lastError().isValid())
+            return Result::failure(history_retention::error(DbErrorCode::Unavailable,"HISTORY_RETENTION_HEAD_UNAVAILABLE"));
+    }
+    return Result::success();
+}
+
+void bindHistoryKey(QSqlQuery &query, const history::HistorySample &sample)
+{
+    query.addBindValue(sample.identity.projectId);
+    if (sample.calculated) {
+        query.addBindValue(sample.point.pointId);
+        query.addBindValue((*sample.calculated)["executionId"].toString());
+    } else {
+        query.addBindValue(sample.identity.nodeId);
+        query.addBindValue(sample.identity.instanceId);
+        query.addBindValue(sample.identity.streamId);
+        query.addBindValue(QString::number(sample.sessionEpoch));
+    }
+    query.addBindValue(QString::number(sample.sequence));
+}
+
+DbResult<void> appendHistoryGroup(QSqlDatabase &database, const QVector<history::HistorySample> &samples,
+    const QVector<QByteArray> &encoded, const QVector<qsizetype> &indices, qsizetype start, qsizetype end)
+{
+    using Result = DbResult<void>;
+    const bool calculated = bool(samples[indices[start]].calculated);
+    const QString table = calculated ? QStringLiteral("calculated_history_samples") : QStringLiteral("history_samples");
+    const QString keys = calculated ? QStringLiteral("project_id,point_id,execution_id,sequence")
+        : QStringLiteral("project_id,node_id,instance_id,stream_id,session_epoch,sequence");
+    const int keyColumns = calculated ? 4 : 6;
+    // Bind unsigned 64-bit identifiers as canonical decimal strings, including
+    // values above INT64_MAX. Compare numerically without float coercion.
+    const QString keyTuple = calculated ? QStringLiteral("(?,?,?,CAST(? AS UNSIGNED)),")
+        : QStringLiteral("(?,?,?,?,CAST(? AS UNSIGNED),CAST(? AS UNSIGNED)),");
+    const QString readKeys = calculated ? QStringLiteral("project_id,point_id,execution_id,CAST(sequence AS CHAR)")
+        : QStringLiteral("project_id,node_id,instance_id,stream_id,CAST(session_epoch AS CHAR),CAST(sequence AS CHAR)");
+    QSqlQuery existing(database);
+    existing.setForwardOnly(true);
+    // Invalid oversized stored bytes cannot match any accepted input. Keep
+    // collision detection exact without buffering arbitrary external blobs.
+    const QString lookup = QStringLiteral("SELECT ") + readKeys +
+        QStringLiteral(",CASE WHEN OCTET_LENGTH(sample_bytes)<=? THEN sample_bytes END FROM ") +
+        table + QStringLiteral(" WHERE (") + keys + QStringLiteral(") IN (") +
+        keyTuple.repeated(end-start).chopped(1) + QStringLiteral(") FOR UPDATE");
+    if (!existing.prepare(lookup))
+        return Result::failure(sqlFailure(QStringLiteral("无法准备历史样本查重"),existing.lastError(),QStringLiteral("HISTORY_PREPARE_FAILED")));
+    qsizetype largest = 0;
+    for (qsizetype i = start; i < end; ++i) largest = std::max(largest,encoded[indices[i]].size());
+    existing.addBindValue(qlonglong(largest));
+    QHash<QString,qsizetype> missing;
+    for (qsizetype i = start; i < end; ++i) {
+        const auto index = indices[i];
+        bindHistoryKey(existing,samples[index]);
+        missing.insert(keyOf(samples[index]),index);
+    }
+    if (!existing.exec())
+        return Result::failure(sqlFailure(QStringLiteral("无法检查历史样本重试"),existing.lastError(),QStringLiteral("HISTORY_SELECT_FAILED")));
+    while (existing.next()) {
+        QStringList parts;
+        for (int column = 0; column < keyColumns; ++column) parts.append(existing.value(column).toString());
+        const auto found = missing.find(parts.join(QChar(31)));
+        if (found == missing.end() || existing.value(keyColumns).toByteArray() != encoded[found.value()])
+            return Result::failure(failure(DbErrorCode::Conflict,QStringLiteral("同一历史样本序号已有不同内容"),QStringLiteral("HISTORY_SAMPLE_CONFLICT")));
+        missing.erase(found);
+    }
+    if (existing.lastError().isValid())
+        return Result::failure(sqlFailure(QStringLiteral("无法读取历史样本重试结果"),existing.lastError(),QStringLiteral("HISTORY_SELECT_FAILED")));
+    existing.finish();
+    if (missing.isEmpty()) return Result::success();
+
+    const QString columns = calculated
+        ? QStringLiteral(",config_revision,definition_sha256,calculated_seconds,calculated_nanos,sample_bytes")
+        : QStringLiteral(",config_revision,point_id,received_seconds,received_nanos,sample_bytes");
+    QSqlQuery insert(database);
+    const QString sql = QStringLiteral("INSERT INTO ") + table + QLatin1Char('(') + keys + columns +
+        QStringLiteral(") VALUES ") + rowPlaceholders(keyColumns+5,missing.size());
+    if (!insert.prepare(sql))
+        return Result::failure(sqlFailure(QStringLiteral("无法准备历史样本写入"),insert.lastError(),QStringLiteral("HISTORY_PREPARE_FAILED")));
+    for (qsizetype i = start; i < end; ++i) {
+        const auto index = indices[i];
+        const auto &sample = samples[index];
+        if (!missing.contains(keyOf(sample))) continue;
+        bindHistoryKey(insert,sample);
+        insert.addBindValue(sample.identity.configRevision);
+        insert.addBindValue(calculated ? (*sample.calculated)["definitionSha256"].toString() : sample.point.pointId);
+        insert.addBindValue(sample.point.receivedTime.seconds);
+        insert.addBindValue(sample.point.receivedTime.nanos);
+        insert.addBindValue(encoded[index]);
+    }
+    if (!insert.exec())
+        return Result::failure(sqlFailure(QStringLiteral("无法写入历史样本"),insert.lastError(),QStringLiteral("HISTORY_INSERT_FAILED")));
+    return Result::success();
 }
 }  // namespace
 
@@ -151,120 +293,53 @@ DbResult<void> MySqlHistorySampleRepository::appendBatch(
     QVector<QByteArray> encoded;
     encoded.reserve(samples.size());
     QSet<QString> keys;
+    QVector<qsizetype> acquired, calculated;
     for (const auto &sample : samples) {
         const auto &id = sample.identity;
         QByteArray bytes;
+        const auto key = keyOf(sample);
         if (!validId(id.projectId) || (!sample.calculated&&(!validId(id.nodeId)
             || !validId(id.instanceId) || !validId(id.streamId)))
             || !validId(id.configRevision) || !validId(sample.point.pointId)
             || !validInstant(sample.point.receivedTime)
             || !history::HistorySampleCodec::encode(sample, &bytes)
-            || keys.contains(keyOf(sample)))
+            || keys.contains(key))
             return Result::failure(failure(DbErrorCode::InvalidData,
                 QStringLiteral("历史样本身份、内容或批内唯一性无效"),
                 QStringLiteral("HISTORY_SAMPLE_INVALID")));
-        keys.insert(keyOf(sample));
+        keys.insert(key);
+        (sample.calculated ? calculated : acquired).append(encoded.size());
         encoded.push_back(std::move(bytes));
     }
     if (!m_impl->database.transaction())
         return Result::failure(sqlFailure(QStringLiteral("无法开始历史样本事务"),
             m_impl->database.lastError(), QStringLiteral("HISTORY_BEGIN_FAILED")));
+    auto rollback = [&](const DbError &error) {
+        if (!m_impl->database.rollback()) m_impl->database.close();
+        return Result::failure(error);
+    };
     const auto retentionGuard = history_retention::lockGuard(m_impl->database);
-    if (!retentionGuard) { m_impl->database.rollback(); return Result::failure(retentionGuard.error()); }
-    // The instance guard above serializes retention-head changes for this
-    // transaction. A head can therefore be checked once per (project, point):
-    // if its earliest received time is retained, every later item is retained.
-    // Keep this grouping local to the transaction, and preserve first-key order.
-    // Never cache a head across appendBatch calls or skip validation of its bytes.
-    QHash<QString, qsizetype> retentionPositions;
-    QVector<qsizetype> earliestSamples;
-    retentionPositions.reserve(samples.size());
-    earliestSamples.reserve(samples.size());
-    for (qsizetype index = 0; index < samples.size(); ++index) {
-        const auto &sample = samples.at(index);
-        const QString key = sample.identity.projectId + QChar(u'\x1f') + sample.point.pointId;
-        const auto position = retentionPositions.constFind(key);
-        if (position == retentionPositions.constEnd()) {
-            retentionPositions.insert(key, earliestSamples.size());
-            earliestSamples.push_back(index);
-        } else if (before(sample.point.receivedTime,
-                          samples.at(earliestSamples.at(*position)).point.receivedTime)) {
-            earliestSamples[*position] = index;
-        }
-    }
-    for (const auto index : earliestSamples) {
-        const auto &sample = samples.at(index);
-        const auto allowed = history_retention::allowAppend(m_impl->database,
-            {sample.identity.projectId,sample.point.pointId,QStringLiteral("history")}, sample.point.receivedTime);
-        if (!allowed) { m_impl->database.rollback(); return Result::failure(allowed.error()); }
-    }
-    QSqlQuery existing(m_impl->database);
-    QSqlQuery insert(m_impl->database),calculatedExisting(m_impl->database),calculatedInsert(m_impl->database);
-    const bool prepared = existing.prepare(QStringLiteral(
-        "SELECT sample_bytes FROM history_samples WHERE project_id=:project AND node_id=:node "
-        "AND instance_id=:instance AND stream_id=:stream AND session_epoch=:epoch "
-        "AND sequence=:sequence FOR UPDATE"))
-        && insert.prepare(QStringLiteral(
-        "INSERT INTO history_samples (project_id,node_id,instance_id,stream_id,session_epoch,"
-        "sequence,config_revision,point_id,received_seconds,received_nanos,sample_bytes) "
-        "VALUES (:project,:node,:instance,:stream,:epoch,:sequence,:revision,:point,"
-        ":seconds,:nanos,:bytes)"))
-        &&calculatedExisting.prepare(QStringLiteral("SELECT sample_bytes FROM calculated_history_samples WHERE project_id=:project AND point_id=:point AND execution_id=:execution AND sequence=:sequence FOR UPDATE"))
-        &&calculatedInsert.prepare(QStringLiteral("INSERT INTO calculated_history_samples(project_id,point_id,execution_id,sequence,config_revision,definition_sha256,calculated_seconds,calculated_nanos,sample_bytes) VALUES (:project,:point,:execution,:sequence,:revision,:definition,:seconds,:nanos,:bytes)"));
-    if (!prepared) {
-        const DbError err = sqlFailure(QStringLiteral("无法准备历史样本语句"),
-            existing.lastError().isValid() ? existing.lastError() : insert.lastError(),
-            QStringLiteral("HISTORY_PREPARE_FAILED"));
-        m_impl->database.rollback();
-        return Result::failure(err);
-    }
-    for (qsizetype i = 0; i < samples.size(); ++i) {
-        const auto &sample = samples.at(i);
-        const auto &id = sample.identity;
-        QSqlQuery &find=sample.calculated?calculatedExisting:existing;
-        QSqlQuery &save=sample.calculated?calculatedInsert:insert;
-        for (QSqlQuery *query : {&find, &save}) {
-            query->bindValue(QStringLiteral(":project"), id.projectId);
-            if(sample.calculated){query->bindValue(":point",sample.point.pointId);query->bindValue(":execution",(*sample.calculated)["executionId"].toString());}
-            else {
-            query->bindValue(QStringLiteral(":node"), id.nodeId);
-            query->bindValue(QStringLiteral(":instance"), id.instanceId);
-            query->bindValue(QStringLiteral(":stream"), id.streamId);
-            query->bindValue(QStringLiteral(":epoch"), QString::number(sample.sessionEpoch));
+    if (!retentionGuard) return rollback(retentionGuard.error());
+    // The instance guard stabilizes present and absent retention heads until
+    // COMMIT, including while later statement groups are checked and written.
+    const auto retained = checkRetentionHeads(m_impl->database,samples);
+    if (!retained) return rollback(retained.error());
+    for (const auto *indices : {&acquired, &calculated}) {
+        qsizetype start = 0;
+        while (start < indices->size()) {
+            qsizetype end = start;
+            qsizetype bytes = 0;
+            while (end < indices->size() && end - start < MaximumStatementRows) {
+                const auto next = encoded[indices->at(end)].size() + RowOverheadBudget;
+                if (bytes + next > MaximumStatementBytes) break;
+                bytes += next;
+                ++end;
             }
-            query->bindValue(QStringLiteral(":sequence"), QString::number(sample.sequence));
+            static_assert(history::HistorySampleCodec::MaximumBytes + RowOverheadBudget <= MaximumStatementBytes);
+            const auto written = appendHistoryGroup(m_impl->database,samples,encoded,*indices,start,end);
+            if (!written) return rollback(written.error());
+            start = end;
         }
-        if (!find.exec()) {
-            const DbError err = sqlFailure(QStringLiteral("无法检查历史样本重试"),
-                find.lastError(), QStringLiteral("HISTORY_SELECT_FAILED"));
-            m_impl->database.rollback();
-            return Result::failure(err);
-        }
-        if (find.next()) {
-            const bool same = find.value(0).toByteArray() == encoded.at(i);
-            find.finish();
-            if (!same) {
-                m_impl->database.rollback();
-                return Result::failure(failure(DbErrorCode::Conflict,
-                    QStringLiteral("同一历史样本序号已有不同内容"),
-                    QStringLiteral("HISTORY_SAMPLE_CONFLICT")));
-            }
-            continue;
-        }
-        find.finish();
-        if(sample.calculated)save.bindValue(":definition",(*sample.calculated)["definitionSha256"].toString());
-        save.bindValue(QStringLiteral(":revision"), id.configRevision);
-        save.bindValue(QStringLiteral(":point"), sample.point.pointId);
-        save.bindValue(QStringLiteral(":seconds"), sample.point.receivedTime.seconds);
-        save.bindValue(QStringLiteral(":nanos"), sample.point.receivedTime.nanos);
-        save.bindValue(QStringLiteral(":bytes"), encoded.at(i));
-        if (!save.exec()) {
-            const DbError err = sqlFailure(QStringLiteral("无法写入历史样本"),
-                save.lastError(), QStringLiteral("HISTORY_INSERT_FAILED"));
-            m_impl->database.rollback();
-            return Result::failure(err);
-        }
-        save.finish();
     }
     if (!m_impl->database.commit()) {
         const QSqlError source = m_impl->database.lastError();
