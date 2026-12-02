@@ -312,6 +312,7 @@ export function stationBirdseyeModel(drawings,devices,alarms,{allowProjectRefere
  if(alarmReady&&floors.length){
   const floorByDrawing=new Map(floors.flatMap(floor=>floor.drawings.map(drawing=>[drawing.id,floor.label])));
   for(const alarm of rankIncidentAlarms(activeAlarms)){
+   if(alarm.equipmentIds?.length>1)continue;
    const floor=floorByDrawing.get(alarmDestination(alarm.device)?.scope);
    const device=floor&&devices.find(device=>device.id===alarm.device);
    if(!device)continue;

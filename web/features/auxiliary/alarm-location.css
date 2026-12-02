@@ -1,0 +1,7 @@
+.aux-alarm-location .eg-dialog-body{display:grid;gap:10px}
+.aux-alarm-location .eg-dialog-body>p{margin:0}
+.aux-alarm-location label{display:grid;gap:6px}
+.aux-alarm-floor{position:relative;max-width:100%;width:100%;background:var(--pc-surface,#fff)}
+.aux-alarm-floor>.sc-scene{display:block;width:100%;height:100%}
+.aux-alarm-pin{position:absolute;transform:translate(-50%,-50%);border:3px solid white;border-radius:50%;padding:0;width:30px;height:30px;background:var(--pc-danger,#bd414c);color:white;font:bold 20px/1 sans-serif;box-shadow:0 0 0 2px var(--pc-danger,#bd414c);cursor:pointer}
+.aux-alarm-pin:focus-visible{outline:3px solid var(--pc-accent,#285fc5);outline-offset:3px}

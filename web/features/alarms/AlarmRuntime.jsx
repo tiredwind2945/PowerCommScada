@@ -1,4 +1,5 @@
 import {ListPager,useListPage} from '../common/ListPager.jsx';
+import {alarmLocationReference} from './location-reference.mjs';
 import {AlarmEditor} from './AlarmEditor.jsx';
 import {ObservationMonoEvidence} from './ObservationMonoEvidence.jsx';
 import {CalculatedAlarmEvidence} from './CalculatedAlarmEvidence.jsx';
@@ -530,6 +531,7 @@ export function AlarmRuntime({context}) {
       <thead><tr>{['告警','等级','告警状态','确认状态','操作'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
       <tbody id="alarm-current-state-rows">{statePage.rows.map(record=>{
         const {rule,state}=record,health=alarmRuleHealth(state);
+        const location=context.onLocateAlarm && alarmLocationReference(record);
         return <tr key={rule.ruleId} data-rule-id={rule.ruleId}>
           <td><strong>{alarmOccurrenceName(rule,ruleLabels)}</strong><RuleDetails rule={rule}>
             {state.occurrenceId&&<small>发生实例 {state.occurrenceId}</small>}
@@ -543,6 +545,7 @@ export function AlarmRuntime({context}) {
           <td><div className="pc-alarm-row-actions">
             <Tooltip content={state.acknowledged?'本次发生已确认':!state.occurrenceId?'当前没有可确认的发生':'确认本次发生'}><button type="button" className="pc-control pc-alarm-acknowledge" disabled={busy||!state.occurrenceId||state.acknowledged} onClick={()=>void acknowledge(record)}>确认</button></Tooltip>
             <button type="button" className="pc-control" disabled={busy} onClick={()=>void history(rule)}>记录</button>
+            {location&&<button type="button" className="pc-control" disabled={busy} onClick={()=>context.onLocateAlarm(location)}>定位</button>}
             <IconButton label="搁置 / 解除" icon={<PauseCircle size={18}/>} disabled={busy||rule.sourceKind==='calculated'||!state.occurrenceId} onClick={()=>startShelving(record,'occurrence')}/>
           </div></td>
         </tr>;

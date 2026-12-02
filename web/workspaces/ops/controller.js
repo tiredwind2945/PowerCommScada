@@ -190,6 +190,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
     const business = context?.business;
     const visible = host.path === '/ops' && !!host.session;
     const show = view => visible && state.view === view;
+    if(!show('screen')) state.alarmLocation=null;
     const dataView = state.view === 'realtime' || state.view === 'history';
     const reports = supportsReports(business) && host.modules.has('monitoring');
     const canConfigure = host.hasWorkspace('/engineering');
@@ -230,9 +231,17 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
       ui.updateEquipmentRuntime?.({...common, visible:show('equipment'), onOpenPoint:openPoint});
     }
     ui.updateAlarmRuntime?.({...common, ...account, visible:show('alarms'), workspaceReminder:true, onOpenConfiguration,
+      onLocateAlarm:business==='auxiliary' && host.modules.has('equipment') ? reference=>{
+        if(!alarmViewActive() || reference.projectId!==state.projectId || !engineering.canLeaveAlarmConfiguration()) return;
+        state.alarmLocation=referenceWithNonce(reference);
+        state.view='screen';
+        onChange();
+      }:undefined,
       alarmViewRequest:state.alarmViewRequest, onAlarmRuleViewChanged,
       ruleConfiguration:show('alarms')?engineering.alarmConfiguration(state.projectId):null});
     ui.updateScreenRuntime?.({...common, ...account, visible:show('screen'), embeddedShell:true,
+      alarmLocation:show('screen')?state.alarmLocation:null,
+      onAlarmLocationConsumed:reference=>{if(state.alarmLocation===reference) state.alarmLocation=null;},
       onAppearance:host.onAuxiliaryAppearance, autoSelectFirst:state.autoSelectScreen, openReference:state.returnReference,
       userName:host.session?.user?.displayName || host.session?.user?.username || '',
       onOpenScreenConfiguration:canConfigure && host.modules.has('configuration') && host.modules.has('screens')

@@ -5,6 +5,9 @@ import {projectAuxiliarySnapshot} from './projection.mjs';
 import {auxiliaryAsset} from './native-assets.mjs';
 import {AuxiliaryLocation} from './AuxiliaryLocation.jsx';
 import {AuxiliaryOverviewLocation} from './AuxiliaryOverviewLocation.jsx';
+import {AuxiliaryAlarmLocation} from './AuxiliaryAlarmLocation.jsx';
+import {alarmLocationReference} from '../alarms/location-reference.mjs';
+import {currentReminderCandidates} from '../alarms/reminder.mjs';
 import {EquipmentMonitoringLinks} from './EquipmentMonitoringLinks.jsx';
 import {EquipmentRecords} from './EquipmentRecords.jsx';
 import {ControlRuntime} from '../control/ControlRuntime.jsx';
@@ -30,7 +33,39 @@ export function AuxiliaryView(props){
     setDraftPositions(previous=>({scope:placementScope,draftId,positions:new Map(previous?.scope===placementScope&&previous.draftId===draftId?previous.positions:undefined).set(device,{screenId,marker})}));
   }
   const overviewChoices=useRef([]),onOverviewChoices=useRef(choices=>{overviewChoices.current=choices;page.current?.setOverviewLocations(choices);});
-  const locationCatalog=useRef(null),onLocationCatalog=useRef(catalog=>{locationCatalog.current=catalog;page.current?.setLocationCatalog(catalog);});
+  const [alarmTarget,setAlarmTarget]=useState(null),[catalog,setCatalog]=useState(null);
+  const alarmBaseline=useRef(null);
+  const locationCatalog=useRef(null),onLocationCatalog=useRef(catalog=>{locationCatalog.current=catalog;setCatalog(catalog);page.current?.setLocationCatalog(catalog);});
+  const active=props.controlContext?.visible&&!props.preview;
+  const requested=props.controlContext?.alarmLocation;
+  useEffect(()=>{
+    if(!active){setAlarmTarget(null);return;}
+    if(requested){
+      setAlarmTarget(requested);
+      props.controlContext.onAlarmLocationConsumed?.(requested);
+    }
+  },[requested,active]);
+  useEffect(()=>{
+    const previous=alarmBaseline.current;
+    if(!active||!props.alarms){alarmBaseline.current=null;return;}
+    const scope=JSON.stringify([props.directory.projectId,props.revisionId,props.controlContext.actorUserId]);
+    const baseline=new Map(props.alarms.filter(({state})=>state.synchronized&&!state.indeterminate).map(({rule,state})=>
+      [rule.ruleId,{occurrence:state.occurrenceId,source:JSON.stringify([state.identity,state.lastPoint?.sourceGeneration])}]));
+    alarmBaseline.current={scope,baseline};
+    if(previous?.scope!==scope||requested||alarmTarget||!page.current?.canShowNewAlarm())return;
+    const incoming=currentReminderCandidates(props.alarms).filter(({rule,state})=>{
+      const last=previous.baseline.get(rule.ruleId);
+      return last&&last.source===baseline.get(rule.ruleId)?.source&&last.occurrence!==state.occurrenceId;
+    });
+    if(incoming.length!==1)return;
+    const reference=alarmLocationReference(incoming[0]);
+    if(!reference)return;
+    const devices=props.directory.equipment.filter(item=>item.pointBindings.some(binding=>binding.pointId===reference.pointId));
+    const entries=locationCatalog.current;
+    if(devices.length===1&&page.current?.isOnHome(devices[0].stationId)&&entries?.projectId===reference.projectId&&
+      entries.revisionId===reference.revisionId&&entries.status==='ready'&&entries.entries.filter(entry=>
+        (!entry.stationId||entry.stationId===devices[0].stationId)&&entry.equipmentIds.includes(devices[0].equipmentId)).length===1)setAlarmTarget(reference);
+  },[props.alarms,active,props.directory,props.revisionId,props.controlContext?.actorUserId,alarmTarget,requested]);
   const startupStatus=props.preview?'草稿预览 · 待发布':'正在读取辅控监控画面…';
   const snapshot=useMemo(()=>projectAuxiliarySnapshot(props),[props.directory,props.revisionId,props.projectName,props.points,props.readings,props.summaries,props.summaryMode,props.availabilityPending,props.initialAvailability,props.detail,props.alarms,props.alarmMessage,props.canRetryAlarms,props.message,props.canRetryData,props.preview]);
   const options=useRef(null);if(!options.current){const invoke=name=>(...args)=>callbacks.current[name]?.(...args);options.current={asset:auxiliaryAsset,onAppearance:invoke('onAppearance'),onVisiblePoints:invoke('onVisiblePoints'),onDrawerPoints:invoke('onDrawerPoints'),onOpenPoint:invoke('onOpenPoint'),onRefresh:invoke('onRefresh'),onOpenAlarms:invoke('onOpenAlarms'),onOpenOpsView:invoke('onOpenOpsView'),onOpenWorkspaces:invoke('onOpenWorkspaces'),onOpenPassword:invoke('onOpenPassword'),onLogout:invoke('onLogout'),onRendered:(host,context)=>{const next={context,contextKey:JSON.stringify(context),location:host.querySelector('[data-aux-location-root]'),directoryControls:host.querySelector('[data-aux-location-controls]'),unlocatedHost:host.querySelector('[data-aux-unlocated-root]'),overview:host.querySelector('[data-aux-overview-root]'),picker:host.querySelector('[data-aux-project-picker]'),events:host.querySelector('[data-aux-events-root]'),linkage:host.querySelector('[data-aux-linkage-root]'),control:host.querySelector('[data-aux-control-root]'),lighting:host.querySelector('[data-aux-lighting-root]')};setTargets(previous=>previous.location===next.location&&previous.directoryControls===next.directoryControls&&previous.unlocatedHost===next.unlocatedHost&&previous.overview===next.overview&&previous.picker===next.picker&&previous.events===next.events&&previous.linkage===next.linkage&&previous.control===next.control&&previous.lighting===next.lighting&&previous.contextKey===next.contextKey?previous:next);}};}
@@ -49,6 +84,7 @@ export function AuxiliaryView(props){
     return()=>{disposed=true;homeControls.destroy();delete element.dataset.monitorStyleError;page.current?.destroy();page.current=null;surface.current=null;shadow.replaceChildren();};
   },[props.directory.projectId,props.revisionId,props.preview]);
   useEffect(()=>{page.current?.update(snapshot);},[snapshot]);
+  options.current.onLocateAlarm=record=>{const reference=alarmLocationReference(record);if(reference)setAlarmTarget(reference);};
   const onLocationPoints=useRef(ids=>page.current?.setLocationPoints(ids));
   const onLocationSelection=useRef(selection=>page.current?.setModuleLocationSelection(selection));
   const onLinkedPoints=useRef(reference=>page.current?.setLinkedPoints(reference));
@@ -58,6 +94,10 @@ export function AuxiliaryView(props){
   return <><section ref={root} className="aux-prototype-host" data-preview={String(props.preview===true)} data-shell-embedded={String(props.embeddedShell===true)} data-map-preview={String(!!targets.location||!!targets.overview)} aria-label={props.preview?'辅控业务页面草稿预览':'辅控运行监控'}><p role="status">{startupStatus}</p></section>
     {<AuxiliaryOverviewLocation preview={props.preview} host={targets.overview} directoryControls={targets.directoryControls} projectId={props.directory.projectId} revisionId={props.revisionId} devices={props.directory.equipment} areas={props.directory.areas} models={snapshot.devices} readings={props.readings} context={targets.context} onChoices={onOverviewChoices.current} onCatalog={onLocationCatalog.current} onPoints={onLocationPoints.current} onSelectDevice={device=>page.current?.selectLocationDevice(device.equipmentId)} onClearDevice={()=>page.current?.selectLocationDevice(null)} onSessionExpired={props.onSessionExpired} onLocationChange={reference=>page.current?.setLocationReference(reference)}/>}
     {targets.location&&createPortal(<AuxiliaryLocation preview={props.preview} projectId={props.directory.projectId} revisionId={props.revisionId} devices={props.directory.equipment} areas={props.directory.areas} models={snapshot.devices} readings={props.readings} context={targets.context} directoryControls={targets.directoryControls} unlocatedHost={targets.unlocatedHost} placementAccess={placementAccess} pendingLocations={draftPositions?.scope===placementScope?draftPositions.positions:null} placementDraftId={draftPositions?.scope===placementScope?draftPositions.draftId:undefined} onDeviceLocated={rememberDraftPosition} mapIconPositions={mapIconPositions} onIconPositionChange={moveMapIcon} onLocationSelection={onLocationSelection.current} onAvailability={reference=>page.current?.setLocationAvailability(reference)} onSelectDevice={device=>page.current?.selectLocationDevice(device.equipmentId)} onClearDevice={()=>page.current?.selectLocationDevice(null)} onPoints={onLocationPoints.current} onSessionExpired={props.onSessionExpired} onLocationChange={reference=>page.current?.setLocationReference(reference)}/>,targets.location)}
+    {active&&alarmTarget&&createPortal(<AuxiliaryAlarmLocation key={JSON.stringify([alarmTarget.projectId,alarmTarget.revisionId,alarmTarget.ruleId,alarmTarget.occurrenceId])}
+      reference={alarmTarget} records={props.alarms} directory={props.directory} revisionId={props.revisionId}
+      catalog={catalog} alarmMessage={props.alarmMessage} onSessionExpired={props.onSessionExpired} onClose={()=>setAlarmTarget(null)}
+      onOpenDevice={(device,screenId)=>{setAlarmTarget(null);page.current?.openAlarmDevice(device.equipmentId,screenId);}}/>,document.body)}
     {targets.picker&&props.toolbar&&createPortal(props.toolbar,targets.picker)}
     {targets.lighting&&props.controlContext&&createPortal(<LightingSceneControls context={{...props.controlContext,revisionId:props.revisionId,refreshVersion:props.refreshVersion}} equipmentIds={targets.context.lightingEquipmentIds||[]} preview={props.preview} busy={targets.context.homeControlBusy} onRunBatch={request=>page.current?.runHomeLightingBatch(request)} onOpenScene={reference=>page.current?.openScene(reference)} onConfigure={props.onOpenEngineering?()=>props.onOpenEngineering({projectId:props.directory.projectId,target:'control',controlSection:'lighting'}):undefined}/>,targets.lighting)}
     {targets.linkage&&props.controlContext&&createPortal(<ControlRuntime linkage sceneId={targets.context.sceneReference?.sceneId} sceneEquipmentIds={targets.context.sceneReference?.equipmentIds} context={{...props.controlContext,visible:!!props.controlContext.visible&&!props.preview,preview:props.preview,revisionId:props.revisionId}}/>,targets.linkage)}

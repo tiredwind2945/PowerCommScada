@@ -56,6 +56,15 @@ export function projectAuxiliarySnapshot({directory,revisionId,projectName='',po
   const enabled=enabledModulesFor(directory);
   const sites=Object.fromEntries(directory.stations.map(station=>[station.stationId,{name:station.name,code:station.code,modules:auxiliaryModules.filter(module=>enabled.includes(module.id)&&(directory.auxiliaryPresentation||devices.some(device=>device.stationId===station.stationId&&device.module===module.id))).map(module=>module.id)}]));
   if(!Object.keys(sites).length)sites.empty={name:'未配置站点',code:'',modules:[]};
-  const visible=scopedAlarms(alarms||[],directory.equipment).map(record=>({id:record.rule.ruleId,device:devices.find(device=>device.readings.some(row=>row.pointId===record.rule.pointId))?.id,title:conditionNames[record.rule.kind]||record.rule.ruleId,severity:record.state.synchronized&&!record.state.indeterminate?(['major','critical'].includes(record.rule.severity)?'danger':'warning'):'neutral',shelvingActive:record.state.shelvingActive===true,level:severityLabel(record.rule),guidance:record.rule.guidance||'',time:'时间见记录',state:record.state.active?'active':'recovered',ack:record.state.acknowledged,record})).filter(record=>record.device);
+  const equipmentByPoint=new Map();
+  for(const device of devices){
+    if(!sites[device.stationId]?.modules.includes(device.module))continue;
+    const points=new Set(device.readings.map(row=>row.pointId).filter(Boolean));
+    for(const pointId of points){
+      if(!equipmentByPoint.has(pointId))equipmentByPoint.set(pointId,[]);
+      equipmentByPoint.get(pointId).push(device.id);
+    }
+  }
+  const visible=scopedAlarms(alarms||[],directory.equipment).map(record=>({id:record.rule.ruleId,device:equipmentByPoint.get(record.rule.pointId)?.[0],equipmentIds:equipmentByPoint.get(record.rule.pointId)||[],title:conditionNames[record.rule.kind]||record.rule.ruleId,severity:record.state.synchronized&&!record.state.indeterminate?(['major','critical'].includes(record.rule.severity)?'danger':'warning'):'neutral',shelvingActive:record.state.shelvingActive===true,level:severityLabel(record.rule),guidance:record.rule.guidance||'',time:'时间见记录',state:record.state.active?'active':'recovered',ack:record.state.acknowledged,record})).filter(record=>record.device);
   return {projectId:directory.projectId,projectName,revisionId,preview,summaryMode:!preview&&summaryMode,availabilityPending:!preview&&availabilityPending,initialAvailability:preview?null:initialAvailability,sites,devices,drawerDevices,drawerMessage:detail?.message||'',alarms:visible,alarmReady:!preview&&alarms!==null,uncertainAlarmDeviceIds,alarmUncertain:(alarms||[]).some(record=>!record.state.synchronized||record.state.indeterminate),alarmMessage:preview?'草稿预览不读取运行告警':alarmMessage||((alarms||[]).some(record=>['nodeConnectionLost','channelConnectionLost','crossPoint'].includes(record.rule.kind)&&(record.state.active||record.state.occurrenceId&&!record.state.acknowledged))?'节点、通道连接及跨点组合告警需在告警中心核查，不等同设备单点告警。':''),message,canRetryAlarms:!preview&&canRetryAlarms,canRetryData:!preview&&canRetryData};
 }

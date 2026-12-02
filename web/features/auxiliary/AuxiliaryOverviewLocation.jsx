@@ -14,11 +14,11 @@ export function AuxiliaryOverviewLocation({host,directoryControls,projectId,revi
     let stopped=false;const controller=new AbortController();setLoaded(null);setMessage(preview?'正在读取草稿楼层…':'正在读取已发布楼层…');
     void loadLocationCatalog(createAuxiliaryLocationClient({projectId,revisionId}),revisionId,controller.signal,{retainScenes:true,published:!preview}).then(entries=>{
       if(!stopped){setLoaded({scope,entries});setMessage(preview?'尚未配置当前草稿的位置图。':'尚未配置当前站点的已发布位置图。');}
-    }).catch(error=>{if(!stopped){setLoaded(null);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
+    }).catch(error=>{if(!stopped){setLoaded({scope,entries:[],failed:true});setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
     return()=>{stopped=true;controller.abort();};
   },[scope]);
   const contextKey=JSON.stringify([context?.stationId,context?.equipmentIds]);
-  useEffect(()=>{callbacks.current.onCatalog?.({projectId,revisionId,entries:loaded?.scope===scope?loaded.entries.map(({scene,backgroundKey,...entry})=>entry):[]});},[loaded,scope,projectId,revisionId]);
+  useEffect(()=>{const current=loaded?.scope===scope?loaded:null;callbacks.current.onCatalog?.({projectId,revisionId,status:current?(current.failed?'error':'ready'):'loading',entries:current?current.entries.map(({scene,backgroundKey,...entry})=>entry):[]});},[loaded,scope,projectId,revisionId]);
   const groups=useMemo(()=>overviewLocations(loaded?.scope===scope?loaded.entries:[],devices,context,floorArtwork),[loaded,scope,devices,contextKey]);
   useEffect(()=>{callbacks.current.onChoices?.(groups.map(group=>({id:group.id,label:group.label,disabled:group.overBudget,
     projectReference:group.projectReference,equipmentIds:[...new Set(group.entries.flatMap(entry=>entry.equipmentIds))]})));},[groups]);
