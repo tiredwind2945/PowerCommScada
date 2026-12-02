@@ -1,0 +1,24 @@
+{"batchOutput":1,"boundary":"isolated_node","event":"forward_restart_spawn","monoUs":2213096017390,"pid":1420055,"round":1}
+{"event":"forward_restart_spawned","monoUs":2213096017886,"pid":1420055}
+{"event":"forward_probe_started","monoUs":2213096112761,"pid":1420151}
+{"event":"input_observed","expected":200000,"monoUs":2213114978707,"pid":1420151,"unique":1}
+{"event":"secondary_receiver_connect","monoUs":2213114982484,"pid":1420055}
+{"acceptedToFinishMs":7,"binding":"fw-binding-8b5ebae71380bd8cd253aca895b78b9e4f143e2d","event":"batch_outcome_example","group":"state=3 generationMatches=1 reachedProtocol=0 disposition=1 effect=0 error=8 批量发送前授权、时限或代次失效","monoUs":2213114986125,"pid":1420151,"sourceChannel":"channel-61","sourceGeneration":1}
+{"acceptedToFinishMs":7,"binding":"fw-binding-7919c9c0ba932f8d069304d6ca632dee01017f66","event":"batch_outcome_example","group":"state=3 generationMatches=1 reachedProtocol=0 disposition=1 effect=0 error=8 批量发送前授权、时限或代次失效","monoUs":2213114986171,"pid":1420151,"sourceChannel":"channel-61","sourceGeneration":1}
+{"acceptedToFinishMs":7,"binding":"fw-binding-47a78b3ad97f455abe32f115c6aa5ff6a89661d2","event":"batch_outcome_example","group":"state=3 generationMatches=1 reachedProtocol=0 disposition=1 effect=0 error=8 批量发送前授权、时限或代次失效","monoUs":2213114986187,"pid":1420151,"sourceChannel":"channel-61","sourceGeneration":1}
+{"event":"secondary_receiver_connected","monoUs":2213114992843,"pid":1420055}
+{"event":"source_gi_submitted","monoUs":2213115013332,"pid":1420055,"totalGis":1,"totalPoints":2500}
+{"event":"output_modeled","expected":200000,"monoUs":2213115022673,"pid":1420151,"unique":1}
+{"acceptedToFinishMs":1,"binding":"fw-binding-9364296ad896e5ac88067657475e9f0c6480db59","event":"batch_outcome_example","group":"state=4 generationMatches=1 reachedProtocol=0 disposition=1 effect=0 error=8 批量发送前授权、时限或代次失效","monoUs":2213115532191,"pid":1420151,"sourceChannel":"channel-50","sourceGeneration":1}
+{"acceptedToFinishMs":1,"binding":"fw-binding-bfa31369c1619a64c1792e7139fd9cec5ff6db93","event":"batch_outcome_example","group":"state=4 generationMatches=1 reachedProtocol=0 disposition=1 effect=0 error=8 批量发送前授权、时限或代次失效","monoUs":2213115532269,"pid":1420151,"sourceChannel":"channel-50","sourceGeneration":1}
+{"acceptedToFinishMs":1,"binding":"fw-binding-668a0ec96cb60acd877948c5c9bddd5159abf343","event":"batch_outcome_example","group":"state=4 generationMatches=1 reachedProtocol=0 disposition=1 effect=0 error=8 批量发送前授权、时限或代次失效","monoUs":2213115532287,"pid":1420151,"sourceChannel":"channel-50","sourceGeneration":1}
+{"event":"input_observed","expected":200000,"monoUs":2213117969380,"pid":1420151,"unique":100000}
+{"event":"source_gi_submitted","monoUs":2213120946821,"pid":1420055,"totalGis":80,"totalPoints":200000}
+{"event":"input_observed","expected":200000,"monoUs":2213120978376,"pid":1420151,"unique":200000}
+{"channelEvidenceLimit":4096,"event":"input_delivery_counters","expectedInputPoints":200000,"inputDeferredEvents":"142409","inputDiscardedEvents":"0","inputHighWaterBytes":1562715,"inputHighWaterEvents":1815,"inputOverflows":"0","inputPendingByteLimit":134217728,"inputPendingBytes":0,"inputPendingEvents":0,"inputPendingLimit":131072,"inputRetriedEvents":"142409","latestInputPoints":200000,"missingInputPoints":0,"mode":"store_owner_notification","monoUs":2213121004202,"observedStoreSequence":"399999","outputChannels":[{"cancelled":"0","channelId":"fw-channel-2df99137b558fe4ac0f7c899b91856d5b64fd8ee","completed":"199985","failed":"108406","inFlight":0,"queued":15,"submitted":"91579","timedOut":"0"}],"outputPolicies":{"pendingRequests":143,"retrying":0,"scheduled":0,"tracked":200000},"pendingChannelEvidence":0,"pid":1420151,"receivedProtocolEvents":"200000","runtimeQueueFullErrors":"0","storePendingLimit":4096,"storeSequence":"400000","subscriptionPendingLimit":0}
+{"event":"batch_outcomes_complete","failed":108406,"groups":{"state=3 generationMatches=1 reachedProtocol=0 disposition=1 effect=0 error=8 批量发送前授权、时限或代次失效":107803,"state=4 generationMatches=1 reachedProtocol=0 disposition=1 effect=0 error=8 批量发送前授权、时限或代次失效":603},"monoUs":2213121004515,"pid":1420151,"total":200000}
+{"event":"receiver_input_coverage_ready","monoUs":2213121008060,"outputAlreadyComplete":false,"pid":1420055,"sourcePoints":200000}
+{"attempt":1,"event":"gi_sent","monoUs":2213121008101,"pid":1420055}
+{"attempt":1,"event":"gi_act_con","monoUs":2213121013208,"negative":true,"pid":1420055}
+{"attempt":1,"errors":2,"event":"gi_finished","monoUs":2213121013247,"negative":true,"passed":false,"pid":1420055,"samples":0,"unique":0}
+{"event":"failure_diagnosis_gi","monoUs":2213121013262,"negative":true,"pid":1420055,"samples":0,"strictGiComplete":false,"unique":0}

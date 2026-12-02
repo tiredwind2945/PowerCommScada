@@ -1,0 +1,14 @@
+{
+  "Architecture:": "x86_64",
+  "CPU(s):": "16",
+  "Model name:": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics",
+  "Thread(s) per core:": "2",
+  "Core(s) per socket:": "8",
+  "Socket(s):": "1",
+  "kernel": "Linux 6.8.0-147-generic x86_64 GNU/Linux",
+  "frameworkSource": "/home/epacs/Code/powercommscada/.build/live-reproduction-20261129/framework",
+  "frameworkCommit": "49faf5da31f6c9be116d537f791d1eb7bd5753c0",
+  "productCommit": "1a83b26dec8386c0da7bd17d0c76d770302cd885",
+  "clock": "Linux steady_clock / CLOCK_MONOTONIC, shared per boot",
+  "note": "The test executable hosts the center, simulated acquisition devices and a separate IEC 104 observer client. The Forward process and disposable MySQL daemon run as separate processes."
+}

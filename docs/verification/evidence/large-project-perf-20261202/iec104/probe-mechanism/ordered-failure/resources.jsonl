@@ -1,0 +1,29 @@
+{"monoUs": 2213095368690, "fixture": {"VmHWM": 300, "VmRSS": 300}, "children": {}}
+{"monoUs": 2213096369015, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 84200, "VmRSS": 84200}}}
+{"monoUs": 2213097369462, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 225756, "VmRSS": 225756}}}
+{"monoUs": 2213098369904, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 285044, "VmRSS": 285044}}}
+{"monoUs": 2213099370404, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 386344, "VmRSS": 386344}}}
+{"monoUs": 2213100370863, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 484068, "VmRSS": 478148}}}
+{"monoUs": 2213101371298, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 589176, "VmRSS": 589176}}}
+{"monoUs": 2213102371754, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 719096, "VmRSS": 671056}}}
+{"monoUs": 2213103372192, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 766384, "VmRSS": 766384}}}
+{"monoUs": 2213104372571, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 919020, "VmRSS": 914864}}}
+{"monoUs": 2213105372995, "fixture": {"VmHWM": 85740, "VmRSS": 85740}, "children": {"1420151": {"VmHWM": 1071404, "VmRSS": 1071404}}}
+{"monoUs": 2213106373402, "fixture": {"VmHWM": 85392, "VmRSS": 85392}, "children": {"1420151": {"VmHWM": 1588792, "VmRSS": 1588792}}}
+{"monoUs": 2213107373862, "fixture": {"VmHWM": 85392, "VmRSS": 85392}, "children": {"1420151": {"VmHWM": 1647256, "VmRSS": 1135404}}}
+{"monoUs": 2213108374314, "fixture": {"VmHWM": 85392, "VmRSS": 85392}, "children": {"1420151": {"VmHWM": 1647256, "VmRSS": 1507932}}}
+{"monoUs": 2213109374758, "fixture": {"VmHWM": 85392, "VmRSS": 85392}, "children": {"1420151": {"VmHWM": 1831960, "VmRSS": 1290004}}}
+{"monoUs": 2213110375166, "fixture": {"VmHWM": 84608, "VmRSS": 84092}, "children": {"1420151": {"VmHWM": 1831960, "VmRSS": 1509036}}}
+{"monoUs": 2213111375622, "fixture": {"VmHWM": 84608, "VmRSS": 80292}, "children": {"1420151": {"VmHWM": 1831960, "VmRSS": 1605048}}}
+{"monoUs": 2213112376076, "fixture": {"VmHWM": 84608, "VmRSS": 81640}, "children": {"1420151": {"VmHWM": 1831960, "VmRSS": 1715996}}}
+{"monoUs": 2213113376496, "fixture": {"VmHWM": 84608, "VmRSS": 81640}, "children": {"1420151": {"VmHWM": 1831960, "VmRSS": 1715996}}}
+{"monoUs": 2213114376935, "fixture": {"VmHWM": 84608, "VmRSS": 81640}, "children": {"1420151": {"VmHWM": 1831960, "VmRSS": 1701444}}}
+{"monoUs": 2213115377319, "fixture": {"VmHWM": 84692, "VmRSS": 84692}, "children": {"1420151": {"VmHWM": 1831960, "VmRSS": 1677744}}}
+{"monoUs": 2213116377694, "fixture": {"VmHWM": 89124, "VmRSS": 89124}, "children": {"1420151": {"VmHWM": 1831960, "VmRSS": 1750116}}}
+{"monoUs": 2213117378115, "fixture": {"VmHWM": 93072, "VmRSS": 93072}, "children": {"1420151": {"VmHWM": 1843948, "VmRSS": 1843948}}}
+{"monoUs": 2213118378454, "fixture": {"VmHWM": 97388, "VmRSS": 97388}, "children": {"1420151": {"VmHWM": 1977152, "VmRSS": 1977152}}}
+{"monoUs": 2213119378835, "fixture": {"VmHWM": 100484, "VmRSS": 100484}, "children": {"1420151": {"VmHWM": 2060056, "VmRSS": 2060056}}}
+{"monoUs": 2213120379375, "fixture": {"VmHWM": 103904, "VmRSS": 103904}, "children": {"1420151": {"VmHWM": 2165648, "VmRSS": 2165648}}}
+{"monoUs": 2213121379945, "fixture": {"VmHWM": 106044, "VmRSS": 106044}, "children": {"1420151": {"VmHWM": 2258524, "VmRSS": 2242568}}}
+{"monoUs": 2213122380480, "fixture": {"VmHWM": 106044, "VmRSS": 106044}, "children": {"1420151": {"VmHWM": 2258524, "VmRSS": 2239176}}}
+{"monoUs": 2213123380969, "fixture": {"VmHWM": 105612, "VmRSS": 105612}, "children": {}}

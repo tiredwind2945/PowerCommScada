@@ -1,0 +1,34 @@
+{"monoUs": 2210817490725, "availableKiB": 15546812, "mysql": {"VmHWM": 405568, "VmRSS": 393572}, "fixture": {"VmHWM": 512, "VmRSS": 512}, "children": {}}
+{"monoUs": 2210819491184, "availableKiB": 15644512, "mysql": {"VmHWM": 409604, "VmRSS": 409604}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210821491766, "availableKiB": 15525520, "mysql": {"VmHWM": 412072, "VmRSS": 412072}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210823492293, "availableKiB": 15438984, "mysql": {"VmHWM": 413712, "VmRSS": 413712}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210825492828, "availableKiB": 15456012, "mysql": {"VmHWM": 414696, "VmRSS": 414696}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210827493352, "availableKiB": 15404208, "mysql": {"VmHWM": 415732, "VmRSS": 415732}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210829493916, "availableKiB": 15538604, "mysql": {"VmHWM": 416852, "VmRSS": 416852}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210831494492, "availableKiB": 15539320, "mysql": {"VmHWM": 418136, "VmRSS": 418136}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210833495106, "availableKiB": 15494164, "mysql": {"VmHWM": 420036, "VmRSS": 420036}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210835495585, "availableKiB": 15402288, "mysql": {"VmHWM": 421072, "VmRSS": 421072}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210837496032, "availableKiB": 15389556, "mysql": {"VmHWM": 421792, "VmRSS": 421792}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210839496472, "availableKiB": 15375752, "mysql": {"VmHWM": 422712, "VmRSS": 422712}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210841496872, "availableKiB": 15391500, "mysql": {"VmHWM": 423748, "VmRSS": 423748}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210843497288, "availableKiB": 15297080, "mysql": {"VmHWM": 424596, "VmRSS": 424596}, "fixture": {"VmHWM": 25404, "VmRSS": 25404}, "children": {}}
+{"monoUs": 2210845497846, "availableKiB": 15060080, "mysql": {"VmHWM": 425772, "VmRSS": 425772}, "fixture": {"VmHWM": 25408, "VmRSS": 25408}, "children": {}}
+{"monoUs": 2210847498343, "availableKiB": 14911788, "mysql": {"VmHWM": 426644, "VmRSS": 426644}, "fixture": {"VmHWM": 25388, "VmRSS": 25388}, "children": {}}
+{"monoUs": 2210849498833, "availableKiB": 14947520, "mysql": {"VmHWM": 427912, "VmRSS": 427912}, "fixture": {"VmHWM": 25388, "VmRSS": 25388}, "children": {}}
+{"monoUs": 2210851499317, "availableKiB": 15129104, "mysql": {"VmHWM": 428412, "VmRSS": 428412}, "fixture": {"VmHWM": 25388, "VmRSS": 25388}, "children": {}}
+{"monoUs": 2210853499851, "availableKiB": 15125420, "mysql": {"VmHWM": 429044, "VmRSS": 429044}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210855500301, "availableKiB": 15168404, "mysql": {"VmHWM": 430240, "VmRSS": 430240}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210857501028, "availableKiB": 15141740, "mysql": {"VmHWM": 431008, "VmRSS": 431008}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210859501463, "availableKiB": 15163456, "mysql": {"VmHWM": 431380, "VmRSS": 431380}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210861501886, "availableKiB": 15206448, "mysql": {"VmHWM": 432580, "VmRSS": 432580}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210863502378, "availableKiB": 15221804, "mysql": {"VmHWM": 434392, "VmRSS": 434392}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210865502856, "availableKiB": 15146756, "mysql": {"VmHWM": 434616, "VmRSS": 434616}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210867503413, "availableKiB": 14287836, "mysql": {"VmHWM": 434888, "VmRSS": 434888}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210869503988, "availableKiB": 14411332, "mysql": {"VmHWM": 435104, "VmRSS": 435104}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210871504686, "availableKiB": 14172956, "mysql": {"VmHWM": 435404, "VmRSS": 435404}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210873505139, "availableKiB": 14153884, "mysql": {"VmHWM": 435884, "VmRSS": 435884}, "fixture": {"VmHWM": 25340, "VmRSS": 25340}, "children": {}}
+{"monoUs": 2210875505698, "availableKiB": 13985352, "mysql": {"VmHWM": 441112, "VmRSS": 441112}, "fixture": {"VmHWM": 35556, "VmRSS": 35556}, "children": {}}
+{"monoUs": 2210877506413, "availableKiB": 14120324, "mysql": {"VmHWM": 442972, "VmRSS": 442972}, "fixture": {"VmHWM": 41440, "VmRSS": 41440}, "children": {"1345592": {"VmHWM": 9792, "VmRSS": 9792}}}
+{"monoUs": 2210879507315, "availableKiB": 13292684, "mysql": {"VmHWM": 486736, "VmRSS": 486736}, "fixture": {"VmHWM": 54004, "VmRSS": 54004}, "children": {"1345617": {"VmHWM": 33844, "VmRSS": 33844}}}
+{"monoUs": 2210881511037, "availableKiB": 12562492, "mysql": {"VmHWM": 489496, "VmRSS": 489496}, "fixture": {"VmHWM": 58624, "VmRSS": 58624}, "children": {"1345617": {"VmHWM": 34448, "VmRSS": 34448}}}
+{"monoUs": 2210883511992, "availableKiB": 12910076, "mysql": {"VmHWM": 490400, "VmRSS": 490400}, "fixture": {"VmHWM": 60084, "VmRSS": 60084}, "children": {"1345983": {"VmHWM": 33276, "VmRSS": 33276}}}

@@ -1,0 +1,18 @@
+{
+  "exitCode": 1,
+  "runnerError": "",
+  "elapsedSeconds": 1265.559,
+  "initialAvailableKiB": 18705964,
+  "minimumAvailableKiB": 13930236,
+  "memoryGuardKiB": 2097152,
+  "source": "/tmp/powercomm-perf-delivery-0kRV6T/src",
+  "inputBatch": 0,
+  "outputBatch": 0,
+  "restartMatrix": true,
+  "setupReauthorizationMs": 600000,
+  "smallFixture": false,
+  "testSha256": "e11f998e85c2a6119dbfbff8fe8c647dc508e2cf90545f5e43cdf067492958fa",
+  "forwardSha256": "6f76a5834658b8d80f84ba84f61e46e502c92fe55793da93abdaf8338cab20fc",
+  "allocator": "jemalloc (test and Forward)",
+  "mysqlDatadirRemoved": true
+}

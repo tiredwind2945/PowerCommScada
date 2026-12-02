@@ -1,0 +1,57 @@
+--- a/app/src/protocol/iec104endpoints.cpp
++++ b/app/src/protocol/iec104endpoints.cpp
+@@ -382,7 +382,15 @@
+     }
+     ChannelId channelId() const override { return m_definition.id; }
+     bool setInterrogationBusyFlag(std::shared_ptr<const std::atomic_bool> flag) override
+-    { return m_server.setInterrogationBusyFlag(std::move(flag)); }
++    {
++        // Enable bounded protocol writes only for an endpoint given the host's
++        // observed-output barrier. Keep its per-target readiness definition.
++        const bool observed = bool(flag);
++        const bool installed = m_server.setInterrogationBusyFlag(std::move(flag));
++        if (installed && observed && qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_OBSERVED_BATCH")==1)
++            m_batchOutput = true;
++        return installed;
++    }
+     EndpointCapabilities capabilities() const override
+     { return {true, false, false, false, 1, false}; }
+     AppStatus start() override {
+--- a/app/src/runtime/channelmanager.cpp
++++ b/app/src/runtime/channelmanager.cpp
+@@ -1126,8 +1126,8 @@
+         const auto &next = std::get<PublishRequest>(runtime.queue.head().request.payload);
+         // A refusal must be retried before a later observation of the same
+         // binding can take effect. Independent bindings still share a batch.
+-        if (m_preservePublishOrder && next.forwardRuleId && forwardedBindings.contains(next.bindingId.value)) break;
+-        if (m_preservePublishOrder && next.forwardRuleId) forwardedBindings.insert(next.bindingId.value);
++        if (next.forwardRuleId && forwardedBindings.contains(next.bindingId.value)) break;
++        if (next.forwardRuleId) forwardedBindings.insert(next.bindingId.value);
+         auto tracked=runtime.queue.dequeue();
+         bool allowed=tracked.generation==generation
+             && m_clock.elapsed()-tracked.queuedAt<runtime.definition.requestQueue.timing.queueTimeoutMs;
+--- a/app/src/runtime/projectruntime.cpp
++++ b/app/src/runtime/projectruntime.cpp
+@@ -159,7 +159,12 @@
+                         && outcome.effect == EffectCertainty::NotApplied)
+                         state->baseline.reset(); // A terminal refusal must not suppress a later identical observation.
+                     const auto channel=m_channels.statistics(outcome.channelId);
++                    const bool observedBatch = m_interrogationBarriers.contains(outcome.channelId.value)
++                        && qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_OBSERVED_BATCH")==1;
+                     if(!m_orderedOutput && outcome.disposition!=RequestDisposition::Succeeded
++                        && (!observedBatch || (outcome.effect==EffectCertainty::NotApplied
++                            && outcome.evidence==CompletionEvidence::None
++                            && state->latest.propagation.propagationId==outcome.propagation.propagationId))
+                         &&channel&&channel.value().generation==outcome.generation
+                         &&channel.value().state==ChannelState::Running
+                         &&passesFilter(*rule,*state)&&externalPublishAllowed(state->latest)) {
+@@ -1379,7 +1384,8 @@
+             state.retryPending = false;
+             it->latest.remove(bindingId.value);
+             if (snapshot) ++it->nextIndex;
+-            if (m_orderedOutput) {
++            if (m_orderedOutput || (m_interrogationBarriers.contains(channelId.value)
++                && qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_OBSERVED_BATCH")==1)) {
+                 it->batchInFlight.insert(submitted.value().value);
+                 if (it->batchInFlight.size()<128) continue;
+             } else it->inFlight = submitted.value();

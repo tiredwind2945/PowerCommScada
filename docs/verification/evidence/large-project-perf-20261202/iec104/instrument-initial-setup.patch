@@ -1,0 +1,92 @@
+--- a/server/app/src/runtime/ForwardPublicationCoordinator.cpp
++++ b/server/app/src/runtime/ForwardPublicationCoordinator.cpp
+@@ -1,3 +1,4 @@
++#include "../../../../tests/support/FormalRestartTiming.h"
+ #include "powercommscada/app/ForwardPublicationCoordinator.h"
+ #include "powercommscada/app/ForwardIngress.h"
+ 
+@@ -64,6 +65,7 @@
+         fail(QStringLiteral("PUBLICATION_NODE_SESSION_GONE"));
+         return;
+     }
++    formal_restart_timing::record("initial_identity_check",{{"phase",int(phase)}});
+     auto submission = m_identity.submit(identity::CurrentSessionRequest{
+         m_rawSessionToken, {}, false});
+     if (!submission.accepted()) {
+@@ -90,6 +92,7 @@
+             : phase == Phase::PreparedCheck
+                 ? PublicationTaskStatus::Prepared
+                 : PublicationTaskStatus::Activating;
++    formal_restart_timing::record("initial_authorize_begin",{{"phase",int(phase)}});
+     auto submission = m_publications.submit(
+         m_publicationId, std::move(current), *m_session->welcome(),
+         m_session->capabilities(), status, m_retainedBundle);
+@@ -111,6 +114,7 @@
+                     : result.error().diagnosticCode);
+         return;
+     }
++    formal_restart_timing::record("initial_authorize_end",{{"phase",int(phase)}});
+     const auto &source = result.value();
+     m_retainedBundle = source;
+     if (phase == Phase::PendingCheck && !m_deferCommit && !source.publication.runtimeBundle
+@@ -220,6 +224,7 @@
+         fail(QStringLiteral("PUBLICATION_PREPARED_SOURCE_CHANGED"));
+         return;
+     }
++    formal_restart_timing::record("initial_reserve_activate");
+     emit aboutToActivate(source.publication.projectId);
+     m_phase = Phase::ReservingActivate;
+     if (!m_recorder->reserveActivatingTask()) {
+@@ -233,6 +238,7 @@
+ {
+     if (m_phase != Phase::ReservingActivate) return;
+     m_reserved = task;
++    formal_restart_timing::record("initial_activate_reserved");
+     check(Phase::ActivatingCheck);
+ }
+ 
+@@ -245,6 +251,7 @@
+         fail(QStringLiteral("PUBLICATION_ACTIVATE_SOURCE_CHANGED"));
+         return;
+     }
++    formal_restart_timing::record("initial_activate_sent");
+     m_phase = Phase::WaitingApplied;
+     if (!m_dispatch->sendActivate(source, m_reserved) && m_session)
+         m_session->revoke();
+--- a/server/app/src/runtime/ForwardPublicationDispatch.cpp
++++ b/server/app/src/runtime/ForwardPublicationDispatch.cpp
+@@ -1,3 +1,4 @@
++#include "../../../../tests/support/FormalRestartTiming.h"
+ #include "powercommscada/app/ForwardPublicationDispatch.h"
+ 
+ #include "powercommscada/project/PublicationPreparationGate.h"
+@@ -96,6 +97,11 @@
+     }
+     const bool largeModel = authorized.publication.projectModelJson.size() > 16 * 1024 * 1024;
+     m_reauthorizationTimeoutMs = authorized.publication.runtimeBundle || largeModel ? 120000 : 30000;
++    if (authorized.publication.runtimeBundle && !formal_restart_timing::path().isEmpty()
++        && qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_SETUP_REAUTH_MS")==600000) {
++        m_reauthorizationTimeoutMs=600000;
++        formal_restart_timing::record("initial_setup_reauth_window",{{"milliseconds",600000}});
++    }
+     m_session = session;
+     m_workflow = std::move(workflow);
+     connect(session, &ForwardTlsSession::configResultReceived,
+--- a/server/persistence/adapters/mysql/src/repositories/MySqlPublicationTaskRepository.cpp
++++ b/server/persistence/adapters/mysql/src/repositories/MySqlPublicationTaskRepository.cpp
+@@ -1,3 +1,4 @@
++#include "../../../../../../tests/support/FormalRestartTiming.h"
+ #include "../infrastructure/MySqlDriverRegistration.h"
+ #include "powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h"
+ #include "../infrastructure/ForwardingPersistencePrivate.h"
+@@ -1313,8 +1314,10 @@
+         membership.prepare(QStringLiteral("SELECT batch_id FROM project_publication_batch_nodes WHERE publication_id=?"));membership.addBindValue(publicationId.toString());
+         if(!membership.exec())return fail(sqlError(QStringLiteral("无法核对批次归属"),membership.lastError(),QStringLiteral("PUBLICATION_BATCH_MEMBERSHIP_FAILED")));
+         if(membership.next())installationId=membership.value(0).toString();membership.finish();
++        formal_restart_timing::record("initial_scope_reservation_begin");
+         const auto reserved=MySqlEquipmentScopeRepository::reserveLatestPlanInTransaction(m_impl->database,
+             task.value()->projectId,task.value()->revisionId,installationId,[actor]{return actor;});
++        formal_restart_timing::record("initial_scope_reservation_end",{{"ok",bool(reserved)}});
+         if(!reserved)return fail(reserved.error());
+     }
+     QSqlQuery update(m_impl->database);

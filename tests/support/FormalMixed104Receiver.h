@@ -2,6 +2,7 @@
 
 // Test-only observer for the formal mixed acquisition fixtures.
 // It observes the IEC 104 wire output; it never reads a product point store.
+#include "FormalRestartTiming.h"
 #include <powercomm/iec104/iec104client.h>
 #include <QBitArray>
 #include <QElapsedTimer>
@@ -23,6 +24,14 @@ public:
         using Client = PowerComm::Iec104::Iec104Client;
         m_client.setAsduAddr(1);
         m_client.setAutoReconnect(false);
+        if (!formal_restart_timing::path().isEmpty()) {
+            QObject::connect(&m_client,&Client::frameReceived,&m_client,[this](const QByteArray &frame) {
+                // Complete IEC104 APDU. C_IC_NA_1 ACT_CON on a loopback connection.
+                if (frame.size()<16 || quint8(frame[0])!=0x68 || quint8(frame[2])&1
+                    || quint8(frame[6])!=100 || (quint8(frame[8])&0x3f)!=7) return;
+                formal_restart_timing::record("gi_act_con",{{"attempt",m_attempt},{"negative",bool(quint8(frame[8])&0x40)}});
+            });
+        }
         QObject::connect(&m_client, &Client::pointSampleReceived, &m_client,
             [this](const PowerComm::Iec104::PointSample &sample) { accept(sample); });
         QObject::connect(&m_client, &Client::generalInterrogationFinished, &m_client,
@@ -35,6 +44,9 @@ public:
                 if (error) fail(QStringLiteral("general interrogation failed: ") + error.message);
                 if (m_seenCount != m_pointCount)
                     fail(QStringLiteral("GI delivered %1 / %2 unique points").arg(m_seenCount).arg(m_pointCount));
+                if (!formal_restart_timing::path().isEmpty()) formal_restart_timing::record("gi_finished",
+                    {{"attempt",m_attempt},{"negative",m_negative},{"unique",m_seenCount},
+                     {"samples",qint64(m_samples)},{"errors",qint64(m_failures)},{"passed",passed()}});
             });
         QObject::connect(&m_client, &Client::stateChanged, &m_client, [this](Client::ConnState state) {
             if (state == Client::Disconnected && m_pending) {
@@ -55,6 +67,8 @@ public:
         if (!isConnected() || m_pending) return false;
         m_seen.fill(false);m_seenCount=0;m_samples=0;m_failures=0;m_failure.clear();
         m_finished=false;m_pending=true;m_negative=false;m_elapsed.start();
+        ++m_attempt;
+        if (!formal_restart_timing::path().isEmpty()) formal_restart_timing::record("gi_sent",{{"attempt",m_attempt}});
         m_request=m_client.requestGeneralInterrogation();
         if (!m_request) {m_pending=false;m_finished=true;fail(QStringLiteral("GI request rejected"));return false;}
         return true;
@@ -81,6 +95,9 @@ private:
         const int output = int(sample.ioa) - 1;
         if (m_seen.testBit(output)) {fail(QStringLiteral("duplicate IOA %1").arg(sample.ioa));return;}
         m_seen.setBit(output);++m_seenCount;
+        if (m_seenCount==1 || m_seenCount==m_pointCount)
+            if (!formal_restart_timing::path().isEmpty()) formal_restart_timing::record("gi_received",
+                {{"attempt",m_attempt},{"unique",m_seenCount}});
         const int channel=output/m_pointsPerChannel, offset=output%m_pointsPerChannel;
         const int original=offset*m_channels+channel;
         const bool analog=offset>=m_singlePerChannel;
@@ -98,7 +115,7 @@ private:
     QBitArray m_seen; // One bit per expected point, independent of point names.
     QElapsedTimer m_elapsed;
     quint64 m_request=0, m_samples=0, m_failures=0;
-    int m_seenCount=0;
+    int m_seenCount=0, m_attempt=0;
     bool m_pending=false, m_finished=false, m_negative=false;
     QString m_failure;
 };

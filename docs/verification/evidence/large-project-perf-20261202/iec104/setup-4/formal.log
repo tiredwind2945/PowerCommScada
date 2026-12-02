@@ -1,0 +1,65 @@
+2026-12-01T21:27:07.452149Z 0 [System] [MY-013169] [Server] /usr/sbin/mysqld (mysqld 8.0.46-0ubuntu0.24.04.5) initializing of server in progress as process 1339132
+2026-12-01T21:27:07.465094Z 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-01T21:27:10.398021Z 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-01T21:27:16.635895Z 5 [Warning] [MY-010453] [Server] root@localhost is created with an empty password ! Please consider switching off the --initialize-insecure option.
+********* Start testing of MySqlRuntimeBundleTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : MySqlRuntimeBundleTest::initTestCase()
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Formal publication 4 "applying" 1
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Forward TLS 会话结束：节点 formal-node-4-gi，代次 1，阶段 ready，消息 ConfigResult，原因 center_revoked
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) scada.forward.ingress: Forward 会话结束：节点 formal-node-4-gi，代次 1，原因 center_revoked
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) scada.publication.dispatch: 任务 formal-batch-4-gi 节点 formal-node-4-gi 结束：node_applied_pending_commit
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Formal publication 4 "committed_waiting_ready" 620
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Scope refreshed false QJsonObject({"iamVersion":"1","pendingPublicationId":"formal-batch-4-gi","projectId":"formal-4-gi","revisionId":"formal-revision-4-gi","runtimeReady":false,"schemaVersion":2,"scopeGraphVersion":"1","state":"actual_unknown"})
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Committed route loaded "formal-batch-4-gi" true
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Formal publication 4 "ready" 1861
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Scope refreshed true QJsonObject({"iamVersion":"1","pendingPublicationId":"","projectId":"formal-4-gi","revisionId":"formal-revision-4-gi","runtimeReady":true,"schemaVersion":2,"scopeGraphVersion":"1","state":"ready"})
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Verified Forward input delivery {"channelEvidenceLimit":4096,"expectedInputPoints":4,"inputDeferredEvents":"0","inputDiscardedEvents":"0","inputHighWaterBytes":0,"inputHighWaterEvents":0,"inputOverflows":"0","inputPendingByteLimit":134217728,"inputPendingBytes":0,"inputPendingEvents":0,"inputPendingLimit":131072,"inputRetriedEvents":"0","latestInputPoints":4,"missingInputPoints":0,"mode":"store_owner_notification","observedStoreSequence":"4","outputChannels":[],"outputPolicies":{"pendingRequests":0,"retrying":0,"scheduled":0,"tracked":0},"pendingChannelEvidence":0,"receivedProtocolEvents":"4","runtimeQueueFullErrors":"0","storePendingLimit":4096,"storeSequence":"4","subscriptionPendingLimit":0}
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Formal MySQL + Forward process + TLS all partitions ready 4 2 1915
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Scope refreshed true QJsonObject({"iamVersion":"1","pendingPublicationId":"","projectId":"formal-4-gi","revisionId":"formal-revision-4-gi","runtimeReady":true,"schemaVersion":2,"scopeGraphVersion":"1","state":"ready"})
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+QWARN  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) scada.forward.ingress: Forward 持久交接失败：节点 formal-node-4-gi，阶段 partition.authority，代码 PARTITION_AUTHORITY_EXPIRED
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Forward TLS 会话结束：节点 formal-node-4-gi，代次 2，阶段 ready，消息 ForwardHello，原因 center_processing_failed
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) scada.forward.ingress: Forward 会话结束：节点 formal-node-4-gi，代次 2，原因 center_processing_failed
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Formal publication 4 "committed_waiting_ready" 2341
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Scope refreshed false QJsonObject({"iamVersion":"1","pendingPublicationId":"formal-batch-4-gi","projectId":"formal-4-gi","revisionId":"formal-revision-4-gi","runtimeReady":false,"schemaVersion":2,"scopeGraphVersion":"1","state":"actual_unknown"})
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Committed route loaded "formal-batch-4-gi" true
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Formal publication 4 "ready" 3579
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Scope refreshed true QJsonObject({"iamVersion":"1","pendingPublicationId":"","projectId":"formal-4-gi","revisionId":"formal-revision-4-gi","runtimeReady":true,"schemaVersion":2,"scopeGraphVersion":"1","state":"ready"})
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Forward TLS 会话结束：节点 formal-node-4-gi，代次 3，阶段 ready，消息 ForwardHello，原因 service_stopped
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) scada.forward.ingress: Forward 会话结束：节点 formal-node-4-gi，代次 3，原因 service_stopped
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Scope refreshed false QJsonObject({"iamVersion":"1","pendingPublicationId":"formal-batch-4-gi","projectId":"formal-4-gi","revisionId":"formal-revision-4-gi","runtimeReady":false,"schemaVersion":2,"scopeGraphVersion":"1","state":"actual_unknown"})
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Forward TLS 会话结束：节点 unadmitted，代次 4，阶段 hello，消息 ，原因 protocol_rejected
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Committed route loaded "formal-batch-4-gi" true
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Scope refreshed true QJsonObject({"iamVersion":"1","pendingPublicationId":"","projectId":"formal-4-gi","revisionId":"formal-revision-4-gi","runtimeReady":true,"schemaVersion":2,"scopeGraphVersion":"1","state":"ready"})
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Verified Forward input delivery {"channelEvidenceLimit":4096,"expectedInputPoints":4,"inputDeferredEvents":"0","inputDiscardedEvents":"0","inputHighWaterBytes":0,"inputHighWaterEvents":0,"inputOverflows":"0","inputPendingByteLimit":134217728,"inputPendingBytes":0,"inputPendingEvents":0,"inputPendingLimit":131072,"inputRetriedEvents":"0","latestInputPoints":4,"missingInputPoints":0,"mode":"store_owner_notification","observedStoreSequence":"4","outputChannels":[],"outputPolicies":{"pendingRequests":0,"retrying":0,"scheduled":0,"tracked":0},"pendingChannelEvidence":0,"receivedProtocolEvents":"4","runtimeQueueFullErrors":"0","storePendingLimit":4096,"storeSequence":"4","subscriptionPendingLimit":0}
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Formal restart recovered original completed task without activation 4 2
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+QWARN  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) scada.forward.ingress: Forward 持久交接失败：节点 formal-node-4-gi，阶段 partition.authority，代码 PARTITION_AUTHORITY_EXPIRED
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Forward TLS 会话结束：节点 formal-node-4-gi，代次 5，阶段 ready，消息 ForwardHello，原因 center_processing_failed
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) scada.forward.ingress: Forward 会话结束：节点 formal-node-4-gi，代次 5，原因 center_processing_failed
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Scope refreshed true QJsonObject({"iamVersion":"1","pendingPublicationId":"","projectId":"formal-4-gi","revisionId":"formal-revision-4-gi","runtimeReady":false,"schemaVersion":2,"scopeGraphVersion":"1","state":"closed"})
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Forward diagnostic counts timeouts 0 senderResync 0 journalRejected 0
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) FORWARD_PARTITION_INPUT_READY {"channelEvidenceLimit":4096,"expectedInputPoints":4,"inputDeferredEvents":"0","inputDiscardedEvents":"0","inputHighWaterBytes":0,"inputHighWaterEvents":0,"inputOverflows":"0","inputPendingByteLimit":134217728,"inputPendingBytes":0,"inputPendingEvents":0,"inputPendingLimit":131072,"inputRetriedEvents":"0","latestInputPoints":4,"missingInputPoints":0,"mode":"store_owner_notification","observedStoreSequence":"4","outputChannels":[],"outputPolicies":{"pendingRequests":0,"retrying":0,"scheduled":0,"tracked":0},"pendingChannelEvidence":0,"receivedProtocolEvents":"4","runtimeQueueFullErrors":"0","storePendingLimit":4096,"storeSequence":"4","subscriptionPendingLimit":0}
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions) Source GI totals 4 8 failed 0
+PASS   : MySqlRuntimeBundleTest::formalPartitionPublication(two-partitions)
+PASS   : MySqlRuntimeBundleTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 67501ms
+********* Finished testing of MySqlRuntimeBundleTest *********

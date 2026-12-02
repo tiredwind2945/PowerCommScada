@@ -1,0 +1,34 @@
+{
+  "sourcePoints": 200000,
+  "initialPhases": [
+    {
+      "event": "formal_begin",
+      "monoUs": 2210194744452,
+      "pid": 1302875,
+      "points": 200000,
+      "sinceFixtureStartSeconds": 0.0
+    }
+  ],
+  "secondsUntilFirstJointShutdown": null,
+  "rounds": [],
+  "processPeakRssKiB": {
+    "fixture": 1980260,
+    "forward": 1661376,
+    "mysql": 716676
+  },
+  "run": {
+    "exitCode": 1,
+    "runnerError": "",
+    "elapsedSeconds": 396.072,
+    "initialAvailableKiB": 16011428,
+    "minimumAvailableKiB": 12594704,
+    "memoryGuardKiB": 2097152,
+    "source": "/tmp/powercomm-perf-delivery-0kRV6T/src",
+    "inputBatch": 0,
+    "outputBatch": 0,
+    "testSha256": "1f38ed6f4e2ee5c9d63b5bd5209781229b6f068e1c336e6512c4b7b4f226da5d",
+    "forwardSha256": "6f76a5834658b8d80f84ba84f61e46e502c92fe55793da93abdaf8338cab20fc",
+    "allocator": "jemalloc (test and Forward)",
+    "mysqlDatadirRemoved": true
+  }
+}

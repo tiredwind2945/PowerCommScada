@@ -1,0 +1,18 @@
+--- a/server/forward/integration/scada/managedconfigservice.cpp
++++ b/server/forward/integration/scada/managedconfigservice.cpp
+@@ -15,6 +15,7 @@
+ #include <QDateTime>
+ #include <QDebug>
+ #include <QRunnable>
++#include "../../../../tests/support/FormalForwardRestartProbe.h"
+ 
+ namespace PowerCommForwarder::Scada {
+ 
+@@ -42,6 +43,7 @@
+                                            QString snapshotPath, QObject *parent)
+     : QObject(parent), m_snapshotStore(std::move(snapshotPath))
+ {
++    installFormalRestartProbe(this,m_pointSource,m_host.runtime());
+     m_bundleIo.setMaxThreadCount(1);
+     m_bundleIo.setExpiryTimeout(-1);
+     connect(&m_pointSource, &ManagedPointSource::rawObserved,

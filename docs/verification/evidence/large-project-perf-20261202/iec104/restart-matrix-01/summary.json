@@ -1,0 +1,437 @@
+{
+  "sourcePoints": 200000,
+  "initialPhases": [
+    {
+      "event": "formal_begin",
+      "monoUs": 2211458799063,
+      "pid": 1356413,
+      "points": 200000,
+      "sinceFixtureStartSeconds": 0.0
+    },
+    {
+      "event": "disposable_schema_ready",
+      "monoUs": 2211479135922,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 20.336859
+    },
+    {
+      "event": "source_and_input_seed_ready",
+      "monoUs": 2211500938252,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 42.139189
+    },
+    {
+      "event": "artifact_ready",
+      "monoUs": 2211544136500,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 85.337437
+    },
+    {
+      "event": "initial_publication_start",
+      "monoUs": 2211572844455,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 114.045392
+    },
+    {
+      "event": "initial_identity_check",
+      "monoUs": 2211572874815,
+      "phase": 1,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 114.075752
+    },
+    {
+      "event": "initial_authorize_begin",
+      "monoUs": 2211572884998,
+      "phase": 1,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 114.085935
+    },
+    {
+      "event": "initial_publication_state",
+      "monoUs": 2211572909193,
+      "pid": 1356413,
+      "state": "applying",
+      "sinceFixtureStartSeconds": 114.11013
+    },
+    {
+      "event": "initial_authorize_end",
+      "monoUs": 2211585118188,
+      "phase": 1,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 126.319125
+    },
+    {
+      "event": "initial_identity_check",
+      "monoUs": 2211585138452,
+      "phase": 4,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 126.339389
+    },
+    {
+      "event": "initial_authorize_begin",
+      "monoUs": 2211585148629,
+      "phase": 4,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 126.349566
+    },
+    {
+      "event": "initial_authorize_end",
+      "monoUs": 2211586357764,
+      "phase": 4,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 127.558701
+    },
+    {
+      "event": "initial_setup_reauth_window",
+      "milliseconds": 600000,
+      "monoUs": 2211586363847,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 127.564784
+    },
+    {
+      "event": "initial_identity_check",
+      "monoUs": 2211603146642,
+      "phase": 6,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 144.347579
+    },
+    {
+      "event": "initial_authorize_begin",
+      "monoUs": 2211603156799,
+      "phase": 6,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 144.357736
+    },
+    {
+      "event": "initial_authorize_end",
+      "monoUs": 2211604375953,
+      "phase": 6,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 145.57689
+    },
+    {
+      "event": "initial_reserve_activate",
+      "monoUs": 2211604376037,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 145.576974
+    },
+    {
+      "event": "initial_scope_reservation_begin",
+      "monoUs": 2211604377386,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 145.578323
+    },
+    {
+      "event": "initial_scope_reservation_end",
+      "monoUs": 2211684952411,
+      "ok": true,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 226.153348
+    },
+    {
+      "event": "initial_activate_reserved",
+      "monoUs": 2211685030060,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 226.230997
+    },
+    {
+      "event": "initial_identity_check",
+      "monoUs": 2211685030156,
+      "phase": 8,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 226.231093
+    },
+    {
+      "event": "initial_authorize_begin",
+      "monoUs": 2211685040340,
+      "phase": 8,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 226.241277
+    },
+    {
+      "event": "initial_authorize_end",
+      "monoUs": 2211686238244,
+      "phase": 8,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 227.439181
+    },
+    {
+      "event": "initial_activate_sent",
+      "monoUs": 2211686238330,
+      "pid": 1356413,
+      "sinceFixtureStartSeconds": 227.439267
+    },
+    {
+      "event": "initial_publication_state",
+      "monoUs": 2211768847088,
+      "pid": 1356413,
+      "state": "committed_waiting_ready",
+      "sinceFixtureStartSeconds": 310.048025
+    },
+    {
+      "event": "initial_publication_state",
+      "monoUs": 2211810245331,
+      "pid": 1356413,
+      "state": "ready",
+      "sinceFixtureStartSeconds": 351.446268
+    }
+  ],
+  "secondsUntilFirstJointShutdown": 356.996294,
+  "rounds": [
+    {
+      "round": 1,
+      "outputBatch": 0,
+      "sinceForwardSpawnSeconds": {
+        "processStarted": 0.000402,
+        "probeInstalled": 0.08779,
+        "inputFirst": 21.031016,
+        "inputHalf": 23.822376,
+        "inputComplete": 26.686089,
+        "outputFirst": 21.044569,
+        "outputHalf": 38.701633,
+        "outputComplete": 118.908541,
+        "centerReady": 39.964975,
+        "receiverConnected": 40.242966,
+        "firstGiRequest": 40.243027,
+        "firstNegative": 40.25321,
+        "firstAccepted": 119.222109,
+        "firstData": 119.22217,
+        "lastData": 123.033537,
+        "giComplete": 123.033602,
+        "formalChecksComplete": 123.03365,
+        "sourceFirstGi": 21.069899,
+        "sourceLastGi": 26.619349
+      },
+      "durationsSeconds": {
+        "spawnToCompleteGi": 123.033602,
+        "firstInputToFullInput": 5.655073,
+        "fullInputToFullOutput": 92.222452,
+        "fullInputToCompleteGi": 96.347513,
+        "firstGiRequestToAccept": 78.979082,
+        "acceptedToCompleteGi": 3.811493
+      },
+      "negativeConfirmations": 300,
+      "lastGiResult": {
+        "attempt": 302,
+        "errors": 0,
+        "event": "gi_finished",
+        "monoUs": 2211942845008,
+        "negative": false,
+        "passed": true,
+        "pid": 1356413,
+        "samples": 200000,
+        "unique": 200000
+      },
+      "inputCoverageCounters": {
+        "channelEvidenceLimit": 4096,
+        "event": "input_delivery_counters",
+        "expectedInputPoints": 200000,
+        "inputDeferredEvents": "580",
+        "inputDiscardedEvents": "0",
+        "inputHighWaterBytes": 172200,
+        "inputHighWaterEvents": 200,
+        "inputOverflows": "0",
+        "inputPendingByteLimit": 134217728,
+        "inputPendingBytes": 0,
+        "inputPendingEvents": 0,
+        "inputPendingLimit": 131072,
+        "inputRetriedEvents": "580",
+        "latestInputPoints": 200000,
+        "missingInputPoints": 0,
+        "mode": "store_owner_notification",
+        "monoUs": 2211846526602,
+        "observedStoreSequence": "399999",
+        "outputChannels": [
+          {
+            "cancelled": "0",
+            "channelId": "fw-channel-2df99137b558fe4ac0f7c899b91856d5b64fd8ee",
+            "completed": "21827",
+            "failed": "0",
+            "inFlight": 1,
+            "queued": 240,
+            "submitted": "21828",
+            "timedOut": "0"
+          }
+        ],
+        "outputPolicies": {
+          "pendingRequests": 242,
+          "retrying": 177932,
+          "scheduled": 177932,
+          "tracked": 200000
+        },
+        "pendingChannelEvidence": 0,
+        "pid": 1369012,
+        "receivedProtocolEvents": "200000",
+        "runtimeQueueFullErrors": "0",
+        "storePendingLimit": 4096,
+        "storeSequence": "400000",
+        "subscriptionPendingLimit": 0
+      },
+      "fullOutputCoverageCounters": {
+        "channelEvidenceLimit": 4096,
+        "event": "output_delivery_counters",
+        "expectedInputPoints": 200000,
+        "inputDeferredEvents": "580",
+        "inputDiscardedEvents": "0",
+        "inputHighWaterBytes": 172200,
+        "inputHighWaterEvents": 200,
+        "inputOverflows": "0",
+        "inputPendingByteLimit": 134217728,
+        "inputPendingBytes": 0,
+        "inputPendingEvents": 0,
+        "inputPendingLimit": 131072,
+        "inputRetriedEvents": "580",
+        "latestInputPoints": 200000,
+        "missingInputPoints": 0,
+        "mode": "store_owner_notification",
+        "monoUs": 2211938745120,
+        "observedStoreSequence": "400000",
+        "outputChannels": [
+          {
+            "cancelled": "0",
+            "channelId": "fw-channel-2df99137b558fe4ac0f7c899b91856d5b64fd8ee",
+            "completed": "200000",
+            "failed": "0",
+            "inFlight": 0,
+            "queued": 0,
+            "submitted": "200000",
+            "timedOut": "0"
+          }
+        ],
+        "outputPolicies": {
+          "pendingRequests": 1,
+          "retrying": 0,
+          "scheduled": 0,
+          "tracked": 200000
+        },
+        "pendingChannelEvidence": 0,
+        "pid": 1369012,
+        "receivedProtocolEvents": "200000",
+        "runtimeQueueFullErrors": "0",
+        "storePendingLimit": 4096,
+        "storeSequence": "400000",
+        "subscriptionPendingLimit": 0
+      },
+      "acceptedGiResult": {
+        "attempt": 302,
+        "errors": 0,
+        "event": "gi_finished",
+        "monoUs": 2211942845008,
+        "negative": false,
+        "passed": true,
+        "pid": 1356413,
+        "samples": 200000,
+        "unique": 200000
+      },
+      "verified": true,
+      "forwardPeakRssKiB": 2896192,
+      "jointShutdownToForwardSpawnSeconds": 4.016049
+    },
+    {
+      "round": 2,
+      "outputBatch": 1,
+      "sinceForwardSpawnSeconds": {
+        "processStarted": 0.000419,
+        "probeInstalled": 0.090733,
+        "inputFirst": 20.897837,
+        "inputHalf": 23.898537,
+        "inputComplete": 29.023257,
+        "outputFirst": 20.941296,
+        "centerReady": 39.139072,
+        "receiverConnected": 39.413296,
+        "firstGiRequest": 39.413364,
+        "firstNegative": 39.423454,
+        "sourceFirstGi": 20.933643,
+        "sourceLastGi": 26.95211
+      },
+      "durationsSeconds": {
+        "firstInputToFullInput": 8.12542
+      },
+      "negativeConfirmations": 2759,
+      "lastGiResult": {
+        "attempt": 3061,
+        "errors": 2,
+        "event": "gi_finished",
+        "monoUs": 2212706259125,
+        "negative": true,
+        "passed": false,
+        "pid": 1356413,
+        "samples": 0,
+        "unique": 0
+      },
+      "inputCoverageCounters": {
+        "channelEvidenceLimit": 4096,
+        "event": "input_delivery_counters",
+        "expectedInputPoints": 200000,
+        "inputDeferredEvents": "143420",
+        "inputDiscardedEvents": "0",
+        "inputHighWaterBytes": 1662165,
+        "inputHighWaterEvents": 1935,
+        "inputOverflows": "0",
+        "inputPendingByteLimit": 134217728,
+        "inputPendingBytes": 0,
+        "inputPendingEvents": 0,
+        "inputPendingLimit": 131072,
+        "inputRetriedEvents": "143420",
+        "latestInputPoints": 200000,
+        "missingInputPoints": 0,
+        "mode": "store_owner_notification",
+        "monoUs": 2211975900935,
+        "observedStoreSequence": "399999",
+        "outputChannels": [
+          {
+            "cancelled": "0",
+            "channelId": "fw-channel-2df99137b558fe4ac0f7c899b91856d5b64fd8ee",
+            "completed": "199885",
+            "failed": "104958",
+            "inFlight": 115,
+            "queued": 0,
+            "submitted": "95042",
+            "timedOut": "0"
+          }
+        ],
+        "outputPolicies": {
+          "pendingRequests": 243,
+          "retrying": 0,
+          "scheduled": 0,
+          "tracked": 200000
+        },
+        "pendingChannelEvidence": 0,
+        "pid": 1374874,
+        "receivedProtocolEvents": "200000",
+        "runtimeQueueFullErrors": "0",
+        "storePendingLimit": 4096,
+        "storeSequence": "400000",
+        "subscriptionPendingLimit": 0
+      },
+      "fullOutputCoverageCounters": null,
+      "acceptedGiResult": null,
+      "verified": false,
+      "forwardPeakRssKiB": 2637140,
+      "jointShutdownToForwardSpawnSeconds": 4.00926
+    }
+  ],
+  "processPeakRssKiB": {
+    "fixture": 2153280,
+    "forward": 4151988,
+    "mysql": 750788
+  },
+  "run": {
+    "exitCode": 1,
+    "runnerError": "",
+    "elapsedSeconds": 1265.559,
+    "initialAvailableKiB": 18705964,
+    "minimumAvailableKiB": 13930236,
+    "memoryGuardKiB": 2097152,
+    "source": "/tmp/powercomm-perf-delivery-0kRV6T/src",
+    "inputBatch": 0,
+    "outputBatch": 0,
+    "restartMatrix": true,
+    "setupReauthorizationMs": 600000,
+    "smallFixture": false,
+    "testSha256": "e11f998e85c2a6119dbfbff8fe8c647dc508e2cf90545f5e43cdf067492958fa",
+    "forwardSha256": "6f76a5834658b8d80f84ba84f61e46e502c92fe55793da93abdaf8338cab20fc",
+    "allocator": "jemalloc (test and Forward)",
+    "mysqlDatadirRemoved": true
+  }
+}

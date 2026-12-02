@@ -1,0 +1,11 @@
+{
+  "originalSnapshot": "/tmp/powercommscada_integration_mysql_runtime_bundle-aodbse/applied.json",
+  "manifestSha256": "70a02fecad4e7791c3f28dcba35aa9f2c1632cb7484d547c210c59983bd4eee2",
+  "authoritySha256": "2b2250fe69bd4f3baab1633812dc8475429162b2d36f2d0468a694ca1a2eb5ed",
+  "portableFixtureDirectory": ".build/iec104-restart-phases-20261202/formal-archive-200k",
+  "blockCount": 400,
+  "copiedBytes": 195739394,
+  "inputChannels": 80,
+  "outputPort": 43815,
+  "checked": "Exported and verified each block and loopback route after moving the clone"
+}

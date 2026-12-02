@@ -1,0 +1,14 @@
+{
+  "lockSource": "/home/epacs/Code/powercommscada/.build/live-reproduction-20261129/framework",
+  "sourceCommit": "49faf5da31f6c9be116d537f791d1eb7bd5753c0",
+  "scadaProbeArchiveSha256": "6afaea9631af4108fb3c9c4a3444a0f355b4df0ed956f4fa41d44d0edc413257",
+  "originalAppArchiveSha256": "7c20ec7b4d837a58fea44a278f1a2bcd7c0efd159b2ff24e450c632c17e1af0f",
+  "candidateAppArchiveSha256": "dcb9288b54e90f9a56e4bb23da16d531bcef7033692b17b8f804710fb586a2cb",
+  "patchedObjects": {
+    "iec104endpoints.cpp.o": "9c0f3947a70ed073ca8c7bfcd93eb6c5060ca05399387ff0d502e01d6c4153be",
+    "channelmanager.cpp.o": "46bf026616ece57e8ba5b15b151507a0932ff833054144717582a257ede37438",
+    "projectruntime.cpp.o": "873af42083850fb388a8d048b05877e385b16f4256e07dc4af4861edfc446311"
+  },
+  "defaultForwardSha256": "b72dac00a0116e9393fb7b90e3a9f996a92ad1181cb850848b8f3936a2e7c2c1",
+  "candidateForwardSha256": "e6a0d8753e1c390150dee21ce0d9a8369f57740894c67b7a22d2f49fcecdc120"
+}

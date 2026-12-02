@@ -1,0 +1,20 @@
+{
+  "boundary": "isolated Forward + simulated IEC104 input + strict receiver",
+  "archive": "/tmp/powercommscada_integration_mysql_runtime_bundle-aodbse",
+  "manifestSha256": "70a02fecad4e7791c3f28dcba35aa9f2c1632cb7484d547c210c59983bd4eee2",
+  "batchInput": 0,
+  "batchOutput": 0,
+  "observedBatch": true,
+  "qtLoggingRules": "powercomm.comm.packet.*=false",
+  "diagnosis": false,
+  "receiverTiming": "connect at first fresh input and request GI immediately after all 200000 inputs and 80 source GIs",
+  "forwardSha256": "e6a0d8753e1c390150dee21ce0d9a8369f57740894c67b7a22d2f49fcecdc120",
+  "fixtureSha256": "ea31d6703e0925df67c864a4f2032d0d65562bff505e9deed78c85fab76c879a",
+  "allocator": "/lib/x86_64-linux-gnu/libjemalloc.so.2",
+  "mallocConf": "background_thread:true,dirty_decay_ms:5000,muzzy_decay_ms:5000",
+  "forward": "/home/epacs/Code/powercommscada/.build/iec104-restart-phases-20261202/observed-batch/powercomm-forwarderd-candidate",
+  "channels": 80,
+  "sourcePoints": 200000,
+  "sourceDirectoryWrites": false,
+  "exitCode": 0
+}

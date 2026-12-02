@@ -1,0 +1,142 @@
+{
+  "boundary": "isolated Forward + simulated IEC104 input + strict receiver",
+  "mode": "default",
+  "observedBatch": false,
+  "exitCode": 0,
+  "strictSuccess": true,
+  "attempts": 701,
+  "negativeACT_CON": 700,
+  "source": {
+    "event": "receiver_input_coverage_ready",
+    "monoUs": 2212818119483,
+    "outputAlreadyComplete": false,
+    "pid": 1414585,
+    "sourcePoints": 200000
+  },
+  "receiver": {
+    "attempt": 701,
+    "errors": 0,
+    "event": "gi_finished",
+    "monoUs": 2213005832214,
+    "negative": false,
+    "passed": true,
+    "pid": 1414585,
+    "samples": 200000,
+    "unique": 200000
+  },
+  "inputObservedSeconds": [
+    18.92419,
+    21.493002,
+    24.20558
+  ],
+  "outputModelledSeconds": [
+    18.937731,
+    125.10102,
+    208.643079
+  ],
+  "receiverConnectSeconds": 18.926565,
+  "receiverConnectedSeconds": 18.936963,
+  "firstGiSendSeconds": 24.208053,
+  "successfulGiSentSeconds": 208.700763,
+  "acceptedACT_CONSeconds": 208.77678,
+  "receiverFirstPointSeconds": 208.776878,
+  "receiverLastPointSeconds": 211.920638,
+  "giCompletedSeconds": 211.92072,
+  "verifiedSeconds": 211.922896,
+  "acquisitionToOutputSeconds": 184.437499,
+  "acceptedGIToFinishSeconds": 3.14394,
+  "forwardPeakMemoryKiB": 2573312,
+  "fixturePeakMemoryKiB": 106616,
+  "inputCoverage": {
+    "channelEvidenceLimit": 4096,
+    "event": "input_delivery_counters",
+    "expectedInputPoints": 200000,
+    "inputDeferredEvents": "800",
+    "inputDiscardedEvents": "0",
+    "inputHighWaterBytes": 227304,
+    "inputHighWaterEvents": 264,
+    "inputOverflows": "0",
+    "inputPendingByteLimit": 134217728,
+    "inputPendingBytes": 0,
+    "inputPendingEvents": 0,
+    "inputPendingLimit": 131072,
+    "inputRetriedEvents": "800",
+    "latestInputPoints": 200000,
+    "missingInputPoints": 0,
+    "mode": "store_owner_notification",
+    "monoUs": 2212818142083,
+    "observedStoreSequence": "399999",
+    "outputChannels": [
+      {
+        "cancelled": "0",
+        "channelId": "fw-channel-2df99137b558fe4ac0f7c899b91856d5b64fd8ee",
+        "completed": "2117",
+        "failed": "0",
+        "inFlight": 1,
+        "queued": 247,
+        "submitted": "2118",
+        "timedOut": "0"
+      }
+    ],
+    "outputPolicies": {
+      "pendingRequests": 248,
+      "retrying": 197635,
+      "scheduled": 197635,
+      "tracked": 200000
+    },
+    "pendingChannelEvidence": 0,
+    "pid": 1414677,
+    "receivedProtocolEvents": "200000",
+    "runtimeQueueFullErrors": "0",
+    "storePendingLimit": 4096,
+    "storeSequence": "400000",
+    "subscriptionPendingLimit": 0
+  },
+  "outputCoverage": {
+    "channelEvidenceLimit": 4096,
+    "event": "output_delivery_counters",
+    "expectedInputPoints": 200000,
+    "inputDeferredEvents": "800",
+    "inputDiscardedEvents": "0",
+    "inputHighWaterBytes": 227304,
+    "inputHighWaterEvents": 264,
+    "inputOverflows": "0",
+    "inputPendingByteLimit": 134217728,
+    "inputPendingBytes": 0,
+    "inputPendingEvents": 0,
+    "inputPendingLimit": 131072,
+    "inputRetriedEvents": "800",
+    "latestInputPoints": 200000,
+    "missingInputPoints": 0,
+    "mode": "store_owner_notification",
+    "monoUs": 2213002580360,
+    "observedStoreSequence": "400000",
+    "outputChannels": [
+      {
+        "cancelled": "0",
+        "channelId": "fw-channel-2df99137b558fe4ac0f7c899b91856d5b64fd8ee",
+        "completed": "200000",
+        "failed": "0",
+        "inFlight": 0,
+        "queued": 0,
+        "submitted": "200000",
+        "timedOut": "0"
+      }
+    ],
+    "outputPolicies": {
+      "pendingRequests": 1,
+      "retrying": 0,
+      "scheduled": 0,
+      "tracked": 200000
+    },
+    "pendingChannelEvidence": 0,
+    "pid": 1414677,
+    "receivedProtocolEvents": "200000",
+    "runtimeQueueFullErrors": "0",
+    "storePendingLimit": 4096,
+    "storeSequence": "400000",
+    "subscriptionPendingLimit": 0
+  },
+  "outcomeDiagnosis": null,
+  "wireDiagnosis": null
+}
