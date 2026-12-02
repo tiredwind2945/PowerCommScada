@@ -19,13 +19,14 @@ LocalPointJournal::Read LocalPointJournal::read(const QString &epoch,quint64 aft
     const auto first=firstSequence();
     if (epoch!=m_epoch || after>=m_next || after<first-1) return {};
     Read result; result.ok=true;
-    for (const auto &event : m_events) {
-        if (event.value("sequence").toString().toULongLong()>after) result.events.append(event);
-        if (result.events.size()>=256) break;
-    }
+    if (after==m_next-1) return result;
+    const qsizetype start=qsizetype(after-(first-1));
+    const qsizetype end=qMin(start+256,m_events.size());
+    for (qsizetype index=start; index<end; ++index)
+        result.events.append(m_events.at(index));
     return result;
 }
 quint64 LocalPointJournal::firstSequence() const {
-    return m_events.isEmpty()?m_next:m_events.first().value("sequence").toString().toULongLong();
+    return m_next-quint64(m_events.size());
 }
 }
