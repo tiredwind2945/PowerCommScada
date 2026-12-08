@@ -179,12 +179,12 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
   },[scene,focus,directoryKey,overviewGroup]);
   const art=scene?floorArtwork(locationEntry(scene,'')):null;
   const projectReference=scene&&locationEntry(scene,'')?.projectReference===true;
-  const summary=scene&&!projectReference?moduleLocationSummary(scene,activeRoom,markers,devices,areas,visibleModels):null;
+  const summary=scene&&!projectReference?moduleLocationSummary(scene,overviewGroup?activeRoom:undefined,markers,devices,areas,visibleModels):null;
   const height=scene?sceneCanvasHeight(scene,true):560;
   const fitted=useMemo(()=>scene?moduleDrawingViewport(scene,size,height,!!mapFullscreen):{frame:null,zoom:1},[scene,size,height,mapFullscreen]);
   const background=scene?{...scene,background:art?'transparent':scene.background,elements:scene.elements.filter(element=>!element.equipmentId&&!art)}:null;
   const onThisMap=scene?.elements.some(element=>element.equipmentId===context?.selectedEquipmentId);
-  const pending=markers.filter(marker=>marker.placementStatus==='provisional'&&(!activeRoom||activeRoom.equipmentIds.includes(marker.equipmentId))).length;
+  const pending=markers.filter(marker=>marker.placementStatus==='provisional').length;
   const cadOutlineOnly=isPdfOutlineBackground(scene?.cadBackground);
   const reference=cadOutlineOnly?scene.resources.find(resource=>['image/jpeg','image/png'].includes(resource.mediaType)):null;
   const floorIconKey=scene?JSON.stringify([projectId,revisionId,preview,scene.screenId]):'';
@@ -221,7 +221,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
   }
   const selectDevice=id=>{const device=devices.find(item=>item.equipmentId===id);if(device)onSelectDevice(device);};
   const selectedDeviceId=activeRoom&&roomFilter.entryFocus===context?.focus?'':context?.selectedEquipmentId;
-  const layout=scene?moduleRoomLayout(activeRoom&&!overviewGroup?[activeRoom]:rooms,fitted.frame,fitted.zoom,selectedDeviceId,overviewGroup?undefined:activeRoom?.key,iconPositions):null;
+  const layout=scene?moduleRoomLayout(rooms,fitted.frame,fitted.zoom,context?.selectedEquipmentId,iconPositions):null;
   const roomBounds=moduleRoomOutline(scene,activeRoom)?.box;
   const setFilter=patch=>setRoomFilter(previous=>({...previous,...patch}));
   function startIconDrag(event,key,point){
@@ -307,7 +307,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
       </div>
       <div className="map-controls">
         {art&&<span className="badge blue">{art.badge}</span>}
-        {activeRoom&&<button type="button" className="button" onClick={leaveRoom}>返回整层</button>}
+        {activeRoom&&<button type="button" className="button" onClick={leaveRoom}>返回设备目录</button>}
         {scene&&<button type="button" className="button" onClick={()=>{stopIconDrag();navigation.reset();setFit(value=>value+1);}}><img className="icon" src={auxiliaryAsset('expand.svg')} alt=""/>适应画面</button>}
         {(scene||mapFullscreen)&&<button type="button" className="button" aria-pressed={!!mapFullscreen} onClick={toggleMapFullscreen}>
           <FullscreenIcon className="icon" aria-hidden="true"/>{mapFullscreen?'退出全屏':'全屏'}

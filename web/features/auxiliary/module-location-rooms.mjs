@@ -136,15 +136,14 @@ function roomTypeColumns(typeCount,width,height){
 }
 
 // Use projected bounds to budget display space without moving saved anchors.
-export function moduleRoomLayout(rooms,frame,zoom,selectedId,activeRoomKey,movedIcons){
+export function moduleRoomLayout(rooms,frame,zoom,selectedId,movedIcons){
   const individuals=[],typeGroups=[];
   const overlaps=(a,b)=>Math.abs(a.x-b.x)*zoom<48&&Math.abs(a.y-b.y)*zoom<52;
   for(const room of rooms){
     if(room.key==='unmatched')continue;
     const markers=room.members.map(member=>member.marker);
-    const focused=room.key===activeRoomKey;
     const crowded=room.equipmentIds.length>6||markers.some((point,index)=>markers.slice(index+1).some(other=>overlaps(point,other)));
-    if(!crowded&&!focused){individuals.push(...markers);continue;}
+    if(!crowded){individuals.push(...markers);continue;}
     const [left,top,right,bottom]=room.box;
     const planWidth=frame.width*zoom,planHeight=frame.height*zoom;
     const above=(top-frame.y)*zoom-9,below=(frame.y+frame.height-bottom)*zoom-9;
