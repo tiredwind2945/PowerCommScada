@@ -228,6 +228,16 @@ def run(args):
     args = complete_arguments(args)
     if not 1 <= args.auxiliary_rtdb_seconds <= 1800:
         raise RuntimeError("auxiliary RTDB duration must be 1..1800 seconds")
+    if args.patrol_linkage:
+        incompatible = ("auxiliary_mixed", "auxiliary_rtdb_points", "calculations", "central_loop", "collector",
+                        "control", "events", "forward_extended", "forwarding", "partition_browser", "partition_history",
+                        "quick_forward_dangtian", "quick_patrol_forward", "reference_workbooks", "package_capture")
+        if any(getattr(args, name) for name in incompatible):
+            raise RuntimeError("Run the patrol-linkage scenario in a separate disposable instance")
+        evidence = Path(args.patrol_linkage).resolve()
+        if evidence.exists() or not evidence.parent.is_dir():
+            raise RuntimeError("--patrol-linkage requires a new evidence file in an existing directory")
+        args.only_browser = True
     mixed_profile = None
     if args.auxiliary_mixed:
         incompatible = ("auxiliary_rtdb_points", "screens", "cad", "package_capture", "control",
@@ -346,7 +356,7 @@ def run(args):
                     warm_disposable_password_authentication(args.mysql, port, "powercommscada_app", browser_password)
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith("POWERCOMMSCADA_TEST_ADMIN_MYSQL_")}
-            if mixed_profile:
+            if mixed_profile or args.patrol_linkage:
                 env = mixed_environment(env)
             # Do not inherit an unrelated database password from the host.
             env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
@@ -444,10 +454,15 @@ def run(args):
             script = Path(__file__).resolve().parents[1] / ("e2e/forward_reference_workbooks.cjs" if args.reference_workbooks else "e2e/forward_extended.cjs" if getattr(args, "forward_extended", False) else "e2e/partition_history.cjs" if getattr(args, "partition_history", False) else "e2e/partition_browser.cjs" if getattr(args, "partition_browser", False) else "e2e/central_loop.cjs" if getattr(args, "central_loop", False) else "e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
             if os.environ.get("POWERCOMMSCADA_TEST_OFFLINE_REPLACEMENT") == "1":
                 script = Path(__file__).resolve().parents[1] / "e2e/offline_replacement.cjs"
+            if args.patrol_linkage:
+                script = Path(__file__).resolve().parents[1] / "e2e/patrol_linkage.cjs"
+                env["POWERCOMMSCADA_LOOP_PATROL_LINKAGE_EVIDENCE"] = str(evidence)
             browser_command = [args.node, str(script), str(fixture)]
             if mixed_profile:
                 run_mixed_browser(browser_command, env, mixed_seconds + 1800)
                 validate_auxiliary_mixed_evidence(args.auxiliary_mixed_evidence, args.auxiliary_mixed, targets)
+            elif args.patrol_linkage:
+                run_mixed_browser(browser_command, env, 240)
             else:
                 subprocess.run(browser_command, env=env, check=True,
                                timeout=1800 if args.reference_workbooks else 2400 + int(os.environ.get("POWERCOMMSCADA_PARTITION_SECONDS", "0")) if getattr(args, "partition_history", False) else 900 if getattr(args, "partition_browser", False) or getattr(args, "forward_extended", False) else 420 if getattr(args, "central_loop", False) else args.collector_seconds + 900 if args.collector else args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
@@ -531,6 +546,7 @@ def create_parser():
     parser.add_argument("--forward-extended", action="store_true", help="One-source 10000-point forwarding browser publication")
     parser.add_argument("--central-loop", action="store_true", help="Two station staged draft, publication, real IEC104 output, browser and restart acceptance")
     parser.add_argument("--quick-patrol-forward", action="store_true", help="Run isolated center quick setup, publication and local simulated patrol UDP receiver")
+    parser.add_argument("--patrol-linkage", metavar="EVIDENCE_JSON", help="Run isolated manual and alarm-triggered patrol actions with reverse E files")
     parser.add_argument("--quick-forward-dangtian", action="store_true", help="Run the isolated real-service Dangtian quick setup walkthrough")
     parser.add_argument("--reference-workbooks", help="Read reference XLSX workbooks locally for the isolated forward quick-generation test")
     parser.add_argument("--collector", action="store_true", help="Isolated dense collector 288-point 10-client acceptance")

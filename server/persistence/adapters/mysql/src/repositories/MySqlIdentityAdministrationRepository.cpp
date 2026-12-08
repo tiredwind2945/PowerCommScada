@@ -1,4 +1,5 @@
 #include "../infrastructure/MySqlDriverRegistration.h"
+#include "../infrastructure/MySqlIdentityConnectionRecovery.h"
 #include "powercommscada/identity/audit/AuditClassification.h"
 #include "../infrastructure/MySqlScopeBindingValidation.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityAdministrationRepository.h"
@@ -28,7 +29,7 @@ DbError sqlError(const QSqlError &error)
     DbErrorCode code = DbErrorCode::Internal;
     if (ok && native == 1062) code = DbErrorCode::Conflict;
     else if (ok && (native == 1205 || native == 1213)) code = DbErrorCode::Timeout;
-    else if (error.type() == QSqlError::ConnectionError) code = DbErrorCode::Unavailable;
+    else if (isIdentityConnectionLost(error)) code = DbErrorCode::Unavailable;
     return {code, QStringLiteral("身份管理数据库操作失败"),
         ok ? QStringLiteral("QMYSQL:%1").arg(native) : QStringLiteral("MYSQL_IAM_QUERY_FAILED"),
         code == DbErrorCode::Timeout};
@@ -162,11 +163,21 @@ class MySqlIdentityAdministrationRepository::Impl {
 public:
     explicit Impl(QString name) : connectionName(std::move(name)) {}
     ~Impl() { database.close(); database = {}; removeMySqlDatabase(connectionName); }
+    DbResult<void> prepareConnection() {
+        const auto access = owner.verifyAccess(QStringLiteral("mysql-identity-administration"));
+        return access ? recovery.prepare(database) : access;
+    }
     void begin() {
-        auto access = owner.verifyAccess(QStringLiteral("mysql-identity-administration"));
+        const auto access = prepareConnection();
         if (!access) throw Failure{access.error()};
         if (!database.transaction()) throw Failure{sqlError(database.lastError())};
+        transactionActive = true;
         previousDetails = {};
+    }
+    void rollback() {
+        if (transactionActive && !database.rollback())
+            database.close();
+        transactionActive = false;
     }
     void commit() {
         if (!database.commit()) {
@@ -174,6 +185,7 @@ public:
             if (error.code == DbErrorCode::Unavailable) error.code = DbErrorCode::CommitResultUnknown;
             throw Failure{error};
         }
+        transactionActive = false;
     }
     void guard(const AdministrationContext &context, bool mutation = false) {
         if (context.actorUserId.isEmpty() || context.sessionId.isEmpty() || !context.actorAuthzVersion
@@ -343,11 +355,21 @@ public:
         auto fresh = context; fresh.nowUtc = currentTime(context);
         if (!canAssignExecutionPermissions(fresh,permissions,target)) fail(DbErrorCode::PermissionDenied,"IAM_SELF_ESCALATION_REJECTED");
     }
+    MySqlIdentityConnectionRecovery recovery;
+    bool transactionActive = false;
     ThreadBoundResource owner; QString connectionName; QSqlDatabase database; QJsonObject previousDetails;
 };
 
 MySqlIdentityAdministrationRepository::MySqlIdentityAdministrationRepository(std::unique_ptr<Impl> impl) : m_impl(std::move(impl)) {}
 MySqlIdentityAdministrationRepository::~MySqlIdentityAdministrationRepository() = default;
+
+DbResult<void> MySqlIdentityAdministrationRepository::enableConnectionRecovery(
+    std::function<std::optional<QString>()> resolvePassword)
+{
+    const auto access = m_impl->owner.verifyAccess(QStringLiteral("mysql-identity-administration"));
+    return access ? m_impl->recovery.enable(m_impl->database, std::move(resolvePassword)) : access;
+}
+
 
 DbResult<std::unique_ptr<MySqlIdentityAdministrationRepository>> MySqlIdentityAdministrationRepository::connect(const MySqlProbeConfig &config, QStringView password)
 {
@@ -528,7 +550,7 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
         if (request.operation == AdministrationOperation::ListAudit && request.exportAudit)
             m_impl->requirePermission(context,readPermission(AdministrationOperation::ListAudit,false,request.auditScope==u"instance"),true);
         m_impl->commit(); return DbResult<AdministrationResult>::success(std::move(result));
-    } catch (const Failure &error) { m_impl->database.rollback(); return DbResult<AdministrationResult>::failure(error.error); }
+    } catch (const Failure &error) { m_impl->rollback(); return DbResult<AdministrationResult>::failure(error.error); }
 }
 
 DbResult<UserAccount> MySqlIdentityAdministrationRepository::preparePasswordReset(const AdministrationContext &context,QStringView userId)
@@ -540,7 +562,7 @@ DbResult<UserAccount> MySqlIdentityAdministrationRepository::preparePasswordRese
         if (user.userId == context.actorUserId) fail(DbErrorCode::PermissionDenied,"IAM_SELF_RESET_USE_PASSWORD_CHANGE");
         m_impl->authorizeGlobalAccount(context,user.userId,QStringLiteral("iam.user.reset_password"));
         m_impl->guard(context); m_impl->commit(); return DbResult<UserAccount>::success(user);
-    } catch (const Failure &error) { m_impl->database.rollback(); return DbResult<UserAccount>::failure(error.error); }
+    } catch (const Failure &error) { m_impl->rollback(); return DbResult<UserAccount>::failure(error.error); }
 }
 
 DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::mutate(const AdministrationContext &originalContext,
@@ -794,7 +816,7 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::mutate(con
         m_impl->commit();
         return DbResult<AdministrationResult>::success(std::move(result));
     } catch (const Failure &error) {
-        m_impl->database.rollback();
+        m_impl->rollback();
         // A refused transaction leaves a separate immutable failure record. Audit failures
         // themselves are never retried as a successful mutation.
         if (error.error.code == DbErrorCode::PermissionDenied || error.error.code == DbErrorCode::Conflict
@@ -812,7 +834,7 @@ DbResult<void> MySqlIdentityAdministrationRepository::appendAdministrationAudit(
     const AdministrationRequest &request, QStringView outcome)
 {
     try { m_impl->begin(); m_impl->guard(context); m_impl->audit(context,request,outcome); m_impl->commit(); return DbResult<void>::success(); }
-    catch (const Failure &error) { m_impl->database.rollback(); return DbResult<void>::failure(error.error); }
+    catch (const Failure &error) { m_impl->rollback(); return DbResult<void>::failure(error.error); }
 }
 
 DbResult<void> MySqlIdentityAdministrationRepository::appendAuthenticationAudit(QStringView action,
@@ -837,6 +859,6 @@ DbResult<void> MySqlIdentityAdministrationRepository::appendAuthenticationAuditW
             if (!appended) throw Failure{appended.error()};
         }
         m_impl->commit(); return DbResult<void>::success();
-    } catch (const Failure &error) { m_impl->database.rollback(); return DbResult<void>::failure(error.error); }
+    } catch (const Failure &error) { m_impl->rollback(); return DbResult<void>::failure(error.error); }
 }
 } // namespace powercommscada::persistence::mysql

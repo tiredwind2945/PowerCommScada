@@ -407,8 +407,13 @@
         },
         "expectedValue": {
           "type": "boolean"
+        },
+        "automaticOnly": {
+          "const": true
         }
-      }
+      },
+      "if": { "required": ["automaticOnly"] },
+      "then": { "properties": { "role": { "const": "permit" } } }
     },
     "feedback": {
       "type": "object",

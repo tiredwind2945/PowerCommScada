@@ -13,6 +13,19 @@ QString sourceKey(const realtime::PointPartitionIdentity &id,QStringView point){
 bool sameSource(const realtime::PointPartitionIdentity &a,const realtime::PointPartitionIdentity &b){
     return a.projectId==b.projectId&&a.nodeId==b.nodeId&&a.instanceId==b.instanceId&&a.configRevision==b.configRevision&&a.streamId==b.streamId;
 }
+std::optional<bool> observedBoolean(const realtime::PointState &point){
+    const auto &quality=point.quality;
+    const auto value=std::get_if<bool>(&point.value);
+    if(!value||quality.validity!=realtime::Validity::Good||quality.freshness!=realtime::Freshness::Fresh
+       ||quality.test||quality.substituted)return {};
+    return *value;
+}
+bool continuousReception(realtime::UtcInstant previous,realtime::UtcInstant next){
+    if(next.seconds<previous.seconds||(next.seconds==previous.seconds&&next.nanos<previous.nanos))return false;
+    const auto seconds=quint64(next.seconds)-quint64(previous.seconds);
+    // Legacy boolean permissives expire after 30 seconds.
+    return seconds<30||(seconds==30&&next.nanos<=previous.nanos);
+}
 QString recoveryStopScene(const ControlTargetSet &set,const ControlScene &startScene,const ControlTarget &start){
     const auto &high=*startScene.trigger;
     if(startScene.steps.size()!=1||high.kind!="pointBoolean"||high.value!="true"||start.action!=ControlAction::Start
@@ -132,10 +145,45 @@ void AutomaticScenePipeline::observeLocked(const realtime::PointPartitionBatch &
         if(!m_latestSources.contains(key)&&m_latestSources.size()>=MaximumTrackedSources){
             ++m_rejected;++m_generation;m_latestSources.clear();m_scopeChanges.clear();if(m_activeRun)m_activeRun->valid=false;
         }
-        const SourceStamp next{batch.identity,batch.sessionEpoch,update.point.sourceGeneration,update.sequence,update.point.bindingId};
         const auto old=m_latestSources.constFind(key);
-        if(old==m_latestSources.cend()||!sameSource(old->identity,batch.identity)||old->epoch!=batch.sessionEpoch||update.sequence>old->sequence)m_latestSources.insert(key,next);
+        const bool sameStream=old!=m_latestSources.cend()&&sameSource(old->identity,batch.identity)&&old->epoch==batch.sessionEpoch;
+        if(sameStream&&update.sequence<=old->sequence)continue;
+        SourceStamp next{batch.identity,batch.sessionEpoch,update.point.sourceGeneration,update.sequence,update.point.bindingId,
+            observedBoolean(update.point),update.point.receivedTime,m_admission,update.sequence};
+        if(sameStream&&old->bindingId==next.bindingId&&old->sourceGeneration==next.sourceGeneration
+           &&next.booleanValue&&old->booleanValue==next.booleanValue&&continuousReception(old->received,next.received)){
+            next.unchangedSinceAdmission=old->unchangedSinceAdmission;
+            next.unchangedSinceSequence=old->unchangedSinceSequence;
+        }
+        m_latestSources.insert(key,std::move(next));
     }
+}
+bool AutomaticScenePipeline::modeContinuous(const ControlTarget &target,const ControlRuntimeState &runtime,const Work &work,
+    const realtime::PointPartitionUpdate &update,const rules::AutomaticScenes::Edge &edge){
+    if(!runtime.observation)return false;
+    const auto &sample=*runtime.observation;
+    const auto value=observedBoolean(sample);
+    if(!value||sample.pointId!=target.pointId||sample.bindingId!=target.targetBindingId
+       ||QString::number(sample.sourceGeneration)!=target.sourceGeneration)return false;
+    auto id=work.batch.identity;
+    id.nodeId=target.nodeId;
+    QMutexLocker lock(&m_mutex);
+    const auto stamp=m_latestSources.constFind(sourceKey(id,target.pointId));
+    if(stamp==m_latestSources.cend()){
+        // A full snapshot resets this index. The permit may still be established
+        // by that baseline if its actual observation predates the live edge.
+        const auto triggerTime=update.point.receivedTime;
+        return edge.sequence==update.sequence&&continuousReception(sample.receivedTime,triggerTime)
+            &&(sample.receivedTime.seconds<triggerTime.seconds||sample.receivedTime.nanos<triggerTime.nanos);
+    }
+    if(stamp->identity.configRevision!=target.configRevision||stamp->identity.streamId!=runtime.streamId
+       ||stamp->epoch!=runtime.sessionEpoch||stamp->bindingId!=sample.bindingId||stamp->sourceGeneration!=sample.sourceGeneration
+       ||stamp->booleanValue!=value||stamp->received.seconds!=sample.receivedTime.seconds||stamp->received.nanos!=sample.receivedTime.nanos)
+        return false;
+    if(stamp->unchangedSinceAdmission>edge.admission)return false;
+    // Within one batch the partition sequence orders the individual contacts.
+    return target.nodeId!=work.batch.identity.nodeId||(sameSource(stamp->identity,work.batch.identity)
+        &&stamp->epoch==work.batch.sessionEpoch&&stamp->unchangedSinceSequence<=edge.sequence);
 }
 void AutomaticScenePipeline::markRecoveryWindow(const Work &origin,quint64 afterAdmission,const RecoveryWindow &window){
     const auto marker=std::make_shared<const RecoveryWindow>(window);
@@ -268,15 +316,16 @@ void AutomaticScenePipeline::execute(IControlHttpBackend &backend,const ControlT
         if(!work.transition&&(!state->observation||rules::AutomaticScenes::condition(trigger,*state->observation)!=std::optional<bool>(true)))return false;
         const auto now=QDateTime::currentDateTimeUtc();
         if(!backend.authorize(*actor,u"point.read",source,set.projectId,now))return false;
-        const auto available=[&](const ControlTarget &target){
+        const auto available=[&](const ControlTarget &target,bool automaticOnly=false){
             const auto evidence=m_runtime?m_runtime(set.projectId,target):std::nullopt;
             return evidence&&evidence->nodeOnline&&evidence->current&&evidence->goodQuality
-                &&evidence->configRevision==set.revisionId&&evidence->sourceGeneration==target.sourceGeneration;
+                &&evidence->configRevision==set.revisionId&&evidence->sourceGeneration==target.sourceGeneration
+                &&(!automaticOnly||modeContinuous(target,*evidence,work,update,edge));
         };
         for(const auto &step:scene.steps){auto target=std::find_if(set.targets.cbegin(),set.targets.cend(),[&](const auto &t){return t.targetId==step.targetId;});
             if(target==set.targets.cend()||!backend.authorize(*actor,u"control.request",*target,set.projectId,now)||!available(*target))return false;
             for(const auto &permit:target->permissives){auto required=*target;required.pointId=permit.pointId;required.targetBindingId=permit.bindingId;required.sourceGeneration=permit.sourceGeneration;required.feedback.reset();required.permissives.clear();
-                if(!backend.authorize(*actor,u"point.read",required,set.projectId,now)||!available(required))return false;}
+                if(!backend.authorize(*actor,u"point.read",required,set.projectId,now)||!available(required,permit.automaticOnly))return false;}
             if(target->feedback){auto required=*target;required.pointId=target->feedback->pointId;required.targetBindingId=target->feedback->bindingId;required.sourceGeneration=target->feedback->sourceGeneration;required.feedback.reset();required.permissives.clear();
                 if(!backend.authorize(*actor,u"point.read",required,set.projectId,now)||!available(required))return false;}
         }

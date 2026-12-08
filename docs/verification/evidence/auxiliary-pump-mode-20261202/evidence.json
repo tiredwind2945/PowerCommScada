@@ -1,0 +1,388 @@
+{
+  "schemaVersion": 1,
+  "result": "passed",
+  "environment": "loopback SCADA + Forward + simulated IEC104 device + disposable MySQL 8",
+  "initial": {
+    "highWater": false,
+    "pumpRunning": false,
+    "commands": 0
+  },
+  "projectId": "default-project",
+  "revisionId": "loop-revision",
+  "publicationId": "well-publication",
+  "triggerPoint": "well-high",
+  "triggerIoa": 1008,
+  "pumpId": "well-pump",
+  "feedbackSource": "independent running contact of simulated local motor",
+  "pumpMode": {
+    "checkpoints": [
+      {
+        "stage": "localManual",
+        "automatic": false,
+        "remote": false,
+        "high": true,
+        "running": false,
+        "motorActions": 0,
+        "centerCommands": 0,
+        "controlFrames": 0
+      },
+      {
+        "stage": "localAutoHeldHigh",
+        "automatic": true,
+        "remote": false,
+        "high": true,
+        "running": false,
+        "motorActions": 0,
+        "centerCommands": 0,
+        "controlFrames": 0
+      },
+      {
+        "stage": "localAutoNewEdges",
+        "automatic": true,
+        "remote": false,
+        "high": false,
+        "running": false,
+        "motorActions": 2,
+        "centerCommands": 0,
+        "controlFrames": 0
+      },
+      {
+        "stage": "remoteManual",
+        "automatic": false,
+        "remote": true,
+        "high": true,
+        "running": false,
+        "motorActions": 2,
+        "centerCommands": 0,
+        "controlFrames": 0
+      },
+      {
+        "stage": "remoteAutoHeldHigh",
+        "automatic": true,
+        "remote": true,
+        "high": true,
+        "running": false,
+        "motorActions": 4,
+        "centerCommands": 2,
+        "controlFrames": 4
+      },
+      {
+        "stage": "remoteManualReset",
+        "automatic": false,
+        "remote": true,
+        "high": false,
+        "running": false,
+        "motorActions": 4,
+        "centerCommands": 2,
+        "controlFrames": 4
+      }
+    ],
+    "motor": [
+      {
+        "action": {
+          "atUtc": "2026-12-02T15:06:41.008Z",
+          "running": true,
+          "sequence": 1,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T15:06:42.267Z",
+          "running": true,
+          "sequence": 1,
+          "source": "motorContact"
+        },
+        "receivedTime": {
+          "nanos": 269000000,
+          "seconds": "1796224002"
+        }
+      },
+      {
+        "action": {
+          "atUtc": "2026-12-02T15:06:42.386Z",
+          "running": false,
+          "sequence": 2,
+          "source": "highSwitch"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T15:06:43.646Z",
+          "running": false,
+          "sequence": 2,
+          "source": "motorContact"
+        },
+        "receivedTime": {
+          "nanos": 649000000,
+          "seconds": "1796224003"
+        }
+      },
+      {
+        "action": {
+          "atUtc": "2026-12-02T15:06:46.392Z",
+          "running": true,
+          "sequence": 3,
+          "source": "remoteExecute"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T15:06:47.654Z",
+          "running": true,
+          "sequence": 3,
+          "source": "motorContact"
+        },
+        "receivedTime": {
+          "nanos": 659000000,
+          "seconds": "1796224007"
+        }
+      },
+      {
+        "action": {
+          "atUtc": "2026-12-02T15:06:48.687Z",
+          "running": false,
+          "sequence": 4,
+          "source": "remoteExecute"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T15:06:49.868Z",
+          "running": false,
+          "sequence": 4,
+          "source": "motorContact"
+        },
+        "receivedTime": {
+          "nanos": 869000000,
+          "seconds": "1796224009"
+        }
+      },
+      {
+        "action": {
+          "atUtc": "2026-12-02T15:06:55.992Z",
+          "running": true,
+          "sequence": 5,
+          "source": "remoteExecute"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T15:06:57.253Z",
+          "running": true,
+          "sequence": 5,
+          "source": "motorContact"
+        },
+        "receivedTime": {
+          "nanos": 254000000,
+          "seconds": "1796224017"
+        }
+      },
+      {
+        "action": {
+          "atUtc": "2026-12-02T15:07:00.912Z",
+          "running": false,
+          "sequence": 6,
+          "source": "remoteExecute"
+        },
+        "feedback": {
+          "atUtc": "2026-12-02T15:07:02.068Z",
+          "running": false,
+          "sequence": 6,
+          "source": "motorContact"
+        },
+        "receivedTime": {
+          "nanos": 69000000,
+          "seconds": "1796224022"
+        }
+      }
+    ],
+    "operatorCommands": [
+      {
+        "commandId": "db7ee931-ea3e-4b6b-a8ef-f1e060da37c0",
+        "targetId": "pump-start",
+        "actor": "builtin-admin",
+        "system": false,
+        "feedback": {
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "receivedNanos": 659000000,
+          "receivedSeconds": "1796224007",
+          "sequence": "38",
+          "sourceTime": null,
+          "value": true
+        },
+        "wire": [
+          {
+            "typeId": 45,
+            "ioa": 500,
+            "stage": "select",
+            "value": true
+          },
+          {
+            "typeId": 45,
+            "ioa": 500,
+            "stage": "execute",
+            "value": true
+          }
+        ]
+      },
+      {
+        "commandId": "3a735478-1d9f-4d9a-8018-669d976be95b",
+        "targetId": "pump-stop",
+        "actor": "builtin-admin",
+        "system": false,
+        "feedback": {
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "receivedNanos": 869000000,
+          "receivedSeconds": "1796224009",
+          "sequence": "40",
+          "sourceTime": null,
+          "value": false
+        },
+        "wire": [
+          {
+            "typeId": 45,
+            "ioa": 500,
+            "stage": "select",
+            "value": false
+          },
+          {
+            "typeId": 45,
+            "ioa": 500,
+            "stage": "execute",
+            "value": false
+          }
+        ]
+      }
+    ],
+    "automaticCommands": [
+      {
+        "commandId": "s.well-start.3a895794d8a9796d1ad3203b0b55e42c.0",
+        "targetId": "pump-start",
+        "actor": "well-automatic",
+        "system": true,
+        "feedback": {
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "receivedNanos": 254000000,
+          "receivedSeconds": "1796224017",
+          "sequence": "58",
+          "sourceTime": null,
+          "value": true
+        },
+        "wire": [
+          {
+            "typeId": 45,
+            "ioa": 500,
+            "stage": "select",
+            "value": true
+          },
+          {
+            "typeId": 45,
+            "ioa": 500,
+            "stage": "execute",
+            "value": true
+          }
+        ],
+        "sceneId": "well-start",
+        "triggerReceived": {
+          "nanos": 689000000,
+          "seconds": "1796224012"
+        }
+      },
+      {
+        "commandId": "s.well-stop.9d42292210c811498e0c484117b40976.0",
+        "targetId": "pump-stop",
+        "actor": "well-automatic",
+        "system": true,
+        "feedback": {
+          "quality": {
+            "freshness": "fresh",
+            "raw": {
+              "bits": "0",
+              "protocol": "iec104"
+            },
+            "substituted": false,
+            "test": false,
+            "validity": "good"
+          },
+          "receivedNanos": 69000000,
+          "receivedSeconds": "1796224022",
+          "sequence": "62",
+          "sourceTime": null,
+          "value": false
+        },
+        "wire": [
+          {
+            "typeId": 45,
+            "ioa": 500,
+            "stage": "select",
+            "value": false
+          },
+          {
+            "typeId": 45,
+            "ioa": 500,
+            "stage": "execute",
+            "value": false
+          }
+        ],
+        "sceneId": "well-stop",
+        "triggerReceived": {
+          "nanos": 789000000,
+          "seconds": "1796224017"
+        }
+      }
+    ],
+    "deniedEdges": [
+      {
+        "sceneId": "well-start",
+        "auditId": "44",
+        "reason": "CONTROL_PERMIT_BLOCKED"
+      },
+      {
+        "sceneId": "well-stop",
+        "auditId": "50",
+        "reason": "CONTROL_PERMIT_BLOCKED"
+      },
+      {
+        "sceneId": "well-start",
+        "auditId": "56",
+        "reason": "CONTROL_PERMIT_BLOCKED"
+      },
+      {
+        "sceneId": "well-stop",
+        "auditId": "74",
+        "reason": "CONTROL_PERMIT_BLOCKED"
+      }
+    ],
+    "manualTargets": [
+      {
+        "targetId": "pump-start",
+        "current": true
+      },
+      {
+        "targetId": "pump-stop",
+        "current": true
+      }
+    ],
+    "independentFeedbacks": 6,
+    "centerCommands": 4,
+    "controlFrames": 8
+  }
+}

@@ -104,6 +104,17 @@ struct AppConfig
     struct AuditJournalSettings { QString directory,instanceId; quint64 maximumBytes=64*1024*1024; } auditJournal;
     // Optional isolated loopback-only trial. No setting means no simulated target.
     struct PatrolUdpSimulationSettings { QString projectId; QString nodeId; quint16 remotePort = 9300; bool simulatedInputDeclared = false; } patrolUdpSimulation;
+    struct AuxiliaryPatrolSettings {
+        struct Mapping {
+            QString equipmentId;
+            quint16 station = 0, monitor = 0;
+            bool analog = false;
+            QString ruleId, pointId, bindingId, limit;
+        };
+        QString projectId, reverseDirectory;
+        quint16 udpPort = 0;
+        QList<Mapping> mappings;
+    } auxiliaryPatrol;
     HttpSettings http;
     IdentitySettings identity;
     ForwardIngressSettings forwardIngress;

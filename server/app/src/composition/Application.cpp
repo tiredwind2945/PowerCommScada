@@ -24,6 +24,7 @@
 #include <QScopeGuard>
 #include <QElapsedTimer>
 #include "powercommscada/app/EquipmentScopeHttpApi.h"
+#include "powercommscada/app/AuxiliaryPatrol.h"
 #include "powercommscada/project/IPackageRecoveryRuntimeGuard.h"
 #include <atomic>
 #include <QThread>
@@ -340,7 +341,10 @@ bool Application::start(QString *error)
             [this](const QString &projectId, const QString &nodeId) {
                 qCWarning(lcApp).noquote() << QStringLiteral("告警处理已失同步：工程 %1，节点 %2").arg(projectId, nodeId);
                 if (m_forwardIngress) if (auto session = m_forwardIngress->activeSession(nodeId)) session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
-            }, nullptr, [this](const alarm::AlarmTransition &transition,quint64 epoch){ if(m_automaticScenes)m_automaticScenes->alarm(transition,epoch); },
+            }, nullptr, [this](const alarm::AlarmTransition &transition,quint64 epoch){
+                if(m_automaticScenes)m_automaticScenes->alarm(transition,epoch);
+                if(m_auxiliaryPatrol)m_auxiliaryPatrol->alarmActivated(transition);
+            },
             [this](const alarm::AlarmRule &rule){return m_forwardIngress?m_forwardIngress->channelState(rule.nodeId,rule.projectId,rule.configRevision,rule.channelId):ForwardChannelStateMonitor::unknown();});
     }
     if (m_config.forwardIngress.enabled && m_businessProfile.selected()) {
@@ -757,6 +761,10 @@ bool Application::start(QString *error)
         m_controlStartupReconciled = true;
     }
     if (m_equipmentScopeHttpApi) m_equipmentScopeHttpApi->resume();
+    if (m_auxiliaryPatrol && !m_auxiliaryPatrol->start()) {
+        if (error) *error = QStringLiteral("辅控巡视反向目录或时区不可用");
+        return false;
+    }
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->resume();
     if (m_systemInfoService) m_systemInfoService->start();
     if (m_automaticHistoryCleanup) m_automaticHistoryCleanup->start();
@@ -870,6 +878,7 @@ void Application::stopServices()
     m_stopIssues.clear();
     // 先关闭外部入口，再按依赖顺序排空队列并收集审计缺口。
     m_transport->stop();
+    if (m_auxiliaryPatrol) m_auxiliaryPatrol->stop();
     if (m_systemInfoService) m_systemInfoService->stop();
     if (m_automaticHistoryCleanup) m_automaticHistoryCleanup->stop();
     m_performanceTimer.stop();
@@ -1461,6 +1470,21 @@ void Application::registerRoutes()
             return HealthCheckResult{stats.healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),stats.description()};
         });
         if (m_businessProfile.fullScada()) {
+        if (m_businessProfile.business == u"auxiliary" && m_config.auxiliaryPatrol.udpPort) {
+            m_auxiliaryPatrol = std::make_unique<AuxiliaryPatrol>(m_config.auxiliaryPatrol, m_config.identity,
+                *m_authentication, policy, m_secrets, m_scopeRuntime,
+                [this](const alarm::AlarmTransition &transition) {
+                    return m_alarmPipeline ? m_alarmPipeline->activeAutomationPermit(transition) : QString{};
+                }, runtimeAudit);
+            for (const auto &method : {"GET", "POST"})
+                m_transport->addAsyncRoute(method, "/api/v1/auxiliary/patrol", [this](const auto &request) {
+                    return m_auxiliaryPatrol->handle(request);
+                });
+            m_health.addCheck("auxiliary-patrol", [this] {
+                return HealthCheckResult{m_auxiliaryPatrol->healthy() ? QStringLiteral("ok") : QStringLiteral("degraded"),
+                    m_auxiliaryPatrol->metrics()};
+            });
+        }
         m_equipmentScopeHttpApi=std::make_unique<EquipmentScopeHttpApi>(*m_authentication,policy,m_config.identity,m_secrets,m_scopeRuntime,
             [this](const project::PublicationTask &task){return m_forwardIngress&&m_forwardIngress->adoptCommittedSingleNode(task);});
         if(m_businessProfile.business==u"auxiliary")

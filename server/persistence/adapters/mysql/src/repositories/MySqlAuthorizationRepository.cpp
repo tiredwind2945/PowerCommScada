@@ -1,4 +1,5 @@
 #include "../infrastructure/MySqlDriverRegistration.h"
+#include "../infrastructure/MySqlIdentityConnectionRecovery.h"
 #include "../infrastructure/MySqlScopeBindingValidation.h"
 #include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
 
@@ -36,7 +37,7 @@ DbError sqlError(const QString &message, const QSqlError &error,
     } else if (ok && (number == 1205 || number == 1213)) {
         code = DbErrorCode::Timeout;
         retryable = true;
-    } else if (error.type() == QSqlError::ConnectionError) {
+    } else if (isIdentityConnectionLost(error)) {
         code = DbErrorCode::Unavailable;
         retryable = true;
     }
@@ -72,7 +73,7 @@ bool stableId(QStringView value)
 
 DbError commitError(const QSqlError &error, QString operation)
 {
-    const bool unknown = error.type() == QSqlError::ConnectionError;
+    const bool unknown = isIdentityConnectionLost(error);
     return DbError{
         unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
         unknown ? QStringLiteral("%1提交结果未知，必须按稳定 ID 查证").arg(operation)
@@ -101,11 +102,13 @@ public:
         removeMySqlDatabase(connectionName);
     }
 
-    DbResult<void> verifyThread() const
+    DbResult<void> prepareConnection()
     {
-        return owner.verifyAccess(QStringLiteral("mysql-authorization-repository"));
+        const auto access = owner.verifyAccess(QStringLiteral("mysql-authorization-repository"));
+        return access ? recovery.prepare(database) : access;
     }
 
+    MySqlIdentityConnectionRecovery recovery;
     ThreadBoundResource owner;
     QString connectionName;
     QSqlDatabase database;
@@ -117,6 +120,14 @@ MySqlAuthorizationRepository::MySqlAuthorizationRepository(std::unique_ptr<Impl>
 }
 
 MySqlAuthorizationRepository::~MySqlAuthorizationRepository() = default;
+
+DbResult<void> MySqlAuthorizationRepository::enableConnectionRecovery(
+    std::function<std::optional<QString>()> resolvePassword)
+{
+    const auto access = m_impl->owner.verifyAccess(QStringLiteral("mysql-authorization-repository"));
+    return access ? m_impl->recovery.enable(m_impl->database, std::move(resolvePassword)) : access;
+}
+
 
 DbResult<std::unique_ptr<MySqlAuthorizationRepository>>
 MySqlAuthorizationRepository::connect(const MySqlProbeConfig &config,
@@ -163,7 +174,7 @@ MySqlAuthorizationRepository::connect(const MySqlProbeConfig &config,
 DbResult<identity::RoleDefinition> MySqlAuthorizationRepository::createRole(
     const identity::RoleDefinition &candidate)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<identity::RoleDefinition>::failure(thread.error());
 
@@ -229,7 +240,7 @@ DbResult<identity::RoleDefinition> MySqlAuthorizationRepository::createRole(
 
     if (!m_impl->database.commit()) {
         const QSqlError error = m_impl->database.lastError();
-        if (error.type() != QSqlError::ConnectionError)
+        if (!isIdentityConnectionLost(error))
             m_impl->database.rollback();
         return DbResult<identity::RoleDefinition>::failure(
             commitError(error, QStringLiteral("角色")));
@@ -241,7 +252,7 @@ DbResult<identity::SubjectRoleScopeBinding>
 MySqlAuthorizationRepository::createBinding(
     const identity::SubjectRoleScopeBinding &candidate)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<identity::SubjectRoleScopeBinding>::failure(thread.error());
 
@@ -365,7 +376,7 @@ MySqlAuthorizationRepository::createBinding(
 
     if (!m_impl->database.commit()) {
         const QSqlError error = m_impl->database.lastError();
-        if (error.type() != QSqlError::ConnectionError)
+        if (!isIdentityConnectionLost(error))
             m_impl->database.rollback();
         return DbResult<identity::SubjectRoleScopeBinding>::failure(
             commitError(error, QStringLiteral("授权绑定")));
@@ -376,7 +387,7 @@ MySqlAuthorizationRepository::createBinding(
 DbResult<identity::AuthorizationSnapshot>
 MySqlAuthorizationRepository::loadForHumanUser(QStringView userId)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<identity::AuthorizationSnapshot>::failure(thread.error());
     if (!stableId(userId)) {
@@ -501,7 +512,7 @@ MySqlAuthorizationRepository::loadForHumanUser(QStringView userId)
 DbResult<identity::AuthorizationSnapshot>
 MySqlAuthorizationRepository::loadForInternalSystem(QStringView userId, QStringView projectId)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<identity::AuthorizationSnapshot>::failure(thread.error());
     if (!stableId(userId) || !stableId(projectId)) {
@@ -628,7 +639,7 @@ MySqlAuthorizationRepository::listUsersForProject(
     QStringView projectId, QStringView afterUserId, int maximumRows,
     const QDateTime &nowUtc)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<QVector<identity::UserAccount>>::failure(thread.error());
     if (!stableId(projectId) || (!afterUserId.isEmpty() && !stableId(afterUserId))
@@ -687,7 +698,7 @@ MySqlAuthorizationRepository::listProjectsForUser(
     QStringView userId, QStringView afterProjectId, int maximumRows,
     const QDateTime &nowUtc)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread) {
         return DbResult<QVector<identity::AuthorizedProjectSummary>>::failure(
             thread.error());

@@ -30,10 +30,19 @@ private:
     struct Work { realtime::PointPartitionBatch batch; std::optional<alarm::AlarmTransition> transition; quint64 generation=0; qsizetype bytes=0; QString alarmPermit; QSet<QString> boundaryPoints; quint64 admission=0; QSet<realtime::PointDependencySource> alarmDependencies;
         QVector<Work> steps;std::shared_ptr<realtime::EvidenceCommit> commit;qsizetype records=0;
         std::shared_ptr<const RecoveryWindow> recovery; };
-    struct SourceStamp { realtime::PointPartitionIdentity identity; quint64 epoch=0, sourceGeneration=0, sequence=0; QString bindingId; };
+    struct SourceStamp {
+        realtime::PointPartitionIdentity identity;
+        quint64 epoch=0, sourceGeneration=0, sequence=0;
+        QString bindingId;
+        std::optional<bool> booleanValue;
+        realtime::UtcInstant received;
+        quint64 unchangedSinceAdmission=0, unchangedSinceSequence=0;
+    };
     struct ActiveRun { control::ControlSceneTrigger trigger; SourceStamp source; quint64 serial=0; bool valid=false; QSet<realtime::PointDependencySource> dependencies; };
     bool submit(Work);
     void observeLocked(const realtime::PointPartitionBatch &);
+    bool modeContinuous(const control::ControlTarget &,const control::ControlRuntimeState &,const Work &,
+        const realtime::PointPartitionUpdate &,const rules::AutomaticScenes::Edge &);
     quint64 beginPointRunLocked(const control::ControlSceneTrigger &,const Work &,const realtime::PointPartitionUpdate &,
         const QSet<realtime::PointDependencySource> &,const rules::AutomaticScenes::Edge &);
     void markRecoveryWindow(const Work &,quint64 afterAdmission,const RecoveryWindow &);

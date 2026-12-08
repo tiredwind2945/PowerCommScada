@@ -1,7 +1,9 @@
 #pragma once
 #include "powercommscada/identity/IdentityAdministration.h"
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
+#include <functional>
 #include <memory>
+#include <optional>
 
 namespace powercommscada::persistence::mysql {
 class MySqlIdentityAdministrationRepository final : public identity::IIdentityAdministrationRepository {
@@ -9,6 +11,7 @@ public:
     ~MySqlIdentityAdministrationRepository() override;
     static DbResult<std::unique_ptr<MySqlIdentityAdministrationRepository>> connect(
         const MySqlProbeConfig &config, QStringView password);
+    DbResult<void> enableConnectionRecovery(std::function<std::optional<QString>()> resolvePassword);
     DbResult<identity::AdministrationResult> read(const identity::AdministrationContext &context,
         const identity::AdministrationRequest &request) override;
     DbResult<identity::AdministrationResult> mutate(const identity::AdministrationContext &context,

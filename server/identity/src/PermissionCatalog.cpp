@@ -33,6 +33,7 @@ constexpr std::array kPermissionKeys = {
     "project.read",
     "project.edit",
     "equipment.read", // First slice: one project-scoped binding; no ancestor grants.
+    "patrol.request",
     "equipment.edit", // Includes versioned auxiliary module presentation and explicit device-card configuration in the same draft directory.
     "equipment.template.read",
     "equipment.template.edit",

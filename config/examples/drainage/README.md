@@ -43,3 +43,9 @@
 - `provisionSimulatedWaterSignals({api, projectId, revisionId, nodeId, channelId, stationId, areaId, floorId})` 在回环模拟通道上复用已绑定的高水位开关和排水泵，补齐水情、泵柜模式及两项泵故障的点位和槽位，配置五条告警。返回完整的点位与规则配置。井房和电缆沟均须属于所选楼层。
 - `configureWaterSignalAlarms({api, projectId, revisionId, nodeId, channelId, stationId, areaId, floorId, profile})` 用于已有工程。按实际点表填写设备、区域、点、槽位、输入绑定、IOA 和告警极性。函数核对当前草稿内的采集源及所属设备，再配置告警。两项泵故障分别由可选的 `signals.motorPowerFault` 和 `signals.controlCircuitFault` 配置；沿用旧配置时仍只写原有三条告警。现场公共测控 I/O 硬接线、终端汇总范围和摄像机对应关系需由现场确认。
 - 重复调用会沿用一致的草稿配置。同标识的测点、槽位或规则有冲突时会报告对应标识。设备目录和告警写入同时校验工程修订版本与各自的目录或规则版本。并发修改或部分写入后可重读草稿、处理冲突并用相同配置再次调用。
+
+### 原高水位场景的手动／自动档位许可
+
+上海 2022 版规范表 A.36 将启动方式（手动／自动）与操作地点（就地／远方）分别列为第 1、5 项。本例用 IOA 1016 表示自动档，用 IOA 1005 表示远方。高水位开关仍为 IOA 1008。远方手动时，值班员可以通过原目标启停。远方自动时，高水位的新变化可以发起启停；从手动切回自动时，已持续的高水位不会补启泵。就地模式由泵柜处理。
+
+现有工程应先核对两只开关、各自绑定和档位极性，再用 `bindWellPumpAutomaticMode(targetSet, profile, {startSceneId, stopSceneId, sourceGeneration, automaticValue})` 更新草稿。传入原有启停场景 ID、档位点的来源代次（十进制字符串）和表示自动的布尔值。该函数返回待保存的 v1 目标集；按原工程的双版本校验保存并发布。两条目标均保留远方、检修、故障许可与独立反馈。若已占用其他许可或目标还被其他自动场景引用，函数会指出冲突。

@@ -1,0 +1,181 @@
+{
+  "manual": {
+    "createdAt": "2026-12-03T13:18:08.512Z",
+    "observedAt": "2026-12-03T13:18:08.000Z",
+    "operationId": "93d46e74-635b-45d2-8b56-f842e11bdacb",
+    "source": "manual",
+    "status": "succeeded",
+    "value": 1.25
+  },
+  "alarm": {
+    "createdAt": "2026-12-03T13:18:10.371Z",
+    "observedAt": "2026-12-03T13:18:10.000Z",
+    "operationId": "52e83095fa13e9284bcd5110ff5fcbce22e28a5ef4b363f6a191e489d1662fb2",
+    "source": "alarm",
+    "status": "succeeded",
+    "value": 1.25
+  },
+  "events": [
+    {
+      "status": "listening",
+      "host": "127.0.0.1",
+      "port": 36935
+    },
+    {
+      "status": "received",
+      "source": "127.0.0.1",
+      "sourcePort": 34252,
+      "actionId": null,
+      "file": null,
+      "station": 7,
+      "monitor": 43,
+      "type": "status",
+      "attribute": "告知",
+      "value": "分",
+      "wireTime": "2026-12-03T21:18:06.731",
+      "timeZone": "未携带",
+      "quality": "未携带",
+      "operation": "point_value"
+    },
+    {
+      "status": "received",
+      "source": "127.0.0.1",
+      "sourcePort": 35740,
+      "actionId": 1,
+      "file": null,
+      "operation": "manual",
+      "station": 7,
+      "monitor": 42,
+      "kind": 1,
+      "attribute": "动作",
+      "value": "巡视",
+      "wireTime": "2026-12-03T21:18:08.512"
+    },
+    {
+      "status": "replied",
+      "actionId": 1,
+      "station": 8,
+      "monitor": 42,
+      "wireTime": "2026-12-03T21:18:08.512",
+      "success": true,
+      "file": "patrol-3p46evlf.cime"
+    },
+    {
+      "status": "replied",
+      "actionId": 1,
+      "station": 7,
+      "monitor": 42,
+      "wireTime": "2020-01-01T00:00:00",
+      "success": true,
+      "file": "patrol-djtd4o56.cime"
+    },
+    {
+      "status": "replied",
+      "actionId": 1,
+      "station": 7,
+      "monitor": 42,
+      "wireTime": "2026-12-03T21:18:08.512",
+      "success": true,
+      "file": "patrol-15td3ya8.cime"
+    },
+    {
+      "status": "replied",
+      "actionId": 1,
+      "station": 7,
+      "monitor": 42,
+      "wireTime": "2026-12-03T21:18:08.512",
+      "success": true,
+      "file": "patrol-v97yz1cv.cime"
+    },
+    {
+      "status": "received",
+      "source": "127.0.0.1",
+      "sourcePort": 34252,
+      "actionId": null,
+      "file": null,
+      "station": 7,
+      "monitor": 43,
+      "type": "status",
+      "attribute": "告知",
+      "value": "合",
+      "wireTime": "2026-12-03T21:18:10.336",
+      "timeZone": "未携带",
+      "quality": "未携带",
+      "operation": "point_value"
+    },
+    {
+      "status": "received",
+      "source": "127.0.0.1",
+      "sourcePort": 56256,
+      "actionId": 2,
+      "file": null,
+      "operation": "alarm",
+      "station": 7,
+      "monitor": 42,
+      "kind": 1,
+      "attribute": "变位",
+      "value": "合",
+      "wireTime": "2026-12-03T21:18:10.371"
+    },
+    {
+      "status": "replied",
+      "actionId": 2,
+      "station": 7,
+      "monitor": 42,
+      "wireTime": "2026-12-03T21:18:10.371",
+      "success": true,
+      "file": "patrol-18ah2m19.cime"
+    },
+    {
+      "status": "received",
+      "source": "127.0.0.1",
+      "sourcePort": 41839,
+      "actionId": 3,
+      "file": null,
+      "operation": "manual",
+      "station": 7,
+      "monitor": 42,
+      "kind": 1,
+      "attribute": "动作",
+      "value": "巡视",
+      "wireTime": "2026-12-03T21:18:12.737"
+    },
+    {
+      "status": "replied",
+      "actionId": 3,
+      "station": 7,
+      "monitor": 42,
+      "wireTime": "2026-12-03T21:18:12.737",
+      "success": true,
+      "file": "patrol-k85c5tva.cime"
+    }
+  ],
+  "checked": [
+    "wrong station",
+    "older observation",
+    "unstamped result",
+    "same-operation retry",
+    "duplicate alarm value",
+    "point forwarding"
+  ],
+  "browser": {
+    "operationId": "1077d92a-9e7d-4aa1-83b2-1e7d517d2452",
+    "displayedValue": 1.25,
+    "actionId": 3
+  },
+  "authorization": {
+    "withoutSession": {
+      "status": 401,
+      "code": "AUTH_SESSION_INVALID"
+    },
+    "badCsrf": {
+      "status": 403,
+      "code": "AUTH_CSRF_REJECTED"
+    },
+    "noPermission": {
+      "status": 403,
+      "code": "PATROL_ACCESS_DENIED"
+    },
+    "readOnlyCanRequest": false
+  }
+}

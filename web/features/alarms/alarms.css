@@ -26,7 +26,7 @@
 .pc-alarm-table th {background:var(--pc-surface-subtle);color:var(--pc-muted);font-weight:600}
 .pc-alarm-table tr:last-child td {border-bottom:0}
 .pc-alarm-row-actions {display:flex;align-items:center;gap:8px}
-.pc-alarm-row-actions .pc-control {flex:none}
+.pc-alarm-row-actions :is(.pc-control,.pc-tooltip-anchor) {flex:none}
 .pc-alarm-editor {--pc-field-size:var(--pc-control-size);margin-top:16px;padding-top:16px;border-top:1px solid var(--pc-border)}
 .pc-alarm-editor h3 {margin:0 0 12px;font-size:16px;line-height:24px}
 .pc-alarm-editor>label,.pc-alarm-panel form:not(.pc-alarm-query,.pc-alarm-tool-form)>label {display:flex;flex-direction:column;gap:6px;margin:12px 0;color:var(--pc-ink);font-size:13px}
@@ -124,7 +124,7 @@
 .pc-alarm-current-table tbody tr[data-rule-id]:hover {background:var(--pc-surface-subtle)}
 .pc-alarm-panel .pc-alarm-current-table td {white-space:normal;overflow-wrap:anywhere}
 .pc-alarm-panel .pc-alarm-current-table small {margin-top:2px;font-size:12px;line-height:18px}
-.pc-alarm-row-actions {justify-content:flex-start;gap:4px}
+.pc-alarm-row-actions {justify-content:flex-start;gap:4px;white-space:nowrap}
 .pc-alarm-row-actions button:not(.pc-control--icon) {padding-inline:8px}
 .pc-alarm-row-actions .pc-alarm-acknowledge:not(:disabled) {color:var(--pc-accent);border-color:var(--pc-accent)}
 .pc-alarm-severity {display:inline-block;margin:0 6px 2px 0;padding:1px 6px;border-radius:4px;background:var(--pc-surface-subtle);color:var(--pc-muted);font-size:12px;font-weight:600}
@@ -136,7 +136,7 @@
 .pc-alarm-row-evidence ul {padding-inline-start:16px}
 .pc-alarm-occurrence-table th:nth-child(2),.pc-alarm-rules-table th:nth-child(3) {width:84px}
 .pc-alarm-occurrence-table th:is(:nth-child(3),:nth-child(4)),.pc-alarm-rules-table th:nth-child(4) {width:115px}
-.pc-alarm-occurrence-table th:last-child {width:160px}
+.pc-alarm-occurrence-table th:last-child {width:208px}
 .pc-alarm-panel .pc-alarm-rules-table table {min-width:660px;table-layout:fixed}
 .pc-alarm-rules-table th:nth-child(2) {width:28%}
 .pc-alarm-rules-table th:last-child,.pc-alarm-draft-table th:nth-child(5) {width:100px}

@@ -73,7 +73,8 @@ html[data-theme] :is(.workspace button.active,.nav button.active,.floor-tabs but
 html[data-theme] .workspace button.active:after{background:var(--blue)}
 html[data-theme] .floor-tabs button.active{border-color:var(--blue)}
 html[data-theme] :is(.panel-head,.alarm-item,.device-bottom,.device-side-item,.event-row,td,.table-foot,.drawer-head,.modal-header,.modal-footer,.summary-alert,.station-shortcuts){border-color:var(--line-soft)}
-html[data-theme] :is(.module-card:hover,.device-card:hover,.alarm-item:hover,.device-side-item:hover,.close:hover,.station-shortcuts button:hover){background:var(--surface-hover);border-color:var(--nav-active-border)}
+html[data-theme] :is(.module-card:hover,.device-card:hover,button.alarm-item:hover,.device-side-item:hover,.close:hover,.station-shortcuts button:hover){background:var(--surface-hover);border-color:var(--nav-active-border)}
+html[data-theme] .alarm-item.is-stale .alarm-symbol{background:var(--surface-soft);color:var(--unknown)}
 html[data-theme] :is(.device-card.offline,.drawer-readings,.modal-footer,.map-body,.map-summary,.power-mode-note,.summary-alert){background:var(--surface-soft)}
 html[data-theme] .device-card.offline .reading-value{color:var(--unknown)}
 html[data-theme] .device-side-item.selected{background:var(--blue-soft)}

@@ -107,10 +107,14 @@ bool readTarget(const QJsonValue &value, ControlTarget *target) {
     if(object.contains("permissives")){
         if(!object["permissives"].isArray()||object["permissives"].toArray().size()>4)return false;
         for(const auto &value:object["permissives"].toArray()){
-            const auto p=value.toObject();
+            auto p=value.toObject();
+            const bool automaticOnly=p.contains("automaticOnly");
+            if(automaticOnly && p.take("automaticOnly")!=QJsonValue(true))return false;
             if(!value.isObject()||!fields(p,{"role","pointId","bindingId","sourceGeneration","expectedValue"})
                 ||!strings(p,{"role","pointId","bindingId","sourceGeneration"})||!p["expectedValue"].isBool())return false;
-            target->permissives.append({p["role"].toString(),p["pointId"].toString(),p["bindingId"].toString(),p["sourceGeneration"].toString(),p["expectedValue"].toBool()});
+            ControlPermissive permit{p["role"].toString(),p["pointId"].toString(),p["bindingId"].toString(),p["sourceGeneration"].toString(),p["expectedValue"].toBool()};
+            permit.automaticOnly=automaticOnly;
+            target->permissives.append(permit);
         }
     }
     if(object.contains("feedback")){
@@ -224,6 +228,7 @@ bool validateControlTarget(const ControlTarget &target, QString *error) {
     QSet<QString> roles,points;
     for(const auto &p:target.permissives){
         if(p.predicate||!p.nodeId.isEmpty()||p.maximumAgeMillis)return fail("旧许可条件不能使用新版字段",error);
+        if(p.automaticOnly&&p.role!="permit")return fail("只有其他许可可以限定为自动场景使用",error);
         bool ok=false;const auto generation=p.sourceGeneration.toULongLong(&ok);
         if(!QStringList{"remote","maintenance","fault","permit"}.contains(p.role)||roles.contains(p.role)||points.contains(p.pointId)
             ||!isControlIdentifier(p.pointId)||!isControlIdentifier(p.bindingId)||!ok||!generation||QString::number(generation)!=p.sourceGeneration)
@@ -344,7 +349,11 @@ QJsonObject controlTargetToJson(const ControlTarget &target) {
             {"commonAddress",p.commonAddress},{"ioa",p.ioa},{"close",p.close},{"selectBeforeExecute",true}};
     }
     if(!target.permissives.isEmpty()){QJsonArray values;
-        for(const auto &p:target.permissives)values.append(QJsonObject{{"role",p.role},{"pointId",p.pointId},{"bindingId",p.bindingId},{"sourceGeneration",p.sourceGeneration},{"expectedValue",p.expectedValue}});
+        for(const auto &p:target.permissives){
+            QJsonObject permit{{"role",p.role},{"pointId",p.pointId},{"bindingId",p.bindingId},{"sourceGeneration",p.sourceGeneration},{"expectedValue",p.expectedValue}};
+            if(p.automaticOnly)permit.insert("automaticOnly",true);
+            values.append(permit);
+        }
         result["permissives"]=values;
     }
     if(target.feedback){const auto &f=*target.feedback;result["feedback"]=QJsonObject{{"pointId",f.pointId},{"bindingId",f.bindingId},{"sourceGeneration",f.sourceGeneration},{"expectedValue",f.expectedValue},{"timeoutMillis",f.timeoutMillis}};}

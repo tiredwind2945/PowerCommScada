@@ -67,6 +67,7 @@ public:
         quint64 expectedRowVersion, std::function<bool()> authorize);
     bool current(const alarm::AlarmRule &rule) const;
     QString automationPermit(const alarm::AlarmTransition &) const;
+    QString activeAutomationPermit(const alarm::AlarmTransition &) const;
     QSet<realtime::PointDependencySource> automationDependencies(const alarm::AlarmTransition &,QStringView permit) const;
     alarm::AlarmInhibitionStatus inhibitionStatus(const alarm::AlarmRule &) const;
     void stop();
@@ -127,6 +128,7 @@ private:
         QString conditionEvidence;
         bool configured = false;
         QSet<QString> points;
+        QString activeOccurrence;
     };
     QHash<QString, AutomationGate> m_automationGates;
     QHash<QString, quint64> m_gatePending;

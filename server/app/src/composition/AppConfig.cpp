@@ -616,6 +616,71 @@ AppConfigLoadResult loadAppConfig(const QString &path)
                 result.errors.append(QStringLiteral("巡视模拟须使用本机回环监听和已登记到工程的受信节点"));
         }
     }
+    if (root.contains("auxiliaryPatrol")) {
+        const auto patrol = root.value("auxiliaryPatrol").toObject();
+        auto &settings = result.config.auxiliaryPatrol;
+        const QRegularExpression identifier(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\\z"));
+        const auto valid = [&](const QString &value) { return identifier.match(value).hasMatch(); };
+        const auto port = patrol.value("udpPort").toInt(-1);
+        const auto rows = patrol.value("mappings").toArray();
+        rejectUnknownFields(patrol, {"schemaVersion", "projectId", "udpPort", "reverseDirectory", "mappings"},
+                            QStringLiteral("auxiliaryPatrol"), &result.errors);
+        settings.projectId = patrol.value("projectId").toString();
+        settings.reverseDirectory = patrol.value("reverseDirectory").toString();
+        if (patrol.value("schemaVersion") != 1 || !valid(settings.projectId) || port < 1 || port > 65535
+            || !QFileInfo(settings.reverseDirectory).isAbsolute() || settings.reverseDirectory.contains(QChar::Null)
+            || QDir::cleanPath(settings.reverseDirectory) != settings.reverseDirectory || rows.isEmpty() || rows.size() > 32
+            || result.config.businessPresentation != u"auxiliary" || !result.config.identity.enabled
+            || result.config.http.listenAddress != u"127.0.0.1" || root.contains("recoveryReview")) {
+            result.errors.append(QStringLiteral("auxiliaryPatrol 仅支持显式配置的本机回环辅控巡视"));
+        } else {
+            settings.udpPort = quint16(port);
+            QSet<QString> equipmentIds, rules;
+            QSet<quint32> destinations;
+            for (const auto &entry : rows) {
+                const auto row = entry.toObject();
+                rejectUnknownFields(row, {"equipmentId", "station", "monitor", "pointType", "alarm"},
+                                    QStringLiteral("auxiliaryPatrol.mappings"), &result.errors);
+                AppConfig::AuxiliaryPatrolSettings::Mapping mapping;
+                mapping.equipmentId = row.value("equipmentId").toString();
+                const auto station = row.value("station").toInt(-1), monitor = row.value("monitor").toInt(-1);
+                const auto type = row.value("pointType").toString();
+                if (!valid(mapping.equipmentId) || equipmentIds.contains(mapping.equipmentId)
+                    || station < 0 || station > 65535 || monitor < 0 || monitor > 65535
+                    || (type != u"singlePoint" && type != u"analog")) {
+                    result.errors.append(QStringLiteral("巡视设备、厂站序号、监控索引或点型无效"));
+                    break;
+                }
+                mapping.station = quint16(station);
+                mapping.monitor = quint16(monitor);
+                mapping.analog = type == u"analog";
+                const auto destination = (quint32(station) << 16) | quint32(monitor);
+                if (destinations.contains(destination)) {
+                    result.errors.append(QStringLiteral("巡视厂站序号和监控索引重复"));
+                    break;
+                }
+                if (row.contains("alarm")) {
+                    const auto alarm = row.value("alarm").toObject();
+                    rejectUnknownFields(alarm, {"ruleId", "pointId", "bindingId", "limit"},
+                                        QStringLiteral("auxiliaryPatrol.mappings.alarm"), &result.errors);
+                    mapping.ruleId = alarm.value("ruleId").toString();
+                    mapping.pointId = alarm.value("pointId").toString();
+                    mapping.bindingId = alarm.value("bindingId").toString();
+                    mapping.limit = alarm.value("limit").toString();
+                    if (!valid(mapping.ruleId) || !valid(mapping.pointId) || !valid(mapping.bindingId)
+                        || (mapping.analog ? (mapping.limit != u"high" && mapping.limit != u"low") : alarm.contains("limit"))
+                        || rules.contains(mapping.ruleId)) {
+                        result.errors.append(QStringLiteral("巡视告警映射无效或规则重复"));
+                        break;
+                    }
+                    rules.insert(mapping.ruleId);
+                }
+                equipmentIds.insert(mapping.equipmentId);
+                destinations.insert(destination);
+                settings.mappings.append(mapping);
+            }
+        }
+    }
     const auto cad = root.value(QStringLiteral("cadConversion"));
     if (!cad.isUndefined()) {
         if (!cad.isObject()) result.errors.append(QStringLiteral("cadConversion 必须是对象"));

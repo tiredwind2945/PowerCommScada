@@ -367,6 +367,16 @@ int main(int argc, char **argv)
             simulation.insert("simulatedInputDeclared", true);
         startup.insert("patrolUdpSimulation", simulation);
     }
+    const auto patrolReverse = qEnvironmentVariable("POWERCOMMSCADA_LOOP_PATROL_LINKAGE_REVERSE_DIR");
+    if (!patrolReverse.isEmpty()) {
+        const auto port = qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_PATROL_LINKAGE_PORT");
+        if (port < 1 || port > 65535 || config.controlEnabled) return 1;
+        startup.insert("businessPresentation", "auxiliary");
+        startup.insert("auxiliaryPatrol", QJsonObject{{"schemaVersion", 1}, {"projectId", "default-project"},
+            {"udpPort", port}, {"reverseDirectory", patrolReverse}, {"mappings", QJsonArray{QJsonObject{
+                {"equipmentId", "patrol-1"}, {"station", 7}, {"monitor", 42}, {"pointType", "singlePoint"},
+                {"alarm", QJsonObject{{"ruleId", "patrol-alarm"}, {"pointId", "patrol-trigger"}, {"bindingId", "patrol-trigger-input"}}}}}}});
+    }
     const bool drainagePump = qEnvironmentVariableIsSet("POWERCOMMSCADA_DRAINAGE_PUMP_EVIDENCE");
     const bool wellLevelAlarms = drainagePump && qEnvironmentVariableIntValue("POWERCOMMSCADA_WELL_LEVEL_ALARMS") == 1;
     const bool wellTerminal = drainagePump && qEnvironmentVariableIntValue("POWERCOMMSCADA_WELL_TERMINAL") == 1;

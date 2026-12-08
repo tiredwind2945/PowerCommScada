@@ -117,6 +117,9 @@ QString ControlService::permissiveBlockReason(const ControlTarget &target,QStrin
             scoped.target.pointId=p.pointId;scoped.target.targetBindingId=p.bindingId;scoped.target.sourceGeneration=p.sourceGeneration;scoped.target.permissives.clear();
             if(target.operation){scoped.target.nodeId=p.nodeId;scoped.target.operation->maximumAgeMillis=p.maximumAgeMillis;}
             if(!allowed(actor,u"point.read",scoped,nowUtc))return "CONTROL_FORBIDDEN";
+            // eligibility() accepts a system requester only for its published automatic scene.
+            // Keep authorization to read the published binding independent of the physical mode.
+            if(p.automaticOnly&&!actor.system)continue;
             const auto state=m_runtime(projectId,scoped.target);
             if(!state||!state->current||!state->goodQuality||!state->nodeOnline||!state->sessionEpoch
                 ||(scoped.target.nodeId==target.nodeId&&(state->sessionEpoch!=base->sessionEpoch||state->streamId!=base->streamId))
@@ -436,7 +439,8 @@ ControlResult ControlService::observeDependencyLoss(QStringView projectId,QStrin
         ||(command.feedbackEvidence&&identity.streamId!=command.feedbackEvidence->streamId))return current;
     bool affected=points.contains(command.target.pointId)
         ||(command.target.feedback&&points.contains(command.target.feedback->pointId));
-    for(const auto &permit:command.target.permissives)affected|=points.contains(permit.pointId);
+    for(const auto &permit:command.target.permissives)
+        if(!permit.automaticOnly||command.actor.system)affected|=points.contains(permit.pointId);
     if(!affected)return current;
     command.auditActorId="control-service";
     return transition(command,ControlStatus::ResultUnknown,"CONTROL_REQUIRED_INPUT_LOST",nowUtc);
@@ -460,6 +464,7 @@ ControlResult ControlService::observeFeedback(QStringView projectId,QStringView 
     };
     if(!requiredCurrent(command.target))return unknown("CONTROL_REQUIRED_INPUT_LOST");
     for(const auto &permit:command.target.permissives){
+        if(permit.automaticOnly&&!command.actor.system)continue;
         auto required=command.target;required.permissives.clear();required.feedback.reset();
         required.pointId=permit.pointId;required.targetBindingId=permit.bindingId;required.sourceGeneration=permit.sourceGeneration;
         if(!requiredCurrent(required))return unknown("CONTROL_REQUIRED_INPUT_LOST");

@@ -100,7 +100,7 @@ async function drainagePump({request, origin, control, until, devicePort, second
   await iam({operation:"createBinding",binding:{bindingId:"well-automatic-binding",subjectType:"system",subjectId:systemId,roleId,
     scopeType:"project",scopeId:projectId,validFrom:"",validUntil:"",enabled:true}});
 
-  const {targetSet} = await api("GET", "/api/v1/control/targets?"+scope);
+  let {targetSet} = await api("GET", "/api/v1/control/targets?"+scope);
   targetSet.targets = [true,false].map(start => ({
     targetId:start?"pump-start":"pump-stop",equipmentId,nodeId,pointId:"pump-state",targetBindingId:"pump-state-in",action:start?"start":"stop",
     parameterType:"none",minimum:"",maximum:"",approvalRequired:false,configRevision:revisionId,sourceGeneration:"1",enabled:true,executionMode:"protocol",
@@ -114,6 +114,8 @@ async function drainagePump({request, origin, control, until, devicePort, second
     trigger:{kind:"pointBoolean",systemId,nodeId,pointId:"well-high",bindingId:"well-high-in",ruleId:"",value:String(target.action==="start")},
     steps:[{targetId:target.targetId,parameter:{type:"none",value:""}}]
   }));
+  if (waterProfile) targetSet = require("../../tools/ops/well-water-signals.cjs").bindWellPumpAutomaticMode(targetSet,waterProfile,
+    {startSceneId:"well-start",stopSceneId:"well-stop",sourceGeneration:"1",automaticValue:true});
   await api("PUT", "/api/v1/control/targets", {schemaVersion:1,...draft,expectedRowVersion:targetSet.rowVersion,
     expectedRevisionRowVersion:targetSet.revisionRowVersion,operationId:randomUUID(),targetSet});
 
@@ -203,6 +205,11 @@ async function drainagePump({request, origin, control, until, devicePort, second
   if (waterProfile) {
     const terminalContext = {api,control,until,current,frames,commands,projectId,revisionId,profile:waterProfile};
     const feedbackSource = "independent running contact of simulated local motor";
+    if (process.env.POWERCOMMSCADA_WELL_PUMP_MODE==="1") {
+      const {exerciseWellPumpMode} = require("./well_pump_mode.cjs");
+      save({feedbackSource,pumpMode:await exerciseWellPumpMode({...terminalContext,pumpFramePair})});
+      return;
+    }
     if (process.env.POWERCOMMSCADA_WELL_PUMP_FAULTS==="1") {
       const {exerciseWellPumpFaults} = require("./well_pump_faults.cjs");
       save({feedbackSource,pumpFaults:await exerciseWellPumpFaults(terminalContext)});

@@ -58,7 +58,8 @@ bool validSimulationControlCommand(const QJsonObject &input){
         QSet<QString> roles,points;
         static const QRegularExpression id(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\\z"));
         for(const auto &value:values.toArray()){
-            const auto p=value.toObject();const auto role=p.value("role").toString(),point=p.value("pointId").toString();
+            auto p=value.toObject();const auto role=p.value("role").toString(),point=p.value("pointId").toString();
+            if(p.contains("automaticOnly")&&(role!="permit"||p.take("automaticOnly")!=QJsonValue(true)))return false;
             bool ok=false;const auto generation=p.value("sourceGeneration").toString().toULongLong(&ok);
             if(!value.isObject()||!exact(p,{"role","pointId","bindingId","sourceGeneration","expectedValue"})
                 ||!QStringList{"remote","maintenance","fault","permit"}.contains(role)||roles.contains(role)||points.contains(point)

@@ -44,6 +44,8 @@ def main():
                                help="Exercise the local drainage terminal, trench probe and water summary across a SCADA outage")
     terminal_case.add_argument("--well-pump-faults", action="store_true",
                                help="Exercise independent pump motor power and control circuit faults at the local terminal")
+    terminal_case.add_argument("--well-pump-mode", action="store_true",
+                               help="Exercise local and remote pump control across manual and automatic mode changes")
     parser.add_argument("--protocol-release", action="store_true",
                         help="Verify read-only investigation and two-person unknown-command lock release")
     parser.add_argument("--mysqld", default="mysqld")
@@ -51,7 +53,7 @@ def main():
     parser.add_argument("--node", default="node")
     parser.add_argument("--with-repository-regression", action="store_true")
     args = run_minimal_loop.complete_arguments(parser.parse_args())
-    local_terminal = args.well_terminal or args.well_pump_faults
+    local_terminal = args.well_terminal or args.well_pump_faults or args.well_pump_mode
     if local_terminal:
         args.well_level_alarms = True
     if (args.pump_feedback or args.pump_interlock or args.pump_statistics or args.well_level_alarms) and not args.drainage_pump:
@@ -75,6 +77,7 @@ def main():
         os.environ["POWERCOMMSCADA_WELL_LEVEL_ALARMS"] = "1" if args.well_level_alarms else "0"
         os.environ["POWERCOMMSCADA_WELL_TERMINAL"] = "1" if local_terminal else "0"
         os.environ["POWERCOMMSCADA_WELL_PUMP_FAULTS"] = "1" if args.well_pump_faults else "0"
+        os.environ["POWERCOMMSCADA_WELL_PUMP_MODE"] = "1" if args.well_pump_mode else "0"
         args.protocol_automatic = True
     batch2 = args.protocol_scenes or args.protocol_automatic or args.protocol_release
     if sum([args.protocol_automatic, args.protocol_release]) > 1:

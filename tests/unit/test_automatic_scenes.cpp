@@ -138,6 +138,7 @@ private slots:
  void pointRunContinuity();
  void supersededTriggerNeverStarts();
  void repeatedLowWaterWhilePumpStartFeedbackIsPending();
+ void queuedWaterEdgeHonorsModeAtItsOriginalSequence();
  void protocolPipelineRequiresExplicitPolicyAndFeedback();
 };
 void AutomaticScenesTest::typedSceneAdmissionDoesNotReplayRecovery(){
@@ -261,6 +262,43 @@ void AutomaticScenesTest::supersededTriggerNeverStarts(){
     [&](const ControlCommand&,std::function<bool()>){++s.sends;return QJsonObject{{"state","protocol_completed"},{"reasonCode","SIMULATED"}};},true);
  worker.live(batch(false,1));QVERIFY(entered.tryAcquire(1,2000));worker.live(batch(true,2));worker.live(batch(true,3));release.release();
  QTRY_VERIFY(s.rejects.load()>0);worker.stop();QCOMPARE(s.sends.load(),0);QVERIFY(s.repository.commands.isEmpty());
+}
+void AutomaticScenesTest::queuedWaterEdgeHonorsModeAtItsOriginalSequence(){
+    for(bool modeBeforeWater:{false,true}){
+        Shared s;
+        s.repository.published.scenes.first().steps.resize(1);
+        ControlPermissive mode{"permit","auto-mode","mode-input","7",true};
+        mode.automaticOnly=true;
+        s.repository.published.targets.first().permissives.append(mode);
+        const auto baseline=batch(false,1);
+        auto modeSample=baseline.updates.first().point;
+        modeSample.pointId=mode.pointId;modeSample.bindingId=mode.bindingId;
+        const auto observation=[&](QStringView,const ControlTarget &target){
+            ControlRuntimeState state{"revision","7",5,true,true,true,true,true};
+            auto point=target.pointId==mode.pointId?modeSample:baseline.updates.first().point;
+            point.value=true;state.observation=point;state.streamId="stream";
+            return std::optional<ControlRuntimeState>{state};
+        };
+        QSemaphore entered,release;std::atomic<int> loads{0};
+        app::AutomaticScenePipeline worker([&]{
+            if(loads.fetch_add(1)==0){entered.release();release.acquire();}
+            return std::make_unique<Backend>(s);
+        },observation,[&](const auto &,auto){++s.sends;return QJsonObject{{"state","protocol_completed"},{"reasonCode","SIMULATED"}};},true);
+        auto initial=baseline;
+        initial.updates.append({2,modeSample});
+        worker.live(initial);
+        QVERIFY(entered.tryAcquire(1,2000));
+        auto changes=baseline;
+        auto water=baseline.updates.first().point;water.value=true;
+        modeSample.value=true;
+        changes.updates={{3,modeBeforeWater?modeSample:water},{4,modeBeforeWater?water:modeSample},{5,modeSample}};
+        worker.live(changes);
+        release.release();
+        if(modeBeforeWater)QTRY_COMPARE(worker.completedCount(),quint64(1));
+        else QTRY_VERIFY(s.rejects.load()>0);
+        worker.stop();
+        QCOMPARE(s.sends.load(),modeBeforeWater?1:0);
+    }
 }
 void AutomaticScenesTest::repeatedLowWaterWhilePumpStartFeedbackIsPending(){
     Shared s;

@@ -80,6 +80,7 @@ add_library(powercommscada_app STATIC
     src/runtime/AuditSpool.cpp
     src/runtime/HttpPerformanceMonitor.cpp
     src/runtime/AlarmPipeline.cpp
+    src/runtime/AuxiliaryPatrol.cpp
     src/composition/AlarmEventComposition.cpp
     include/powercommscada/app/AlarmEventComposition.h
     src/http/SessionHttpSecurity.cpp

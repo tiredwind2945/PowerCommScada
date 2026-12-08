@@ -942,18 +942,21 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         || type == QStringLiteral("PointDependencyEvidenceBatch")) {
         const bool evidenceInput = type == QStringLiteral("PointDependencyEvidenceBatch");
         const bool liveInput = type == QStringLiteral("PointUpdateBatch") || evidenceInput;
+        const QString projectId = object.value(QStringLiteral("projectId")).toString();
+        const bool displayUpdate = liveInput && !evidenceInput && pointDisplayOnly(projectId);
         if ((evidenceInput || (type == QStringLiteral("BeginPointSnapshot")
                 && object["schemaVersion"] == QJsonValue(3))) && !m_pointEvidenceConsumer) {
             closeWithReason(ForwardSessionCloseReason::CenterProcessingFailed); return;
         }
-        if(liveInput&&m_guard.welcome()
-            &&m_guard.welcome()->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")
-            &&!m_observationBoundaryProjects.contains(object["projectId"].toString())){close();return;}
+        // A display-only snapshot does not produce recovery evidence. Its
+        // updates stay in the display store and do not feed business consumers.
+        if (liveInput && !displayUpdate && m_guard.welcome()
+            && m_guard.welcome()->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")
+            && !m_observationBoundaryProjects.contains(projectId)) { close(); return; }
         if (m_stage == Stage::ActualUnknown || m_stage == Stage::Closed || (liveInput&&!m_observationBoundaryPending.isEmpty())) {
             close();
             return;
         }
-        const QString projectId = object.value(QStringLiteral("projectId")).toString();
         if (type == QStringLiteral("BeginPointSnapshot") && m_guard.welcome()
             && m_guard.welcome()->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
             && (m_snapshotHashes.contains(projectId) || m_anchorPending.contains(projectId) || m_anchorProjects.contains(projectId))) {
@@ -961,7 +964,7 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         }
         if (liveInput && m_guard.welcome()
             && m_guard.welcome()->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
-            && !m_anchorProjects.contains(projectId) && !pointDisplayOnly(projectId)) { close(); return; }
+            && !m_anchorProjects.contains(projectId) && !displayUpdate) { close(); return; }
         const auto receiver = m_pointReceivers.value(projectId);
         if (!receiver) {
             close();

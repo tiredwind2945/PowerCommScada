@@ -1,4 +1,5 @@
 #include "../infrastructure/MySqlDriverRegistration.h"
+#include "../infrastructure/MySqlIdentityConnectionRecovery.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 
@@ -29,7 +30,7 @@ DbError sqlError(const QString &message, const QSqlError &error,
     } else if (ok && (number == 1205 || number == 1213)) {
         code = DbErrorCode::Timeout;
         retryable = true;
-    } else if (error.type() == QSqlError::ConnectionError) {
+    } else if (isIdentityConnectionLost(error)) {
         code = DbErrorCode::Unavailable;
         retryable = true;
     }
@@ -104,11 +105,13 @@ public:
         removeMySqlDatabase(connectionName);
     }
 
-    DbResult<void> verifyThread() const
+    DbResult<void> prepareConnection()
     {
-        return owner.verifyAccess(QStringLiteral("mysql-identity-repository"));
+        const auto access = owner.verifyAccess(QStringLiteral("mysql-identity-repository"));
+        return access ? recovery.prepare(database) : access;
     }
 
+    MySqlIdentityConnectionRecovery recovery;
     ThreadBoundResource owner;
     QString connectionName;
     QSqlDatabase database;
@@ -120,6 +123,14 @@ MySqlIdentityRepository::MySqlIdentityRepository(std::unique_ptr<Impl> impl)
 }
 
 MySqlIdentityRepository::~MySqlIdentityRepository() = default;
+
+DbResult<void> MySqlIdentityRepository::enableConnectionRecovery(
+    std::function<std::optional<QString>()> resolvePassword)
+{
+    const auto access = m_impl->owner.verifyAccess(QStringLiteral("mysql-identity-repository"));
+    return access ? m_impl->recovery.enable(m_impl->database, std::move(resolvePassword)) : access;
+}
+
 
 DbResult<std::unique_ptr<MySqlIdentityRepository>> MySqlIdentityRepository::connect(
     const MySqlProbeConfig &config, QStringView password)
@@ -168,7 +179,7 @@ DbResult<std::unique_ptr<MySqlIdentityRepository>> MySqlIdentityRepository::conn
 DbResult<identity::LoginIdentityRecord> MySqlIdentityRepository::create(
     const identity::LoginIdentityRecord &candidate)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<identity::LoginIdentityRecord>::failure(thread.error());
 
@@ -235,7 +246,7 @@ DbResult<identity::LoginIdentityRecord> MySqlIdentityRepository::create(
 
     if (!m_impl->database.commit()) {
         const QSqlError commitError = m_impl->database.lastError();
-        const bool unknown = commitError.type() == QSqlError::ConnectionError;
+        const bool unknown = isIdentityConnectionLost(commitError);
         if (!unknown)
             m_impl->database.rollback();
         return DbResult<identity::LoginIdentityRecord>::failure(DbError{
@@ -292,7 +303,7 @@ MySqlIdentityRepository::findById(QStringView userId)
 DbResult<std::optional<identity::LoginIdentityRecord>>
 MySqlIdentityRepository::findOne(QStringView column, const QString &value)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread) {
         return DbResult<std::optional<identity::LoginIdentityRecord>>::failure(
             thread.error());
@@ -345,7 +356,7 @@ DbResult<void> MySqlIdentityRepository::changePasswordAudited(
     const identity::StoredPasswordHash &password, const QDateTime &nowUtc,
     const identity::audit::AuditContext &context)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<void>::failure(thread.error());
     if (userId.isEmpty() || expectedRowVersion == 0
@@ -433,7 +444,7 @@ DbResult<void> MySqlIdentityRepository::changePasswordAudited(
     }
     if (!m_impl->database.commit()) {
         const QSqlError error = m_impl->database.lastError();
-        const bool unknown = error.type() == QSqlError::ConnectionError;
+        const bool unknown = isIdentityConnectionLost(error);
         if (!unknown)
             m_impl->database.rollback();
         return DbResult<void>::failure(DbError{

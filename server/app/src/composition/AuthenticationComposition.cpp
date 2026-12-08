@@ -318,6 +318,16 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
         if(error)*error=QStringLiteral("无法确认管理员账号状态");return nullptr;
     }
 
+    // Reopen only before a repository operation. Driver-level reconnect
+    // could replace a session in the middle of an audit or password change.
+    QStringList options;
+    for (const auto &option : connection.connectOptions.split(u';', Qt::SkipEmptyParts)) {
+        if (option.section(u'=', 0, 0).trimmed().compare(u"MYSQL_OPT_RECONNECT", Qt::CaseInsensitive) != 0)
+            options.push_back(option);
+    }
+    options.push_back(QStringLiteral("MYSQL_OPT_RECONNECT=0"));
+    connection.connectOptions = options.join(u';');
+
     auto identities = MySqlIdentityRepository::connect(connection,
                                                         databasePassword);
     if (!identities) {
@@ -413,6 +423,24 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
     if(installedAdministrator&&!existingDefaultAdministrator.value().has_value()) {
         if(error)*error=QStringLiteral("管理员凭据缺失，请停止实例后执行受控离线恢复");return nullptr;
     }
+
+    const auto resolveDatabasePassword = [secrets, reference = settings.mysql.passwordSecretRef,
+                                          allowEmpty = settings.mysql.allowEmptyPassword]() -> std::optional<QString> {
+        if (allowEmpty)
+            return QString{};
+        const auto password = secrets->resolve(reference);
+        if (!password.succeeded())
+            return std::nullopt;
+        return QString::fromUtf8(password.value->bytes());
+    };
+    if (!identities.value()->enableConnectionRecovery(resolveDatabasePassword)
+        || !authorizations.value()->enableConnectionRecovery(resolveDatabasePassword)
+        || !sessions.value()->enableConnectionRecovery(resolveDatabasePassword)
+        || !administration.value()->enableConnectionRecovery(resolveDatabasePassword)) {
+        if (error) *error = QStringLiteral("MySQL 认证连接恢复初始化失败");
+        return nullptr;
+    }
+
     QString dummyPassword =
         QUuid::createUuid().toString(QUuid::WithoutBraces)
         + QUuid::createUuid().toString(QUuid::WithoutBraces);

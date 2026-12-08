@@ -1,4 +1,5 @@
 #include "../infrastructure/MySqlDriverRegistration.h"
+#include "../infrastructure/MySqlIdentityConnectionRecovery.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -31,7 +32,7 @@ DbError sqlError(const QString &message, const QSqlError &error,
     } else if (ok && (number == 1205 || number == 1213)) {
         code = DbErrorCode::Timeout;
         retryable = true;
-    } else if (error.type() == QSqlError::ConnectionError) {
+    } else if (isIdentityConnectionLost(error)) {
         code = DbErrorCode::Unavailable;
         retryable = true;
     }
@@ -130,11 +131,13 @@ public:
         removeMySqlDatabase(connectionName);
     }
 
-    DbResult<void> verifyThread() const
+    DbResult<void> prepareConnection()
     {
-        return owner.verifyAccess(QStringLiteral("mysql-session-repository"));
+        const auto access = owner.verifyAccess(QStringLiteral("mysql-session-repository"));
+        return access ? recovery.prepare(database) : access;
     }
 
+    MySqlIdentityConnectionRecovery recovery;
     ThreadBoundResource owner;
     QString connectionName;
     QSqlDatabase database;
@@ -146,6 +149,14 @@ MySqlSessionRepository::MySqlSessionRepository(std::unique_ptr<Impl> impl)
 }
 
 MySqlSessionRepository::~MySqlSessionRepository() = default;
+
+DbResult<void> MySqlSessionRepository::enableConnectionRecovery(
+    std::function<std::optional<QString>()> resolvePassword)
+{
+    const auto access = m_impl->owner.verifyAccess(QStringLiteral("mysql-session-repository"));
+    return access ? m_impl->recovery.enable(m_impl->database, std::move(resolvePassword)) : access;
+}
+
 
 DbResult<std::unique_ptr<MySqlSessionRepository>> MySqlSessionRepository::connect(
     const MySqlProbeConfig &config, QStringView password)
@@ -190,7 +201,7 @@ DbResult<std::unique_ptr<MySqlSessionRepository>> MySqlSessionRepository::connec
 DbResult<identity::SessionRecord> MySqlSessionRepository::create(
     const identity::SessionRecord &candidate)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<identity::SessionRecord>::failure(thread.error());
 
@@ -247,7 +258,7 @@ DbResult<identity::SessionRecord> MySqlSessionRepository::create(
 
 DbResult<std::optional<identity::SessionRecord>> MySqlSessionRepository::findById(QStringView sessionId)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread) return DbResult<std::optional<identity::SessionRecord>>::failure(thread.error());
     const auto uuid = QUuid::fromString(sessionId);
     if (uuid.isNull() || uuid.toString(QUuid::WithoutBraces) != sessionId)
@@ -259,7 +270,7 @@ DbResult<std::optional<identity::SessionRecord>> MySqlSessionRepository::findByI
 DbResult<std::optional<identity::SessionRecord>>
 MySqlSessionRepository::findByTokenHash(QByteArrayView tokenHash)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<std::optional<identity::SessionRecord>>::failure(thread.error());
     if (tokenHash.size() != 32) {
@@ -289,7 +300,7 @@ DbResult<identity::SessionRecord> MySqlSessionRepository::recordActivity(
     QStringView sessionId, quint64 expectedRowVersion,
     const QDateTime &activityUtc, const QDateTime &idleExpiresAtUtc)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<identity::SessionRecord>::failure(thread.error());
     if (!stableId(sessionId) || expectedRowVersion == 0 || !utc(activityUtc)
@@ -348,7 +359,7 @@ DbResult<identity::SessionRecord> MySqlSessionRepository::recordActivity(
 DbResult<identity::SessionRecord> MySqlSessionRepository::revokeByTokenHash(
     QByteArrayView tokenHash, const QDateTime &revokedAtUtc, QStringView reason)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<identity::SessionRecord>::failure(thread.error());
     if (tokenHash.size() != 32 || !utc(revokedAtUtc) || !validReason(reason)) {
@@ -391,7 +402,7 @@ DbResult<identity::SessionRecord> MySqlSessionRepository::revokeByTokenHash(
 DbResult<quint64> MySqlSessionRepository::revokeAllForUser(
     QStringView userId, const QDateTime &revokedAtUtc, QStringView reason)
 {
-    const auto thread = m_impl->verifyThread();
+    const auto thread = m_impl->prepareConnection();
     if (!thread)
         return DbResult<quint64>::failure(thread.error());
     if (!stableId(userId) || !utc(revokedAtUtc) || !validReason(reason)) {

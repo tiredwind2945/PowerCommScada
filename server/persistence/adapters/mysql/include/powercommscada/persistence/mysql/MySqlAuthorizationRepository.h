@@ -3,7 +3,9 @@
 #include "powercommscada/identity/IAuthorizationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 
+#include <functional>
 #include <memory>
+#include <optional>
 
 namespace powercommscada::persistence::mysql {
 
@@ -17,6 +19,7 @@ public:
 
     static DbResult<std::unique_ptr<MySqlAuthorizationRepository>> connect(
         const MySqlProbeConfig &config, QStringView password);
+    DbResult<void> enableConnectionRecovery(std::function<std::optional<QString>()> resolvePassword);
 
     DbResult<identity::RoleDefinition> createRole(
         const identity::RoleDefinition &role) override;

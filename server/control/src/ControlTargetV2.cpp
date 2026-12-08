@@ -55,6 +55,7 @@ bool validateDeviceOperationTarget(const ControlTarget&t,QString*error){
     if(t.permissives.size()>16)return fail("设备许可条件不能超过16项");
     QSet<QString>points;
     for(const auto&p:t.permissives){
+        if(p.automaticOnly)return fail("设备操作目标不支持自动场景专用许可");
         if(!isControlIdentifier(p.role)||((t.enabled||!p.nodeId.isEmpty())&&!isControlIdentifier(p.nodeId))||!isControlIdentifier(p.pointId)||!isControlIdentifier(p.bindingId)||!generation(p.sourceGeneration)||points.contains(p.pointId)||!p.predicate||!validateControlPredicate(*p.predicate,false,error)
             ||(p.maximumAgeMillis!=0&&(p.maximumAgeMillis<100||p.maximumAgeMillis>3600000)))return fail("设备许可引用、范围或时效策略无效");points.insert(p.pointId);
     }

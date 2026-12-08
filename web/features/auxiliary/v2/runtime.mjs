@@ -421,7 +421,16 @@ function moduleInsight(m,list){if(production)return productionInsight(list);
  else {const d=list.find(d=>effectiveStatus(d)==='danger')||list.find(d=>effectiveStatus(d)==='warning')||list.find(d=>effectiveStatus(d)==='offline')||list[0];if(d){const status=effectiveStatus(d);label=status==='normal'?'关键量测':status==='offline'?'数据质量':'当前关注';tone=status==='danger'?'text-red':status==='warning'?'text-amber':status==='offline'?'muted':'';copy=deviceDisplayName(d)+' · '+(status==='offline'?'数据未知':d.type==='sensor'?d.temperature+'℃':deviceSignal(d));}}
  return `<div class="module-insight"><span>${label}</span><strong class="${tone}">${esc(copy)}</strong></div>`;
 }
-function alarmItem(a,birdseye=false){const d=deviceById(a.device),multiple=a.equipmentIds?.length>1;return `<button class="alarm-item" ${options.onLocateAlarm&&a.record?`data-alarm-location="${esc(a.id)}"`:birdseye?`data-birdseye-alarm="${esc(a.id)}"`:production?`data-locate="${esc(a.device)}"`:`data-incident="${esc(a.id)}"`}><span class="alarm-symbol">${icon(a.severity==='neutral'?'offline':'warning')}</span><span><div class="alarm-item-title">${multiple?esc(a.record.rule.pointId):esc(deviceDisplayName(d))} · ${esc(a.title)}</div><div class="alarm-item-sub">${a.state==='active'?'发生中':'已恢复'} · ${a.ack?'已确认':'未确认'} · ${multiple?'多个关联设备':production?esc(d.room):`控制楼 / ${d.floor}F / ${esc(d.room)}`} </div></span><span class="alarm-item-time">${esc(a.time)}</span></button>`;}
+function alarmItem(a,{birdseye=false,stale=false}={}){
+ const d=deviceById(a.device),multiple=a.equipmentIds?.length>1;
+ const title=multiple?esc(a.record.rule.pointId):esc(deviceDisplayName(d));
+ const location=multiple?'多个关联设备':production?esc(d.room):`控制楼 / ${d.floor}F / ${esc(d.room)}`;
+ const status=a.state==='active'?(stale?'告警发生':'发生中'):'已恢复';
+ const contents=`<span class="alarm-symbol">${icon(stale||a.severity==='neutral'?'offline':'warning')}</span><span><div class="alarm-item-title">${title} · ${esc(a.title)}</div><div class="alarm-item-sub">${stale?'末次记录 · ':''}${status} · ${a.ack?'已确认':'未确认'} · ${location}</div></span><span class="alarm-item-time">${stale?'待同步':esc(a.time)}</span>`;
+ if(stale)return `<div class="alarm-item is-stale">${contents}</div>`;
+ const action=options.onLocateAlarm&&a.record?`data-alarm-location="${esc(a.id)}"`:birdseye?`data-birdseye-alarm="${esc(a.id)}"`:production?`data-locate="${esc(a.device)}"`:`data-incident="${esc(a.id)}"`;
+ return `<button class="alarm-item" ${action}>${contents}</button>`;
+}
 function trendChart(id,_dual=false,mini=false){
  if(production)return mini?'':historyLink(deviceById(id));
  const device=DEVICES.find(item=>item.id===id);
@@ -555,11 +564,18 @@ function homeBirdseye(devices=currentDevices()){
   allowProjectReferences:Object.keys(SITES).length===1,alarmReady:overviewAlarmsKnown(devices,snapshot)});
 }
 function homeAlarmSummary(birdseye,known){
- const alarms=snapshot.alarmReady&&!snapshot.preview?currentAlarms().filter(({record})=>!record||record.state.synchronized&&!record.state.indeterminate):[];
- const summary=summarizeAuxiliaryAlarms(alarms);
- const records=[...summary.pending,...summary.active,...summary.recovered].filter((alarm,i,all)=>all.findIndex(item=>item.id===alarm.id)===i).slice(0,20);
- const items=records.map(alarm=>alarmItem(alarm,!!birdseye?.alarmDestination(alarm.device))).join('');
- const incomplete=known?'':`<p class="empty">${items?'部分告警状态待同步':'告警状态待同步'}</p>`;
+ const alarms=snapshot.alarmReady&&!snapshot.preview?currentAlarms():[];
+ const current=[],stale=[];
+ for(const alarm of alarms){
+  const status=alarm.record?.state;
+  if(!status||status.synchronized&&!status.indeterminate)current.push(alarm);
+  else if(status.occurrenceId)stale.push(alarm);
+ }
+ const summary=summarizeAuxiliaryAlarms(current);
+ const records=[...new Map([...summary.pending,...summary.active,...summary.recovered].map(alarm=>[alarm.id,alarm])).values()].slice(0,20);
+ const items=records.map(alarm=>alarmItem(alarm,{birdseye:!!birdseye?.alarmDestination(alarm.device)})).join('')
+  +stale.slice(0,20-records.length).map(alarm=>alarmItem(alarm,{stale:true})).join('');
+ const incomplete=known?'':`<p class="${items?'aux-home-alarm-note':'empty'}">${records.length?'部分告警状态待同步':'告警状态待同步'}</p>`;
  const content=incomplete+items||`<div class="empty aux-home-alarm-empty">${icon('alarm')}<p>当前无待处理告警</p></div>`;
  return `<section class="panel aux-home-alarms station-alarm-panel" aria-label="首页告警摘要"><div class="aux-home-panel-heading"><h2>${icon('alarm')}告警与恢复记录</h2><span>${known?summary.pending.length+' 条待确认':'待同步'}</span></div><div class="alarm-list">${content}</div>${snapshot.alarmMessage?`<div class="aux-home-alarm-note aux-monitor-notice"><span role="status">${esc(snapshot.alarmMessage)}</span>${snapshot.canRetryAlarms?'<button type="button" class="link-button aux-monitor-retry" data-action="refresh" aria-label="重试读取告警">重试</button>':''}</div>`:''}<div class="aux-home-alarm-footer"><button class="link-button" data-view="alarms">查看告警中心 ${icon('arrow')}</button></div></section>`;
 }

@@ -31,6 +31,7 @@ class ISecretProvider;
 class ScopeRuntime;
 class ForwardNodeTrustRuntime;
 class EquipmentScopeHttpApi;
+class AuxiliaryPatrol;
 class AuthenticationHttpApi;
 class SystemInfoService;
 class SystemInfoHttpApi;
@@ -137,6 +138,7 @@ private:
     QMetaObject::Connection m_scopeInvalidationConnection,m_scopeBindingsConnection,m_scopeActivationConnection;
     QMetaObject::Connection m_scopeLeaseConnection;
     std::unique_ptr<EquipmentScopeHttpApi> m_equipmentScopeHttpApi;
+    std::unique_ptr<AuxiliaryPatrol> m_auxiliaryPatrol;
     bool m_scopeTransportWrapped=false;
     std::unique_ptr<identity::BoundedAuthenticationWorker> m_authentication;
     std::unique_ptr<project::BoundedPublicationPreparationWorker> m_publicationPreparation;

@@ -176,7 +176,41 @@ async function configure(context, profile, create) {
   return profile;
 }
 
+// Apply to the two original targets before the normal target-set draft save.
+function bindWellPumpAutomaticMode(targetSet, profile, {startSceneId, stopSceneId, sourceGeneration, automaticValue}) {
+  const {auto, high} = profile.signals;
+  if (targetSet.schemaVersion !== 1 || !identifier(profile.pumpEquipmentId) ||
+      ![startSceneId, stopSceneId, auto?.pointId, auto?.bindingId, high?.pointId, high?.bindingId].every(identifier) ||
+      startSceneId === stopSceneId || auto.pointId === high.pointId || auto.bindingId === high.bindingId ||
+      typeof sourceGeneration !== "string" || !/^[1-9][0-9]{0,19}$/.test(sourceGeneration) || typeof automaticValue !== "boolean")
+    throw new Error("请选择原有的高水位启停场景，并指定泵柜自动档的独立反馈、来源代次和允许值。");
+  const permit = {role:"permit", pointId:auto.pointId, bindingId:auto.bindingId,
+    sourceGeneration, expectedValue:automaticValue, automaticOnly:true};
+  const selected = new Set();
+  for (const [sceneId,action,value] of [[startSceneId,"start","true"],[stopSceneId,"stop","false"]]) {
+    const scene = targetSet.scenes.find(s => s.sceneId === sceneId);
+    const t = scene?.trigger;
+    const target = targetSet.targets.find(item => item.targetId === scene?.steps[0]?.targetId);
+    if (!t || t.kind !== "pointBoolean" || t.pointId !== high.pointId || t.bindingId !== high.bindingId || t.value !== value ||
+        scene.steps.length !== 1 || target?.action !== action || target.nodeId !== t.nodeId ||
+        target.equipmentId !== profile.pumpEquipmentId || target.executionMode !== "protocol" || !target.feedback ||
+        !["remote","maintenance","fault"].every(role => target.permissives?.some(p => p.role === role)))
+      throw new Error("水位开关、泵的启停目标、反馈或闭锁条件不匹配：" + sceneId);
+    selected.add(target.targetId);
+  }
+  if (targetSet.scenes.some(s => s.trigger && ![startSceneId,stopSceneId].includes(s.sceneId) && s.steps.some(step => selected.has(step.targetId))))
+    throw new Error("此泵的目标同时用于其他自动场景，请先核对这些场景的运行方式许可。");
+  return {...targetSet, targets:targetSet.targets.map(target => {
+    if (!selected.has(target.targetId)) return target;
+    const existing = target.permissives.find(p => p.role === "permit" || p.pointId === auto.pointId || p.bindingId === auto.bindingId);
+    if (!existing) return {...target,permissives:[...target.permissives,permit]};
+    if (!isDeepStrictEqual(existing,permit)) throw new Error("泵控制目标已有不同的运行许可：" + target.targetId);
+    return target;
+  })};
+}
+
 module.exports = {
+  bindWellPumpAutomaticMode,
   provisionSimulatedWaterSignals: context => configure(context, simulation, true),
   configureWaterSignalAlarms: context => configure(context, context.profile, false)
 };

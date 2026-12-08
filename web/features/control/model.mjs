@@ -53,7 +53,9 @@ export function validateTarget(target){
     const values=target.permissives;
     if(!Array.isArray(values)||values.length>4||values.length&&!validId(target.equipmentId)
       ||new Set(values.map(p=>p?.role)).size!==values.length||new Set(values.map(p=>p?.pointId)).size!==values.length
-      ||values.some(p=>!exactKeys(p,['role','pointId','bindingId','sourceGeneration','expectedValue'])||!Object.hasOwn(permissiveLabels,p.role)||!validId(p.pointId)||!validId(p.bindingId)||!validVersion(p.sourceGeneration)||p.sourceGeneration==='0'||typeof p.expectedValue!=='boolean'))return ['控制许可条件必须绑定设备，角色和点位不可重复，且只接受明确的布尔允许值。'];
+      ||values.some(p=>!exactKeys(p,['role','pointId','bindingId','sourceGeneration','expectedValue'],['automaticOnly'])
+        ||(Object.hasOwn(p,'automaticOnly')&&(p.automaticOnly!==true||p.role!=='permit'))
+        ||!Object.hasOwn(permissiveLabels,p.role)||!validId(p.pointId)||!validId(p.bindingId)||!validVersion(p.sourceGeneration)||p.sourceGeneration==='0'||typeof p.expectedValue!=='boolean'))return ['控制许可条件必须绑定设备，角色和点位不可重复，且只接受明确的布尔允许值。'];
   }
   if(['targetId','nodeId','pointId','targetBindingId','configRevision'].some(field=>!validId(target[field])) || !validVersion(target.sourceGeneration) || target.sourceGeneration==='0' || !(target.equipmentId==='' || validId(target.equipmentId)))return ['目标、设备、点位、绑定、版本或来源代次无效。'];
   if(!Object.hasOwn(actionLabels,target.action) || !Object.hasOwn(parameterLabels,target.parameterType) || !['simulation','protocol'].includes(target.executionMode) || typeof target.enabled!=='boolean' || typeof target.approvalRequired!=='boolean')return ['控制动作、参数类型、模式或策略无效。'];

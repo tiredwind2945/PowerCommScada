@@ -38,6 +38,16 @@ python3 tests/acceptance/run_control_loop.py --build-dir .build/linux --drainage
 
 2026-12-02 的隔离模拟中，两类故障分别导致运行泵停机，每类告警各发生和恢复两次。两种恢复顺序下，只要仍有一路故障，远方启停目标均返回 `CONTROL_FAULT_BLOCKED`。整段工况共记录 6 次本地动作、6 次独立运行触点变化，中心命令和 IEC 104 控制帧均为 0。[泵故障模拟记录](../../docs/verification/evidence/auxiliary-pump-faults-20261202/evidence.json)
 
+### 泵柜手动与自动切换
+
+```bash
+python3 tests/acceptance/run_control_loop.py --build-dir .build/linux --drainage-pump /tmp/well-pump-mode.json --well-pump-mode
+```
+
+工况分别操作就地／远方和手动／自动两个触点，在持续高水位时切档并重报同一水位。场景读取远方手动档的自动拒绝审计，使用操作员账号通过原目标发起启停，再以新的水位开关变化触发远方自动启停。每条远方命令都核对原命令、IEC 104 选择／执行帧和独立运行触点。
+
+2026-12-02 的运行中，远方手动档共记录 4 次自动申请被档位许可拒绝。就地自动、远方人工和远方自动各完成一轮启停，共收到 6 次独立反馈。4 条远方命令对应 8 个选择／执行帧。[档位切换模拟记录](../../docs/verification/evidence/auxiliary-pump-mode-20261202/evidence.json)
+
 ### 同一口井的毫米液位告警
 
 ```bash

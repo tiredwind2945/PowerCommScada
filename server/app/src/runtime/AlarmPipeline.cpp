@@ -721,6 +721,8 @@ void AlarmPipeline::drain()
                                 const auto &rule = machine.rule();
                                 AutomationGate gate{QString::fromLatin1(alarm::alarmRuleFingerprint(rule)), machine.state().shelving,
                                     alarm::AlarmInhibitionStatus::Allowed, {}, bool(rule.inhibition)};
+                                if (machine.state().active && machine.state().synchronized && !machine.state().indeterminate)
+                                    gate.activeOccurrence = machine.state().occurrenceId;
                                 gate.points.insert(rule.pointId);
                                 for(const auto &ref:alarm::alarmRuleReferences(rule))gate.points.insert(ref.pointId);
                                 const auto coverage=m_state.coveragePlans.value(rule.projectId+QChar(0x1f)+rule.nodeId);
@@ -788,6 +790,14 @@ void AlarmPipeline::drain()
 QString AlarmPipeline::automationPermit(const alarm::AlarmTransition &transition) const
 {
     QMutexLocker lock(&m_mutex);
+    return automationPermitLocked(transition);
+}
+QString AlarmPipeline::activeAutomationPermit(const alarm::AlarmTransition &transition) const
+{
+    QMutexLocker lock(&m_mutex);
+    const auto gate = m_automationGates.constFind(transition.projectId+"/"+transition.configRevision+"/"+transition.ruleId);
+    if (gate == m_automationGates.cend() || transition.occurrenceId.isEmpty()
+        || gate->activeOccurrence != transition.occurrenceId) return {};
     return automationPermitLocked(transition);
 }
 QSet<realtime::PointDependencySource> AlarmPipeline::automationDependencies(const alarm::AlarmTransition &transition,QStringView permit) const

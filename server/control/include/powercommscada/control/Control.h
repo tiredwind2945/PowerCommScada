@@ -40,6 +40,7 @@ struct ControlPermissive {
     QString nodeId;
     std::optional<ControlPredicate> predicate;
     int maximumAgeMillis=0;
+    bool automaticOnly = false;
 };
 
 struct ControlFeedback {

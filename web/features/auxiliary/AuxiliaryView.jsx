@@ -37,6 +37,7 @@ export function AuxiliaryView(props){
   const alarmBaseline=useRef(null);
   const locationCatalog=useRef(null),onLocationCatalog=useRef(catalog=>{locationCatalog.current=catalog;setCatalog(catalog);page.current?.setLocationCatalog(catalog);});
   const active=props.controlContext?.visible&&!props.preview;
+  const patrolAccess=active&&props.controlContext.actorUserId?{actorUserId:props.controlContext.actorUserId,csrfToken:props.controlContext.csrfToken}:null;
   const requested=props.controlContext?.alarmLocation;
   useEffect(()=>{
     if(!active){setAlarmTarget(null);return;}
@@ -103,7 +104,7 @@ export function AuxiliaryView(props){
     {targets.linkage&&props.controlContext&&createPortal(<ControlRuntime linkage sceneId={targets.context.sceneReference?.sceneId} sceneEquipmentIds={targets.context.sceneReference?.equipmentIds} context={{...props.controlContext,visible:!!props.controlContext.visible&&!props.preview,preview:props.preview,revisionId:props.revisionId}}/>,targets.linkage)}
     {targets.control&&eventDevice&&props.controlContext&&createPortal(<ControlRuntime key={JSON.stringify([props.directory.projectId,props.revisionId,eventDevice.equipmentId])} equipmentId={eventDevice.equipmentId} intent={targets.context.controlIntent} context={{...props.controlContext,visible:!!props.controlContext.visible&&!props.preview,preview:props.preview,revisionId:props.revisionId}}/>,targets.control)}
     {targets.events&&eventDevice&&createPortal(<React.Fragment key={JSON.stringify([props.directory.projectId,props.revisionId,eventDevice.equipmentId,props.refreshVersion])}>
-      <EquipmentMonitoringLinks device={eventDevice} models={drawerModels} stationModules={snapshot.sites[eventDevice.stationId]?.modules} projectId={props.directory.projectId} revisionId={props.revisionId} preview={props.preview} request={targets.context.drawerLinkedRequest} initiallyOpen={targets.context.drawerLinkedOpen} initialPage={targets.context.drawerLinkedPage} returnContext={{sourceId:targets.context.drawerReturnEquipmentId,targetId:eventDevice.equipmentId}} onReturn={returnFromRelated.current} onPoints={onLinkedPoints.current} onOpenDevice={openRelatedDevice.current} alarmReady={snapshot.alarmReady} alarmUncertain={snapshot.alarmUncertain}/>
+      <EquipmentMonitoringLinks device={eventDevice} models={drawerModels} stationModules={snapshot.sites[eventDevice.stationId]?.modules} projectId={props.directory.projectId} revisionId={props.revisionId} preview={props.preview} request={targets.context.drawerLinkedRequest} initiallyOpen={targets.context.drawerLinkedOpen} initialPage={targets.context.drawerLinkedPage} returnContext={{sourceId:targets.context.drawerReturnEquipmentId,targetId:eventDevice.equipmentId}} onReturn={returnFromRelated.current} onPoints={onLinkedPoints.current} onOpenDevice={openRelatedDevice.current} alarmReady={snapshot.alarmReady} alarmUncertain={snapshot.alarmUncertain} patrolAccess={patrolAccess} onSessionExpired={props.onSessionExpired}/>
       <EquipmentRecords device={eventDevice} projectId={props.directory.projectId} revisionId={props.revisionId} preview={props.preview} onSessionExpired={props.onSessionExpired}/>
     </React.Fragment>,targets.events)}
   </>;
