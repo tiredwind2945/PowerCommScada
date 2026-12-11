@@ -101,8 +101,33 @@ public:
     };
 
     Impl(PublicationTaskRepositoryFactory repositoryFactory,
-         PublicationPreparationPolicy workerPolicy)
-        : factory(std::move(repositoryFactory)), policy(workerPolicy) {}
+         PublicationPreparationPolicy workerPolicy, unsigned long idleTimeout)
+        : factory(std::move(repositoryFactory)), policy(std::move(workerPolicy)),
+          idleTimeoutMilliseconds(idleTimeout) {}
+
+    static void addUnavailableResult(const Pending &item)
+    {
+        if (item.kind == Pending::Kind::Authorize)
+            item.authorizationCompletion->addResult(unavailable<AuthorizedPublicationSource>());
+        else if (item.kind == Pending::Kind::Find)
+            item.lookupCompletion->addResult(unavailable<std::optional<PublicationTask>>());
+        else if (item.kind == Pending::Kind::PublicationSource)
+            item.sourceCompletion->addResult(unavailable<PublicationSourceSummary>());
+        else
+            item.transitionCompletion->addResult(unavailable<PublicationTask>());
+    }
+
+    static void finish(const Pending &item)
+    {
+        if (item.kind == Pending::Kind::Authorize)
+            item.authorizationCompletion->finish();
+        else if (item.kind == Pending::Kind::Find)
+            item.lookupCompletion->finish();
+        else if (item.kind == Pending::Kind::PublicationSource)
+            item.sourceCompletion->finish();
+        else
+            item.transitionCompletion->finish();
+    }
 
     bool validPolicy() const
     {
@@ -196,16 +221,25 @@ public:
         // Explicit partition dispatch/reconciliation owns its own opt-in,
         // sharing the creation controller when both paths are configured.
         const auto bundleBudget = policy.bundleBudget;
-        PublicationPreparationGate gate(*repository, policy.enableBundleDispatch,
-                                         bundleBudget.get());
+        const auto makeGate = [&] {
+            return PublicationPreparationGate(*repository, policy.enableBundleDispatch,
+                                              bundleBudget.get());
+        };
         for (;;) {
             Pending item;
             bool hasItem = false;
             std::deque<Pending> rejected;
             {
                 QMutexLocker locker(&mutex);
-                while (state == State::Running && pending.empty())
-                    workAvailable.wait(&mutex);
+                while (state == State::Running && pending.empty()) {
+                    if (!repository || !idleTimeoutMilliseconds) {
+                        workAvailable.wait(&mutex);
+                    } else if (!workAvailable.wait(&mutex, idleTimeoutMilliseconds)) {
+                        locker.unlock();
+                        repository.reset();
+                        locker.relock();
+                    }
+                }
                 if (state != State::Running) {
                     rejected.swap(pending);
                     inFlight -= static_cast<qsizetype>(rejected.size());
@@ -216,29 +250,18 @@ public:
                     hasItem = true;
                 }
             }
-            for (auto &entry : rejected) {
-                if (entry.kind == Pending::Kind::Authorize) {
-                    entry.authorizationCompletion->addResult(
-                        unavailable<AuthorizedPublicationSource>());
-                    entry.authorizationCompletion->finish();
-                } else if (entry.kind == Pending::Kind::Find) {
-                    entry.lookupCompletion->addResult(
-                        unavailable<std::optional<PublicationTask>>());
-                    entry.lookupCompletion->finish();
-                } else if (entry.kind == Pending::Kind::PublicationSource) {
-                    entry.sourceCompletion->addResult(
-                        unavailable<PublicationSourceSummary>());
-                    entry.sourceCompletion->finish();
-                } else {
-                    entry.transitionCompletion->addResult(
-                        unavailable<PublicationTask>());
-                    entry.transitionCompletion->finish();
-                }
+            for (const auto &entry : rejected) {
+                addUnavailableResult(entry);
+                finish(entry);
             }
             if (!hasItem) break;
             try {
-                if (item.kind == Pending::Kind::Authorize)
-                    item.authorizationCompletion->addResult(gate.authorize(
+                // A reconnect opens only the repository. Recovery is a startup operation.
+                if (!repository) repository = factory(&factoryError);
+                if (!repository)
+                    addUnavailableResult(item);
+                else if (item.kind == Pending::Kind::Authorize)
+                    item.authorizationCompletion->addResult(makeGate().authorize(
                         item.publicationId, item.session, item.admittedSession,
                         item.admittedCapabilities, QDateTime::currentDateTimeUtc(),
                         item.expectedStatus, item.retained ? &*item.retained : nullptr));
@@ -253,7 +276,7 @@ public:
                         item.publicationId, item.expectedStatus, item.nextStatus,
                         item.expectedTaskRowVersion));
                 else if (item.kind == Pending::Kind::Reconcile) {
-                    auto authorized = gate.authorize(item.publicationId, item.session,
+                    auto authorized = makeGate().authorize(item.publicationId, item.session,
                         item.admittedSession, item.admittedCapabilities, QDateTime::currentDateTimeUtc(),
                         PublicationTaskStatus::ActualUnknown);
                     // Source loading may block on SQL; freshness is checked at the commit boundary.
@@ -308,41 +331,10 @@ public:
                         repository->commitAppliedSingleNode(
                             item.publicationId, item.expectedTaskRowVersion,
                             item.expectedProjectRowVersion, item.actualRevisionId));
-            } catch (const std::exception &) {
-                if (item.kind == Pending::Kind::Authorize)
-                    item.authorizationCompletion->addResult(
-                        unavailable<AuthorizedPublicationSource>());
-                else if (item.kind == Pending::Kind::Find)
-                    item.lookupCompletion->addResult(
-                        unavailable<std::optional<PublicationTask>>());
-                else if (item.kind == Pending::Kind::PublicationSource)
-                    item.sourceCompletion->addResult(
-                        unavailable<PublicationSourceSummary>());
-                else
-                    item.transitionCompletion->addResult(
-                        unavailable<PublicationTask>());
             } catch (...) {
-                if (item.kind == Pending::Kind::Authorize)
-                    item.authorizationCompletion->addResult(
-                        unavailable<AuthorizedPublicationSource>());
-                else if (item.kind == Pending::Kind::Find)
-                    item.lookupCompletion->addResult(
-                        unavailable<std::optional<PublicationTask>>());
-                else if (item.kind == Pending::Kind::PublicationSource)
-                    item.sourceCompletion->addResult(
-                        unavailable<PublicationSourceSummary>());
-                else
-                    item.transitionCompletion->addResult(
-                        unavailable<PublicationTask>());
+                addUnavailableResult(item);
             }
-            if (item.kind == Pending::Kind::Authorize)
-                item.authorizationCompletion->finish();
-            else if (item.kind == Pending::Kind::Find)
-                item.lookupCompletion->finish();
-            else if (item.kind == Pending::Kind::PublicationSource)
-                item.sourceCompletion->finish();
-            else
-                item.transitionCompletion->finish();
+            finish(item);
             {
                 QMutexLocker locker(&mutex);
                 --inFlight;
@@ -356,6 +348,7 @@ public:
 
     PublicationTaskRepositoryFactory factory;
     PublicationPreparationPolicy policy;
+    const unsigned long idleTimeoutMilliseconds;
     mutable QMutex mutex;
     QWaitCondition initialized;
     QWaitCondition workAvailable;
@@ -373,7 +366,13 @@ public:
 
 BoundedPublicationPreparationWorker::BoundedPublicationPreparationWorker(
     PublicationTaskRepositoryFactory factory, PublicationPreparationPolicy policy)
-    : m_impl(std::make_unique<Impl>(std::move(factory), policy)) {}
+    : BoundedPublicationPreparationWorker(std::move(factory), std::move(policy), 0) {}
+
+BoundedPublicationPreparationWorker::BoundedPublicationPreparationWorker(
+    PublicationTaskRepositoryFactory factory, PublicationPreparationPolicy policy,
+    unsigned long idleTimeoutMilliseconds)
+    : m_impl(std::make_unique<Impl>(std::move(factory), std::move(policy),
+                                    idleTimeoutMilliseconds)) {}
 
 BoundedPublicationPreparationWorker::~BoundedPublicationPreparationWorker()
 {

@@ -456,6 +456,7 @@ std::unique_ptr<project::BoundedDraftArtifactWorker> createMySqlDraftArtifactWor
     std::shared_ptr<const ISecretProvider> secrets,
     std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> budget)
 {
+    constexpr unsigned long idleTimeoutMilliseconds = 60000;
     return std::make_unique<project::BoundedDraftArtifactWorker>(
         [settings, secrets = std::move(secrets), budget = std::move(budget)](QString *error)
             -> std::unique_ptr<project::IDraftArtifactOperations> {
@@ -507,7 +508,7 @@ std::unique_ptr<project::BoundedDraftArtifactWorker> createMySqlDraftArtifactWor
             return std::make_unique<MySqlDraftArtifactOperations>(
                 projects.takeValue(), revisions.takeValue(), artifacts.takeValue(),
                 channels.takeValue(), points.takeValue(), budget);
-        });
+        }, idleTimeoutMilliseconds);
 }
 
 } // namespace powercommscada::app

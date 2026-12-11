@@ -106,6 +106,10 @@ public:
     explicit BoundedPublicationPreparationWorker(
         PublicationTaskRepositoryFactory factory,
         PublicationPreparationPolicy policy = {});
+    BoundedPublicationPreparationWorker(
+        PublicationTaskRepositoryFactory factory,
+        PublicationPreparationPolicy policy,
+        unsigned long idleTimeoutMilliseconds);
     ~BoundedPublicationPreparationWorker();
     BoundedPublicationPreparationWorker(const BoundedPublicationPreparationWorker &) = delete;
     BoundedPublicationPreparationWorker &operator=(

@@ -31,11 +31,11 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
   if (!id(projectId)) throw Error('工程标识无效。');
   const journal=createConfigurationJournal({key:`powercomm.configuration:engineering:${actorUserId}:${projectId}`,scope:`engineering:${actorUserId}:${projectId}`,...journalOptions});
   const request = createScadaRequester(fetchImpl,{timeoutMs:240000});
-  // Import checks have no persistent receipt to recover. Keep their bounded
-  // wait independent of the longer save/generation/publication timeout.
-  const pointFileRequest = createScadaRequester(fetchImpl);
+  // Interactive reads and import checks do not reconcile a write receipt.
+  const shortRequest = createScadaRequester(fetchImpl,{retryBusyReads:true});
   const check = result => {if (!isCurrent()) throw new ScadaApiError(0,'工程或会话已切换。');if (result?.schemaVersion !== '1' || result.projectId !== projectId) throw invalidSetupResponse('工程响应无法核验。');return result;};
-  const get = (path, query, missing=false) => recoverPublicationRead(async()=>check(await request('/api/v1/engineering/' + path + '?' + new URLSearchParams({projectId,...query}))),{current:isCurrent,missing,onRetry:onRecovery});
+  const url = (path, query) => '/api/v1/engineering/' + path + '?' + new URLSearchParams({projectId,...query});
+  const get = (path, query, missing=false) => recoverPublicationRead(async()=>check(await request(url(path,query))),{current:isCurrent,missing,onRetry:onRecovery});
   const receipt = (r, fields, action) => {check(r);if(r.operationId!==fields.operationId || r.revisionId!==fields.revisionId || r.action!==action || !version(r.setupRowVersion) || !version(r.revisionRowVersion) || r.setupRowVersion==='0' || r.revisionRowVersion==='0')throw invalidSetupResponse('保存凭证无法核验。');return r;};
   async function write(action, fields) {
     if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
@@ -77,7 +77,13 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       if(!retain)journal.clear(record);return result;
     }),
     acknowledgeOperation:result=>journal.lock(()=>{const record=journal.read();if(!record)throw Error('原操作记录已变化。');receipt(result,record.ref,record.action);journal.clear(record);}),
-    read: async revisionId => {const r=await get('setup',{revisionId});if(r.revisionId!==revisionId || !version(r.revisionRowVersion)||!version(r.setupRowVersion)||!Array.isArray(r.nodeIds)||!r.nodeIds.every(id))throw invalidSetupResponse('工程版本或节点目录无法核验。');return r;},
+    read: async (revisionId, signal) => {
+      if (!isCurrent()) throw new ScadaApiError(0,'工程或会话已切换。');
+      const r=signal?check(await shortRequest(url('setup',{revisionId}),{signal})):await get('setup',{revisionId});
+      if(r.revisionId!==revisionId||!version(r.revisionRowVersion)||!version(r.setupRowVersion)||!Array.isArray(r.nodeIds)||!r.nodeIds.every(id))
+        throw invalidSetupResponse('工程版本或节点目录无法核验。');
+      return r;
+    },
     stateDefaultsPage: async (fields,signal) => {
       if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
       const query={...fields,projectId,channelId:fields.channelId||'',category:fields.category||'',text:(fields.text||'').trim(),expectedPreviewSha256:fields.expectedPreviewSha256||''};
@@ -109,7 +115,7 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
     initialize: fields => write('initialize',fields), save: fields => write('save',fields), generate: fields => write('generate',fields),
     checkPointFile: async ({channelId,file}) => {
       if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
-      const r=check(await pointFileRequest('/api/v1/engineering/check-point-file?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,channelId,file})}));
+      const r=check(await shortRequest(url('check-point-file'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,channelId,file})}));
       if(!validPointFileCheck(r,{channelId,file}))throw invalidSetupResponse('点表检查结果无法核验，请重新选择文件。');
       return r;
     },

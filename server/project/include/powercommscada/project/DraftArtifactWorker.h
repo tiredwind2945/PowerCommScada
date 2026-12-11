@@ -195,6 +195,8 @@ class BoundedDraftArtifactWorker final
 {
 public:
     explicit BoundedDraftArtifactWorker(DraftArtifactOperationsFactory factory);
+    BoundedDraftArtifactWorker(DraftArtifactOperationsFactory factory,
+                               unsigned long idleTimeoutMilliseconds);
     ~BoundedDraftArtifactWorker();
     BoundedDraftArtifactWorker(const BoundedDraftArtifactWorker &) = delete;
     BoundedDraftArtifactWorker &operator=(const BoundedDraftArtifactWorker &) = delete;

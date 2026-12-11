@@ -122,7 +122,9 @@ export function ProjectSetup({context}) {
   const sharedAcquisition = !!business && !context.auxiliarySetup;
   const backupOnly = !!context.backupOnly;
   const [loaded,setLoaded]=useState(null),[input,setInput]=useState(null),[scheme,setScheme]=useState(business),[name,setName]=useState(context.project?.name||'');
-  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false),[dirty,setDirty]=useState(false),[uncertain,setUncertain]=useState(false);
+  const [working,setBusy]=useState(false),[readingSetup,setReadingSetup]=useState(false);
+  const [message,setMessage]=useState(''),[failure,setFailure]=useState(false),[dirty,setDirty]=useState(false),[uncertain,setUncertain]=useState(false);
+  const busy=working||readingSetup;
   const [setupReadFailure,setSetupReadFailure]=useState(false);
   const [localRuntime,setLocalRuntime]=useState(null);
   const [configurationRecovery,setConfigurationRecovery]=useState([]),[recoveryError,setRecoveryError]=useState('');
@@ -173,23 +175,29 @@ export function ProjectSetup({context}) {
   const pendingQuickSource=useRef(null);if(!pendingQuickSource.current)pendingQuickSource.current=newQuickSource();
   const sourceRefs=useRef(new Map());
   const callbacks=useRef(context),current=useRef(true),serial=useRef(0),revision=useRef(''),snapshot=useRef(null),inputRef=useRef(null),busyRef=useRef(false);
+  const setupRead=useRef(null);
   callbacks.current=context;snapshot.current=loaded;inputRef.current=input;
-  useEffect(()=>()=>{current.current=false;serial.current++;},[]);
+  useEffect(()=>()=>{current.current=false;serial.current++;setupRead.current?.abort();},[]);
   const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(current.current)setMessage('正在核对本次保存结果，请稍候…');}}):createSetupClient({actorUserId:context.actorUserId,projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.actorUserId,context.localForward]);
-  useEffect(()=>{callbacks.current.onPendingChange?.(stationPending||busy||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen||rebuildPending);},[stationPending,busy,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen,rebuildPending]);
+  useEffect(()=>{callbacks.current.onPendingChange?.(stationPending||working||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen||rebuildPending);},[stationPending,working,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen,rebuildPending]);
   useEffect(()=>{
     setPointPage(false);
     setPointEditing(false);if(resumeSetupSection.current!=='points')setPointChannel('');setStatePage(false);setStatePageDirty(false);
     setAuxiliaryPage(false);setChannelEditor(null);setChannelRemoval(null);setBatchImport(false);
   },[context.revisionId,context.project?.projectId,context.epoch]);
   async function load(id=context.revisionId,{preserveMessage=false}={}){
-    if(!client||!id||busyRef.current)return;
-    busyRef.current=true;setBusy(true);setSetupReadFailure(false);const token=++serial.current;
-    try {const result=await client.read(id);if(!current.current||token!==serial.current)return;
-      const sameRevision=revision.current===id;revision.current=id;setLoaded(result);setName(result.projectName);setScheme(result.setup?.scheme||business);setInput(editable(result.setup));setPlan(null);setImportEvidence([]);setImportWarnings(previous=>sameRevision?previous.filter(entry=>result.setup?.sources?.some(source=>source.files.some(file=>file.fileId===entry.fileId&&warningSignature(file)===entry.signature))):[]);setImportNotice(null);setDirty(false);setUncertain(false);setPreview(result.generationInputCurrent??result.generationCurrent);callbacks.current.onSetupRead?.({revisionId:id,generated:result.generationInputCurrent??result.generationCurrent,screenCount:result.screenCount});if(!preserveMessage){setFailure(false);setMessage('');}if(!forwardOnly&&(!context.buildPath||context.auxiliarySetup)&&(result.generationInputCurrent??result.generationCurrent))await loadScenes(id);return result;
-    }catch(error){if(current.current&&token===serial.current){setSetupReadFailure(true);errorMessage(error);}}finally{if(current.current&&token===serial.current){busyRef.current=false;setBusy(false);}}
+    if(!client||!id||(busyRef.current&&!setupRead.current))return;
+    setupRead.current?.abort();
+    const read=new AbortController(),token=++serial.current;
+    setupRead.current=read;busyRef.current=true;setReadingSetup(true);setSetupReadFailure(false);
+    const active=()=>current.current&&token===serial.current;
+    try {const result=await client.read(id,read.signal);if(!active())return;
+      const sameRevision=revision.current===id;revision.current=id;setLoaded(result);setName(result.projectName);setScheme(result.setup?.scheme||business);setInput(editable(result.setup));setPlan(null);setImportEvidence([]);setImportWarnings(previous=>sameRevision?previous.filter(entry=>result.setup?.sources?.some(source=>source.files.some(file=>file.fileId===entry.fileId&&warningSignature(file)===entry.signature))):[]);setImportNotice(null);setDirty(false);setUncertain(false);setPreview(result.generationInputCurrent??result.generationCurrent);callbacks.current.onSetupRead?.({revisionId:id,generated:result.generationInputCurrent??result.generationCurrent,screenCount:result.screenCount});if(!preserveMessage){setFailure(false);setMessage('');}
+      if(!sharedAcquisition&&!forwardOnly&&(!context.buildPath||context.auxiliarySetup)&&(result.generationInputCurrent??result.generationCurrent))await loadScenes(id,read.signal);
+      return result;
+    }catch(error){if(active()){setSetupReadFailure(true);errorMessage(error);}}finally{if(active()){setupRead.current=null;busyRef.current=false;setReadingSetup(false);}}
   }
-  useEffect(()=>{if(context.revisionId&&context.revisionId!==revision.current)void load(context.revisionId);},[context.revisionId,client]);
+  useEffect(()=>{if(context.visible&&context.revisionId&&context.revisionId!==revision.current)void load(context.revisionId);},[context.visible,context.revisionId,client]);
   useEffect(()=>{
     if(!publishedRevision)return;
     const projectId=context.project.projectId,abort=new AbortController();
@@ -199,7 +207,7 @@ export function ProjectSetup({context}) {
       try {
         const {channels,revisionRowVersion}=await publishedClient.read({limit:1},abort.signal);
         if(abort.signal.aborted)return;
-        const setup=await client.read(publishedRevision).catch(error=>{if(error.status===401)throw error;return null;});
+        const setup=await client.read(publishedRevision,abort.signal).catch(error=>{if(error.status===401)throw error;return null;});
         if(abort.signal.aborted)return;
         const setupSources=setup?.activeRevisionId===publishedRevision&&setup.revisionRowVersion===revisionRowVersion?setup.setup?.sources||[]:[];
         const byId=new Map(setupSources.map(source=>[source.channelId,source]));
@@ -535,9 +543,9 @@ export function ProjectSetup({context}) {
       if(result.ready)await generate(fields,result);else{setDetails(true);setFailure(true);setMessage(`有 ${result.issueCount} 项需要补充，已定位到相关来源。资料已保存，可稍后继续。`);}}
     catch(error){errorMessage(error);}finally{if(current.current){busyRef.current=false;setBusy(false);}}
   }
-  async function loadScenes(id=revision.current){
-    const sc=(business==='auxiliary'?createAuxiliaryLocationClient:createScreenClient)({projectId:context.project.projectId,revisionId:id});const result=await sc.list(false);if(!current.current)return;setScenes(result.screens);
-    if(result.screens.length){const first=await sc.get(result.screens[0].screenId,false);if(current.current)setScene(first.scene);}
+  async function loadScenes(id=revision.current,signal){
+    const sc=(business==='auxiliary'?createAuxiliaryLocationClient:createScreenClient)({projectId:context.project.projectId,revisionId:id});const result=await sc.list(false,signal);if(!current.current||signal?.aborted)return;setScenes(result.screens);
+    if(result.screens.length){const first=await sc.get(result.screens[0].screenId,false,signal);if(current.current&&!signal?.aborted)setScene(first.scene);}
   }
   async function selectScene(id){if(busyRef.current)return;busyRef.current=true;setBusy(true);try{const result=await createScreenClient({projectId:context.project.projectId,revisionId:revision.current}).get(id,false);if(current.current)setScene(result.scene);}catch(error){errorMessage(error);}finally{busyRef.current=false;setBusy(false);}}
   async function generateLayout(){if(!client||busyRef.current||dirty||uncertain)return;busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在从图纸提取建筑轮廓并生成临时设备位置…');try{
@@ -783,7 +791,7 @@ export function ProjectSetup({context}) {
   if(context.auxiliarySetup&&ready&&!needsDraft&&!preview&&scheme==='auxiliary'&&(!loaded?.setup||loaded.setup.auxiliaryDraft||(!loaded.setup.sources.length&&!loaded.setup.drawings.length&&!loaded.generationCurrent)))return <AuxiliaryCreation context={{...context,setupClient:client,onRecoveryChanged:refreshConfigurationRecovery}} initialState={loaded} onBack={()=>context.onCloseAuxiliary?.()} onPreview={async state=>{await load(state.revisionId);}}/>;
   if(backupOnly)return <section className="project-setup project-setup--central pc-module-page" aria-label={backupTitle}>
     {backupControl||<div className="pc-module-body pc-module-body--inset ps-backup-dialog ps-backup-page">
-      <p role="status">{!supportsProjectBackup?'集控业务暂未开放备份与还原。':context.loading?'正在读取工程…':context.directoryMessage||'当前没有可读取的工程。'}</p>
+      {!context.directoryReadFailed&&<p role="status">{!supportsProjectBackup?'集控业务暂未开放备份与还原。':context.loading?'正在读取工程…':context.directoryMessage||'当前没有可读取的工程。'}</p>}
       {backupNotices}
     </div>}
   </section>;
@@ -903,7 +911,7 @@ export function ProjectSetup({context}) {
       {!sharedAcquisition&&ready&&!(context.singlePage&&needsDraft)&&<>{context.revisionId&&<IconButton label="重新读取已保存资料" icon={<ArrowClockwise size={18}/>} disabled={disabled||dirty||quickForwardPending||receiverPending} help={dirty?'请先处理未保存修改':'重新读取已保存的工程资料'} onClick={()=>void load()}/>}{!context.singlePage&&<button type="button" disabled={disabled||dirty||quickForwardPending||receiverPending||context.setupNavigationLocked} onClick={()=>callbacks.current.onAdvanced?.('acquisition')}>详细配置</button>}{project.activeRevisionId&&context.onRuntime&&<button type="button" disabled={disabled||dirty||quickForwardPending||receiverPending} onClick={()=>callbacks.current.onRuntime?.()}>进入运行监控</button>}</>}
 
     </div>}
-    {!ready?<p role="status">{context.loading?'正在读取工程…':context.directoryMessage||'当前没有可配置的工程，请联系管理员分配工程权限。'}</p>:<>
+    {!ready?!context.directoryReadFailed&&<p role="status">{context.loading?'正在读取工程…':context.directoryMessage||'当前没有可配置的工程，请联系管理员分配工程权限。'}</p>:<>
       {context.projects?.length>1&&<label>当前工程<select value={project.projectId} disabled={disabled||dirty||quickForwardPending||receiverPending} onChange={e=>callbacks.current.onProjectChange?.(e.target.value)}>{context.projects.map(p=><option key={p.projectId} value={p.projectId}>{p.name}</option>)}</select></label>}
       {waitingForDraft?<div className="ps-channel-empty">暂无已发布的工程配置</div>:needsDraft&&sharedAcquisition?<div className="ps-card ps-forward-card">
         <QuickForwardSetup business={business}>

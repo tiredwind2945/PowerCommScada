@@ -25,10 +25,10 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
   const consumed = new WeakSet();
   function current() {if (!isCurrent()) throw new EngineeringFlowError('工程或会话已切换，本次操作已停止。', 0, {stale: true});}
   function progress(message) {current(); onProgress(message);}
-  async function request(path, body) {
+  async function request(path, body, timeoutMs = requestTimeoutMs) {
     current();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetchImpl(path, {method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
         signal: controller.signal, ...(body ? {headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken}, body: JSON.stringify(body)} : {})});
@@ -50,6 +50,9 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     } finally {clearTimeout(timer);}
   }
   function get(path, parameters, attempts=readAttempts) {return recoverPublicationRead(()=>request(path + '?' + new URLSearchParams({projectId, ...parameters})), {current:isCurrent,attempts,wait:recoveryWait,onRetry:()=>progress('服务暂时繁忙，正在自动继续读取本次发布状态…')});}
+  function readDirectory(path, parameters = {}) {
+    return request(path + '?' + new URLSearchParams({projectId, ...parameters}), undefined, Math.min(requestTimeoutMs, 15000));
+  }
   function post(path, fields) {return request(path, {schemaVersion: '1', projectId, ...fields});}
   function draftValid(draft, revisionId) {
     requireValid(draft.status === 'draft' && draft.revisionId === revisionId && validBase(draft.basedOnRevisionId)
@@ -68,7 +71,7 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
   async function listDrafts(beforeRevisionNumber) {
     if(draftJournal.read())await draftJournal.lock(settleDraftCreation);
     if (beforeRevisionNumber) requireValid(validVersion(beforeRevisionNumber));
-    const payload = await get('/api/v1/draft-revisions/list', {limit: '50', ...(beforeRevisionNumber ? {beforeRevisionNumber} : {})});
+    const payload = await readDirectory('/api/v1/draft-revisions/list', {limit:'50', ...(beforeRevisionNumber ? {beforeRevisionNumber} : {})});
     requireValid(validBase(payload.activeRevisionId) && validVersion(payload.projectRowVersion)
       && Array.isArray(payload.drafts) && payload.drafts.length <= 50
       && (payload.nextBeforeRevisionNumber === null || validVersion(payload.nextBeforeRevisionNumber)));
@@ -146,7 +149,7 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
   }
   async function currentTask() {
     let task;
-    try {task = await get('/api/v1/publication-tasks', {});}
+    try {task = await readDirectory('/api/v1/publication-tasks');}
     catch (error) {if (error.status === 404 && error.code === 'PUBLICATION_TASK_NOT_FOUND') return null; throw error;}
     requireValid(validId(task.publicationId) && validId(task.revisionId) && validId(task.nodeId));
     return taskValid(task, task);

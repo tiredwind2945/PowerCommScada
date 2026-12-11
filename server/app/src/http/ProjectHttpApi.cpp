@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QUrlQuery>
 
@@ -18,6 +19,31 @@
 namespace powercommscada::app {
 using namespace session_http;
 namespace {
+
+Q_LOGGING_CATEGORY(projectReadLog, "scada.project.read")
+
+transport::HttpResponse projectReadUnavailable(const transport::HttpRequest &context,
+    const QString &diagnostic, QString code, QString message)
+{
+    static const QRegularExpression pattern(QStringLiteral("\\A[A-Z0-9_:]{1,64}\\z"));
+    qCWarning(projectReadLog).noquote() << code << "diagnostic="
+        << (pattern.match(diagnostic).hasMatch() ? diagnostic : QStringLiteral("UNAVAILABLE"));
+    return publicError(context, 503, std::move(code), std::move(message), true);
+}
+
+transport::HttpResponse draftListUnavailable(const transport::HttpRequest &context,
+    const QString &diagnostic)
+{
+    return projectReadUnavailable(context, diagnostic, QStringLiteral("DRAFT_LIST_UNAVAILABLE"),
+        QStringLiteral("暂时无法读取工程草稿，请稍后重试"));
+}
+
+transport::HttpResponse publicationReadUnavailable(const transport::HttpRequest &context,
+    const QString &diagnostic)
+{
+    return projectReadUnavailable(context, diagnostic, QStringLiteral("PUBLICATION_READ_UNAVAILABLE"),
+        QStringLiteral("暂时无法读取发布任务状态，请稍后重试"));
+}
 
 QString draftModelFailureMessage(QStringView diagnostic)
 {
@@ -1148,11 +1174,12 @@ QFuture<transport::HttpResponse> ProjectHttpApi::publicationTask(
                     QStringLiteral("PUBLICATION_ACCESS_DENIED"),
                     QStringLiteral("无权读取该工程发布任务")));
             if (!publications)
-                return ready(unavailableResponse(context, false));
+                return ready(publicationReadUnavailable(context, QStringLiteral("PUBLICATION_WORKER_MISSING")));
             auto lookup = publications->submitFind(query.second, query.first);
             if (!lookup.accepted())
-                return ready(unavailableResponse(context,
-                    lookup.status == project::PublicationPreparationSubmitStatus::CapacityExceeded));
+                return ready(publicationReadUnavailable(context,
+                    lookup.status == project::PublicationPreparationSubmitStatus::CapacityExceeded
+                        ? QStringLiteral("PUBLICATION_WORKER_CAPACITY") : QStringLiteral("PUBLICATION_WORKER_NOT_RUNNING")));
             return lookup.result.then(QtFuture::Launch::Sync,
                 [context, projectId = query.first, identities, retainedToken](
                     persistence::DbResult<std::optional<project::PublicationTask>> stored) -> QFuture<transport::HttpResponse> {
@@ -1185,7 +1212,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::publicationTask(
                             return publicError(context, 404,
                                 QStringLiteral("PUBLICATION_TASK_NOT_FOUND"),
                                 QStringLiteral("发布任务不存在"));
-                        return unavailableResponse(context, false);
+                        return publicationReadUnavailable(context, stored.error().diagnosticCode);
                     }
                     if (!stored.value() || stored.value()->projectId != projectId)
                         return publicError(context, 404,
@@ -1193,7 +1220,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::publicationTask(
                             QStringLiteral("发布任务不存在"));
                     const auto &task = *stored.value();
                     if (!project::validatePublicationTask(task))
-                        return unavailableResponse(context, false);
+                        return publicationReadUnavailable(context, QStringLiteral("PUBLICATION_TASK_INVALID"));
                     return publicationTaskResponse(task);
                     });
                 }).unwrap();
@@ -1315,10 +1342,12 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftRevisionList(
                 addClearedCookies(&response);
                 return ready(std::move(response));
             }
-            if (!result.succeeded() || !drafts) return ready(unavailableResponse(context, false));
+            if (!result.succeeded()) return ready(unavailableResponse(context, false));
+            if (!drafts) return ready(draftListUnavailable(context, QStringLiteral("DRAFT_WORKER_MISSING")));
             auto listed = drafts->submitListDrafts(query, std::move(result));
-            if (!listed.accepted()) return ready(unavailableResponse(context,
-                listed.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+            if (!listed.accepted()) return ready(draftListUnavailable(context,
+                listed.status == project::DraftArtifactSubmitStatus::CapacityExceeded
+                    ? QStringLiteral("DRAFT_WORKER_CAPACITY") : QStringLiteral("DRAFT_WORKER_NOT_RUNNING")));
             return listed.result.then(QtFuture::Launch::Sync,
                 [context, query](persistence::DbResult<project::DraftRevisionPage> stored) {
                     if (!stored) {
@@ -1332,7 +1361,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftRevisionList(
                         case persistence::DbErrorCode::Conflict:
                             return publicError(context, 409, QStringLiteral("DRAFT_PROJECT_NOT_EDITABLE"),
                                 QStringLiteral("工程不可编辑或生效基线已变化"));
-                        default: return unavailableResponse(context, false);
+                        default: return draftListUnavailable(context, stored.error().diagnosticCode);
                         }
                     }
                     const auto &page = stored.value();
@@ -1345,7 +1374,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftRevisionList(
                         || (page.nextBeforeRevisionNumber
                             && (page.drafts.size() != query.limit
                                 || page.drafts.last().revisionNumber != page.nextBeforeRevisionNumber)))
-                        return unavailableResponse(context, false);
+                        return draftListUnavailable(context, QStringLiteral("DRAFT_LIST_PAGE_INVALID"));
                     QJsonArray items;
                     quint64 previous = query.beforeRevisionNumber;
                     for (const auto &draft : page.drafts) {
@@ -1357,7 +1386,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftRevisionList(
                             || (previous && draft.revisionNumber >= previous)
                             || draft.changeNote.size() > 500 || !draft.updatedAtUtc.isValid()
                             || draft.updatedAtUtc.timeSpec() != Qt::UTC)
-                            return unavailableResponse(context, false);
+                            return draftListUnavailable(context, QStringLiteral("DRAFT_LIST_ITEM_INVALID"));
                         previous = draft.revisionNumber;
                         items.append(QJsonObject{
                             {QStringLiteral("schemaVersion"), QStringLiteral("1")},

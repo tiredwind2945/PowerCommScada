@@ -30,6 +30,14 @@ template<typename T> persistence::DbResult<T> denied()
         QStringLiteral("DRAFT_ARTIFACT_ACCESS_DENIED"), false});
 }
 
+template<typename T> void finishUnavailable(
+    const std::shared_ptr<QPromise<persistence::DbResult<T>>> &completion)
+{
+    if (!completion) return;
+    completion->addResult(unavailable<T>());
+    completion->finish();
+}
+
 bool authorized(const identity::CurrentSessionResult &current,
                 QStringView projectId, QStringView action)
 {
@@ -87,7 +95,25 @@ public:
         std::shared_ptr<QPromise<persistence::DbResult<std::optional<LogicalPoint>>>> pointFound;
     };
 
-    explicit Impl(DraftArtifactOperationsFactory value) : factory(std::move(value)) {}
+    Impl(DraftArtifactOperationsFactory value, unsigned long idleTimeout)
+        : factory(std::move(value)), idleTimeoutMilliseconds(idleTimeout) {}
+
+    static void reject(const Pending &item)
+    {
+        finishUnavailable(item.versions);
+        finishUnavailable(item.revisionList);
+        finishUnavailable(item.found);
+        finishUnavailable(item.channelFound);
+        finishUnavailable(item.channelList);
+        finishUnavailable(item.channelDeleted);
+        finishUnavailable(item.channelCreated);
+        finishUnavailable(item.pointFound);
+        finishUnavailable(item.pointList);
+        finishUnavailable(item.pointDeleted);
+        finishUnavailable(item.pointCreated);
+        finishUnavailable(item.created);
+        finishUnavailable(item.saved);
+    }
 
     void run() override
     {
@@ -113,13 +139,25 @@ public:
             Pending item;
             {
                 QMutexLocker lock(&mutex);
-                while (!stopping && pending.empty()) work.wait(&mutex);
+                while (!stopping && pending.empty()) {
+                    if (!operations || !idleTimeoutMilliseconds) {
+                        work.wait(&mutex);
+                    } else if (!work.wait(&mutex, idleTimeoutMilliseconds)) {
+                        // Retire idle repositories on their owner thread outside a transaction.
+                        lock.unlock();
+                        operations.reset();
+                        lock.relock();
+                    }
+                }
                 if (stopping) break;
                 item = std::move(pending.front());
                 pending.pop_front();
             }
             try {
-                if (item.versions) {
+                if (!operations) operations = factory(&error);
+                if (!operations) {
+                    reject(item);
+                } else if (item.versions) {
                     item.versions->addResult(authorized(item.session, item.projectId,
                             u"project.edit")
                         ? (item.bundle ? operations->prepareBundle(item.saveRequest, item.session)
@@ -206,46 +244,7 @@ public:
                     item.saved->finish();
                 }
             } catch (...) {
-                if (item.versions) {
-                    item.versions->addResult(unavailable<DraftArtifactVersions>());
-                    item.versions->finish();
-                } else if (item.revisionList) {
-                    item.revisionList->addResult(unavailable<DraftRevisionPage>());
-                    item.revisionList->finish();
-                } else if (item.found) {
-                    item.found->addResult(unavailable<std::optional<ProjectRevision>>());
-                    item.found->finish();
-                } else if (item.channelFound) {
-                    item.channelFound->addResult(unavailable<std::optional<Channel>>());
-                    item.channelFound->finish();
-                } else if (item.channelList) {
-                    item.channelList->addResult(unavailable<DraftChannelPage>());
-                    item.channelList->finish();
-                } else if (item.channelDeleted) {
-                    item.channelDeleted->addResult(unavailable<quint64>());
-                    item.channelDeleted->finish();
-                } else if (item.channelCreated) {
-                    item.channelCreated->addResult(unavailable<Channel>());
-                    item.channelCreated->finish();
-                } else if (item.pointFound) {
-                    item.pointFound->addResult(unavailable<std::optional<LogicalPoint>>());
-                    item.pointFound->finish();
-                } else if (item.pointList) {
-                    item.pointList->addResult(unavailable<DraftPointPage>());
-                    item.pointList->finish();
-                } else if (item.pointDeleted) {
-                    item.pointDeleted->addResult(unavailable<quint64>());
-                    item.pointDeleted->finish();
-                } else if (item.pointCreated) {
-                    item.pointCreated->addResult(unavailable<LogicalPoint>());
-                    item.pointCreated->finish();
-                } else if (item.created) {
-                    item.created->addResult(unavailable<ProjectRevision>());
-                    item.created->finish();
-                } else {
-                    item.saved->addResult(unavailable<NodeRuntimeArtifact>());
-                    item.saved->finish();
-                }
+                reject(item);
             }
             QMutexLocker lock(&mutex);
             --inFlight;
@@ -259,52 +258,12 @@ public:
             inFlight = 0;
             running = false;
         }
-        for (auto &item : rejected) {
-            if (item.versions) {
-                item.versions->addResult(unavailable<DraftArtifactVersions>());
-                item.versions->finish();
-            } else if (item.revisionList) {
-                item.revisionList->addResult(unavailable<DraftRevisionPage>());
-                item.revisionList->finish();
-            } else if (item.found) {
-                item.found->addResult(unavailable<std::optional<ProjectRevision>>());
-                item.found->finish();
-            } else if (item.channelFound) {
-                item.channelFound->addResult(unavailable<std::optional<Channel>>());
-                item.channelFound->finish();
-            } else if (item.channelList) {
-                item.channelList->addResult(unavailable<DraftChannelPage>());
-                item.channelList->finish();
-            } else if (item.channelDeleted) {
-                item.channelDeleted->addResult(unavailable<quint64>());
-                item.channelDeleted->finish();
-            } else if (item.channelCreated) {
-                item.channelCreated->addResult(unavailable<Channel>());
-                item.channelCreated->finish();
-            } else if (item.pointFound) {
-                item.pointFound->addResult(unavailable<std::optional<LogicalPoint>>());
-                item.pointFound->finish();
-            } else if (item.pointList) {
-                item.pointList->addResult(unavailable<DraftPointPage>());
-                item.pointList->finish();
-            } else if (item.pointDeleted) {
-                item.pointDeleted->addResult(unavailable<quint64>());
-                item.pointDeleted->finish();
-            } else if (item.pointCreated) {
-                item.pointCreated->addResult(unavailable<LogicalPoint>());
-                item.pointCreated->finish();
-            } else if (item.created) {
-                item.created->addResult(unavailable<ProjectRevision>());
-                item.created->finish();
-            } else {
-                item.saved->addResult(unavailable<NodeRuntimeArtifact>());
-                item.saved->finish();
-            }
-        }
+        for (const auto &item : rejected) reject(item);
         operations.reset();
     }
 
     DraftArtifactOperationsFactory factory;
+    const unsigned long idleTimeoutMilliseconds;
     QMutex mutex;
     QWaitCondition ready;
     QWaitCondition work;
@@ -321,7 +280,11 @@ public:
 
 BoundedDraftArtifactWorker::BoundedDraftArtifactWorker(
     DraftArtifactOperationsFactory factory)
-    : m_impl(std::make_unique<Impl>(std::move(factory))) {}
+    : BoundedDraftArtifactWorker(std::move(factory), 0) {}
+
+BoundedDraftArtifactWorker::BoundedDraftArtifactWorker(
+    DraftArtifactOperationsFactory factory, unsigned long idleTimeoutMilliseconds)
+    : m_impl(std::make_unique<Impl>(std::move(factory), idleTimeoutMilliseconds)) {}
 
 BoundedDraftArtifactWorker::~BoundedDraftArtifactWorker()
 {

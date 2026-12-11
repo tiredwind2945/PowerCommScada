@@ -44,8 +44,10 @@ createMySqlPublicationPreparationWorker(
     policy.taskCreationBudget = std::make_shared<PowerComm::ForwardWire::RuntimeBundleBudget>(
         PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
     if(partitionBudget){policy.taskCreationBudget=partitionBudget;policy.bundleBudget=partitionBudget;policy.enableBundleDispatch=true;}
+    constexpr unsigned long idleTimeoutMilliseconds = 60000;
     return std::make_unique<project::BoundedPublicationPreparationWorker>(
-        createMySqlPublicationTaskRepositoryFactory(settings,std::move(secrets)),policy);
+        createMySqlPublicationTaskRepositoryFactory(settings,std::move(secrets)),
+        std::move(policy), idleTimeoutMilliseconds);
 }
 project::PublicationTaskRepositoryFactory createMySqlPublicationTaskRepositoryFactory(
     AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets)
