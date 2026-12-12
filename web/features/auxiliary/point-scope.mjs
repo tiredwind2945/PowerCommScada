@@ -24,6 +24,6 @@ export function loadAuxiliaryPointScope({projectId,revisionId,pointIds},callback
       if(!stopped&&error.status===503&&error.code==='AUTH_BUSY'&&retries<2)schedule(500*2**retries++);
     }
   }
-  schedule(150);
+  schedule(30);
   return()=>{stopped=true;controller.abort();if(timer!==null)timers.clearTimeout(timer);timer=null;unsubscribe();};
 }

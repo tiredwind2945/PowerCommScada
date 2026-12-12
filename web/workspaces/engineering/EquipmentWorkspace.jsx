@@ -28,7 +28,7 @@ export function EquipmentWorkspace({context,renderWorkspace}){
   const [page,setPage]=useState(null),[directory,setDirectory]=useState(null),[baseline,setBaseline]=useState(''),[selection,setSelection]=useState(null),[points,setPoints]=useState([]),[pointCursor,setPointCursor]=useState(''),[pointVersion,setPointVersion]=useState('');
   const [pointReview,setPointReview]=useState(null);
   const [reviewingMatchingPoints,setReviewingMatchingPoints]=useState(false);
-  const [busy,setBusy]=useState(false),[conflict,setConflict]=useState(false),[unknown,setUnknown]=useState(()=>readPendingEquipmentOperation(context)),[message,setMessage]=useState(context.business==='central'?'':'选择工程草稿后建立站点与设备。'),[typeChange,setTypeChange]=useState(null);
+  const [busy,setBusy]=useState(false),[conflict,setConflict]=useState(false),[unknown,setUnknown]=useState(()=>readPendingEquipmentOperation(context)),[message,setMessage]=useState(context.business==='central'||context.business==='auxiliary'&&context.revisionId?'':'选择工程草稿后建立站点与设备。'),[typeChange,setTypeChange]=useState(null);
   const [scopeDirty,setScopeDirty]=useState(false);
   const [equipmentSearch,setEquipmentSearch]=useState(''),[managementOpen,setManagementOpen]=useState(false),[loadError,setLoadError]=useState('');
   const central=context.business==='central';

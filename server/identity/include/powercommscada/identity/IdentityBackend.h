@@ -22,6 +22,9 @@ public:
     // Only a successful owner-thread lease query may report its monotonic
     // start time. Returning false forbids continuing the backend operation.
     virtual void setAuthorizationLeaseObservation(std::function<bool(std::int64_t)> observer) { Q_UNUSED(observer); }
+    // If true, the owner already published the SQL observation. Never
+    // overwrite it with an older timestamp from the submitting thread.
+    virtual bool reportsAuthorizationLeaseObservation() const { return false; }
     virtual bool verifyAuthorizationLease() { return true; }
     virtual AuthenticationResult authenticate(AuthenticationRequest request) = 0;
     virtual CurrentSessionResult currentSession(CurrentSessionRequest request) = 0;

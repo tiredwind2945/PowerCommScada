@@ -399,10 +399,10 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
           </tr>;
         })}</tbody>
       </table></div> : <div className="eg-empty" {...typePanel}>
-        <strong>{busy?'正在读取点表':!page?'点表尚未读取':appliedSearch?'未找到匹配点':'暂无点位'}</strong>
+        <strong>{busy||published&&!page&&!failure&&effectiveChannelId?'正在读取点表':!page?'点表尚未读取':appliedSearch?'未找到匹配点':'暂无点位'}</strong>
         {drawer&&!page&&failure&&!busy?<button className="eg-button" type="button" disabled={filtersLocked}
           onClick={()=>void load(false,false,false,effectiveRevisionId,effectiveChannelId,appliedSearch,{refreshKinds:true})}>重新读取</button>
-          :<p>{!page?(published?'请重新读取点表。':'读取当前草稿后维护点表。'):appliedSearch?'调整搜索条件后重试。':published?'当前范围没有已发布的点位。':'可以添加点或导入点表。'}</p>}
+          :<p>{!page?(published?(busy||!failure&&effectiveChannelId?'':'请重新读取点表。'):'读取当前草稿后维护点表。'):appliedSearch?'调整搜索条件后重试。':published?'当前范围没有已发布的点位。':'可以添加点或导入点表。'}</p>}
       </div>}
       <TablePagination pageNumber={page?.pageNumber||1} pageSize={page?.pageSize||pageSize} loading={busy} totalCount={page?.totalCount??null} totalPages={page?.totalPages||1} disabled={!page||!canRead||busy||!!editor||!!deletion||bulkOpen||bulkHistoryOpen||bulkStateOpen} onPage={target=>void load(false,false,false,effectiveRevisionId,effectiveChannelId,appliedSearch,{pageNumber:target,navigation:true})} onPageSize={size=>{setPageSize(size);void load(false,true,false,effectiveRevisionId,effectiveChannelId,appliedSearch,{pageNumber:1,size,navigation:true});}}/>
       <div className="eg-pane-footnote">

@@ -402,7 +402,8 @@ int runInstanceMain(QCoreApplication &app){
     });
     QObject::connect(&platform,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),&app,[&](int,QProcess::ExitStatus){
         if(controlledStop)return;
-        fail(store.read().value("business")=="forward"?"FORWARD_PLATFORM_STOPPED":"MYSQL_PLATFORM_START_FAILED");});
+        fail(store.read().value("business")=="forward"?"FORWARD_PLATFORM_STOPPED":
+             ready?"SCADA_PLATFORM_STOPPED":"MYSQL_PLATFORM_START_FAILED");});
     QObject::connect(&node,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),&app,[&](int,QProcess::ExitStatus){if(!controlledStop)fail("FORWARD_RUNTIME_STOPPED");});
     if(!http.listen(address.toString(),quint16(port),&error)){qCritical("instance HTTP listener unavailable");return 3;}
     if(store.read().value("version")!="0"){transitioning=true;QTimer::singleShot(0,&app,launch);}

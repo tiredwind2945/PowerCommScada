@@ -687,7 +687,22 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     ui?.updateAlarms?.({...commonContext, business:host.context?.business, revisionId: data.alarmRevisionId,
       refreshVersion: data.alarmRefreshVersion, visible:host.path === '/engineering' && !host.hasWorkspace('/ops') && data.view === 'alarms',
       onPendingChange: pending => engineeringPendingChanged(pending, "alarms"), onChanged: revisionId => changed("alarm", revisionId)});
-    ui?.updateForwarding?.({...commonContext, business:host.context?.business, localForward:!!host.context?.localForward, publicationDenied:!!data.flow.publishDenied, runtimeReference:data.runtimeReference,onReturnRuntime:()=>runtime.openProject(projectId), editable:commonContext.editable&&(!singlePageEngineering()||!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="forwarding"&&pending)), actorUserId: host.session?.user?.userId, revisionId: data.forwardingRevisionId,
+    const browseForwarding=host.context?.business==='auxiliary'&&!data.forwardingRevisionId;
+    const canStartForwarding=browseForwarding&&!!canEditProject&&!flowLocked&&!data.pendingEdits&&
+      !data.creatingDraft&&!data.discoveringDrafts&&!data.sealedRevisionId;
+    ui?.updateForwarding?.({...commonContext, browseForwarding,
+      onForwardingEdit:canStartForwarding?intent=>{
+        if(!current()||data.view!=='forwarding'||data.creatingDraft)return;
+        data.forwardingIntent={...intent,projectId};
+        void startSimpleEditing('forwarding').finally(()=>{
+          if(!data.forwardingRevisionId)data.forwardingIntent=null;
+        });
+      }:undefined,
+      takeForwardingIntent:()=>{
+        if(!current()||data.view!=='forwarding'||!data.forwardingRevisionId)return;
+        const intent=data.forwardingIntent;data.forwardingIntent=null;
+        return intent?.projectId===projectId?intent:null;
+      }, business:host.context?.business, localForward:!!host.context?.localForward, publicationDenied:!!data.flow.publishDenied, runtimeReference:data.runtimeReference,onReturnRuntime:()=>runtime.openProject(projectId), editable:(browseForwarding?canStartForwarding:commonContext.editable)&&(!singlePageEngineering()||!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="forwarding"&&pending)), actorUserId: host.session?.user?.userId, revisionId: data.forwardingRevisionId,
       registerLeaveHandler: handler => {if(current())forwardingLeaveHandler=handler;},
       onError:message=>{if(current()&&data.view==='forwarding')showEngineeringError(message);},
       refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding",
@@ -2141,7 +2156,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         void startSimpleEditing(id);
         return;
       }
-      if (id==='forwarding' && !engineering.forwardingRevisionId) {
+      if (id==='forwarding' && host.context?.business!=='auxiliary' && !engineering.forwardingRevisionId) {
         engineering.targetView='forwarding';
         void startSimpleEditing();
         return;
@@ -2365,6 +2380,9 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     const runtimeData=engineering;
     if(host.path==='/engineering'&&host.modules.has('configuration')&&runtimeData.runtimeNavigationPending){
       runtimeData.runtimeNavigationPending=false;
+      if(host.context?.business==='auxiliary'&&runtimeData.targetView==='forwarding'){
+        runtimeData.view='forwarding';renderEngineering();return;
+      }
       const runtimeEpoch=host.epoch;
       void startSimpleEditing().then(()=>{
         if(runtimeEpoch!==host.epoch||runtimeData!==engineering)return;

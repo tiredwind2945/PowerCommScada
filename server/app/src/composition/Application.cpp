@@ -1058,7 +1058,23 @@ void Application::registerRoutes()
     for (const QString &path : m_webShellHttpApi->documentRoutes()) {
         documentPaths.insert(path);
         m_transport->addRoute(QStringLiteral("GET"), path,
-            [this, path](const transport::HttpRequest &) { return m_webShellHttpApi->asset(path); });
+            [this, path](const transport::HttpRequest &request) {
+                // Canonicalize local document navigation before login. Keep API
+                // Origin checks, cookie scope and configured public URLs intact.
+                const auto port = QString::number(m_config.http.port);
+                const auto origin = QStringLiteral("http://127.0.0.1:") + port;
+                if (m_businessProfile.business == "auxiliary" && m_config.http.listenAddress == "127.0.0.1"
+                    && request.headers.value("host").toLower() == "localhost:" + port
+                    && m_config.identity.allowedOrigins.contains(origin)
+                    && !m_config.identity.allowedOrigins.contains("http://localhost:" + port)) {
+                    transport::HttpResponse redirect;
+                    redirect.status = 302;
+                    redirect.headers.append({"Location", (origin + path).toUtf8()});
+                    redirect.headers.append(qMakePair(QByteArray("Cache-Control"), QByteArray("no-store")));
+                    return redirect;
+                }
+                return m_webShellHttpApi->asset(path);
+            });
     }
     const auto webAssets = m_webShellHttpApi->assets();
     for (auto it = webAssets.cbegin(); it != webAssets.cend(); ++it) {

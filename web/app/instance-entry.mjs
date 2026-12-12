@@ -12,6 +12,7 @@ export const instanceMessages = {
   MYSQL_SERVER_PROGRAM_REQUIRED: '本机尚未安装 MySQL 服务程序，请通过安装器补齐运行环境后重试。',
   MANAGED_MYSQL_PREPARATION_FAILED: '业务数据库准备未完成，请检查本机安装日志后重试。',
   MANAGED_MYSQL_START_FAILED: '业务数据库未能启动，请检查本机运行日志后重试。',
+  SCADA_PLATFORM_STOPPED: '中心服务已停止，请检查运行日志并重启服务。',
   MYSQL_PLATFORM_START_FAILED: '平台启动失败，请检查本机数据库、账号、迁移及认证日志后重试。',
   FORWARD_EXECUTABLE_UNAVAILABLE: '缺少采集转发执行程序，请补齐安装后重试。',
   FORWARD_RUNTIME_STOPPED: '采集转发执行程序已停止，请检查运行日志后重试。',

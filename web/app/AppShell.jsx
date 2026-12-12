@@ -1,3 +1,4 @@
+import {readInstanceState,instanceMessages} from './instance-entry.mjs';
 import {StationInitialization} from '../features/project/StationInformation.jsx';
 import {subscribeAuthorityInvalidation} from '../shared/lifecycle/authority-events.mjs';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -206,7 +207,8 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       if (browser.location.pathname !== '/ops') return;
       const entry = browser.history.state;
       if (entry?.auxiliaryRuntimeView?.actorUserId === actorUserId && entry.auxiliaryRuntimeView.view === view) return;
-      browser.history.replaceState({...entry, auxiliaryRuntimeView:{actorUserId, view}}, '');
+      const sameUser=entry?.auxiliaryRuntimeView?.actorUserId===actorUserId;
+      browser.history[sameUser?'pushState':'replaceState']({...entry, auxiliaryRuntimeView:{actorUserId,view}}, '');
     },
   }), [browser]);
   const [selectedBusiness, setSelectedBusiness] = useState(null);
@@ -282,10 +284,24 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
 
   useEffect(() => {
     if (!state.session || !state.context) return undefined;
+    let probe=0;
+    const stopped=instanceMessages.SCADA_PLATFORM_STOPPED;
     const active = createContextRevalidator({client, scope, getSession: () => stateRef.current.session,
       getContext: () => stateRef.current.context, onUnauthorized: expire,
-      onError: () => setContextNotice(contextUnavailableNotice),
-      onVerified: () => setContextNotice(notice => notice === contextUnavailableNotice ? '' : notice),
+      onError: async error => {
+        const current=++probe;
+        if(error.status===404&&registry.hostKind==='scada'){
+          try {
+            const instance=await readInstanceState(transport);
+            if(current!==probe)return;
+            if(instance.phase==='failed'&&instance.code==='SCADA_PLATFORM_STOPPED'){
+              setContextNotice(stopped);return;
+            }
+          } catch {}
+        }
+        if(current===probe)setContextNotice(contextUnavailableNotice);
+      },
+      onVerified: () => {++probe;setContextNotice(notice => [contextUnavailableNotice,stopped].includes(notice) ? '' : notice);},
       onChange: async (context, isCurrent) => {
         const session = registry.authKind === 'sessionCookie' ? await client.restore() : stateRef.current.session;
         if (!isCurrent()) return;
@@ -299,8 +315,8 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     revalidator.current = active;
     const refresh = () => active.refresh();
     const timer = browser.setInterval(refresh, 30000); browser.addEventListener('focus', refresh);
-    return () => {active.close(); revalidator.current = null; browser.clearInterval(timer); browser.removeEventListener('focus', refresh);};
-  }, [state.session, state.context, client, scope, browser, registry.authKind, expire]);
+    return () => {++probe;active.close(); revalidator.current = null; browser.clearInterval(timer); browser.removeEventListener('focus', refresh);};
+  }, [state.session, state.context, client, scope, browser, registry.authKind, expire, transport]);
 
   const route = resolveRoute({registry, session: state.session, context: state.context, selectedWorkspaceId, path});
   useEffect(() => {

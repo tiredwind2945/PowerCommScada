@@ -173,10 +173,14 @@ export function AlarmRuntime({context}) {
   },[page,showingRules,activeRules,publishedStates]);
   const visibleStates=useMemo(()=>{
     const states=filterCurrentAlarmStates(listStates,currentFilters),query=currentSearch.trim().toLocaleLowerCase();
+    const device=context.alarmViewRequest?.device;
+    if(!showingRules && device && query && currentSearch===device.name &&
+      device.projectId===projectId && device.revisionId===page?.configRevision)
+      return states.filter(({rule})=>device.points.includes(rule.pointId));
     return states.filter(({rule,enabled})=>(!showingRules||ruleEnableFilter==='all'||enabled===(ruleEnableFilter==='enabled'))
       &&(!query||[rule.ruleId,rule.pointId,rule.nodeId,rule.channelId,conditionNames[rule.kind],alarmRuleName(rule,ruleLabels)]
         .some(value=>String(value||'').toLocaleLowerCase().includes(query))));
-  },[listStates,currentFilters,currentSearch,showingRules,ruleEnableFilter,ruleLabels]);
+  },[listStates,currentFilters,currentSearch,showingRules,ruleEnableFilter,ruleLabels,context.alarmViewRequest,projectId,page?.configRevision]);
   const statePage=useListPage(visibleStates,JSON.stringify([projectId,page?.configRevision,view,currentFilters,currentSearch,ruleEnableFilter]));
   const batchCandidates=useMemo(()=>showingRules?[]:acknowledgementCandidates(visibleStates),[showingRules,visibleStates]);
   const maintenanceCandidates=visibleStates.filter(record=>record.state && record.rule.sourceKind!=='calculated');
@@ -197,8 +201,10 @@ export function AlarmRuntime({context}) {
   },[context.visible,context.onAlarmRuleViewChanged,showingRules]);
   useEffect(()=>{
     if(!context.alarmViewRequest)return;
-    setCurrentFilters(initialFilters);setCurrentSearch('');setRuleEnableFilter('all');
-    setView(context.alarmViewRequest.rules?ruleStatusView:currentAlarmView);
+    const request=context.alarmViewRequest;
+    setCurrentFilters(request.filters||initialFilters);setCurrentSearch(request.search||'');setRuleEnableFilter('all');
+    setEvents(null);setSelected(null);setShelving(null);
+    setView(request.rules?ruleStatusView:request.history?historyView:currentAlarmView);
   },[context.alarmViewRequest]);
   useEffect(()=>{setPublishedRules(null);setRuleReadError('');},[client]);
   useEffect(()=>{
@@ -272,7 +278,7 @@ export function AlarmRuntime({context}) {
   async function history(rule,next=false){
     if(!next){
       if(showingRules&&configuration&&!configuration.canLeave())return;
-      setEvents(null);setSelected(rule);setShelving(null);setActiveTool('alarm-history-root');setView(historyView);
+      context.onAlarmTab?.('history');setEvents(null);setSelected(rule);setShelving(null);setActiveTool('alarm-history-root');setView(historyView);
     }
     const report=reportTool('history');
     report('');
@@ -432,6 +438,7 @@ export function AlarmRuntime({context}) {
     if(next===view)return;
     if(showingRules && configuration && !configuration.canLeave())return;
     setShelving(null);setEvents(null);setSelected(null);
+    context.onAlarmTab?.(next===historyView?'history':next===ruleStatusView?'rules':'current');
     setCurrentFilters(initialFilters);setCurrentSearch('');setRuleEnableFilter('all');setView(next);
   }
   const modeTabs=<AlarmTabs items={alarmViews} value={view} onChange={changeView} label="告警工作区" className="pc-tabs pc-alarm-mode-tabs"/>;
@@ -545,7 +552,7 @@ export function AlarmRuntime({context}) {
           <td><div className="pc-alarm-row-actions">
             <Tooltip content={state.acknowledged?'本次发生已确认':!state.occurrenceId?'当前没有可确认的发生':'确认本次发生'}><button type="button" className="pc-control pc-alarm-acknowledge" disabled={busy||!state.occurrenceId||state.acknowledged} onClick={()=>void acknowledge(record)}>确认</button></Tooltip>
             <button type="button" className="pc-control" disabled={busy} onClick={()=>void history(rule)}>记录</button>
-            {location&&<button type="button" className="pc-control" disabled={busy} onClick={()=>context.onLocateAlarm(location)}>定位</button>}
+            {location&&<button type="button" className="pc-control" disabled={busy} onClick={()=>context.onLocateAlarm(location,{filters:currentFilters,search:currentSearch})}>定位</button>}
             <IconButton label="搁置 / 解除" icon={<PauseCircle size={18}/>} disabled={busy||rule.sourceKind==='calculated'||!state.occurrenceId} onClick={()=>startShelving(record,'occurrence')}/>
           </div></td>
         </tr>;

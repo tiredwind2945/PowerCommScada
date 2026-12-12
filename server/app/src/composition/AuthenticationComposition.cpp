@@ -11,6 +11,8 @@
 #include "powercommscada/persistence/mysql/MySqlIdentityAdministrationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
 
+#include <QThread>
+#include <QTimer>
 #include <QUuid>
 #include <QLoggingCategory>
 
@@ -95,12 +97,90 @@ QVector<identity::WorkspaceDefinition> registeredWorkspaces()
     };
 }
 
+// A long audit read must not starve the named-lock probe. The same SQL
+// connection acquires, verifies and releases the lock on this one thread.
+class IdentityLease final
+{
+    using Maintenance = persistence::mysql::MySqlIdentityMaintenance;
+    QThread thread;
+    QObject *owner = new QObject;
+    std::unique_ptr<Maintenance> connection;
+    std::function<bool(std::int64_t)> observe;
+    std::function<void()> lost;
+    bool failed = false;
+
+    bool probe()
+    {
+        if (failed) return false;
+        const auto start = identity::AuthorizationLeaseProof::observationStarted();
+        if (connection->verifyLease() && observe && observe(start)) return true;
+        failed = true;
+        if (lost) lost();
+        return false;
+    }
+
+public:
+    IdentityLease()
+    {
+        owner->moveToThread(&thread);
+        QObject::connect(&thread, &QThread::finished, owner, &QObject::deleteLater);
+        thread.start();
+    }
+    ~IdentityLease()
+    {
+        QMetaObject::invokeMethod(owner, [this] {
+            failed = true;
+            connection.reset();
+        }, Qt::BlockingQueuedConnection);
+        thread.quit();
+        thread.wait();
+    }
+    bool open(const MySqlProbeConfig &config, const QString &password, bool &installed, QString *error)
+    {
+        bool ok = false;
+        QMetaObject::invokeMethod(owner, [&] {
+            auto lease = Maintenance::acquire(config, password);
+            if (!lease) {
+                if (error) *error = QStringLiteral("身份服务或离线恢复已占用该实例（%1）").arg(lease.error().diagnosticCode);
+                return;
+            }
+            connection = lease.takeValue();
+            const auto admin = connection->inspectAdministrator();
+            if (!admin && admin.error().code != persistence::DbErrorCode::NotFound) {
+                if (error) *error = QStringLiteral("无法确认管理员账号状态");
+                return;
+            }
+            installed = bool(admin);
+            ok = true;
+        }, Qt::BlockingQueuedConnection);
+        return ok;
+    }
+    void start(std::function<bool(std::int64_t)> observer, std::function<void()> onLost)
+    {
+        QMetaObject::invokeMethod(owner, [&] {
+            observe = std::move(observer);
+            lost = std::move(onLost);
+            auto *timer = new QTimer(owner);
+            QObject::connect(timer, &QTimer::timeout, owner, [this, timer] {
+                if (!probe()) timer->stop();
+            });
+            timer->start(identity::AuthorizationLeaseProof::ProbeIntervalMilliseconds);
+        }, Qt::BlockingQueuedConnection);
+    }
+    bool verify()
+    {
+        bool ok = false;
+        QMetaObject::invokeMethod(owner, [&] { ok = probe(); }, Qt::BlockingQueuedConnection);
+        return ok;
+    }
+};
+
 class MySqlAuthenticationBackend final
     : public identity::IIdentityBackend
 {
 public:
     MySqlAuthenticationBackend(
-        std::unique_ptr<persistence::mysql::MySqlIdentityMaintenance> maintenance,
+        std::unique_ptr<IdentityLease> maintenance,
         std::unique_ptr<MySqlIdentityRepository> identities,
         std::unique_ptr<MySqlAuthorizationRepository> authorizations,
         std::unique_ptr<MySqlSessionRepository> sessions,
@@ -141,7 +221,10 @@ public:
     }
 
     void setAuthorizationLeaseLostHandler(std::function<void()> handler) override { m_leaseLost=std::move(handler); }
-    void setAuthorizationLeaseObservation(std::function<bool(std::int64_t)> observer) override { m_leaseObservation=std::move(observer); }
+    void setAuthorizationLeaseObservation(std::function<bool(std::int64_t)> observer) override {
+        m_maintenance->start(std::move(observer),std::move(m_leaseLost));
+    }
+    bool reportsAuthorizationLeaseObservation() const override { return true; }
     bool verifyAuthorizationLease() override { return leaseActive(); }
 
     identity::AuthenticationResult authenticate(
@@ -255,15 +338,9 @@ public:
     }
 
 private:
-    bool leaseActive(){
-        const auto started=identity::AuthorizationLeaseProof::observationStarted();
-        const bool valid=bool(m_maintenance->verifyLease());
-        if(!valid&&m_leaseLost)m_leaseLost();
-        return valid&&(!m_leaseObservation||m_leaseObservation(started));
-    }
+    bool leaseActive() { return m_maintenance->verify(); }
     std::function<void()> m_leaseLost;
-    std::function<bool(std::int64_t)> m_leaseObservation;
-    std::unique_ptr<persistence::mysql::MySqlIdentityMaintenance> m_maintenance;
+    std::unique_ptr<IdentityLease> m_maintenance;
     std::unique_ptr<MySqlIdentityRepository> m_identities;
     std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;
     std::unique_ptr<MySqlSessionRepository> m_sessions;
@@ -308,15 +385,9 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
     connection.username = settings.mysql.username;
     connection.connectOptions = settings.mysql.connectOptions;
 
-    auto maintenance = persistence::mysql::MySqlIdentityMaintenance::acquire(connection,databasePassword);
-    if (!maintenance) {
-        if (error) *error = QStringLiteral("身份服务或离线恢复已占用该实例（%1）").arg(maintenance.error().diagnosticCode);
-        return nullptr;
-    }
-    const auto installedAdministrator=maintenance.value()->inspectAdministrator();
-    if(!installedAdministrator&&installedAdministrator.error().code!=persistence::DbErrorCode::NotFound) {
-        if(error)*error=QStringLiteral("无法确认管理员账号状态");return nullptr;
-    }
+    auto maintenance = std::make_unique<IdentityLease>();
+    bool installedAdministrator = false;
+    if (!maintenance->open(connection, databasePassword, installedAdministrator, error)) return nullptr;
 
     // Reopen only before a repository operation. Driver-level reconnect
     // could replace a session in the middle of an audit or password change.
@@ -453,7 +524,7 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
     }
 
     return std::make_unique<MySqlAuthenticationBackend>(
-        maintenance.takeValue(), identities.takeValue(), authorizations.takeValue(),
+        std::move(maintenance), identities.takeValue(), authorizations.takeValue(),
         sessions.takeValue(), administration.takeValue(), std::move(peppers),
         std::move(*dummy.record), settings);
 }

@@ -156,7 +156,9 @@ public:
     {
         const auto started=AuthorizationLeaseProof::observationStarted();
         try {
-            if(backend.verifyAuthorizationLease() && leaseProof->renewFrom(started))return true;
+            if (backend.verifyAuthorizationLease() &&
+                (backend.reportsAuthorizationLeaseObservation() ? leaseProof->usable()
+                                                               : leaseProof->renewFrom(started))) return true;
         } catch (...) {}
         leaseLost();return false;
     }

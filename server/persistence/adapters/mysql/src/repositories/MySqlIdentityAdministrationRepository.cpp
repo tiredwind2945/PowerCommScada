@@ -477,8 +477,12 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
             const auto scopeSql=instance ? QStringLiteral("project_id IS NULL")
                 : archiveRead?QStringLiteral("project_id=?"):QStringLiteral("(project_id=? OR (project_id IS NULL AND actor_id='anonymous' AND module_id='identity'))");
             const QVariantList scopeValues=instance ? QVariantList{} : QVariantList{context.projectId};
-            auto highWater = query(db,QStringLiteral("SELECT COALESCE(MAX(audit_sequence),0) FROM iam_administration_audit WHERE ")+scopeSql,scopeValues);
-            highWater.next(); quint64 through = highWater.value(0).toULongLong();
+            // MAX over the project/anonymous disjunction can scan the entire
+            // journal before the first page. Stop at the newest permitted row.
+            auto highWater = query(db,QStringLiteral("SELECT audit_sequence FROM iam_administration_audit ")
+                + (instance || archiveRead ? QString{} : QStringLiteral("FORCE INDEX (PRIMARY) "))
+                + QStringLiteral("WHERE ") + scopeSql + QStringLiteral(" ORDER BY audit_sequence DESC LIMIT 1"),scopeValues);
+            quint64 through = highWater.next() ? highWater.value(0).toULongLong() : 0;
             if (!request.throughAuditId.isEmpty()) {
                 bool throughOk = false; const quint64 requested = request.throughAuditId.toULongLong(&throughOk);
                 if (!throughOk || QString::number(requested) != request.throughAuditId || requested > through)

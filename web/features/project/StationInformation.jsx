@@ -43,6 +43,7 @@ export function StationInitialization({business,session,fetchImpl,onComplete,onS
     service.load().then(result=>{if(cancelled||!current.current)return;if(result.initialized)callbacks.current.onComplete(false);else setState(previous=>({...result,stationInfo:result.stationInfo||previous.stationInfo}));}).catch(error=>{if(cancelled||!current.current)return;if(error.status===401)callbacks.current.onSessionExpired();else setState(previous=>({...previous,loading:false,error:error.message}));});
     return()=>{cancelled=true;};
   },[service,attempt]);
+  if(business==='auxiliary'&&state.loading)return <main className="pc-bootstrap-state" role="status"><p>正在读取站点信息…</p></main>;
   return <main className="pc-station-initialization"><section className={`pc-station-card${business==='auxiliary'?' pc-station-card--build':''}`} aria-labelledby="station-initialization-title">
     {business==='auxiliary'?<AuxiliaryBuildPath step={1}/>:<p className="pc-station-step">工程初始化</p>}<h1 id="station-initialization-title">设置变电站信息</h1>
     {state.loading ? <p role="status">正在读取站点信息…</p> : state.error ? <>

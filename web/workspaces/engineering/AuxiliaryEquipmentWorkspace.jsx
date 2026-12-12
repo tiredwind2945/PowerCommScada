@@ -54,8 +54,13 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  const locatedIds=new Set(location.locatedIds||[]),provisionalIds=new Set(location.provisionalIds||[]),knownLocations=location.loaded&&!location.failure;
  const positionEvidence={locatedIds,provisionalIds,locationsKnown:knownLocations};
  const filters=tab==='config'?configurationFilters:locationFilters;
- const activeFilter=filters.some(([id])=>id===filter)?filter:defaultFilter(tab);
+ const requestedFilter=filters.some(([id])=>id===filter)?filter:defaultFilter(tab);
+ const activeFilter=!userFiltered&&requestedFilter==='unbound'&&directory?.equipment.length&&
+   directory.equipment.every(device=>device.pointBindings.length)?'all':requestedFilter;
  const filterState=equipmentFilterState(directory,{query,module,filter:activeFilter,...positionEvidence}),matches=filterState.items;
+ useEffect(()=>{
+  if(!userFiltered&&activeFilter==='all'&&filter==='unbound'&&tab==='config')setFilter('all');
+ },[activeFilter,filter,userFiltered,tab]);
  const selectionLocked=pdfOpen||!!matchReview||!!publishIntent||saving||m.policyDirty||!!m.policyReference||m.scopeDirty;
  const device=selectedDevice;
  useEffect(()=>{setRoomChoice(null);},[scope,tab,device?.equipmentId,activeFilter]);
@@ -148,8 +153,9 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
   if(next!==tab){
    if(next==='location'&&m.cancelMatchingReview())pointRequest.current=null;
    if(context.buildPath)context.onBuildTabChange?.(next);
-   if(!keepDevice&&!selectionLocked)changeFilters({filter:defaultFilter(next)});
-   else setFilter(keepDevice?'all':defaultFilter(next));
+   const initial=next==='config'&&!filterState.counts.unbound?'all':defaultFilter(next);
+   if(!keepDevice&&!selectionLocked)changeFilters({filter:initial});
+   else setFilter(keepDevice?'all':initial);
   }
   setTab(next);setBuildReview(false);setAdvancedOpen(false);
  }

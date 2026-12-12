@@ -68,6 +68,18 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
     return()=>owner.removeEventListener('fullscreenchange',syncFullscreen);
   },[]);
   useEffect(()=>{
+    if(!mapFullscreen)return;
+    const panel=mapPanel.current,owner=panel.ownerDocument;
+    function escape(event){
+      if(event.key!=='Escape'||event.defaultPrevented||event.composedPath().some(node=>node.matches?.('dialog[open],[role="dialog"]')))return;
+      event.stopPropagation();
+      if(mapFullscreen==='window')setMapFullscreen('');
+      else if(panel.getRootNode().fullscreenElement===panel)void owner.exitFullscreen().catch(()=>{});
+    }
+    owner.addEventListener('keydown',escape,true);
+    return()=>owner.removeEventListener('keydown',escape,true);
+  },[mapFullscreen]);
+  useEffect(()=>{
     if(mapFullscreen!=='window')return;
     const host=mapPanel.current.getRootNode().host;
     host?.setAttribute('data-map-window-expanded','true');

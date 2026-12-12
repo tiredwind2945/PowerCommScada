@@ -114,7 +114,16 @@ export function AuxiliaryRuntime({page,context,projectName,onRefresh,toolbar,for
     });
     return()=>controller.abort();
   },[bootstrap,projectId,revisionId,context.csrfToken,page.directory,points,idsKey,liveScope]);
-  const availabilityPending=!reported||(summaryMode?!shownSummary:liveKey!=='[]'&&!initialAvailability&&!liveReady);
+  // Stop presenting initial loading once the first snapshot has arrived,
+  // even when individual points are genuinely unavailable.
+  const [settled,setSettled]=useState('');
+  useEffect(()=>{
+    if(!active||home||summaryMode||!ids.length)return;
+    if(liveReady||pointNotice){setSettled(liveScope);return;}
+    const timer=setTimeout(()=>setSettled(liveScope),3000);
+    return()=>clearTimeout(timer);
+  },[active,home,summaryMode,liveScope,liveReady,pointNotice,ids.length]);
+  const availabilityPending=!reported||(summaryMode?!shownSummary:liveKey!=='[]'&&!initialAvailability&&!liveReady&&(home||settled!==liveScope));
   const shownPoints=useMemo(()=>{
     const livePoints=active&&dataScope===liveScope?points:[];
     return shownSummary?[...new Map([...shownSummary.metadata,...livePoints].map(point=>[point.pointId,point])).values()]:livePoints;

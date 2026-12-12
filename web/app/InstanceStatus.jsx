@@ -14,8 +14,10 @@ export default function InstanceStatus({browser = window, request = fetch}) {
         setState(value);
         if (value.phase === 'failed') {
           setMessage(instanceMessages[value.code] || '服务启动失败，请检查实例运行日志。');
+          if(value.code==='SCADA_PLATFORM_STOPPED')timer=browser.setTimeout(poll,5000);
           return;
         }
+        setMessage('');
       } catch {
         // The supervisor hands its listener to the installed business runtime.
         try {
