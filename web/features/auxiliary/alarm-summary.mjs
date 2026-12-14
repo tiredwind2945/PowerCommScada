@@ -1,3 +1,21 @@
+import {sectionForDevice} from './v2/navigation.mjs';
+
+// Assign a shared point once, using the first linked device in this station.
+export function moduleAlarms(alarms, devices, section) {
+  const byId = new Map(devices.map(device => [device.id, device]));
+  return alarms.flatMap(alarm => {
+    const id = alarm.equipmentIds ? alarm.equipmentIds.find(key => byId.has(key)) : alarm.device;
+    const device = byId.get(id);
+    if (!device || sectionForDevice(device) !== section) return [];
+    return [id === alarm.device ? alarm : {...alarm, device:id}];
+  });
+}
+
+export function moduleAlarmState(alarm) {
+  const state = alarm.record?.state;
+  return state && (!state.synchronized || state.indeterminate) ? 'unknown' : alarm.state;
+}
+
 const hasOccurrence = alarm => !alarm.record || !!alarm.record.state.occurrenceId;
 export const isPendingAlarm = alarm => hasOccurrence(alarm) && !alarm.ack;
 export function summarizeAuxiliaryAlarms(alarms) {

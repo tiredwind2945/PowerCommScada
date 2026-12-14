@@ -16,6 +16,9 @@ export async function loadFloorCatalog(client,revisionId,signal,options){
     if(sources.length===1){
       const {screenId,rowVersion}=sources[0];
       detail.sf6Source={screenId,rowVersion};
+      if(options.models&&options.devices){
+        detail.sf6References=[...referenceIds(sources[0].scene,detail.scene,options.devices,options.models)];
+      }
     }
   }
   return options.retainScenes?entries:entries.map(({scene,...entry})=>entry);
@@ -31,6 +34,20 @@ function sf6Monitor(device){
     ||/^(?:SF6|六氟化硫)监测(?:主机|\d+)(?:$|[_·-])/.test(compact(device.name));
 }
 
+function referenceIds(source,detail,devices,models){
+  const monitors=new Map(models.filter(device=>device.stationId===detail.cadBackground.stationId&&sf6Monitor(device))
+    .map(device=>[device.id,device]));
+  const placed=new Set(detail.elements.map(e=>e.equipmentId));
+  const linked=new Set();
+  for(const {equipmentId,label} of locationMarkers(source,devices)){
+    const device=monitors.get(equipmentId);
+    if(!device||placed.has(equipmentId))continue;
+    const location=device.locationContext;
+    if(isHall(location?.source==='directory'?location.label:label))linked.add(equipmentId);
+  }
+  return linked;
+}
+
 export async function linkDetail(scene,entry,pointIds,{client,signal,revisionId,context,devices,models}){
   const source=entry?.sf6Source;
   if(!source||entry.stationId!==context?.stationId||scene.cadBackground?.stationId!==entry.stationId
@@ -42,16 +59,7 @@ export async function linkDetail(scene,entry,pointIds,{client,signal,revisionId,
     throw new Error('关联楼层版本已变化，请刷新工程。');
   }
   const visible=new Set(context.equipmentIds);
-  const monitors=new Map(models.filter(device=>device.stationId===entry.stationId&&visible.has(device.id)&&sf6Monitor(device))
-    .map(device=>[device.id,device]));
-  const placed=new Set(scene.elements.map(e=>e.equipmentId));
-  const linked=new Set();
-  for(const {equipmentId,label} of locationMarkers(body.scene,devices)){
-    const device=monitors.get(equipmentId);
-    if(!device||placed.has(equipmentId))continue;
-    const location=device.locationContext;
-    if(isHall(location?.source==='directory'?location.label:label))linked.add(equipmentId);
-  }
+  const linked=referenceIds(body.scene,scene,devices,models.filter(device=>visible.has(device.id)));
   const ids=new Set(pointIds);
   for(const device of devices)if(linked.has(device.equipmentId)){
     for(const binding of device.pointBindings)ids.add(binding.pointId);

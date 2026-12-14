@@ -30,7 +30,7 @@ import {renderControlMenu,createLocalOperationJournal} from './control-context.m
 import {controlPlanFingerprint,renderControlConfirmation} from './control-confirmation.mjs';
 import {renderPolicyStatus,renderOperationHistory} from './control-context-view.mjs';
 import {createConfigurationWorkbench} from './configuration-workbench.mjs';
-import {summarizeAuxiliaryAlarms} from '../alarm-summary.mjs';
+import {moduleAlarms,moduleAlarmState,isPendingAlarm,summarizeAuxiliaryAlarms} from '../alarm-summary.mjs';
 import {installPlacementWorkbench} from './placement-workbench.js';
 import {compactSignalLabel,binarySignalPresentation,compactPointTime} from '../summary-presentation.mjs';
 import {renderDeviceCard} from '../device-cards/card-renderer.mjs';
@@ -389,10 +389,25 @@ function moduleIllustration(m){const shapes={
  water:'<path d="M32 29h28v47H32z" fill="var(--surface)"/><path d="M36 59h20v13H36z" fill="var(--blue-soft)"/><path d="M60 58h13v-8h17v22H73V58M80 50V37h13"/><path d="M94 45q-10 11-3 15 9 2 3-15z" fill="var(--blue-soft)"/><path d="M39 38h14m-14 8h14"/>'
  };return `<svg viewBox="0 0 120 100" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m10 75 50-18 50 18-50 18z" fill="var(--blue-soft)" stroke="none" opacity=".65"/><path d="m10 75 50 18 50-18v6l-50 18-50-18z" fill="currentColor" stroke="none" opacity=".12"/>${shapes[m]||shapes.monitoring}</svg>`;}
 function renderBottomNav(){
- const visible=state.modules[state.site],alarms=currentAlarms();
+ const visible=state.modules[state.site],devices=currentDevices(),alarms=production?ALARMS:currentAlarms();
  const modules=production?auxiliarySections.map(section=>section.id):['environment','monitoring','fire','security','lighting','water','power','general'].filter(v=>visible.includes(v));
  const middle=Math.ceil(modules.length/2),left=modules.slice(0,middle),right=modules.slice(middle);
- const navItem=v=>{const count=summarizeAuxiliaryAlarms(alarms).pending.filter(a=>{const device=deviceById(a.device);return device&&(production?sectionForDevice(device):device.module)===v;}).length;return `<button class="bottom-module ${state.view===v?'active':''}" ${MODULES[v].deferred?'disabled title="尚未接入"':`data-view="${v}"`} aria-label="${MODULES[v].label}" ${state.view===v?'aria-current="page"':''}><span class="bottom-item-icon">${icon(MODULES[v].icon)}${count?`<b class="bottom-badge" aria-label="${count}条待确认告警">${count}</b>`:''}</span><span class="bottom-item-label">${MODULES[v].label}${MODULES[v].deferred?'<small class="bottom-item-state">未接入</small>':''}</span></button>`;};
+ const navItem=v=>{
+  const scoped=production?moduleAlarms(alarms,devices,v):alarms.filter(a=>deviceById(a.device)?.module===v);
+  const pending=scoped.filter(isPendingAlarm),count=pending.length;
+  let label=MODULES[v].label;
+  if(production&&count){
+   const totals={active:0,recovered:0,unknown:0};
+   for(const alarm of pending)totals[moduleAlarmState(alarm)]++;
+   const parts=[`待确认告警 ${count} 条`];
+   if(totals.active)parts.push(`发生中 ${totals.active} 条`);
+   if(totals.recovered)parts.push(`已恢复未确认 ${totals.recovered} 条`);
+   if(totals.unknown)parts.push(`状态待同步 ${totals.unknown} 条`);
+   label+=' · '+parts.join(' · ');
+  }
+  const action=MODULES[v].deferred?'disabled title="尚未接入"':`data-view="${v}"${production&&count?` title="${esc(label)}"`:''}`;
+  return `<button class="bottom-module ${state.view===v?'active':''}" ${action} aria-label="${esc(label)}" ${state.view===v?'aria-current="page"':''}><span class="bottom-item-icon">${icon(MODULES[v].icon)}${count?`<b class="bottom-badge" aria-label="${count}条待确认告警">${count}</b>`:''}</span><span class="bottom-item-label">${MODULES[v].label}${MODULES[v].deferred?'<small class="bottom-item-state">未接入</small>':''}</span></button>`;
+ };
  return `<footer class="bottom-navigation"><nav class="bottom-nav-shell" aria-label="辅控模块导航"><div class="bottom-nav-group left">${left.map(navItem).join('')}</div><button class="bottom-overview ${state.view==='overview'?'active':''}" data-view="overview" aria-label="全站总览" ${state.view==='overview'?'aria-current="page"':''}><span class="overview-item-icon">${icon('home')}</span><span class="overview-item-copy"><strong>全站总览</strong><small>总览 / 鸟瞰</small></span></button><div class="bottom-nav-group right">${right.map(navItem).join('')}</div></nav></footer>`;
 }
 function overviewSwitch(){
@@ -1471,22 +1486,30 @@ function productionToolbar(){
     ${map?`<div class="toolbar-right"><span class="small muted">${devices.length} 台已配置设备</span>${options.onOpenEngineering?button('调整位置','placement','edit'):''}</div>`:''}
   </div>`;
 }
-function mapDirectoryFilters(focused){
+function mapDirectoryHeader(focused,overview,count){
   const active=state.region!=='all'||state.search||state.view==='environment'&&state.environmentType!=='all'
     ||state.view==='monitoring'&&state.equipmentCategory!=='all';
-  if(focused&&!active)return '';
-  return `<details class="aux-map-directory-filters" data-dom-key="map-filters:${esc(state.view)}">
-    <summary>模块筛选${active?' · 已启用':''}</summary>
+  const title=focused?esc(focused.name):'设备目录';
+  const total=focused&&count!==focused.equipmentIds.length?`${count} / ${focused.equipmentIds.length}`:count;
+  const heading=`<div class="panel-head"><h2>${focused&&locationReference?.illustrated?icon('devices'):''}${title}</h2>
+    <span class="small muted">${total} 台</span></div>`;
+  if(overview||focused&&!active)return heading;
+  return `${focused?heading:''}<details class="aux-map-directory-filters" data-dom-key="map-filters:${esc(state.view)}">
+    <summary class="${focused?'':'panel-head'}">
+      ${focused?'':`<h2>${title}<small class="small muted">${total} 台</small></h2>`}
+      <span>模块筛选${active?' · 已启用':''}${icon('chevron')}</span>
+    </summary>
     <div>${productionDeviceFilters(currentDevices(state.view))}${productionDeviceSearch()}</div>
   </details>`;
 }
 function readingHTML(row,device){return `<header class="drawer-point-heading"><h3 title="${esc(row.label)}">${esc(compactReadingLabel(device,row))}</h3><div class="reading-value">${esc(summaryReadingValue(row))}<span class="reading-unit">${esc(row.unit)}</span></div></header>`;}
 function productionDeviceCard(d){return renderDeviceCard(d.card.type,d.card.sample,{asset,deviceId:d.id});}
 function productionSelected(d){
- const view=d&&locationDevicePresentation(d,{fieldLimit:6});
+ if(!d)return '';
+ const view=locationDevicePresentation(d,{fieldLimit:6});
  return `<section class="panel map-selected-panel" data-dom-key="position-selected-device">
-   <div class="panel-head"><h2>所选设备</h2>${d?statusBadge(d):''}</div>
-   <div class="selected-device-body">${d?`
+   <div class="panel-head"><h2>所选设备</h2>${statusBadge(d)}</div>
+   <div class="selected-device-body">
      <strong class="selected-device-title">${esc(deviceDisplayName(d))}</strong>
      <div class="selected-device-location" title="${esc(d.room)}">${esc(deviceLocationText(d))}</div>
      <div class="selected-device-fields">${view.fields.map(field=>`<div><span>${esc(field.label)}</span><strong>${esc(field.value)}</strong></div>`).join('')}</div>
@@ -1494,7 +1517,7 @@ function productionSelected(d){
        <div class="selected-device-quality"><span class="dot ${d.status==='offline'?'gray':''}"></span>${esc(d.statusLabel)}</div>
        <div class="selected-device-time" title="${esc(d.sourceTime)}">源时间 ${esc(view.sourceClock)}</div>
      </div>
-     <button class="button" data-device="${esc(d.id)}">${icon('eye')}查看设备详情</button>`:'请选择设备查看详情'}</div>
+     <button class="button" data-device="${esc(d.id)}">${icon('eye')}查看设备详情</button></div>
  </section>`;
 }
 
@@ -1545,22 +1568,19 @@ function productionLocationSidebar(ds,overview=false){
  if(!overview&&!focused&&!ids.has(state.selected))state.selected=null;
  const selectedId=focused&&locationReference.roomEntryFocus===locationFocus?null:state.selected;
  const scope=focused&&locationReference.illustrated?locationReference.directoryIds:focused?.equipmentIds;
- const selected=!scope||scope.includes(selectedId)?ids.get(selectedId):null;
+ const selected=!scope||scope.includes(selectedId)||locationReference?.unplacedAlarmIds?.includes(selectedId)?ids.get(selectedId):null;
  const shown=focused?(locationReference.directoryIds||[]).map(id=>ids.get(id)).filter(Boolean):ds;
  return `<aside class="map-sidebar aux-position-sidebar${overview?' aux-overview-device-sidebar':''}" data-dom-key="position-sidebar" aria-label="位置图设备">
-     ${selected||!overview?productionSelected(selected):''}
+     ${productionSelected(selected)}
      <section class="panel map-device-panel${focused&&locationReference?.illustrated?' aux-live-directory':''}" data-dom-key="position-device-directory">
-       <div class="panel-head"><h2>${focused&&locationReference?.illustrated?icon('devices'):''}${focused?esc(focused.name):'设备目录'}</h2>
-         <span class="small muted">${focused&&shown.length!==focused.equipmentIds.length?`${shown.length} / ${focused.equipmentIds.length}`:shown.length} 台</span>
-       </div>
-       ${overview?'':mapDirectoryFilters(focused)}
+       ${mapDirectoryHeader(focused,overview,shown.length)}
        <div data-aux-location-controls data-dom-key="map-directory-controls"></div>
        <div class="device-side-list" data-dom-key="location-directory:${focused?esc(focused.key):'floor'}">
+         ${overview?'':'<div data-aux-location-alarms data-dom-key="location-alarms"></div>'}
          ${productionLocationDirectory(shown,focused,selectedId)}
          ${overview?'':'<div data-aux-unlocated-root data-dom-key="unlocated-equipment"></div>'}
        </div>
      </section>
-     ${!overview&&!focused&&['fire','security','water'].includes(state.view)?moduleEventsPanel():''}
    </aside>`;
 }
 function productionMap(){

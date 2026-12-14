@@ -16,6 +16,7 @@ import {locationDevicePresentation,locationMarkers} from './location-presentatio
 import {authorizeOverviewLocation} from './overview-locations.mjs';
 import {auxiliaryPointBudget} from './point-budget.mjs';
 import {AuxiliaryMapMarker} from './AuxiliaryMapMarker.jsx';
+import {FloorAlarmCounts,LocationAlarmGroup,floorAlarmLabel,locationAlarms} from './LocationAlarms.jsx';
 import {UnlocatedEquipment} from './UnlocatedEquipment.jsx';
 import {useLocationMapNavigation} from './use-location-map-navigation.mjs';
 import {overviewRoomMarkers} from './overview-room-markers.mjs';
@@ -32,7 +33,7 @@ function clipIconPoint(point,frame,insetX,insetY){
     y:Math.max(frame.y+y,Math.min(frame.y+frame.height-y,point.y))};
 }
 
-export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,areas=[],models=[],readings,context,overviewGroup,directoryControls,unlocatedHost,placementAccess,placementDraftId,pendingLocations,onDeviceLocated,mapIconPositions,onIconPositionChange,onSelectDevice,onClearDevice,onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability,preview=false}){
+export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,areas=[],models=[],readings,context,overviewGroup,directoryControls,alarms,alarmHost,unlocatedHost,placementAccess,placementDraftId,pendingLocations,onDeviceLocated,mapIconPositions,onIconPositionChange,onSelectDevice,onClearDevice,onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability,preview=false}){
   const [loadedCatalog,setCatalog]=useState([]),[selected,setSelected]=useState(''),[loadedMap,setMap]=useState(null),[message,setMessage]=useState('正在读取工程位置图目录…');
   const storedScene=loadedMap?.scene;
   const catalog=useMemo(()=>{
@@ -103,7 +104,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
       }).catch(error=>{if(!stopped){setMap(null);callbacks.current.onPoints?.([]);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
       return()=>{stopped=true;controller.abort();callbacks.current.onPoints?.([]);};
     }
-    void loadFloorCatalog(client,revisionId,controller.signal,{published:!preview}).then(entries=>{
+    void loadFloorCatalog(client,revisionId,controller.signal,{published:!preview,devices,models}).then(entries=>{
       if(stopped)return;setCatalog(entries);setCatalogState('loaded');setMessage(entries.length?'当前筛选没有可用的设备位置图。':'尚未配置工程位置图，可在工程配置中生成或导入平面图并定位设备。');
     }).catch(error=>{if(!stopped){controller.abort();setCatalogState('error');setCatalog([]);setMap(null);callbacks.current.onPoints?.([]);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
     return()=>{stopped=true;controller.abort();callbacks.current.onPoints?.([]);};
@@ -118,6 +119,10 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
     previousFocus.current={key:focus,deviceId:context?.selectedEquipmentId};
     const followScreenId=changed&&!context?.preferredScreenId?context?.followScreenId:'';
     setSelected(previous=>{
+      // Selecting an unplaced device must not jump to the most populated floor.
+      if(changed&&context?.selectedEquipmentId&&!catalog.some(entry=>entry.equipmentIds.includes(context.selectedEquipmentId))){
+        return chooseLocation(catalog,context,previous);
+      }
       const onCurrent=previous&&context?.selectedEquipmentId&&choices.some(choice=>choice.screenId===previous&&
         (choice.equipmentIds.includes(context.selectedEquipmentId)||previous===scene?.screenId&&loadedMap?.linked?.has(context.selectedEquipmentId)));
       return chooseLocation(catalog,context,changed&&!onCurrent&&!cleared?(context?.preferredScreenId||followScreenId||''):previous,!!followScreenId);
@@ -203,13 +208,21 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
     return hasStatus(device,roomFilter.status)&&(!query||`${device.name} ${device.displayName||''} ${device.code} ${view.code} ${relief?view.location:''}`.toLocaleLowerCase().includes(query));
   });
   const listKey=JSON.stringify(directoryIds);
+  const alerts=useMemo(()=>!preview&&!overviewGroup&&catalogState==='loaded'&&context?.module&&alarms?.length
+    ?locationAlarms(alarms,models,visibleModels,context,loadedCatalog):null,
+    [preview,overviewGroup,catalogState,context?.module,scopeKey,alarms,models,visibleModels,loadedCatalog]);
+  const floorDirectory=!activeRoom||activeRoom===floor||activeRoom===linkedRoom&&!placedRooms.length;
+  const unplaced=floorDirectory?alerts?.unplaced:undefined;
+  const unplacedKey=JSON.stringify([...new Set(unplaced?.map(alarm=>alarm.device))]);
+  const roomScope=activeRoom?new Set(directoryIds):null;
+  const localAlerts=alerts?.floors.get(scene?.screenId)?.filter(alarm=>!roomScope||roomScope.has(alarm.device));
   useEffect(()=>{
     if(!scene)return;
     const entry=overviewGroup?.entries.find(item=>item.equipmentIds.includes(context?.selectedEquipmentId))||overviewGroup?.entries[0];
     callbacks.current.onLocationChange?.({projectId,revisionId,stationId:context?.stationId,overviewScope:overviewGroup?.id,
       illustrated:relief&&!!plan.image,template:relief&&!!floor.template,screenId:entry?.screenId||scene.screenId,screenName:entry?.name||screenName,roomGroups:JSON.parse(directoryKey),roomKey,
-      directoryIds:JSON.parse(listKey),roomEntryFocus:roomFilter.entryFocus});
-  },[scene?.screenId,screenName,relief,directoryKey,roomKey,listKey,roomFilter.entryFocus,overviewGroup,projectId,revisionId,context?.stationId,context?.selectedEquipmentId]);
+      directoryIds:JSON.parse(listKey),unplacedAlarmIds:JSON.parse(unplacedKey),roomEntryFocus:roomFilter.entryFocus});
+  },[scene?.screenId,screenName,relief,directoryKey,roomKey,listKey,unplacedKey,roomFilter.entryFocus,overviewGroup,projectId,revisionId,context?.stationId,context?.selectedEquipmentId]);
   useEffect(()=>{
     stopIconDrag();setAdjustIcons(false);setReferenceVisible(false);setActiveGroup('');setRoomKey('');setRoomFilter(emptyRoomFilter);
     groupTrigger.current=null;
@@ -271,6 +284,10 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   }
   const selectDevice=id=>{const device=devices.find(item=>item.equipmentId===id);if(device)onSelectDevice(device);};
   const selectedDeviceId=activeRoom&&roomFilter.entryFocus===context?.focus?'':context?.selectedEquipmentId;
+  const pickAlarmDevice=id=>{
+    if(id===selectedDeviceId)onClearDevice?.();
+    else selectDevice(id);
+  };
   function switchView(next){
     if(next===relief)return;
     stopIconDrag();setAdjustIcons(false);navigation.reset();
@@ -377,9 +394,13 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
         {choices.map(item=>{
           const current=selected===item.screenId,artwork=floorArtwork(item);
           const floorInfo=locationDrawingFloor(artwork?.tabLabel||item.name);
-          const title=locationFloorTitle(item.name,floorInfo);
+          const records=alerts?.floors.get(item.screenId);
+          const title=[locationFloorTitle(item.name,floorInfo),records?.length&&floorAlarmLabel(records),
+            records?.length&&item.sf6References?.some(id=>records.some(record=>record.device===id))&&'包含 1F 关联告警'].filter(Boolean).join(' · ');
           return <button type="button" role="tab" key={item.screenId} ref={current?selectedFloorTab:null} aria-selected={current}
-            className={current?'active':''} disabled={item.overBudget} title={item.overBudget?`${title} · 图纸超过点位预算`:title} onClick={()=>selectLocation(item.screenId)}>{artwork&&floorInfo?floorInfo.label:item.name}</button>;
+            className={current?'active':''} disabled={item.overBudget} title={item.overBudget?`${title} · 图纸超过点位预算`:title} onClick={()=>selectLocation(item.screenId)}>
+              {artwork&&floorInfo?floorInfo.label:item.name}<FloorAlarmCounts records={records}/>
+            </button>;
         })}
       </div>}
       <div className="map-controls">
@@ -437,7 +458,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
           const nearAbove=view.readings.length&&markers.some(other=>other.key!==marker.key&&marker.y>other.y&&marker.y-other.y<scene.height*.12&&Math.abs(marker.x-other.x)<scene.width*.18);
           const nearRight=view.readings.length&&markers.some(other=>other.key!==marker.key&&other.x>marker.x&&other.x-marker.x<scene.width*.2&&Math.abs(other.y-marker.y)<scene.height*.05);
           const side=y<12?'bottom':y>88||nearRight?'top':x>85||nearAbove?'left':'right';
-          return <AuxiliaryMapMarker key={marker.key} marker={marker} device={device} view={view} compactIcon showCode={false}
+          return <AuxiliaryMapMarker key={marker.key} marker={device.activeAlarm?{...marker,alarmCount:1}:marker} device={device} view={view} compactIcon showCode={false}
             showTooltip={!adjustIcons&&!navigation.panning} tooltipPassThrough dragging={movingIcon?.key===marker.key} chosen={chosen} x={x} y={y} side={side}
             tooltipBoundary={overviewGroup?'[data-aux-overview-root]':undefined}
             onPointerDown={adjustIcons?event=>startIconDrag(event,marker.key,point):undefined}
@@ -494,6 +515,12 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
         </select>}
       </div></>}
     </div>,directoryControls)}
+    {alarmHost&&alerts&&createPortal(<>
+      {!!unplaced?.length&&<LocationAlarmGroup title="未定位告警" expanded records={unplaced}
+        models={visibleModels} selectedId={selectedDeviceId} onSelect={pickAlarmDevice}/>}
+      {!!localAlerts?.length&&<LocationAlarmGroup located title={floorDirectory?'本图告警':'房间告警'} records={localAlerts}
+        models={visibleModels} selectedId={selectedDeviceId} onSelect={pickAlarmDevice}/>}
+    </>,alarmHost)}
     {unlocatedHost&&createPortal(<UnlocatedEquipment devices={activeRoom?[]:unlocated} models={visibleModels} access={placementAccess}
       projectId={projectId} revisionId={revisionId} screenId={selected} preferredDraftId={placementDraftId}
       onLocated={onDeviceLocated} onSessionExpired={onSessionExpired}/>,unlocatedHost)}

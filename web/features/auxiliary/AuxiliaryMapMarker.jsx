@@ -17,7 +17,7 @@ export function AuxiliaryMapMarker({marker,device,view,compactIcon=false,showCod
     onClick={onClick} onPointerDown={onPointerDown}>
     <EquipmentMapIcon view={view} compact={compactIcon}/>
     {marker.memberCount>1&&<span className="marker-group-count">{marker.memberCount}</span>}
-    {marker.alarmCount>0&&<span className="marker-alarm-count">{marker.alarmCount} 告警</span>}
+    {marker.alarmCount>0&&<span className="marker-alarm-count">{group?marker.alarmCount+' 台告警':'告警'}</span>}
     {view.readings.length?<span className="marker-telemetry"><span className="marker-telemetry-head">{code}{name}</span><span className="marker-values">{view.readings.map(r=><span className="marker-reading" key={r.label} aria-label={r.label}><strong>{r.value}</strong><small>{r.unit}</small></span>)}</span>{view.tone==='offline'&&<span className="marker-quality">数据未知 · 待同步</span>}</span>:<>{code}{name}</>}
   </button></Tooltip></>;
 }
