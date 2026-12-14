@@ -149,7 +149,7 @@
  .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-controls .panel-head h2 {font-size:18px;}
  .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch {flex-wrap:wrap;align-items:center;}
  .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools {margin-left:auto;min-width:0;max-width:100%;}
- .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .station-drawing-picker {width:clamp(100px,12vw,180px);}
+ .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .station-drawing-picker:not(.birdseye-picker) {width:clamp(100px,12vw,180px);}
 }
 @media(min-width:1151px) and (max-height:900px){
  .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] {--header-height:68px;--bottom-nav-height:62px;}
@@ -348,7 +348,8 @@
  .aux-app.aux-native .birdseye-building-focus>.birdseye-card-icon {display:none}
 }
 .aux-app.aux-native .birdseye-tools {flex-wrap:wrap;justify-content:flex-end}
-.aux-app.aux-native .birdseye-tools .birdseye-picker {width:auto}
+.aux-app.aux-native .birdseye-tools .birdseye-picker {flex:none;width:max-content}
+.aux-app.aux-native .birdseye-tools .birdseye-picker>summary {justify-content:flex-start;gap:6px}
 .aux-app.aux-native .birdseye-tools .birdseye-picker .station-drawing-options {inset-inline:auto 0;min-width:min(240px,80vw)}
 .aux-app.aux-native .birdseye-tools :is(.birdseye-floor-tab.warning,.birdseye-picker.warning>summary)::before {
  content:'';display:inline-block;flex:none;width:5px;height:5px;margin-inline-end:4px;border-radius:50%;background:var(--amber);vertical-align:middle;

@@ -1,0 +1,93 @@
+import React from 'react';
+import {auxiliaryAsset} from './native-assets.mjs';
+import ground from './assets/floors/1F.png';
+import upper from './assets/floors/2F.png';
+import cables from './assets/floors/cables.png';
+import detail from './assets/floors/detail.png';
+
+const floors={'1F':ground,'2F':upper,cables,detail};
+const interiors=import.meta.glob('./assets/interiors/*.webp',{eager:true,query:'?url',import:'default'});
+
+export function FloorViewBar({relief,onMode}){
+  return <div className="aux-floor-viewbar" role="group" aria-label="楼层视图">
+    <button type="button" aria-pressed={!relief} onClick={()=>onMode(false)}><img className="icon" alt="" src={auxiliaryAsset('grid.svg')}/>平面图</button>
+    <button type="button" aria-pressed={relief} onClick={()=>onMode(true)}><img className="icon" alt="" src={auxiliaryAsset('layers.svg')}/>2.5D</button>
+  </div>;
+}
+
+function AlarmCount({count}){
+  if(!count)return null;
+  return <b aria-hidden="true">
+    <svg viewBox="0 0 16 16" width="0.8em" height="0.8em" fill="none" stroke="currentColor">
+      <circle cx="8" cy="8" r="6.5"/><path d="M8 4v5m0 1.5V12" strokeWidth="1.6"/>
+    </svg>{count}
+  </b>;
+}
+
+function roomLabel(room){
+  return [room.name,room.equipmentIds.length+' 台设备',room.alarms&&room.alarms+' 台告警',
+    room.members.some(({device})=>device.status==='warning')&&'异常',
+    room.members.some(({device})=>device.status==='offline')&&'数据未知'].filter(Boolean).join(' · ');
+}
+
+export function FloorRelief(props){
+  if(props.plan.image)return <IllustratedFloor {...props}/>;
+  const {plan,rooms,active,zoom,frame,onRoom,navigation}=props;
+  const {zones,bounds:[left,top,right,bottom],walls}=plan;
+  const width=right-left,height=bottom-top;
+  const byKey=new Map(rooms.map(room=>[room.key,room]));
+  return <div className="aux-cutaway" style={{left:(left-frame.x)*zoom,top:(top-frame.y)*zoom,width:width*zoom,height:height*zoom,
+    '--depth':Math.max(4,12*zoom)+'px','--distance':Math.max(width,height)*zoom*2.4+'px'}}>
+    {walls&&<svg className="aux-cutaway-walls" viewBox={[left,top,width,height].join(' ')} aria-hidden="true">
+      <path d={walls} fill="none" stroke="#89939e" strokeWidth="6"/>
+      <path d={walls} fill="none" stroke="#f6f8fa" strokeWidth="4" transform="translate(0 -4)"/>
+    </svg>}
+    {zones.map(zone=>{
+      const {key,name,interior,box:[l,t,r,b]}=zone;
+      const room=byKey.get(key),chosen=active===key;
+      const w=(r-l)*zoom,h=(b-t)*zoom;
+      const label=room?roomLabel(room):name;
+      const image=interiors['./assets/interiors/'+interior+'.webp'];
+      return <div key={key} className="aux-cutaway-room" data-void={zone.void||undefined} data-tone={room?.alarms?'alarm':undefined} data-selected={chosen||undefined}
+        style={{left:(l-left)*zoom,top:(t-top)*zoom,width:w,height:h,'--type-size':Math.min(16,Math.max(10,Math.min(w/6,10+4*zoom)))+'px'}}>
+        {image&&<img className="aux-interior" src={image} alt="" draggable={false}/>}
+        {room?<button type="button" className="aux-room-hit" title={label} aria-label={label} aria-pressed={chosen}
+          onPointerDown={navigation.startPan} onPointerMove={navigation.movePan} onPointerUp={navigation.finishPan}
+          onPointerCancel={navigation.stopPan} onLostPointerCapture={navigation.stopPan}
+          onClick={event=>{if(!navigation.consumePanClick())onRoom(event,room);}}>
+          <span className="aux-room-caption"><span>{name}</span><AlarmCount count={room.alarms}/></span>
+        </button>:<span className="aux-room-caption">{name}</span>}
+      </div>;
+    })}
+  </div>;
+}
+
+function IllustratedFloor({plan,rooms,active,zoom,frame,onRoom,navigation}){
+  const id=React.useId();
+  const {width,height,file,regions}=plan.image;
+  const byKey=new Map(rooms.map(room=>[room.key,room]));
+  return <div className="aux-floor-drawing" style={{width:width*zoom,height:height*zoom,left:-frame.x*zoom,top:-frame.y*zoom}}>
+    <img src={floors[file]} alt="楼层固定陈设示意" draggable={false}/>
+    {plan.zones.map(({key,name},index)=>{
+      const room=byKey.get(key),chosen=active===key;
+      const {l,t,w,h,x,y,points}=regions[index];
+      const label=room?roomLabel(room):name;
+      const position={left:x*zoom,top:y*zoom};
+      const shape={left:l*zoom,top:t*zoom,width:w*zoom,height:h*zoom,
+        clipPath:'polygon('+points.map(([a,b])=>a+'% '+b+'%').join(',')+')'};
+      return <div className="aux-photo-zone" key={key} data-tone={room?.alarms?'alarm':undefined} data-active={chosen||undefined}>
+        {room&&<button type="button" id={id+'-'+index} className="aux-photo-hit" style={shape} title={label} aria-label={label} aria-pressed={chosen}
+          onPointerDown={navigation.startPan} onPointerMove={navigation.movePan} onPointerUp={navigation.finishPan}
+          onPointerCancel={navigation.stopPan} onLostPointerCapture={navigation.stopPan}
+          onClick={event=>{if(!navigation.consumePanClick())onRoom(event,room);}}>
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <polygon points={points.map(pair=>pair.join(',')).join(' ')} vectorEffect="non-scaling-stroke"/>
+          </svg>
+        </button>}
+        <label htmlFor={room?id+'-'+index:undefined} aria-hidden="true" className="aux-photo-tag" style={position}>{name}
+          <AlarmCount count={room?.alarms}/>
+        </label>
+      </div>;
+    })}
+  </div>;
+}

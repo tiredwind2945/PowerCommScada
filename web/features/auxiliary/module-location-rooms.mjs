@@ -32,7 +32,10 @@ export function moduleLocationRooms(scene,groups,equipment,areas){
     if(!rooms.has(key))rooms.set(key,{key,name,nearby,room:group.room,areaId:!unmatched&&!group.room?area?.areaId:undefined,members:[]});
     rooms.get(key).members.push(member);
   }
-  return [...rooms.values()].sort((a,b)=>collator.compare(a.name,b.name)||a.key.localeCompare(b.key)).map(room=>{
+  return [...rooms.values()].sort((a,b)=>collator.compare(a.name,b.name)||a.key.localeCompare(b.key)).map(describeRoom);
+}
+
+export function describeRoom(room){
     const devices=[...new Map(room.members.map(member=>[member.device.id,member])).values()];
     const byType=new Map();
     for(const member of devices){
@@ -41,10 +44,9 @@ export function moduleLocationRooms(scene,groups,equipment,areas){
       if(!byType.has(key))byType.set(key,{key,icon,label:typeLabel||'其他设备',members:[]});
       byType.get(key).members.push(member);
     }
-    return {...room,box:room.room?.box||markerBounds(room.members),equipmentIds:devices.map(member=>member.device.id),
+    return {...room,box:room.box||room.room?.box||markerBounds(room.members),equipmentIds:devices.map(member=>member.device.id),
       alarms:devices.filter(member=>locationAlarm(member.device)).length,
       types:[...byType.values()].sort((a,b)=>collator.compare(a.label,b.label)||a.key.localeCompare(b.key))};
-  });
 }
 
 export function moduleLocationSummary(scene,room,markers,devices,areas,models){
@@ -73,7 +75,7 @@ const typeWidth=50,typeHeight=32,typeGap=7;
 
 const roomNameKey=name=>name.normalize('NFKC').replace(/\s+/g,'').toLowerCase();
 
-function roomWalls(background,anchor,labels){
+export function roomWalls(background,anchor,labels){
   const tolerance=2,vertical=[],horizontal=[];
   for(const segment of background.plan.segments){
     if(segment.layer!=='pdf:wall')continue;
