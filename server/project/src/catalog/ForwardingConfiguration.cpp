@@ -103,6 +103,17 @@ QJsonObject forwardingConfigurationToJson(const ForwardingConfiguration&c)
     QJsonArray ranges;
     for(const auto &r:c.iec104Ranges) ranges.append(QJsonObject{{"rangeId",r.rangeId},{"destinationId",r.destinationId},{"sourceChannelId",r.sourceChannelId},{"sourceTypeId",r.sourceTypeId},{"firstInputIoa",qint64(r.firstInputIoa)},{"lastInputIoa",qint64(r.lastInputIoa)},{"firstOutputIoa",qint64(r.firstOutputIoa)},{"outputTypeId",r.outputTypeId},{"enabled",r.enabled}});
     result["iec104Ranges"]=ranges;
+    if(!c.controlPoints.isEmpty()){
+        QJsonArray points;
+        for(const auto &t:c.controlPoints)points.append(control::controlTargetToJson(t));
+        result["controlPoints"]=points;
+    }
+    if(!c.controlMappings.isEmpty()){
+        QJsonArray controls;
+        for(const auto &m:c.controlMappings)controls.append(QJsonObject{{"destinationId",m.destinationId},
+            {"targetId",m.targetId},{"action",m.action},{"ioa",qint64(m.ioa)}});
+        result["controlMappings"]=controls;
+    }
     return result;
 }
 QByteArray encodeForwardingConfiguration(const ForwardingConfiguration&c)
@@ -114,6 +125,8 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
     QJsonParseError parse;auto doc=QJsonDocument::fromJson(payload.toByteArray(),&parse);if(parse.error!=QJsonParseError::NoError||!doc.isObject())return fail(error,QStringLiteral("转发配置JSON无效"));
     const auto o=doc.object();ForwardingConfiguration c;
     QStringList rootFields{"schemaVersion","projectId","destinations","mappings","iec104Ranges"};
+    if(o.contains("controlPoints"))rootFields.append("controlPoints");
+    if(o.contains("controlMappings"))rootFields.append("controlMappings");
     if(!fields(o,rootFields,error)||o["schemaVersion"]!=QJsonValue(2)||!string(o,"projectId",&c.projectId,error)||!o.value("destinations").isArray()||!o.value("mappings").isArray()||!o.value("iec104Ranges").isArray())return fail(error,QStringLiteral("转发配置根字段或版本无效"));
     if(o.value("destinations").toArray().size()>MaximumForwardingDestinations||o.value("mappings").toArray().size()>MaximumForwardingMappings)return fail(error,QStringLiteral("转发配置对象数量超限"));
     for(const auto&v:o.value("destinations").toArray()){
@@ -173,6 +186,26 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
             ||!integer(r,"firstOutputIoa",1,0xffffff,&x.firstOutputIoa,error)||!boolean(r,"enabled",&x.enabled,error))return false;
         c.iec104Ranges.append(x);
     }
+    if(o.contains("controlPoints")){
+        const auto points=o["controlPoints"].toArray();
+        if(!o["controlPoints"].isArray()||points.size()>256)return fail(error,QStringLiteral("采集控制点超过容量上限"));
+        for(const auto &entry:points){
+            control::ControlTarget point;
+            if(!entry.isObject()||!control::decodeControlTarget(entry.toObject(),&point,error))return false;
+            c.controlPoints.append(std::move(point));
+        }
+    }
+    if(o.contains("controlMappings")){
+        const auto controls=o["controlMappings"].toArray();
+        if(!o["controlMappings"].isArray()||controls.size()>256)return fail(error,QStringLiteral("遥控遥调映射超出范围"));
+        for(const auto &entry:controls){
+            ForwardingControlMapping m;const auto row=entry.toObject();
+            if(!fields(row,{"destinationId","targetId","action","ioa"},error)
+                ||!string(row,"destinationId",&m.destinationId,error)||!string(row,"targetId",&m.targetId,error)
+                ||!string(row,"action",&m.action,error)||!integer(row,"ioa",1,0xffffff,&m.ioa,error))return false;
+            c.controlMappings.append(m);
+        }
+    }
     if(!validateForwardingConfiguration(c,error))return false;*out=std::move(c);return true;
 }
 
@@ -211,6 +244,51 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
         mappingIds.insert(m.mappingId);if(++counts[m.destinationId]>MaximumForwardingMappingsPerDestination)return fail(error,QStringLiteral("单去向映射超过容量上限"));
         QString address=m.destinationId+QLatin1Char('/');if(m.iec104Address)address+=QStringLiteral("iec/%1").arg(m.iec104Address->ioa);else if(m.udpAddress)address+=(m.udpAddress->monitorIndex?QStringLiteral("udp/monitor/%1").arg(*m.udpAddress->monitorIndex):QStringLiteral("udp/key/%1").arg(m.udpAddress->key));else{const auto&a=*m.modbusAddress;for(quint32 offset=a.offset;offset<quint32(a.offset)+a.registerCount;++offset){const auto key=address+QStringLiteral("mb/%1/%2/%3").arg(a.unitId).arg(int(a.table)).arg(offset);if(registers.contains(key))return fail(error,QStringLiteral("Modbus输出寄存器区间重叠"));registers.insert(key);}address.clear();}
         if(!address.isEmpty()){if(addresses.contains(address))return fail(error,QStringLiteral("输出协议地址重复"));addresses.insert(address);}
+    }
+    QHash<QString,const control::ControlTarget*> points;
+    QHash<QString,const control::ControlTarget*> commands;
+    if(c.controlPoints.size()>256)return fail(error,QStringLiteral("采集控制点超过容量上限"));
+    for(const auto &t:c.controlPoints){
+        const auto action=control::controlActionName(t.action);
+        const bool analog=t.action==control::ControlAction::Setpoint;
+        if(t.enabled||!t.approvalRequired||t.configRevision!="forwarding-config-only"||t.executionMode!="protocol"
+            ||!isForwardingIdentifier(t.nodeId)||!isForwardingIdentifier(t.pointId)||!isForwardingIdentifier(t.targetBindingId)
+            ||!t.permissives.isEmpty()||points.contains(t.targetId)||!t.protocolControl||!t.protocolControl->encoding
+            ||(action!="open"&&action!="close"&&action!="setpoint")||!control::validateDeviceOperationTarget(t,error))
+            return fail(error,QStringLiteral("采集控制点定义无效或重复"));
+        const auto &p=*t.protocolControl;
+        const auto &encoding=*p.encoding;
+        if(!p.ioa||encoding.scale!="1"||encoding.offset!="0"
+            ||(analog?(encoding.typeId!=50||t.parameterType!=control::ControlParameterType::Decimal||!t.feedback
+                ||t.operation->unit.isEmpty()||t.operation->step.isEmpty()):
+                (encoding.typeId!=45||encoding.value!=(action=="close"?"1":"0")||t.feedback.has_value())))
+            return fail(error,QStringLiteral("仅支持单点遥控以及带独立反馈的短浮点遥调"));
+        const auto key=p.channelId+QLatin1Char('/')+QString::number(p.ioa)+QLatin1Char('/')+QString::number(encoding.typeId);
+        const auto *paired=commands.value(key);
+        if(paired&&(paired->action==t.action||analog||paired->equipmentId!=t.equipmentId
+            ||paired->pointId!=t.pointId||paired->targetBindingId!=t.targetBindingId))
+            return fail(error,QStringLiteral("下游命令地址重复或分合目标不一致"));
+        commands.insert(key,&t);points.insert(t.targetId,&t);
+    }
+    QSet<QString> controls;
+    QHash<QString,const control::ControlTarget*> pairedControls;
+    if(c.controlMappings.size()>256)return fail(error,QStringLiteral("遥控遥调映射不能超过 256 项"));
+    for(const auto &m:c.controlMappings){
+        const auto *d=destinations.value(m.destinationId);
+        const auto key=m.destinationId+QLatin1Char('/')+QString::number(m.ioa)+QLatin1Char('/')+m.action;
+        const auto *target=points.value(m.targetId);
+        if(!d||d->protocol!=ForwardingProtocol::Iec104Server||!target||d->nodeId!=target->nodeId
+            ||control::controlActionName(target->action)!=m.action
+            ||!m.ioa||m.ioa>0xffffff||(m.action!="open"&&m.action!="close"&&m.action!="setpoint")
+            ||controls.contains(key))return fail(error,QStringLiteral("遥控遥调映射的去向、动作或地址无效或重复"));
+        const auto address=m.destinationId+QLatin1Char('/')+QString::number(m.ioa)
+            +(m.action=="setpoint"?QStringLiteral("/50"):QStringLiteral("/45"));
+        const auto *paired=pairedControls.value(address);
+        if(paired&&(paired->equipmentId!=target->equipmentId||paired->pointId!=target->pointId
+            ||paired->protocolControl->ioa!=target->protocolControl->ioa
+            ||paired->protocolControl->channelId!=target->protocolControl->channelId))
+            return fail(error,QStringLiteral("同一上级遥控地址的分合动作必须对应同一个下游点"));
+        pairedControls.insert(address,target);controls.insert(key);
     }
     if(!validateForwardingIec104Ranges(c,error))return false;
     if(QJsonDocument(forwardingConfigurationToJson(c)).toJson(QJsonDocument::Compact).size()>MaximumForwardingConfigurationBytes)return fail(error,QStringLiteral("转发配置超过容量上限"));return true;

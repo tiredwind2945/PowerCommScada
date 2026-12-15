@@ -103,6 +103,9 @@ bool ForwardingConfigurationPackageCodec::decode(QByteArrayView payload, Project
     }
     if (mode != ProjectPackageImportMode::BackupRestore) {
         result.rowVersion = 1;
+        // Import cannot carry command addressing into a different node binding.
+        configuration.controlMappings.clear();
+        configuration.controlPoints.clear();
         for (auto &destination : configuration.destinations) {
             destination.enabled = false;
             // Clone also requires an explicit assignment after the rewritten

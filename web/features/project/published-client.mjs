@@ -8,14 +8,16 @@ import {validId, validVersion, validateDirectory} from '../equipment/model.mjs';
 const types = ['single_point', 'double_point', 'analog', 'counter', 'enumeration', 'text'];
 const fail = () => {throw new ScadaApiError(502, '已发布配置的范围、版本或引用无法核验，请重新读取。');};
 const ordered = (rows, key) => rows.every((row, i) => validId(row?.[key]) && (!i || rows[i - 1][key] < row[key]));
-export function validatePublishedConfiguration(body, projectId, revisionId) {
+export function validatePublishedConfiguration(body, projectId, revisionId, appendOrder = false) {
   const keys = ['schemaVersion', 'projectId', 'projectName', 'revisionId', 'revisionRowVersion', 'nodeActualStatus', 'channels', 'points', 'directory'];
   if (!body || Object.keys(body).length !== keys.length || !keys.every(key => Object.hasOwn(body, key)) ||
       body.schemaVersion !== '1' || body.projectId !== projectId || body.revisionId !== revisionId ||
       !validId(projectId) || !validId(revisionId) || !validVersion(body.revisionRowVersion) || body.revisionRowVersion === '0' ||
       typeof body.projectName !== 'string' || body.projectName.length > 200 || body.nodeActualStatus !== 'not_verified' ||
       !Array.isArray(body.channels) || body.channels.length > 256 || !Array.isArray(body.points) || body.points.length > 2000 ||
-      !ordered(body.channels, 'channelId') || !ordered(body.points, 'pointId')) fail();
+      !ordered(body.channels, 'channelId') ||
+      (appendOrder ? !body.points.every(row=>validId(row?.pointId))||new Set(body.points.map(row=>row.pointId)).size!==body.points.length
+        : !ordered(body.points, 'pointId'))) fail();
   for (const channel of body.channels) {
     if (!validId(channel.nodeId) || !validVersion(channel.rowVersion) || channel.rowVersion === '0' ||
         !['acquisition', 'forward', 'bidirectional'].includes(channel.role) || typeof channel.enabled !== 'boolean' ||
@@ -52,13 +54,14 @@ export function validatePublishedPage(body, projectId, revisionId, options = {})
   } else if ([pageNumber, pageSize, totalCount, totalPages, pageAfter].some(value => value !== undefined)) fail();
   // Only the requested page is present. Directory references to other pages
   // remain valid; never fetch all points just to validate the visible subset.
-  const result = validatePublishedConfiguration({...base, directory: null}, projectId, revisionId);
+  const appendOrder=requestedPage!==undefined&&!!channelId&&!!kind;
+  const result = validatePublishedConfiguration({...base, directory: null}, projectId, revisionId,appendOrder);
   if (directory !== null && (directory?.projectId !== projectId || validateDirectory(directory).length)) fail();
   if (channelId && !result.channels.some(channel => channel.id === channelId)) fail();
   const device = equipmentId ? directory?.equipment.find(item => item.equipmentId === equipmentId) : null;
   if (equipmentId && !device) fail();
   for (const point of result.points) {
-    if (point.id <= (pageAfter || afterPointId) || channelId && !point.inputs.some(input => input.channelId === channelId) ||
+    if ((appendOrder?point.id===pageAfter:point.id <= (pageAfter || afterPointId)) || channelId && !point.inputs.some(input => input.channelId === channelId) ||
         kind && maintenancePointKind(point.type) !== kind ||
         device && !device.pointBindings.some(binding => binding.pointId === point.id)) fail();
   }

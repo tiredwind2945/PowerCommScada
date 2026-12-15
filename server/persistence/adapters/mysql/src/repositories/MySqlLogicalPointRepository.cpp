@@ -1,3 +1,4 @@
+#include "../infrastructure/PointAddressOrderPrivate.h"
 #include "../infrastructure/MmsPartitionInputsPrivate.h"
 #include "../infrastructure/ControlConfigurationStorage.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
@@ -836,14 +837,81 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
 {
     return createPointInDraft(candidate,expectedRevisionRowVersion,{},0);
 }
+// Caller holds the draft revision lock and owns the transaction.
+DbResult<void> MySqlLogicalPointRepository::shiftGeneratedDraftAddresses(
+    const project::LogicalPoint &point, const project::LogicalPoint &reference)
+{
+    using Result=DbResult<void>;
+    using Type=project::LogicalPointType;
+    auto unsafe=[](const QString &reason){
+        return Result::failure(error(DbErrorCode::Conflict,reason,QStringLiteral("POINT_SHIFT_UNSAFE")));
+    };
+    const auto &binding=point.iec104Inputs.first();
+    const auto family=[](Type type){return type==Type::DoublePoint?Type::SinglePoint:type;};
+    if (!binding.enabled || reference.iec104Inputs.size()!=1 || !reference.iec104Inputs.first().enabled
+        || reference.iec104Inputs.first().ioa>=0xffffff || reference.iec104Inputs.first().ioa+1!=binding.ioa
+        || (family(point.type)!=Type::SinglePoint&&point.type!=Type::Analog&&point.type!=Type::Counter))
+        return unsafe(QStringLiteral("只能在同类、单绑定、已启用的参考点下一号插入。"));
+
+    struct Shift { QString pointId; quint64 rowVersion; project::Iec104InputBinding binding; };
+    QList<Shift> chain;
+    QSqlQuery scan(m_impl->database);
+    scan.prepare(QStringLiteral(
+        "SELECT p.point_id,p.point_type,p.row_version,p.iec104_inputs,b.ioa "
+        "FROM logical_points p JOIN JSON_TABLE(p.iec104_inputs,'$[*]' COLUMNS("
+        "channel_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PATH '$.channelId',"
+        "ioa INT UNSIGNED PATH '$.ioa')) b "
+        "WHERE p.revision_id=? AND b.channel_id=? AND b.ioa>=? ORDER BY b.ioa,p.point_id LIMIT 10001"));
+    scan.addBindValue(point.revisionId);
+    scan.addBindValue(binding.channelId);
+    scan.addBindValue(binding.ioa);
+    if(!scan.exec())return Result::failure(sqlError("无法读取连续采集点号",scan.lastError(),"POINT_SHIFT_READ"));
+    quint32 next=binding.ioa;
+    while(scan.next()){
+        const auto ioa=scan.value(4).toUInt();
+        if(ioa>next)break; // Stop at the first free address.
+        const auto id=scan.value(0).toString();
+        const auto version=scan.value(2).toULongLong();
+        Type type;
+        QVector<project::Iec104InputBinding> existing;
+        if(ioa!=next || next==0xffffff || chain.size()>=10000
+            || !version || version==std::numeric_limits<quint64>::max()
+            || !project::parseLogicalPointType(scan.value(1).toString(),&type) || family(type)!=family(point.type)
+            || !project::decodeIec104InputBindings(scan.value(3).toString().toUtf8(),&existing)
+            || existing.size()!=1 || !existing.first().enabled || existing.first().channelId!=binding.channelId
+            || existing.first().ioa!=ioa)
+            return unsafe(QStringLiteral("连续号段里有重复点号、其他点类型、停用或多重绑定，或已超出可顺延范围。未改动任何点号。"));
+        auto shifted=existing.first();
+        shifted.ioa=++next;
+        chain.append({id,version,shifted});
+    }
+    if(scan.lastError().isValid())return Result::failure(sqlError("读取顺延号段中断",scan.lastError(),"POINT_SHIFT_READ"));
+    scan.finish();
+    if(chain.isEmpty())return Result::success(); // The next address was already free.
+
+    // Move tail first, retaining each logical point and binding ID.
+    QSqlQuery update(m_impl->database);
+    update.prepare(QStringLiteral("UPDATE logical_points SET iec104_inputs=?,row_version=row_version+1,"
+        "updated_at=UTC_TIMESTAMP(6) WHERE revision_id=? AND point_id=? AND row_version=?"));
+    for(auto it=chain.crbegin();it!=chain.crend();++it){
+        update.bindValue(0,QString::fromUtf8(project::encodeIec104InputBindings({it->binding})));
+        update.bindValue(1,point.revisionId);
+        update.bindValue(2,it->pointId);
+        update.bindValue(3,it->rowVersion);
+        if(!update.exec())return Result::failure(sqlError("无法顺延采集点号",update.lastError(),"POINT_SHIFT_UPDATE"));
+        if(update.numRowsAffected()!=1)return unsafe(QStringLiteral("号段已变化，请重新读取。"));
+    }
+    return Result::success();
+}
+
 DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createReferencedInDraft(
-    const project::LogicalPoint &candidate, quint64 expectedRevisionRowVersion, QStringView reference, quint64 referenceVersion)
+    const project::LogicalPoint &candidate, quint64 expectedRevisionRowVersion, QStringView reference, quint64 referenceVersion, bool shiftGeneratedAddresses)
 {
     if(reference.isEmpty()||!referenceVersion)return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::InvalidData,"参考点参数无效","POINT_REFERENCE_INVALID"));
-    return createPointInDraft(candidate,expectedRevisionRowVersion,reference,referenceVersion);
+    return createPointInDraft(candidate,expectedRevisionRowVersion,reference,referenceVersion,shiftGeneratedAddresses);
 }
 DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createPointInDraft(
-    const project::LogicalPoint &candidate, quint64 expectedRevisionRowVersion, QStringView reference, quint64 referenceVersion)
+    const project::LogicalPoint &candidate, quint64 expectedRevisionRowVersion, QStringView reference, quint64 referenceVersion, bool shiftGeneratedAddresses)
 {
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
     if (!thread) return DbResult<project::LogicalPoint>::failure(thread.error());
@@ -867,6 +935,7 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createPointInDraft(
     if (!locked) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(locked.error()); }
     const auto inputs = validateInputChannels(point);
     if (!inputs) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(inputs.error()); }
+    QVariant maintenanceOrder;
     if(!reference.isEmpty()) {
         const auto ref=find(point.revisionId,reference);
         auto fail=[&](DbError failure){m_impl->database.rollback();return DbResult<project::LogicalPoint>::failure(std::move(failure));};
@@ -875,17 +944,59 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createPointInDraft(
             return fail(error(DbErrorCode::Conflict,"参考点已变化，请重新读取","POINT_REFERENCE_CHANGED"));
         int matches=0;for(const auto &binding:ref.value()->iec104Inputs)matches+=binding.channelId==point.iec104Inputs.first().channelId;
         if(matches!=1)return fail(error(DbErrorCode::InvalidData,"参考点采集通道不唯一或不匹配","POINT_REFERENCE_CHANNEL"));
-        QSqlQuery occupied(m_impl->database);
-        occupied.prepare("SELECT 1 FROM logical_points WHERE revision_id=? AND JSON_CONTAINS(iec104_inputs,JSON_OBJECT('channelId',?,'ioa',?)) LIMIT 1");
-        occupied.addBindValue(point.revisionId);occupied.addBindValue(point.iec104Inputs.first().channelId);occupied.addBindValue(point.iec104Inputs.first().ioa);
-        if(!occupied.exec())return fail(sqlError("无法核验采集地址",occupied.lastError(),"POINT_REFERENCE_ADDRESS_READ"));
-        if(occupied.next())return fail(error(DbErrorCode::Conflict,"采集地址已被使用，请填写空闲地址","POINT_REFERENCE_ADDRESS_OCCUPIED"));
+        if(shiftGeneratedAddresses){
+            const auto shifted=shiftGeneratedDraftAddresses(point,*ref.value());
+            if(!shifted)return fail(shifted.error());
+        }else{
+            QSqlQuery occupied(m_impl->database);
+            occupied.prepare("SELECT 1 FROM logical_points WHERE revision_id=? AND JSON_CONTAINS(iec104_inputs,JSON_OBJECT('channelId',?,'ioa',?)) LIMIT 1");
+            occupied.addBindValue(point.revisionId);occupied.addBindValue(point.iec104Inputs.first().channelId);occupied.addBindValue(point.iec104Inputs.first().ioa);
+            if(!occupied.exec())return fail(sqlError("无法核验采集地址",occupied.lastError(),"POINT_REFERENCE_ADDRESS_READ"));
+            if(occupied.next())return fail(error(DbErrorCode::Conflict,"采集地址已被使用，请填写空闲地址","POINT_REFERENCE_ADDRESS_OCCUPIED"));
+            occupied.finish();
+        }
+
+        // The draft lock serializes this metadata update with other point writes.
+        // Unranked rows (including ordinary adds) always trail ranked rows.
+        QSqlQuery order(m_impl->database);
+        auto readOrder = [&]() {
+            order.prepare(QStringLiteral(
+                "SELECT r.maintenance_order,(SELECT MIN(n.maintenance_order) FROM logical_points n "
+                "WHERE n.revision_id=r.revision_id AND n.maintenance_order>r.maintenance_order) "
+                "FROM logical_points r WHERE r.revision_id=? AND r.point_id=?"));
+            order.addBindValue(point.revisionId);
+            order.addBindValue(reference.toString());
+            return order.exec() && order.next();
+        };
+        if(!readOrder())return fail(sqlError("无法读取参考点顺序",order.lastError(),"POINT_ORDER_READ"));
+        auto rank=order.value(0).toULongLong();
+        auto next=order.value(1).toULongLong();
+        order.finish();
+        if(!rank || (next && (next<=rank || next-rank<=1))){
+            QSqlQuery reindex(m_impl->database);
+            reindex.prepare(QStringLiteral(
+                "UPDATE logical_points p JOIN (SELECT point_id, "
+                "1024*ROW_NUMBER() OVER (ORDER BY maintenance_order IS NULL, maintenance_order, created_at, point_id) AS new_rank "
+                "FROM logical_points WHERE revision_id=?) ranks ON p.point_id=ranks.point_id "
+                "SET p.maintenance_order=ranks.new_rank WHERE p.revision_id=?"));
+            reindex.addBindValue(point.revisionId);
+            reindex.addBindValue(point.revisionId);
+            if(!reindex.exec())return fail(sqlError("无法整理采集点列表顺序",reindex.lastError(),"POINT_ORDER_REINDEX"));
+            reindex.finish();
+            if(!readOrder())return fail(sqlError("无法重新读取参考点顺序",order.lastError(),"POINT_ORDER_READ"));
+            rank=order.value(0).toULongLong();
+            next=order.value(1).toULongLong();
+            order.finish();
+        }
+        if(!rank || (next && (next<=rank || next-rank<=1)) || (!next&&rank>std::numeric_limits<quint64>::max()-1024))
+            return fail(error(DbErrorCode::InvalidData,"无法在参考点后安排列表位置","POINT_ORDER_INVALID"));
+        maintenanceOrder=QVariant::fromValue(rank+(next?(next-rank)/2:1024));
     }
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "INSERT INTO logical_points (revision_id, point_id, point_type, point_name, "
-        "unit, row_version, created_at, updated_at, iec104_inputs, history_policy, state_semantics) "
-        "VALUES (?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?, ?)"));
+        "unit, row_version, created_at, updated_at, iec104_inputs, history_policy, state_semantics, maintenance_order) "
+        "VALUES (?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?, ?, ?)"));
     query.addBindValue(point.revisionId);
     query.addBindValue(point.pointId);
     query.addBindValue(project::logicalPointTypeName(point.type));
@@ -898,6 +1009,7 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createPointInDraft(
             *point.historyPolicy))) : QVariant{});
     query.addBindValue(point.stateSemantics
         ? QVariant(QString::fromUtf8(project::encodeSinglePointStateSemantics(*point.stateSemantics))) : QVariant{});
+    query.addBindValue(maintenanceOrder);
     if (!query.exec()) {
         const DbError failure = sqlError(QStringLiteral("无法创建逻辑点"), query.lastError(),
                                          QStringLiteral("MYSQL_POINT_INSERT_FAILED"));
@@ -1091,13 +1203,16 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered
         "JOIN project_revisions r ON r.revision_id=p.revision_id "
         "WHERE p.revision_id=? AND p.point_id>?");
     sql += pointListFilter(channelId, search,kind);
-    sql += QStringLiteral(" ORDER BY p.point_id LIMIT ? OFFSET ?");
+    const bool sortByAddress=!channelId.isEmpty()&&!kind.isEmpty();
+    sql += sortByAddress?pointAddressOrderSql(QStringLiteral("p")):QStringLiteral(" ORDER BY p.point_id");
+    sql += QStringLiteral(" LIMIT ? OFFSET ?");
     QSqlQuery query(m_impl->database);
     if (!query.prepare(sql)) return Result::failure(sqlError(
         QStringLiteral("无法准备逻辑点列表"), query.lastError(), QStringLiteral("MYSQL_POINT_LIST_PREPARE_FAILED")));
     query.addBindValue(revisionId.toString());
     query.addBindValue(afterPointId.isEmpty() ? QStringLiteral("") : afterPointId.toString());
     bindPointListFilter(query, channelId, search);
+    if(sortByAddress)query.addBindValue(channelId.toString());
     query.addBindValue(limit);
     query.addBindValue(offset);
     if (!query.exec()) return Result::failure(sqlError(
@@ -1417,6 +1532,8 @@ DbResult<quint64> MySqlLogicalPointRepository::deleteInDraft(
         if(!project::decodeForwardingConfiguration(*forward.value(),&config)||config.projectId!=projectId)
             return fail(error(DbErrorCode::InvalidData,QStringLiteral("转发配置无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));
         for(const auto &mapping:config.mappings) if(mapping.sourcePointId==pointId) return referenced(QStringLiteral("转发配置"));
+        for(const auto &target:config.controlPoints)if(target.pointId==pointId||(target.feedback&&target.feedback->pointId==pointId))
+            return referenced(QStringLiteral("采集转发控制点"));
         QVector<project::ForwardingMapping> expanded;
         if(!project::expandForwardingRangesForPoint(config,point,&expanded))
             return fail(error(DbErrorCode::InvalidData,QStringLiteral("转发范围无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));

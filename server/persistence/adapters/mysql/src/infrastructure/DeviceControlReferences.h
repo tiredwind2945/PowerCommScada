@@ -22,12 +22,12 @@ inline bool controlPredicateAcceptsPointType(const control::ControlPredicate &pr
 // validator. Caches are private to this locked revision validation, never reused
 // across edits or authorization changes.
 inline QString validateDeviceControlReferences(QSqlDatabase &db,
-    const control::ControlTargetSet &set, const equipment::EquipmentDirectory &directory)
+    const control::ControlTargetSet &set, const equipment::EquipmentDirectory &directory, bool forwardingMetadataOnly=false)
 {
     QHash<QString,QSet<QString>> devicePoints;
     for (const auto &device : directory.equipment)
         for (const auto &binding : device.pointBindings) devicePoints[device.equipmentId].insert(binding.pointId);
-    struct Source { QString type, nodeId, bindingId, channelId; };
+    struct Source { QString type, nodeId, bindingId, channelId, unit; };
     struct Channel { QString nodeId; project::Iec104ClientSettings settings; };
     QHash<QString,Source> sources;
     QHash<QString,Channel> channels;
@@ -49,13 +49,13 @@ inline QString validateDeviceControlReferences(QSqlDatabase &db,
         Source result;
         if (cached == sources.cend()) {
             QSqlQuery q(db);
-            q.prepare("SELECT point_type,iec104_inputs FROM logical_points WHERE revision_id=? AND point_id=?");
+            q.prepare("SELECT point_type,iec104_inputs,unit FROM logical_points WHERE revision_id=? AND point_id=?");
             q.addBindValue(set.revisionId); q.addBindValue(pointId);
             QVector<project::Iec104InputBinding> inputs;
             if (!q.exec() || !q.next() || !project::decodeIec104InputBindings(q.value(1).toByteArray(), &inputs)) {
                 reason = "CONTROL_POINT_NOT_FOUND"; return {};
             }
-            result.type = q.value(0).toString();
+            result.type = q.value(0).toString();result.unit=q.value(2).toString();
             for (const auto &input : inputs) if (input.enabled) {
                 if (!result.bindingId.isEmpty()) { reason = "CONTROL_POINT_MULTIPLE_SOURCES"; return {}; }
                 result.bindingId = input.bindingId; result.channelId = input.channelId;
@@ -70,9 +70,13 @@ inline QString validateDeviceControlReferences(QSqlDatabase &db,
         return result;
     };
     for (const auto &target : set.targets) {
-        if (!target.operation || !target.enabled) continue;
+        if (!target.operation || (!target.enabled&&!forwardingMetadataOnly)) continue;
         if (!devicePoints.value(target.equipmentId).contains(target.pointId)) return "CONTROL_EQUIPMENT_POINT_MISMATCH";
-        if (!source(target.pointId,target.targetBindingId,target.nodeId)) return reason;
+        const auto anchor=source(target.pointId,target.targetBindingId,target.nodeId);
+        if (!anchor) return reason;
+        if(forwardingMetadataOnly&&(!target.protocolControl||anchor->channelId!=target.protocolControl->channelId
+            ||(target.action==control::ControlAction::Setpoint?(anchor->type!="analog"||anchor->unit!=target.operation->unit):
+                anchor->type!="single_point")))return "FORWARDING_CONTROL_ANCHOR_MISMATCH";
         for (const auto &permit : target.permissives) {
             const auto input = source(permit.pointId,permit.bindingId,permit.nodeId);
             if (!input) return reason;
@@ -82,6 +86,8 @@ inline QString validateDeviceControlReferences(QSqlDatabase &db,
             const auto &feedback = *target.feedback;
             const auto input = source(feedback.pointId,feedback.bindingId,target.nodeId);
             if (!input) return reason;
+            if(forwardingMetadataOnly&&(input->channelId!=anchor->channelId||input->type!="analog"
+                ||input->unit!=anchor->unit))return "FORWARDING_CONTROL_FEEDBACK_MISMATCH";
             if (!devicePoints.value(target.equipmentId).contains(feedback.pointId)) return "CONTROL_FEEDBACK_EQUIPMENT_MISMATCH";
             if (!feedback.predicate || !controlPredicateAcceptsPointType(*feedback.predicate,input->type)) return "CONTROL_FEEDBACK_POINT_TYPE_INVALID";
         }

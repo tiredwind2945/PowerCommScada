@@ -3,11 +3,13 @@ import {ListChecks,Plugs} from '@phosphor-icons/react';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 import {HelpTooltip} from '../../shared/ui/Tooltip.jsx';
 
-export function AcquisitionHeader({page,blocked,pointsDisabled,onAcquisition,onPoints,actions}) {
+export function AcquisitionHeader({page,blocked,pointsDisabled,onAcquisition,onPoints,actions,pointActions}) {
   return <div className="ps-acquisition-header pc-module-header pc-module-header--sticky"><nav className="ps-point-tabs pc-tabs" aria-label="采集配置内容">
     <button className="pc-tab" type="button" aria-pressed={page==='acquisition'} disabled={blocked} onClick={onAcquisition}><Plugs aria-hidden="true"/>采集配置</button>
     <button className="pc-tab" type="button" aria-pressed={page==='points'} disabled={pointsDisabled} onClick={onPoints}><ListChecks aria-hidden="true"/>采集点维护</button>
-  </nav><div hidden={page!=='acquisition'}>{actions}</div></div>;
+  </nav><div hidden={page!=='acquisition'}>{actions}</div>
+    {page==='points'&&pointActions&&<div className="ps-channel-toolbar-actions">{pointActions}</div>}
+  </div>;
 }
 
 export function AcquisitionAdvancedSettings({business,blocked,stateDisabled,onStateDefaults,onStationInfo,historyRecordingEnabled=false,onHistoryRecordingChange,historyRetentionDays=1095,historyAutoCleanupEnabled=false,onHistoryRetentionDays,editingRequired=false,onEditHistory,onClose,localSettings}) {

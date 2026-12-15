@@ -1,3 +1,4 @@
+#include "../infrastructure/PointAddressOrderPrivate.h"
 #include "../infrastructure/ControlConfigurationStorage.h"
 #include "../infrastructure/AlarmRuleStoragePrivate.h"
 #include "../infrastructure/AuxiliaryDefaultAlarmsPrivate.h"
@@ -309,7 +310,7 @@ public:
         }
         after.clear();int scenes=0;do{authorize(c);auto rows=query("SELECT screen_id,CASE WHEN OCTET_LENGTH(scene_json)<=2097152 THEN scene_json END FROM project_screen_scenes WHERE revision_id=? AND screen_id>? ORDER BY screen_id LIMIT 10",{task.revisionId,after.isEmpty()?QStringLiteral(""):after});int count=0;while(rows.next()){++count;if(++scenes>2000)reject(DbErrorCode::CapacityExceeded,"画面引用超过预算","ENGINEERING_REVIEW_BUDGET");QJsonObject scene;if(!screens::decodeScreenScene(rows.value(1).toByteArray(),&scene))reject(DbErrorCode::InvalidData,"画面引用无法核验","ENGINEERING_REVIEW_REFERENCE_INVALID");for(const auto &r:screens::screenPointReferences(scene))reference(r.pointId,"画面");after=rows.value(0).toString();}if(count<10)break;}while(true);
         after.clear();int alarms=0;do{authorize(c);auto rows=query("SELECT rule_id,point_id FROM project_alarm_rules WHERE revision_id=? AND rule_id>? ORDER BY rule_id LIMIT 500",{task.revisionId,after.isEmpty()?QStringLiteral(""):after});int count=0;while(rows.next()){++count;if(++alarms>100000)reject(DbErrorCode::CapacityExceeded,"告警引用超过预算","ENGINEERING_REVIEW_BUDGET");reference(rows.value(1).toString(),"告警");after=rows.value(0).toString();}if(count<500)break;}while(true);
-        auto forwarding=query("SELECT CASE WHEN OCTET_LENGTH(configuration_json)<=2097152 THEN configuration_json END FROM project_forwarding_configs WHERE revision_id=?",{task.revisionId});if(forwarding.next()){ForwardingConfiguration config;if(!decodeForwardingConfiguration(forwarding.value(0).toByteArray(),&config))reject(DbErrorCode::InvalidData,"转发引用无法核验","ENGINEERING_REVIEW_REFERENCE_INVALID");for(const auto &m:config.mappings)reference(m.sourcePointId,"转发");}
+        auto forwarding=query("SELECT CASE WHEN OCTET_LENGTH(configuration_json)<=2097152 THEN configuration_json END FROM project_forwarding_configs WHERE revision_id=?",{task.revisionId});if(forwarding.next()){ForwardingConfiguration config;if(!decodeForwardingConfiguration(forwarding.value(0).toByteArray(),&config))reject(DbErrorCode::InvalidData,"转发引用无法核验","ENGINEERING_REVIEW_REFERENCE_INVALID");for(const auto &m:config.mappings)reference(m.sourcePointId,"转发");for(const auto &t:config.controlPoints){reference(t.pointId,"采集转发控制点");if(t.feedback)reference(t.feedback->pointId,"采集转发独立反馈");}}
         auto calculations=query("SELECT CASE WHEN OCTET_LENGTH(configuration_json)<=2097152 THEN configuration_json END FROM project_calculation_configs WHERE revision_id=?",{task.revisionId});if(calculations.next()){CalculationConfiguration config;if(!decodeCalculationConfiguration(calculations.value(0).toByteArray(),&config))reject(DbErrorCode::InvalidData,"计算引用无法核验","ENGINEERING_REVIEW_REFERENCE_INVALID");for(const auto &d:config.definitions){reference(d.pointId,"计算输出");for(const auto &i:d.inputs)reference(i.pointId,"计算输入");}}
         auto controls=query("SELECT CASE WHEN OCTET_LENGTH(targets_json)<=131072 THEN targets_json END FROM project_control_targets WHERE revision_id=?",{task.revisionId});if(controls.next()){control::ControlTargetSet config;if(!decodeStoredControlTargets(db,controls.value(0).toByteArray(),&config))reject(DbErrorCode::InvalidData,"控制引用无法核验","ENGINEERING_REVIEW_REFERENCE_INVALID");for(const auto &target:config.targets){reference(target.pointId,"控制");for(const auto &p:target.permissives)reference(p.pointId,"控制许可");if(target.feedback)reference(target.feedback->pointId,"控制反馈");}}
         return result;
@@ -731,10 +732,13 @@ DbResult<PublishedConfigurationPage> MySqlEngineeringSetupRepository::publishedP
             result.pageNumber=filter.lastPage?result.totalPages:qMin(filter.pageNumber,result.totalPages);
             offset=(result.pageNumber-1)*filter.limit;
         }
+        const bool sortByAddress=filter.pageNumber&&!filter.channelId.isEmpty()&&!filter.pointKind.isEmpty();
+        if(sortByAddress)values.append(filter.channelId);
         values.append(filter.limit+1);
         if(offset)values.append(offset-1);
+        const auto order=sortByAddress?pointAddressOrderSql(QStringLiteral("logical_points")):QStringLiteral(" ORDER BY point_id");
         auto points=m_impl->query(QStringLiteral("SELECT point_id,point_type,point_name,unit,row_version,iec104_inputs,history_policy,CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END,OCTET_LENGTH(state_semantics) FROM logical_points")
-            +where+QStringLiteral(" ORDER BY point_id LIMIT ?")+(offset?QStringLiteral(" OFFSET ?"):QString{}),values);
+            +where+order+QStringLiteral(" LIMIT ?")+(offset?QStringLiteral(" OFFSET ?"):QString{}),values);
         if(offset&&points.next())result.afterPointId=points.value(0).toString();
         while(points.next())result.points.append(m_impl->point(points,projectId,revisionId));
         const bool truncated=result.points.size()>filter.limit;

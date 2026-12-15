@@ -25,7 +25,7 @@ public:
     DbResult<project::LogicalPoint> createInDraft(
         const project::LogicalPoint &candidate,
         quint64 expectedRevisionRowVersion) override;
-    DbResult<project::LogicalPoint> createReferencedInDraft(const project::LogicalPoint &, quint64, QStringView referencePointId, quint64 expectedReferenceVersion);
+    DbResult<project::LogicalPoint> createReferencedInDraft(const project::LogicalPoint &, quint64, QStringView referencePointId, quint64 expectedReferenceVersion, bool shiftGeneratedAddresses = false);
     DbResult<quint64> createBatchInDraft(const QVector<project::LogicalPoint> &,
         quint64 expectedRevisionRowVersion) override;
     DbResult<std::optional<project::LogicalPoint>> find(
@@ -88,7 +88,8 @@ public:
 
 private:
     class Impl;
-    DbResult<project::LogicalPoint> createPointInDraft(const project::LogicalPoint &, quint64, QStringView, quint64);
+    DbResult<project::LogicalPoint> createPointInDraft(const project::LogicalPoint &, quint64, QStringView, quint64, bool shiftGeneratedAddresses = false);
+    DbResult<void> shiftGeneratedDraftAddresses(const project::LogicalPoint &point, const project::LogicalPoint &reference);
     explicit MySqlLogicalPointRepository(std::unique_ptr<Impl> impl);
     DbResult<void> lockDraft(const project::LogicalPoint &point,
                              quint64 expectedRevisionRowVersion);

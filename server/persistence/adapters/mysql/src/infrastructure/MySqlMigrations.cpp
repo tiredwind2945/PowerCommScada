@@ -578,6 +578,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     if (!automaticHistory) return DbResult<QVector<MigrationDefinition>>::failure(automaticHistory.error());
     migrations.push_back(MigrationDefinition{66, QStringLiteral("0066-history-automatic-cleanup"), MigrationPhase::Expand,
         {automaticHistory.value()}, QStringLiteral("新增发布授权与自动清理水位存储，既有工程保持关闭"), true});
+    const auto pointOrder = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0067_logical_point_maintenance_order.sql"));
+    if (!pointOrder) return DbResult<QVector<MigrationDefinition>>::failure(pointOrder.error());
+    migrations.push_back(MigrationDefinition{67, QStringLiteral("0067-logical-point-maintenance-order"), MigrationPhase::Expand,
+        {pointOrder.value()}, QStringLiteral("独立保存维护列表顺序，不改变采集地址或逻辑点标识"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

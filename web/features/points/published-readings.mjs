@@ -1,5 +1,8 @@
 import {formatBeijingPointTime, pageReferences, readingStatus, valueLabel} from '../data/model.mjs';
 
+const engineeringNumber=new Intl.NumberFormat('zh-CN',{maximumSignificantDigits:6,useGrouping:false});
+export const displayPointUnit=unit=>unit?.replace(/^\s*单位\s*[:：]\s*/, '').trim()||'';
+
 // The draft is not authority for a running source. Resolve the current
 // published catalog first, then query only the authorized sources it supplies.
 export async function resolvePublishedPoints(client,{projectId,revisionId,points,afterPointId=''},signal){
@@ -37,7 +40,9 @@ export async function loadPublishedReadings(client,{revisionId,metadata},signal)
       const state=item.state, status=readingStatus(point,{confirmed:true,state});
       const current=state&&state.configRevision===revisionId&&item.availability==='current';
       const value=current?(state.point.value.kind==='singlePoint'?(state.point.value.value?'1':'0'):valueLabel(state.point.value)):'—';
-      result[item.pointId]={status,value,unit:current?point.unit:'',received:state?formatBeijingPointTime(state.point.receivedTime):''};
+      const displayValue=current&&point.valueKind==='analog'&&state.point.value.kind==='float64'
+        ?engineeringNumber.format(state.point.value.value):value;
+      result[item.pointId]={status,value,displayValue,unit:current?point.unit:'',received:state?formatBeijingPointTime(state.point.receivedTime):''};
     }
   }
   return result;

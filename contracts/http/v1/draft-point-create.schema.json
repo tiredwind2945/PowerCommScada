@@ -86,6 +86,10 @@
       "const": "unbound",
       "description": "Explicit unbound logical point intent. No acquisition protocol, binding or calculated definition is created; configure the calculation separately in the same draft."
     },
+    "shiftGeneratedAddresses": {
+      "const": true,
+      "description": "Explicit operator assertion that this acquisition address segment is system-generated and can be synchronized. Insert at the next IOA after the reference and shift only contiguous same-family single bindings as needed, in the draft transaction."
+    },
     "referencePointId": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
@@ -171,6 +175,7 @@
     }
   ],
   "dependentRequired": {
+    "shiftGeneratedAddresses": ["referencePointId", "expectedReferenceRowVersion"],
     "referencePointId": [
       "expectedReferenceRowVersion"
     ],

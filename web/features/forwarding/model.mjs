@@ -69,6 +69,27 @@ export function mappingCanRun(mapping, destination) {
 }
 export function configurationRuntimeIssues(value) {
   const issues = [];
+  const points=value.controlPoints??[];
+  if(Object.hasOwn(value,'controlPoints')&&!Array.isArray(value.controlPoints)||points.length>256) return ['采集控制点格式或数量无效。'];
+  const targets=new Map();
+  for(const t of points){
+    if(!validId(t?.targetId)||targets.has(t.targetId)||!validId(t.nodeId)||!validId(t.pointId)
+      ||t.enabled!==false||t.approvalRequired!==true||t.configRevision!=='forwarding-config-only'||t.executionMode!=='protocol'
+      ||!['open','close','setpoint'].includes(t.action)||!validId(t.protocolControl?.channelId)
+      ||t.protocolControl.typeId!==(t.action==='setpoint'?50:45))return ['采集控制点身份、类型或状态无效。'];
+    targets.set(t.targetId,t);
+  }
+  const controls=value.controlMappings??[];
+  if(!Array.isArray(controls)||controls.length>256||Object.hasOwn(value,'controlMappings')&&!Array.isArray(value.controlMappings)) return ['遥控遥调映射格式或数量无效。'];
+  const commandAddresses=new Set(), iec104=new Map(value.destinations.filter(d=>d?.protocol==='iec104Server').map(d=>[d.destinationId,d]));
+  for(const row of controls){
+    const key=JSON.stringify([row?.destinationId,row?.ioa,row?.action]);
+    if(!exact(row,['destinationId','targetId','action','ioa'])||!iec104.has(row.destinationId)||!targets.has(row.targetId)
+      ||targets.get(row.targetId).action!==row.action||targets.get(row.targetId).nodeId!==iec104.get(row.destinationId).nodeId
+      ||!['open','close','setpoint'].includes(row.action)||!integer(row.ioa,1,0xffffff)||commandAddresses.has(key))
+      return ['遥控遥调映射的转发目标、动作或地址无效或重复。'];
+    commandAddresses.add(key);
+  }
   for (const destination of value.destinations) {
     if (!destination.enabled) continue;
     if (destination.protocol === 'modbusTcpServer' && destination.qualityLossPolicy !== 'allowWithDiagnostic') issues.push(`${destination.name}：Modbus 无质量与源时标字段。启用前请显式选择允许并诊断质量损失，或保持目标停用。`);
@@ -93,7 +114,7 @@ export function sourceEligibility(point, nodeId = '') {
 
 export function validateConfiguration(value) {
   const errors = [];
-  if (!exact(value, ['schemaVersion', 'projectId', 'destinations', 'mappings', 'iec104Ranges']) || value.schemaVersion !== 2 || !Array.isArray(value.iec104Ranges) || !validId(value.projectId) || !Array.isArray(value.destinations) || !Array.isArray(value.mappings)) return ['转发配置的结构或工程范围无效。'];
+  if (!exact(value, ['schemaVersion', 'projectId', 'destinations', 'mappings', 'iec104Ranges', ...['controlPoints','controlMappings'].filter(key=>Object.hasOwn(value||{},key))]) || value.schemaVersion !== 2 || !Array.isArray(value.iec104Ranges) || !validId(value.projectId) || !Array.isArray(value.destinations) || !Array.isArray(value.mappings)) return ['转发配置的结构或工程范围无效。'];
   if (value.destinations.length > 100 || value.mappings.length > 200000) errors.push('转发目标或映射数量超过当前限制。');
   errors.push(...rangeIssues(value, validId));
   const destinations = new Map(), mappings = new Set(), addresses = new Map(), endpointKeys = new Set();

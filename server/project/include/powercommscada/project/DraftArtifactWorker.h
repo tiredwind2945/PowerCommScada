@@ -88,6 +88,7 @@ struct DraftPointCreateRequest
     bool stateSemanticsProvided = false;
     QString referencePointId;
     quint64 expectedReferenceRowVersion = 0;
+    bool shiftGeneratedAddresses = false;
 };
 
 struct DraftPointDeleteRequest

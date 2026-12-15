@@ -31,6 +31,33 @@
         "$ref": "#/$defs/mapping"
       }
     },
+    "controlPoints": {
+      "description": "Staged downstream points, not runtime control targets.",
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "allOf": [
+          {"$ref": "https://powercomm.local/contracts/control/v2/target-set.schema.json#/$defs/target"},
+          {"properties": {"configRevision": {"const": "forwarding-config-only"}, "enabled": {"const": false}, "approvalRequired": {"const": true}, "executionMode": {"const": "protocol"}, "action": {"enum": ["open", "close", "setpoint"]}}, "required": ["protocolControl"]}
+        ]
+      }
+    },
+    "controlMappings": {
+      "description": "Engineering-only IEC 104 command mappings. Not projected to Forward runtime.",
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["destinationId", "targetId", "action", "ioa"],
+        "properties": {
+          "destinationId": {"$ref": "#/$defs/identifier"},
+          "targetId": {"$ref": "#/$defs/identifier"},
+          "action": {"enum": ["open", "close", "setpoint"]},
+          "ioa": {"type": "integer", "minimum": 1, "maximum": 16777215}
+        }
+      }
+    },
     "iec104Ranges": {
       "type": "array",
       "maxItems": 256,

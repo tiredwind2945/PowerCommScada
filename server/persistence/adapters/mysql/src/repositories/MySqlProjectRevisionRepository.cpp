@@ -1,5 +1,6 @@
 #include "../infrastructure/AlarmMmsSourcePrivate.h"
 #include "../infrastructure/ControlConfigurationStorage.h"
+#include "../infrastructure/ForwardingControlReferences.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
 #include "../infrastructure/EquipmentPersistencePrivate.h"
@@ -340,9 +341,9 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         copyPoints.prepare(QStringLiteral(
             "INSERT INTO logical_points (revision_id, point_id, point_type, "
             "point_name, unit, row_version, created_at, updated_at, iec104_inputs, "
-            "history_policy, state_semantics) "
+            "history_policy, state_semantics, maintenance_order) "
             "SELECT ?, point_id, point_type, point_name, unit, 1, "
-            "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), iec104_inputs, history_policy, state_semantics "
+            "created_at, UTC_TIMESTAMP(6), iec104_inputs, history_policy, state_semantics, maintenance_order "
             "FROM logical_points WHERE revision_id=?"));
         copyPoints.addBindValue(draft.revisionId);
         copyPoints.addBindValue(draft.basedOnRevisionId);
@@ -996,6 +997,9 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
             if (!project::decodeForwardingConfiguration(forwarding.value(0).toByteArray(),&configuration)
                 || configuration.projectId!=source.revision.projectId)
                 return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("中心转发配置无效"),QStringLiteral("MODEL_SOURCE_FORWARDING_INVALID")));
+            forwarding.finish();
+            const auto controlMappings=validateForwardingControlReferences(m_impl->database,source.revision.projectId,revisionId,configuration);
+            if(!controlMappings)return fail(controlMappings.error());
             source.forwarding=std::move(configuration);
         }
     }

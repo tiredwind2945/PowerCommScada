@@ -18,12 +18,20 @@ import {ForwardingWorkflow} from '../common/ForwardingWorkflow.jsx';
 import {RcdImport} from './RcdImport.jsx';
 import {SimpleForwarding} from './SimpleForwarding.jsx';
 import {ForwardPointSelection} from './ForwardPointSelection.jsx';
+import {PublishedForwardPointSelection} from './PublishedForwardPointSelection.jsx';
+import {fourRemotePointTabs} from '../../shared/ui/PointTypeTabs.jsx';
 import {previewIec104Numbering} from './renumber.mjs';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 import {HelpTooltip} from '../../shared/ui/Tooltip.jsx';
 export function ForwardingEditor({context}) {
   const sharedForwarding = ['forward', 'auxiliary', 'central'].includes(context.business);
   const [detailed, setDetailed] = useState(false), [pointKind,setPointKind]=useState('signal');
+  const withoutControlDestination=(configuration,id)=>{
+    if(!configuration.controlMappings)return configuration;
+    const next={...configuration},rows=next.controlMappings.filter(row=>row.destinationId!==id);
+    if(rows.length)next.controlMappings=rows;else delete next.controlMappings;
+    return next;
+  };
   const simpleMode = sharedForwarding && !detailed;
   const [page, setPage] = useState(null), [configuration, setConfiguration] = useState(null), [baseline, setBaseline] = useState('');
   const [selectedId, setSelectedId] = useState(''), [step, setStep] = useState(0), [newProtocol, setNewProtocol] = useState('iec104Server'), [selectionView, setSelectionView] = useState(false);
@@ -365,7 +373,8 @@ export function ForwardingEditor({context}) {
   useEffect(() => {reportError(runtimeTargetError);}, [runtimeTargetError]);
   const leaveDialog = leaveAction && <Dialog title="有未保存的修改" busy={busy} onClose={() => setLeaveAction(null)} footer={<><button type="button" className="eg-button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={discardAndLeave}>不保存，离开</button><button type="button" className="eg-button eg-button-primary" disabled={!editable || !!errors.length || rcdPending || accessBlocked || editorPending} onClick={() => void saveAndLeave()}>保存并离开</button></>}><p>{editorPending?'请先确定或取消当前编辑，再保存。也可以放弃本地修改并离开。':'离开前是否保存当前转发配置？'}</p>{errors.length > 0 && <p>请先修正页面上的配置错误，再保存。</p>}</Dialog>;
 
-  async function selectPoints(id=selectedId) {
+  async function selectPoints(id=selectedId,kind) {
+    if(fourRemotePointTabs.some(([key])=>key===kind))setPointKind(kind);
     if(context.localForward&&page?.partial&&Object.values(page.mappingCounts||{}).some(count=>count>0)){
       const n=begin();
       try {
@@ -405,25 +414,32 @@ export function ForwardingEditor({context}) {
     patchMapping(candidate.mappingId,candidate);return '';
   }
   if(sharedForwarding&&!detailed)return <>{leaveDialog}<SimpleForwarding
-    context={context} page={page} configuration={configuration} selectedId={selectedId} baseline={baseline}
+    context={context} page={page} configuration={configuration} selectedId={selectedId} baseline={baseline} pointKind={pointKind}
     nodes={nodes} sourceReady={sourceReady||context.browseForwarding} editable={editable} busy={busy} conflict={conflict} unknown={unknown} rcdPending={rcdPending} accessBlocked={accessBlocked}
     dirty={dirty} runtimeTarget={runtimeTarget} selectionView={selectionView}
     onEditorPending={setEditorPending} editorPending={editorPending} editorReset={editorReset}
-    onView={value=>{setNewSelectionId('');value?void selectPoints():setSelectionView(false);}} onSelect={id=>{setNewSelectionId('');setSelectedId(id);}} onAdvanced={context.localForward?undefined:()=>{setNewSelectionId('');setSelectionView(false);setDetailed(true);}}
+    onView={(value,kind)=>{setNewSelectionId('');value?void selectPoints(selectedId,kind):setSelectionView(false);}} onSelect={id=>{setNewSelectionId('');setSelectedId(id);}} onAdvanced={context.localForward?undefined:()=>{setNewSelectionId('');setSelectionView(false);setDetailed(true);}}
     onCommitTarget={(candidate,creating)=>{update(next=>({...next,destinations:creating?[...next.destinations,candidate]:next.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item)}));setSelectedId(candidate.destinationId);if(creating){setNewSelectionId(candidate.destinationId);setPendingSelectId(candidate.destinationId);}}}
-    onRemove={id=>{update(next=>withIec104Ranges({...next,destinations:next.destinations.filter(item=>item.destinationId!==id),mappings:next.mappings.filter(item=>item.destinationId!==id)},(next.iec104Ranges||[]).filter(item=>item.destinationId!==id)));if(selectedId===id)setSelectedId(configuration.destinations.find(item=>item.destinationId!==id)?.destinationId||'');}}
-    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onApply={()=>void save(true)} applyDisabled={context.browseForwarding||!editable||!page||context.localForward&&!dirty||rcdPending||accessBlocked||editorPending} onSelectPoints={id=>{setNewSelectionId('');void selectPoints(id);}} onExport={target=>void exportTarget(target)}
+    onRemove={id=>{update(next=>withIec104Ranges(withoutControlDestination({...next,destinations:next.destinations.filter(item=>item.destinationId!==id),mappings:next.mappings.filter(item=>item.destinationId!==id)},id),(next.iec104Ranges||[]).filter(item=>item.destinationId!==id)));if(selectedId===id)setSelectedId(configuration.destinations.find(item=>item.destinationId!==id)?.destinationId||'');}}
+    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onApply={()=>void save(true)} applyDisabled={context.browseForwarding||!editable||!page||context.localForward&&!dirty||rcdPending||accessBlocked||editorPending} onSelectPoints={(id,kind)=>{setNewSelectionId('');void selectPoints(id,kind);}} onExport={target=>void exportTarget(target)}
     onVerify={()=>void verify()} onCopy={copyOperationId}
     onDiscardBlocked={()=>{suspended.current=null;setAccessBlocked(false);setEditorPending(false);setEditorReset(value=>value+1);}}
-  >{selected&&configuration&&!context.browseForwarding?<ForwardPointSelection key={selectedId} initialTab={selectedId===newSelectionId?'sources':'selected'} selected={selected} mappings={mappings} client={client} page={page} visible={context.visible&&selectionView} editable={editable} busy={busy} rcdPending={rcdPending}
+  >{selected&&configuration&&context.browseForwarding&&page?<PublishedForwardPointSelection
+    key={JSON.stringify([context.projectId,page.revisionId,selectedId])} selected={selected} configuration={configuration}
+    revisionId={page.revisionId} onSessionExpired={context.onSessionExpired} kind={pointKind} onKindChange={setPointKind}/>:
+    selected&&configuration&&!context.browseForwarding?<ForwardPointSelection key={selectedId} initialTab={selectedId===newSelectionId?'sources':'selected'} selected={selected} mappings={mappings} client={client} page={page} visible={context.visible&&selectionView} editable={editable} busy={busy} rcdPending={rcdPending}
     onEditorPending={setEditorPending} localForward={context.localForward} editorReset={editorReset} onSourceError={failure} onFinishSelection={()=>setNewSelectionId('')}
-    controlContext={context.localForward&&context.business==='forward'?context:null} forwardKind={pointKind} onForwardKindChange={setPointKind}
-    controlScopeEditable={editable&&!dirty&&!rcdPending&&(configuration.destinations.filter(item=>item.protocol==='iec104Server'&&
-      item.iec104Server?.commonAddress===selected.iec104Server?.commonAddress).length===1)}
+    controlContext={context.localForward&&context.business==='forward'||!context.localForward&&['auxiliary','central'].includes(context.business)?context:null}
+    onSaveControlDraft={editable&&dirty&&!rcdPending&&!editorPending?()=>void save(false):undefined}
+    controlMappings={configuration.controlMappings} controlPoints={configuration.controlPoints} onControlMappings={rows=>update(next=>{
+      const value={...next};if(rows.length)value.controlMappings=rows;else delete value.controlMappings;return value;
+    })} forwardKind={pointKind} onForwardKindChange={setPointKind}
+    controlScopeEditable={editable&&!rcdPending&&(!context.localForward||!dirty&&(configuration.destinations.filter(item=>item.protocol==='iec104Server'&&
+      item.iec104Server?.commonAddress===selected.iec104Server?.commonAddress).length===1))}
     controlScopeAmbiguous={configuration.destinations.filter(item=>item.protocol==='iec104Server'&&
       item.iec104Server?.commonAddress===selected.iec104Server?.commonAddress).length>1}
     onAdd={addPoint} onAll={()=>void addAllCurrentPoints()} onApplyChannelBatch={applyChannelBatch} onAddPage={addPagePoints} onRemovePage={removePagePoints} onBatch={batchMappings} onInsert={insertForwardPoint} onApplyMapping={applyMapping} onRenumber={renumberMappings} ranges={configuration.iec104Ranges}
-    renderAddress={(mapping,point,onPatch)=><ForwardingAddressFields mapping={mapping} sourcePoint={point} protocol={selected.protocol} patrol={selected.udpSender?.payloadProfileId==='ev8000.point.v1'} editable={editable} onPatch={onPatch}/>}/>:<div className="sf-empty">请先添加转发目标。</div>}</SimpleForwarding></>;
+    renderAddress={(mapping,point,onPatch)=><ForwardingAddressFields mapping={mapping} sourcePoint={point} protocol={selected.protocol} patrol={selected.udpSender?.payloadProfileId==='ev8000.point.v1'} editable={editable} onPatch={onPatch}/>}/>:<div className="sf-empty">{context.browseForwarding?'暂无已发布转发目标。需要配置时，请先开始编辑。':'请先添加转发目标。'}</div>}</SimpleForwarding></>;
 
   return <section className="pc-forwarding-panel pc-module-page" aria-label="中心转发草稿">
     {leaveDialog}
@@ -446,7 +462,7 @@ export function ForwardingEditor({context}) {
       <div className="pc-forwarding-section"><h4>输出地址 · {mappings.length} 个映射</h4>{context.business==='forward'&&<label>搜索已选点 ID、已读取点名或输出地址<input aria-label="搜索已选点" value={mappingSearch} onChange={event=>{setMappingSearch(event.target.value);setMappingPage(0);}}/></label>}{filteredMappings.slice(mappingPage * 32, (mappingPage + 1) * 32).map(mapping => { const point = knownPoints.find(item => item.id === mapping.sourcePointId); return <div className="pc-forwarding-mapping" key={mapping.mappingId}><div className="pc-forwarding-heading"><div><strong>{point?.name || mapping.sourcePointId}</strong><br/><small>{pointLabels[mapping.expectedPointType]} · {point?.unit || '无单位'} · {mapping.sourcePointId}</small></div><label className="pc-forwarding-check"><input type="checkbox" checked={mapping.enabled} disabled={!editable || !mappingCanRun(mapping, selected) && !mapping.enabled} onChange={event => patchMapping(mapping.mappingId, {enabled: event.target.checked && mappingCanRun(mapping, selected)})}/>启用草稿映射</label></div>{!mappingCanRun(mapping, selected) && <p className="pc-forwarding-warning">候选地址暂不可启用：当前执行器未完整实现 IEC 104 类型 31/35；双点、整数模拟量请选择 UDP 或 Modbus。</p>}<ForwardingAddressFields mapping={mapping} sourcePoint={point} protocol={selected.protocol} patrol={selected.udpSender?.payloadProfileId==='ev8000.point.v1'} editable={editable} onPatch={(key, values) => patchAddress(mapping, key, values)}/><details><summary>转换与映射身份</summary><div className="pc-forwarding-fields"><label>转换方式<select aria-label="转换方式" value={mapping.operation} disabled={!editable} onChange={event => patchMapping(mapping.mappingId, {operation: event.target.value, scale: 1, offset: 0})}><option value="direct">直接映射</option>{selected.udpSender?.payloadProfileId!=='ev8000.point.v1' && mapping.expectedPointType === 'single_point' && <option value="boolInvert">单点取反</option>}{selected.udpSender?.payloadProfileId!=='ev8000.point.v1' && mapping.expectedPointType === 'analog' && !(point?.sourceKind==='calculated'?point.valueType==='int64':[11, 12, 35].includes(point?.inputs.find(input => input.enabled)?.typeId)) && <option value="scaleOffset">比例与偏移</option>}</select></label>{mapping.operation === 'scaleOffset' && <><label>比例<input type="number" step="any" value={mapping.scale} disabled={!editable} onChange={event => patchMapping(mapping.mappingId, {scale: Number(event.target.value)})}/></label><label>偏移<input type="number" step="any" value={mapping.offset} disabled={!editable} onChange={event => patchMapping(mapping.mappingId, {offset: Number(event.target.value)})}/></label></>}</div><code>{mapping.mappingId}</code></details><button type="button" disabled={!editable} onClick={() => { update(next => ({...next, mappings: next.mappings.filter(item => item.mappingId !== mapping.mappingId)})); setMappingPage(0); }}>移除草稿映射</button></div>; })}<div className="pc-forwarding-actions"><button type="button" disabled={!mappingPage} onClick={() => setMappingPage(value => value - 1)}>上一页映射</button><span>第 {mappingPage + 1} 页，每页最多 32 个</span><button type="button" disabled={(mappingPage + 1) * 32 >= filteredMappings.length} onClick={() => setMappingPage(value => value + 1)}>下一页映射</button></div></div></>}
       {step === 2 && <><h4>发送策略</h4><div className="pc-forwarding-fields"><label>发送方式<select aria-label="发送方式" disabled={!editable} value={selected.sendPolicy.mode} onChange={event => patchPolicy({mode: event.target.value})}>{Object.entries(sendModeLabels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label><label>周期 ms<input aria-label="周期 ms" type="number" min="100" max="86400000" value={selected.sendPolicy.intervalMs} disabled={!editable} onChange={event => patchPolicy({intervalMs: Number(event.target.value)})}/></label><label>模拟量死区<input aria-label="模拟量死区" type="number" min="0" step="any" value={selected.sendPolicy.deadband} disabled={!editable} onChange={event => patchPolicy({deadband: Number(event.target.value)})}/></label></div><div className="pc-forwarding-section"><h4>质量信息策略</h4><div className="pc-forwarding-fields"><label>无法编码完整质量时<select aria-label="质量信息策略" value={selected.qualityLossPolicy} disabled={!editable} onChange={event => patchDestination({qualityLossPolicy: event.target.value})}><option value="reject">拒绝有质量损失的输出</option><option value="allowWithDiagnostic">允许并记录质量损失诊断</option></select></label></div></div></>}
       {step === 3 && <><h4>检查与保存</h4><button type="button" className="pc-forwarding-primary" disabled={!editable || !dirty || rcdPending} onClick={() => void save()}>保存转发草稿</button><div className="pc-forwarding-section"><h4>中心已发布配置</h4><button type="button" disabled={busy || !!unknown} onClick={() => void readPublished()}>读取已发布转发配置</button>{published && <p>已发布修订 {published.revisionId} · 修订版本 {published.revisionRowVersion} · 配置版本 {published.configurationRowVersion} · {published.configuration.destinations.length} 个目标</p>}</div></>}
-      </ForwardingWorkflow><details><summary>目标稳定身份与并发版本</summary><code>{selected.destinationId}</code></details><button type="button" disabled={!editable || rcdPending} onClick={() => { update(next => withIec104Ranges({...next, destinations: next.destinations.filter(item => item.destinationId !== selectedId), mappings: next.mappings.filter(item => item.destinationId !== selectedId)}, (next.iec104Ranges || []).filter(item=>item.destinationId !== selectedId))); setSelectedId(''); }}>移除目标及其草稿映射</button>
+      </ForwardingWorkflow><details><summary>目标稳定身份与并发版本</summary><code>{selected.destinationId}</code></details><button type="button" disabled={!editable || rcdPending} onClick={() => { update(next => withIec104Ranges(withoutControlDestination({...next, destinations: next.destinations.filter(item => item.destinationId !== selectedId), mappings: next.mappings.filter(item => item.destinationId !== selectedId)},selectedId), (next.iec104Ranges || []).filter(item=>item.destinationId !== selectedId))); setSelectedId(''); }}>移除目标及其草稿映射</button>
     </> : <p className="pc-forwarding-muted">未选择转发目标</p>}</div></div>}
     </div>
   </section>;

@@ -36,6 +36,10 @@ integration::forward_::RuntimeModelSource toRuntimeSource(
     if (snapshot.forwarding) {
         auto config = *snapshot.forwarding;
         config.iec104Ranges.clear();
+        // These are engineering-only records. Keep the strict existing runtime
+        // schema, and never convey command addressing in a node artifact.
+        config.controlPoints.clear();
+        config.controlMappings.clear();
         source.forwardingConfigurationJson = encodeForwardingConfiguration(config);
     }
     if(snapshot.calculations)source.calculationJson=encodeCalculationConfiguration(*snapshot.calculations);

@@ -1,3 +1,4 @@
+#include "PointMaintenanceOrderPrivate.h"
 #include "powercommscada/app/ProjectHttpApi.h"
 #include "powercommscada/app/InstanceConfigurationStore.h"
 
@@ -619,6 +620,11 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
         if(update||!object.contains("referencePointId")||!object.contains("expectedReferenceRowVersion")||object.contains("sourceKind")||object.contains("inputProtocol"))return std::nullopt;
         allowed.insert("referencePointId");allowed.insert("expectedReferenceRowVersion");
     }
+    if (object.contains("shiftGeneratedAddresses")) {
+        if (!allowed.contains("referencePointId") || object.value("shiftGeneratedAddresses") != QJsonValue(true))
+            return std::nullopt;
+        allowed.insert("shiftGeneratedAddresses");
+    }
     if (object.size() != allowed.size()
         || object.value(QStringLiteral("schemaVersion"))
             != QJsonValue(QStringLiteral("1"))) return std::nullopt;
@@ -646,6 +652,7 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
     }
     if(object.contains("referencePointId")) {
         result.referencePointId=object.value("referencePointId").toString();
+        result.shiftGeneratedAddresses=object.contains("shiftGeneratedAddresses");
         const auto refVersion=object.value("expectedReferenceRowVersion");
         if(!project::isForwardingIdentifier(result.referencePointId)||!refVersion.isString()||!versionPattern.match(refVersion.toString()).hasMatch())return std::nullopt;
         result.expectedReferenceRowVersion=refVersion.toString().toULongLong(&okay);
@@ -1966,6 +1973,8 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftPoint(
                                 update ? QStringLiteral("草稿点位不存在")
                                        : QStringLiteral("草稿修订不存在"));
                         case persistence::DbErrorCode::Conflict:
+                            if (stored.error().diagnosticCode == u"POINT_SHIFT_UNSAFE")
+                                return publicError(context, 409, QStringLiteral("DRAFT_POINT_SHIFT_UNSAFE"), stored.error().userMessage);
                             return publicError(context, 409,
                                 QStringLiteral("DRAFT_POINT_CONFLICT"),
                                 QStringLiteral("草稿版本或点位版本已变化，请重新加载"));
@@ -2061,10 +2070,15 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftPointList(
                     }
                     QJsonArray points;
                     QString previousId = query.pageNumber ? page.afterPointId : query.afterPointId;
+                    const bool sortByAddress=query.pageNumber&&!query.channelId.isEmpty()&&!query.pointKind.isEmpty();
+                    PointMaintenanceOrder addressOrder(query.channelId,previousId);
                     for (const auto &point : page.points) {
                         if (point.projectId != query.projectId || point.revisionId != query.revisionId
-                            || point.pointId <= previousId || !project::validateLogicalPoint(point))
+                            || !project::validateLogicalPoint(point))
                             return unavailableResponse(context, false);
+                        if(sortByAddress?!addressOrder.accept(point):point.pointId<=previousId)
+                            return publicError(context,502,QStringLiteral("DRAFT_POINT_ORDER_INVALID"),
+                                QStringLiteral("草稿点表顺序无法核验，请重新读取"));
                         if (!query.channelId.isEmpty()) {
                             bool referenced = false;
                             for (const auto &input : point.iec104Inputs)

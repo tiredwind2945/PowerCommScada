@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/control/Control.h"
 
 #include <QByteArrayView>
 #include <QJsonObject>
@@ -119,11 +120,19 @@ struct ForwardingIec104Range {
     bool enabled = false;
 };
 
+// Engineering metadata only; deliberately never projected onto a Forward listener.
+struct ForwardingControlMapping {
+    QString destinationId, targetId, action;
+    quint32 ioa = 0;
+};
+
 struct ForwardingConfiguration {
     QString projectId;
     QVector<ForwardingDestination> destinations;
     QVector<ForwardingMapping> mappings;
     QVector<ForwardingIec104Range> iec104Ranges;
+    QVector<ForwardingControlMapping> controlMappings;
+    QVector<control::ControlTarget> controlPoints;
 };
 
 // Larger configurations retain the same bounded pools and authorization checks,

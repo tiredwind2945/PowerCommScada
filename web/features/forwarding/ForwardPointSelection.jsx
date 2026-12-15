@@ -7,6 +7,7 @@ import {PointNameResizeHandle} from '../../shared/ui/PointNameResizeHandle.jsx';
 import {Dialog, Icon} from '../../shared/ui/engineering-ui.jsx';
 import {Iec104ChannelSelection} from './Iec104ChannelSelection.jsx';
 import {ForwardPointInsert} from './ForwardPointInsert.jsx';
+import {EngineeringForwardControlMappings} from './EngineeringForwardControlMappings.jsx';
 import {LocalControlRoutePanel} from './LocalControlRoutePanel.jsx';
 import '../../shared/ui/point-maintenance.css';
 import './forward-point-selection.css';
@@ -28,7 +29,7 @@ export function addressConflictIds(mappings) {
 }
 
 export function ForwardPointSelection({selected,mappings,client,page,visible,editable,busy,rcdPending,onSourceError,onAdd,onAll,onApplyChannelBatch,onAddPage,onRemovePage,onBatch,onInsert,renderAddress,onApplyMapping,onEditorPending,localForward=false,editorReset,onFinishSelection,ranges=[],initialTab='selected',
-  controlContext=null,forwardKind,onForwardKindChange,controlScopeEditable=false,controlScopeAmbiguous=false}) {
+  controlContext=null,forwardKind,onForwardKindChange,controlScopeEditable=false,controlScopeAmbiguous=false,controlMappings=[],controlPoints=[],onControlMappings,onSaveControlDraft}) {
   const [tab,setTab]=useState(initialTab),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[channel,setChannel]=useState(''),[type,setType]=useState(''),[conflictsOnly,setConflictsOnly]=useState(false);
   const [pageNumber,setPageNumber]=useState(1),[pageSize,setPageSize]=useState(50),[result,setResult]=useState(null),[loading,setLoading]=useState(false),[failure,setFailure]=useState(''),[retry,setRetry]=useState(0);
   const [remove,setRemove]=useState(null),[editor,setEditor]=useState(null),[insert,setInsert]=useState(null),[editError,setEditError]=useState('');
@@ -97,9 +98,11 @@ export function ForwardPointSelection({selected,mappings,client,page,visible,edi
       <div className="eg-pane-heading">{typeTabs}</div>
       <div className="fps-control-pane" {...listRegion} tabIndex={0}>
         {selected.protocol==='iec104Server'&&selected.iec104Server?.commonAddress?
-          <LocalControlRoutePanel key={editorReset} context={controlContext} kind={activeType}
+          (controlContext.localForward?<LocalControlRoutePanel key={editorReset} context={controlContext} kind={activeType}
             commonAddress={selected.iec104Server.commonAddress} scopeEditable={controlScopeEditable}
             ambiguous={controlScopeAmbiguous} onPendingChange={setControlPending}/>:
+          <EngineeringForwardControlMappings key={JSON.stringify([selected.destinationId,activeType,editorReset])} destination={selected} kind={activeType}
+            mappings={controlMappings} points={controlPoints} editable={controlScopeEditable} onChange={onControlMappings} onSaveDraft={onSaveControlDraft}/>):
           <div className="eg-empty"><strong>此转发目标不支持{activeType==='control'?'遥控':'遥调'}</strong><small>请选择 IEC 104 转发目标。</small></div>}
       </div>
     </div>

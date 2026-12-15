@@ -164,6 +164,7 @@ export function ProjectSetup({context}) {
   const [buildAdvance,setBuildAdvance]=useState('');
   const [auxiliaryPage,setAuxiliaryPage]=useState(false),[auxiliaryPending,setAuxiliaryPending]=useState(false);
   const [pointPage,setPointPage]=useState(false),[pointEditing,setPointEditing]=useState(false),[pointChannel,setPointChannel]=useState('');
+  const [pointKind,setPointKind]=useState('signal');
   const [publishedChannels,setPublishedChannels]=useState(null),[publishedChannelRetry,retryPublishedChannels]=useState(0);
   const resumeSetupSection=useRef('');
   const publishedRevision=sharedAcquisition&&context.visible&&!context.backupOnly&&!context.revisionId?context.project?.activeRevisionId:'';
@@ -182,7 +183,7 @@ export function ProjectSetup({context}) {
   useEffect(()=>{callbacks.current.onPendingChange?.(stationPending||working||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen||rebuildPending);},[stationPending,working,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen,rebuildPending]);
   useEffect(()=>{
     setPointPage(false);
-    setPointEditing(false);if(resumeSetupSection.current!=='points')setPointChannel('');setStatePage(false);setStatePageDirty(false);
+    setPointEditing(false);if(resumeSetupSection.current!=='points'){setPointChannel('');setPointKind('signal');}setStatePage(false);setStatePageDirty(false);
     setAuxiliaryPage(false);setChannelEditor(null);setChannelRemoval(null);setBatchImport(false);
   },[context.revisionId,context.project?.projectId,context.epoch]);
   async function load(id=context.revisionId,{preserveMessage=false}={}){
@@ -696,7 +697,7 @@ export function ProjectSetup({context}) {
     restoreProgress={context.publicationProgress&&<PublicationProgress progress={context.publicationProgress} onContinue={context.onPublicationRecovery}/>}
     onImported={finishBackupImport} onApplyRestored={context.onApplyRestored} onPrepareLegacyRestore={prepareLegacyForwardRestore}/>;
   const sourceFields=sharedAcquisition?<>
-    <AcquisitionChannels warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} showToolbar={false} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={exportChannel} exportDisabled={dirty||!loaded?.revisionRowVersion||(!context.localForward&&(!context.revisionId||!(loaded.generationInputCurrent??loaded.generationCurrent)))} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
+    <AcquisitionChannels warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} showToolbar={false} onMaintain={pointSources.length?openChannelPoints:undefined} maintainDisabled={dirty} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={exportChannel} exportDisabled={dirty||!loaded?.revisionRowVersion||(!context.localForward&&(!context.revisionId||!(loaded.generationInputCurrent??loaded.generationCurrent)))} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
     {batchImport&&<BatchPointImport setup={data} client={client} isCurrent={()=>current.current&&callbacks.current.visible&&!callbacks.current.locked&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project?.projectId&&callbacks.current.revisionId===context.revisionId} onSessionExpired={()=>callbacks.current.onSessionExpired?.()} onClose={()=>setBatchImport(false)} onApply={(sources,rows)=>{
       const next=structuredClone(inputRef.current||emptySetup(context.project.projectId,scheme));next.sources.push(...sources);validateSetupFiles(next);const cleared=clearSequentialResolutions(next);edit(next);
       setImportEvidence(previous=>[...previous,...rows.flatMap(row=>row.result.files.map(entry=>({...entry,sourceSha256:row.upload.sha256,sourceSettingsSignature:fileReviewSignature(row.upload)})))]);
@@ -752,6 +753,10 @@ export function ProjectSetup({context}) {
   </StateDefaultsPage>;
   const stateAvailable=sharedAcquisition&&context.revisionId&&loaded?.setup;
   const stateNavigationBlocked=statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending;
+  function openChannelPoints(id){
+    if(pageNavigationBlocked||dirty||!pointSources.some(source=>source.channelId===id))return;
+    setPointChannel(id);setPointKind('signal');setPointPage(true);setStatePage(false);
+  }
   const pageNavigationBlocked=disabled||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||stateNavigationBlocked;
   const canPrepareSettings=needsDraft&&!!context.onStartEditing;
   function editSetupSection(section){
@@ -760,7 +765,7 @@ export function ProjectSetup({context}) {
     if(!context.revisionId){
       if(!canPrepareSettings)return;
       resumeSetupSection.current=section;
-      setPointPage(false);
+      if(section==='points')setPointChannel(selectedPointChannel);else setPointPage(false);
       void callbacks.current.onStartEditing?.();
       return;
     }
@@ -810,10 +815,9 @@ export function ProjectSetup({context}) {
   const fitAcquisition=context.singlePage&&projectActions&&!!context.revisionId&&!showBuildPath&&!pointPage&&!statePage&&!auxiliaryPage;
   const localNotice=context.localForward&&!failure?localForwardSaveNotice(message,localRuntime,loaded?.revisionRowVersion):{message,failure:false};
   const showProjectStatus=!pointPage||context.localForward||!project?.activeRevisionId;
-  const headerActions=!context.localForward&&(pointPage||statePage)&&!publishedPointRevision&&projectActions;
-  const projectHeader=project&&(showProjectStatus||headerActions)&&<div className="ps-heading-meta central-project-meta">
-    {showProjectStatus&&<div className="ps-heading-chips"><span className="ps-tag">{context.localForward?localForwardRuntimeTitle(localRuntime,loaded?.revisionRowVersion):(project.activeRevisionId?'已有运行配置':'尚未发布')}</span></div>}
-    {headerActions&&<div className="ps-heading-actions">{headerActions}</div>}
+  const maintenanceActions=!context.localForward&&!!context.revisionId&&(pointPage||statePage)&&projectActions;
+  const projectHeader=project&&showProjectStatus&&<div className="ps-heading-meta central-project-meta">
+    <div className="ps-heading-chips"><span className="ps-tag">{context.localForward?localForwardRuntimeTitle(localRuntime,loaded?.revisionRowVersion):(project.activeRevisionId?'已有运行配置':'尚未发布')}</span></div>
   </div>;
   const centralHeaderSlot=sharedAcquisition&&!(context.singlePage&&needsDraft)?globalThis.document?.getElementById('central-project-header-slot'):null;
   return <>
@@ -843,7 +847,12 @@ export function ProjectSetup({context}) {
     {(pointPage||statePage)&&!centralHeaderSlot&&projectHeader}
     {sharedAcquisition&&ready&&!importingBuildPoints&&<AcquisitionHeader page={pointPage?'points':statePage||auxiliaryPage?'advanced':'acquisition'} blocked={pageNavigationBlocked} pointsDisabled={(!context.revisionId&&!needsDraft)||pageNavigationBlocked||dirty}
       onAcquisition={()=>{resumeSetupSection.current='';setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
-      onPoints={()=>{if(!pointPage)setPointChannel(pointSources[0]?.channelId||'');setPointPage(true);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
+      onPoints={()=>{if(!pointPage){setPointChannel(pointSources[0]?.channelId||'');setPointKind('signal');}setPointPage(true);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
+      pointActions={context.revisionId
+        ? (maintenanceActions||<span className="ps-tag" role="status">{context.pointContext?.editable?'编辑中':'当前只读'}</span>)
+        : <><span className="ps-tag" role="status">已发布 · 只读</span><button type="button" className="eg-button primary"
+          disabled={!canPrepareSettings||pageNavigationBlocked||dirty||context.creatingDraft}
+          onClick={()=>editSetupSection('points')}>{context.creatingDraft?'正在准备编辑…':'开始编辑'}</button></>}
       actions={waitingForDraft?<div className="ps-channel-toolbar-actions">
         <button type="button" className="eg-button primary" disabled={pageNavigationBlocked||!context.onStartEditing} onClick={context.onStartEditing}>{context.creatingDraft?'正在准备配置…':'开始配置'}</button>
       </div>:needsDraft?<div className="ps-channel-toolbar-actions">
@@ -881,18 +890,18 @@ export function ProjectSetup({context}) {
         </nav>
       </aside>
       {selectedPointChannel||publishedDirectory?.sources?<ScadaPoints
-        context={{...context.pointContext,revisionId:context.revisionId||publishedPointRevision,business,
+        context={{...context.pointContext,actorUserId:context.actorUserId,revisionId:context.revisionId||publishedPointRevision,business,
           published:!!publishedPointRevision,editable:!!context.revisionId&&!!context.pointContext?.editable&&!disabled}}
-        embedded drawer fixedChannelId={selectedPointChannel}
+        embedded drawer fixedChannelId={selectedPointChannel} selectedPointKind={pointKind} onPointKindChange={setPointKind}
         channelOptions={pointSources.map(source=>({id:source.channelId,name:source.name||source.channelId}))}
-        onEditorChange={setPointEditing}
-        onStartEditing={canPrepareSettings&&!pageNavigationBlocked&&!dirty?()=>editSetupSection('points'):undefined}/>
+        onEditorChange={setPointEditing}/>
       :<section className="eg-list-pane ps-point-placeholder"><div className="eg-empty">
         <strong>{publishedDirectory?.error?'读取采集通道失败':loaded?.setup&&!publishedPointRevision?'暂无采集通道':'正在读取采集通道'}</strong>
         {publishedDirectory?.error?<><p role="alert">{publishedDirectory.error}</p><button type="button" className="eg-button"
           onClick={()=>retryPublishedChannels(value=>value+1)}>重新读取</button></>:loaded?.setup&&!publishedPointRevision&&<p>请先在采集配置中添加通道。</p>}
       </div></section>}
     </section>}
+    {statePage&&maintenanceActions&&<footer className="pc-module-footer" aria-label="状态含义预设操作">{maintenanceActions}</footer>}
     {auxiliaryPage==='drawings'&&!statePage?<AuxiliaryDrawingImport key={`${project.projectId}:${context.revisionId}:${context.epoch}`} context={{...context,projectId:project.projectId,revisionId:context.revisionId,setupClient:client}} onClose={closeAuxiliary} onPendingChange={setAuxiliaryPending} onSaved={info=>{setLoaded(info);setInput(editable(info.setup));callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:false});}}/>:auxiliaryPage&&!statePage&&<ProjectSetup context={{...context,auxiliarySetup:true,onPendingChange:setAuxiliaryPending,onCloseAuxiliary:closeAuxiliary}}/>}
     {(configurationRecovery.length>0||recoveryError)&&<section className="ps-card ps-publication-recovery" aria-label="配置草稿与任务恢复"><h2>配置草稿与任务恢复</h2><p>{recoveryError||'发现原配置操作。核查只读取原状态，不会自动保存或发布。'}</p><button type="button" disabled={busy} onClick={()=>void (context.localForward?refreshConfigurationRecovery():recoverConfiguration('query'))}>核查原操作</button>{context.localForward&&configurationRecovery.map(record=><div key={record.draftId}><p>草稿 {record.draftId} · {record.state}</p>{!record.dispatchUncertain&&!record.replacementPending&&record.state==='draft'&&<button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>record.source==='codexMcp'?setMcpReview(record.draftId):void recoverConfiguration('publish',record)}>{record.source==='codexMcp'?'核对 Codex 草稿':'继续发布已保存草稿'}</button>}{['draft','failed'].includes(record.state)&&!record.dispatchUncertain&&<><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>void recoverConfiguration('edit',record)}>恢复草稿编辑</button><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending} onClick={()=>void recoverConfiguration('discard',record)}>丢弃未发布草稿</button></>}</div>)}</section>}
     {openMcpDraft&&loaded&&!backupOnly&&<McpDraftReview key={openMcpDraft} draftId={openMcpDraft}
@@ -918,7 +927,7 @@ export function ProjectSetup({context}) {
           {publishedDirectory?.error?<div className="ps-channel-empty">
             <p role="alert">{publishedDirectory.error}</p>
             <button className="eg-button" type="button" onClick={()=>retryPublishedChannels(value=>value+1)}>重新读取</button>
-          </div>:publishedDirectory?.sources?<AcquisitionChannels sources={publishedDirectory.sources} showToolbar={false} readOnly/>:
+          </div>:publishedDirectory?.sources?<AcquisitionChannels sources={publishedDirectory.sources} showToolbar={false} readOnly disabled={pageNavigationBlocked} onMaintain={openChannelPoints}/>:
             <div className="ps-channel-empty" role="status">正在读取已发布采集通道…</div>}
         </QuickForwardSetup>
       </div>:needsDraft?<div className="ps-card ps-published-summary"><div className="ps-published-heading"><h2>当前配置</h2><span className="ps-tag">已发布</span></div>{!pointPage&&<PublishedSummary context={context}/>}<div className="ps-published-actions"><button className="ps-primary" disabled={disabled} onClick={()=>callbacks.current.onStartEditing?.()}>修改工程配置</button>{!sharedAcquisition&&context.onRuntime&&<button type="button" disabled={disabled} onClick={()=>callbacks.current.onRuntime?.()}>查看实时数据</button>}{context.onPublicationDetails&&<button type="button" onClick={()=>callbacks.current.onPublicationDetails?.()}>{context.publicationDetailsVisible?'收起发布详情':'查看发布详情'}</button>}</div></div>:!scheme?<div className="ps-modes" aria-label="选择业务类型">{modes.filter(([key])=>!business||key===business).map(([key,title,description])=><button key={key} type="button" disabled={disabled} onClick={()=>{setScheme(key);setInput(emptySetup(project.projectId,key));setName(project.name==='默认工程'?'':project.name);}}><span className="ps-mode-icon">{key==='forward'?'⇄':key==='auxiliary'?'▦':'▤'}</span><strong>{title}</strong><span>{description}</span><small>选择并开始配置 →</small></button>)}</div>:preview&&!sharedAcquisition?<>

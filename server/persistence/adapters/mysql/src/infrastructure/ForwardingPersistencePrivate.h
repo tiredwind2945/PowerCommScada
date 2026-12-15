@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MmsEngineeringOriginsPrivate.h"
+#include "ForwardingControlReferences.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/LogicalPoint.h"
@@ -54,6 +55,9 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
     if ((replacement && (replacement->projectId != projectId || replacement->revisionId != revisionId))
         || (replacementChannel && (replacementChannel->projectId != projectId || replacementChannel->revisionId != revisionId)))
         return invalid(QStringLiteral("FORWARDING_PROJECT_MISMATCH"));
+    const auto controlMappings = validateForwardingControlReferences(database, projectId, revisionId, configuration,
+        replacement,replacementChannel,deletedPointId,deletedChannelId);
+    if (!controlMappings) return controlMappings;
     const auto ranges = validateForwardingRangeReferences(database, projectId, revisionId, configuration,
         replacement, replacementChannel, deletedPointId, deletedChannelId);
     if (!ranges) return ranges;

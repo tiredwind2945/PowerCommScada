@@ -254,7 +254,7 @@ public:
             return persistence::DbResult<project::LogicalPoint>::failure({
                 persistence::DbErrorCode::NotFound, QStringLiteral("草稿修订不存在"),
                 QStringLiteral("DRAFT_REVISION_NOT_FOUND"), false});
-        if(!request.referencePointId.isEmpty())return m_points->createReferencedInDraft(request.point,request.expectedRevisionRowVersion,request.referencePointId,request.expectedReferenceRowVersion);
+        if(!request.referencePointId.isEmpty())return m_points->createReferencedInDraft(request.point,request.expectedRevisionRowVersion,request.referencePointId,request.expectedReferenceRowVersion,request.shiftGeneratedAddresses);
         return m_points->createInDraft(request.point,
                                        request.expectedRevisionRowVersion);
     }

@@ -1,4 +1,5 @@
 #include "powercommscada/project/ForwardingConfiguration.h"
+#include "powercommscada/equipment/EquipmentDirectory.h"
 #include "powercommscada/persistence/mysql/MySqlForwardingRepository.h"
 #include "powercommscada/persistence/mysql/MySqlNodeRuntimeArtifactRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
@@ -65,6 +66,7 @@ private slots:
     void initTestCase();
     void atomicCasAuditReplayAndUnknownCommit();
     void rangedOutputReferencesAndPagedSources();
+    void managedControlEngineeringDoesNotProjectCommands();
     void sourcePagingCrossesFullPageBoundary();
     void sourceOwnershipAndDraftMutationProtection();
     void publishedIsolationInheritanceAndBoundedPointBatches();
@@ -182,6 +184,76 @@ QJsonObject MySqlForwardingTest::configuration(bool enabled) const
         mappings.append(mapping(QStringLiteral("map-%1").arg(i), m_points[i].pointId, int(i + 1000), enabled));
     return {{"schemaVersion", 2}, {"projectId", m_project}, {"destinations", QJsonArray{destination(m_node, enabled)}},
         {"mappings", mappings}, {"iec104Ranges", QJsonArray{}}};
+}
+void MySqlForwardingTest::managedControlEngineeringDoesNotProjectCommands()
+{
+    QVERIFY2(createBase("managed-controls"),qPrintable(m_failure));
+    for(int i=0;i<2;++i){
+        auto p=m_points[0];p.pointId=QString("adjustment-%1").arg(i);p.name=p.pointId;
+        p.type=project::LogicalPointType::Analog;p.unit="kV";
+        p.iec104Inputs={{p.pointId+"-binding",m_channel.channelId,quint32(201+i),13,true}};
+        const auto result=m_pointRepository->createInDraft(p,m_revisionVersion);
+        QVERIFY2(result,result?"":qPrintable(result.error().diagnosticCode));
+        m_points.append(result.value());++m_revisionVersion;
+    }
+    equipment::EquipmentDirectory directory;directory.projectId=m_project;
+    directory.stations={{"station","测试站",{},{}}};
+    equipment::Equipment device;device.equipmentId="device";device.stationId="station";device.name="模拟设备";device.category="fan";
+    device.pointSlots={{"status","遥信",{equipment::PointSemantic::SinglePoint},{},true},
+        {"analog","遥测",{equipment::PointSemantic::Analog},{},true},{"feedback","反馈",{equipment::PointSemantic::Analog},{},true}};
+    device.pointBindings={{"device-status","status",m_points[0].pointId},{"device-adjust","analog",m_points[1].pointId},
+        {"device-feedback","feedback",m_points[2].pointId}};
+    directory.equipment={device};
+    FixtureConnection connection(m_config);QVERIFY(connection.db.open());QSqlQuery q(connection.db);
+    const auto directoryBytes=equipment::encodeEquipmentDirectory(directory);QVERIFY(!directoryBytes.isEmpty());
+    q.prepare("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?)");
+    q.addBindValue(m_revision);q.addBindValue(directoryBytes);QVERIFY2(q.exec(),qPrintable(q.lastError().text()));q.finish();
+    const auto make=[&](bool analog){
+        control::ControlTarget t;t.targetId=analog?"adjustment-config":"breaker-config";
+        t.nodeId=m_node;t.equipmentId=device.equipmentId;t.approvalRequired=true;t.executionMode="protocol";
+        const auto &p=m_points[analog?1:0];t.pointId=p.pointId;t.targetBindingId=p.iec104Inputs.first().bindingId;
+        t.configRevision="forwarding-config-only";t.sourceGeneration="1";
+        t.action=analog?control::ControlAction::Setpoint:control::ControlAction::Close;
+        t.operation=control::ControlOperation{analog?"调整":"合闸",analog?"kV":"",analog?"0.5":"",{},0};
+        const auto ca=m_channel.iec104Client->commonAddress;
+        t.protocolControl=control::ControlProtocol{m_channel.channelId,ca,analog?742:741,!analog};
+        t.protocolControl->encoding=control::ControlEncoding{analog?50:45,analog?"parameter":"fixed",analog?"":"1","1","0"};
+        if(analog){
+            t.parameterType=control::ControlParameterType::Decimal;t.minimum="16";t.maximum="30";
+            t.feedback=control::ControlFeedback{m_points[2].pointId,m_points[2].iec104Inputs.first().bindingId,"1",false,5000,
+                control::ControlPredicate{"range","","0.1","0.1"},true};
+        }
+        t.enabled=false;return t;
+    };
+    const auto rc=make(false),sp=make(true);
+    auto body=configuration();
+    body["mappings"]=QJsonArray{mapping("status-map",m_points[0].pointId,1000)};
+    body["controlPoints"]=QJsonArray{control::controlTargetToJson(rc),control::controlTargetToJson(sp)};
+    project::ForwardingConfiguration staged;QString configError;
+    QVERIFY2(project::decodeForwardingConfiguration(record(body).configurationJson,&staged,&configError),qPrintable(configError));
+    const auto savedPoints=m_repository->saveDraft(record(body),0,m_revisionVersion,u"managed-points",u"engineer",[]{return true;});
+    QVERIFY2(savedPoints,savedPoints?"":qPrintable(savedPoints.error().diagnosticCode));
+    m_revisionVersion=savedPoints.value().revisionRowVersion;
+    const QJsonArray rows{QJsonObject{{"destinationId","dispatch"},{"targetId",rc.targetId},{"action","close"},{"ioa",951}},
+        QJsonObject{{"destinationId","dispatch"},{"targetId",sp.targetId},{"action","setpoint"},{"ioa",952}}};
+    body["controlMappings"]=rows;
+    auto invalid=body;auto badSp=sp;badSp.feedback->bindingId="nonexistent";
+    invalid["controlPoints"]=QJsonArray{control::controlTargetToJson(rc),control::controlTargetToJson(badSp)};
+    QVERIFY(!m_repository->saveDraft(record(invalid),1,m_revisionVersion,u"managed-invalid",u"engineer",[]{return true;}));
+    const auto saved=m_repository->saveDraft(record(body),1,m_revisionVersion,u"managed-mappings",u"engineer",[]{return true;});
+    QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));m_revisionVersion=saved.value().revisionRowVersion;
+    auto point=m_points[2];point.unit="V";
+    QVERIFY(!m_pointRepository->updateInDraft(point,m_revisionVersion,point.rowVersion));
+    QVERIFY(!m_pointRepository->deleteInDraft(m_project,m_revision,point.pointId,m_revisionVersion,point.rowVersion));
+    const integration::forward_::FrameworkAppRuntimeModelBuilder builder;
+    project::DraftRuntimeModelService models(*m_revisions,builder);
+    const auto model=models.buildForNode(m_revision,m_revisionVersion,m_node);
+    QVERIFY2(model,model?"":qPrintable(model.error().diagnosticCode));
+    QVERIFY(!model.value().modelJson.contains("controlPoints"));
+    QVERIFY(!model.value().modelJson.contains("controlMappings"));
+    QVERIFY(!model.value().modelJson.contains(rc.targetId.toUtf8()));
+    QVERIFY(!model.value().modelJson.contains(sp.targetId.toUtf8()));
+    QVERIFY(q.exec("SELECT COUNT(*) FROM project_control_targets"));QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),0);
 }
 void MySqlForwardingTest::rangedOutputReferencesAndPagedSources()
 {

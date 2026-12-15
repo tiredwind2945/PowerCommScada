@@ -8,7 +8,7 @@ IEC 104 目标可携带 `allowedClientAddresses`，为 1–64 个不重复的具
 
 源点选择使用专用只读 `GET /api/v1/forwarding/sources`，同一绑定核验 `forwarding.read + project.edit + point.read` 和工程工作区入口，不要求点位或采集通道写权限。查询包含 projectId/revisionId、limit（1～128，默认64）、afterPointId、nodeId 和 q（点名或ID，最多128字符）。响应携带 revisionRowVersion、nodes、points、nextAfterPointId；每点源状态为 active/disabled/unbound/ambiguous/unsupported，并保留 bindingId/channelId/nodeId/enabled/IOA/typeId 明细，不能把有配置来源描述为在线通信。前后修订与当前授权复核失败不返回混合页。该接口不生成新采集来源、不读取现场实时值。
 
-接口为 `GET/PUT /api/v1/forwarding/draft`、`GET /api/v1/forwarding/published`、`GET /api/v1/forwarding/operations`。快照是 `configuration: {schemaVersion: 1, projectId, destinations, mappings}`，读写信封和小回执分别见 `forwarding-api.schema.json`。草稿读取核验同一工程范围角色绑定的 `forwarding.read + project.edit + point.read`；写入和操作查证核验 `forwarding.edit + project.edit + point.read`，Origin/CSRF 和当前会话必须有效，事务提交前重新核验。上述同一绑定还必须具有工程工作区入口权限。已发布读取核验同一绑定的 `forwarding.read + point.read` 及工程或运行工作区入口。不能拼接不同角色的动作、入口和数据范围。
+接口为 `GET/PUT /api/v1/forwarding/draft`、`GET /api/v1/forwarding/published`、`GET /api/v1/forwarding/operations`。快照是 `configuration: {schemaVersion: 2, projectId, destinations, mappings, iec104Ranges}`，读写信封和小回执分别见 `forwarding-api.schema.json`。草稿读取核验同一工程范围角色绑定的 `forwarding.read + project.edit + point.read`；写入和操作查证核验 `forwarding.edit + project.edit + point.read`，Origin/CSRF 和当前会话必须有效，事务提交前重新核验。上述同一绑定还必须具有工程工作区入口权限。已发布读取核验同一绑定的 `forwarding.read + point.read` 及工程或运行工作区入口。不能拼接不同角色的动作、入口和数据范围。
 
 写入携带 `operationId`、`expectedRevisionRowVersion` 和 `expectedConfigurationRowVersion`。旧修订没有配置时 configurationRowVersion 是 `"0"`，持久记录从 1 开始。所有版本为 canonical uint64 十进制字符串。双 CAS、点位与通道引用、正式生效基线和操作审计在同一事务校验并提交。同 actor、operationId 和完整输入重试返回原回执；更改输入或 actor 冲突，已提交回执不因后续编辑或发布变成可重复写入。提交结果未知保留原 operationId 查证，不生成新 ID 自动重发。保存后权限变化不能披露回执，响应仍须明确为结果未知。
 
@@ -39,6 +39,20 @@ UDP `powercomm.point.v1` 当前编码 bool/int64/float64 值、数据质量 vali
 
 2026-11-25：源点编号分页可在通道第一页请求 `includeOriginalOrder:true`（明确节点/通道、全部类型、无搜索/已选过滤）。响应新增可选 `originalOrder`，由保存的原件经共同解析器重验，按文件/工作表数据记录顺序给出点序、原行号及稳定点 ID。跨页仍绑定同一修订；缺失、冲突或与当前来源不一致的点不得按地址或分页位置补造顺序。读取与导出沿用原工程授权、Origin/CSRF 和最终版本检查。
 
-平台点维护复用共同的参考插入表单，新点单独填写空闲采集地址。创建请求绑定 `referencePointId` 和 `expectedReferenceRowVersion`，服务端在草稿事务及修订 CAS 内核验参考点类型、通道、版本与地址冲突，创建新稳定 ID，既有点及其设备/历史/告警/转发引用保持。平台参考插入不重排其他点的现场地址，也不将人工新点伪称为原件中的数据行。未知提交按原新点 ID 核查。
+平台点维护复用共同的参考插入表单，插入时新点使用参考点的下一号；若已占用，当前通道后续连续同族点号顺延至第一个空号；生效前须同步设备侧点表。创建请求绑定 `referencePointId` 和 `expectedReferenceRowVersion`，服务端在草稿事务及修订 CAS 内核验参考点类型、通道、版本与地址冲突，创建新稳定 ID，既有点标识、绑定标识及其设备/历史/告警/转发引用保持。平台采集点插入到选中行之后，后续行顺延；不跨空号或其他通道重排，也不将人工新点伪称为原件中的数据行。未知提交按原新点 ID 核查。
 
 点维护编号分页支持 `kind=signal|measurement|other`。分别筛选单点或双点遥信、模拟量遥测以及其余采集点类型，使用同一谓词统计与分页。保留通道、文字、修订版本和当前授权核验。
+
+### 辅控、集控的四遥工程配置（仅配置，不下发）
+
+两个业务共用此工程草稿及同一套权限、双 CAS 和保存查证接口。
+可选的 `controlPoints` 保存下游 IEC 104 命令点定义：单点分/合 TI45，
+或带独立同设备回读的短浮点 TI50。复用控制域的格式、量程与引用校验，
+但这些点使用固定的 `forwarding-config-only` 标记且始终停用，不写入控制策略目标集。
+`controlMappings` 保存 IEC 104 转发目标与上级命令 IOA、动作、下游目标的对应关系；
+点位和去向必须在同一执行节点，分合共地址时必须指向同一个下游点。
+每个集合最多 256 项，旧快照不带字段时含义不变。保存不发布，不增加监听，
+生成的节点运行工件不包含任何上述配置，也不改变既有现场控制权限。
+
+完整备份回读保留这两组配置；克隆或跨工程配置导入不带入命令地址及映射，
+需要在目标工程按设备和节点重新选择。遥信、遥测及原有控制策略继续使用原接口。

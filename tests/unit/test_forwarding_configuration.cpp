@@ -7,6 +7,7 @@
 #include <limits>
 
 using namespace powercommscada::project;
+namespace control = powercommscada::control;
 namespace {
 ForwardingConfiguration sample()
 {
@@ -38,6 +39,7 @@ private slots:
     void everyObjectBudgetIncludesDisabledConfiguration();
     void ev8000ProfileRoundTripAndSafety();
     void boundedRangesPreserveIdentityAndRejectCollisions();
+    void stagedControlMetadataRoundTripsWithoutAuthority();
 };
 void ForwardingConfigurationTest::allowedClientsRoundTripAndRejectInvalid()
 {
@@ -179,6 +181,33 @@ void ForwardingConfigurationTest::boundedRangesPreserveIdentityAndRejectCollisio
     bad.iec104Ranges[1].sourceChannelId="channel-1"; QVERIFY(!validateForwardingConfiguration(bad));
     auto json=forwardingConfigurationToJson(c); json["schemaVersion"]=1; QVERIFY(!decodeForwardingConfiguration(bytes(json),&decoded));
     json=forwardingConfigurationToJson(c); json["iec104Ranges"]=QJsonArray{}; QVERIFY(decodeForwardingConfiguration(bytes(json),&decoded)); QVERIFY(decoded.iec104Ranges.isEmpty());
+}
+void ForwardingConfigurationTest::stagedControlMetadataRoundTripsWithoutAuthority()
+{
+    auto c=sample();
+    control::ControlTarget t;
+    t.targetId="breaker";t.pointId="point-1";t.targetBindingId="input-1";t.nodeId="node-1";t.equipmentId="device";
+    t.action=control::ControlAction::Close;t.sourceGeneration="1";t.configRevision="forwarding-config-only";
+    t.enabled=false;t.approvalRequired=true;t.executionMode="protocol";
+    t.operation=control::ControlOperation{QStringLiteral("合闸"),{},{},{},0};
+    t.protocolControl=control::ControlProtocol{"channel-1",1,51,true};
+    t.protocolControl->encoding=control::ControlEncoding{45,"fixed","1","1","0"};
+    c.controlPoints={t};c.controlMappings={{"upstream-1","breaker","close",21}};
+    QString diagnostic;QVERIFY2(validateForwardingConfiguration(c,&diagnostic),qPrintable(diagnostic));
+    const auto encoded=encodeForwardingConfiguration(c);
+    ForwardingConfigurationRecord backup{"project-1","revision-1",1,encoded,QCryptographicHash::hash(encoded,QCryptographicHash::Sha256)};
+    const auto archive=ForwardingConfigurationPackageCodec::encode(backup);
+    QVERIFY(!archive.isEmpty());ForwardingConfigurationRecord restored;
+    QVERIFY2(ForwardingConfigurationPackageCodec::decode(archive,ProjectPackageImportMode::BackupRestore,{},&restored,&diagnostic),qPrintable(diagnostic));
+    QCOMPARE(restored.configurationJson,encoded);
+    ForwardingConfiguration decoded;QVERIFY(decodeForwardingConfiguration(encoded,&decoded));
+    QCOMPARE(decoded.controlPoints.size(),1);QCOMPARE(decoded.controlMappings.first().ioa,21u);
+    QVERIFY(!decoded.controlPoints.first().enabled);QVERIFY(decoded.controlPoints.first().approvalRequired);
+    auto bad=c;bad.controlPoints[0].enabled=true;QVERIFY(!validateForwardingConfiguration(bad));
+    bad=c;bad.controlMappings.append(c.controlMappings[0]);QVERIFY(!validateForwardingConfiguration(bad));
+    bad=c;bad.controlPoints.clear();QVERIFY(!validateForwardingConfiguration(bad));
+    bad=c;bad.destinations[0].nodeId="other-node";QVERIFY(!validateForwardingConfiguration(bad));
+    bad=c;bad.controlMappings[0].action="open";QVERIFY(!validateForwardingConfiguration(bad));
 }
 QTEST_GUILESS_MAIN(ForwardingConfigurationTest)
 #include "test_forwarding_configuration.moc"

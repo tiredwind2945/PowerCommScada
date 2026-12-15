@@ -1,3 +1,4 @@
+#include "PointMaintenanceOrderPrivate.h"
 #include "powercommscada/project/SclAcquisition.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
@@ -659,8 +660,13 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                         ||(target==1)!=page.afterPointId.isEmpty()||((target<pages)!=!page.nextAfterPointId.isEmpty()))return unavailableResponse(context,false);
                 }
                 QString previous=pageQuery.pageNumber?page.afterPointId:pageQuery.afterPointId;
+                const bool sortByAddress=pageQuery.pageNumber&&!pageQuery.channelId.isEmpty()&&!pageQuery.pointKind.isEmpty();
+                PointMaintenanceOrder addressOrder(pageQuery.channelId,previous);
                 for(const auto &point:page.points){
-                    if(point.pointId<=previous)return unavailableResponse(context,false);previous=point.pointId;
+                    if(sortByAddress?!addressOrder.accept(point):point.pointId<=previous)
+                        return publicError(context,502,QStringLiteral("ENGINEERING_POINT_ORDER_INVALID"),
+                            QStringLiteral("已发布点表顺序无法核验，请重新读取"));
+                    previous=point.pointId;
                     if(!pageQuery.channelId.isEmpty()&&std::none_of(point.iec104Inputs.cbegin(),point.iec104Inputs.cend(),[&](const auto &input){return input.channelId==pageQuery.channelId;}))return unavailableResponse(context,false);
                 }
             }else if(mode==Mode::Setup||mode==Mode::Save||mode==Mode::File){

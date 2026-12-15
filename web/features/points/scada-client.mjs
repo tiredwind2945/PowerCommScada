@@ -1,6 +1,6 @@
 import {ScadaApiError as PointApiError, createScadaRequester} from '../../shared/http/scada-http.mjs';
 import {validatePoint} from '@powercomm/point-ui/model';
-import {maintenancePointKind, maintenancePointKinds} from './point-entry.mjs';
+import {maintenancePointKind, maintenancePointKinds, pointAddressGroup} from './point-entry.mjs';
 export {PointApiError};
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const allTypes = ['single_point', 'double_point', 'analog', 'counter', 'enumeration', 'text'];
@@ -43,17 +43,45 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
           ||expectedRevisionRowVersion&&body.revisionRowVersion!==expectedRevisionRowVersion)
           throw new PointApiError(502,'点表分页统计或版本无法核验，请重新读取。');
       }
+      const appendOrder=numbered&&!!channelId&&!!kind;
       let previous = numbered?body.afterPointId||'':afterPointId;
+      const seen=new Set(previous?[previous]:[]);
       for (const point of body.points) {
-        if (kind&&maintenancePointKind(point.type)!==kind || point.pointId <= previous || (channelId && !point.iec104Inputs.some(input => input.channelId === channelId)))
+        if (kind&&maintenancePointKind(point.type)!==kind || (appendOrder?seen.has(point.pointId):point.pointId<=previous) ||
+            (channelId && !point.iec104Inputs.some(input => input.channelId === channelId)))
           throw new PointApiError(502, '点表分页或通道范围异常，请重新读取。');
-        previous = point.pointId;
+        previous = point.pointId;seen.add(previous);
       }
       if (body.nextAfterPointId !== null && (!body.points.length || body.nextAfterPointId !== previous))
         throw new PointApiError(502, '点表分页游标异常。');
       return {...body,...(numbered?{afterPointId:body.afterPointId||''}:{}), points: body.points.map(pointView)};
   }
   return {
+    async nextAddresses(revisionId, revisionRowVersion, channelId, signal) {
+      const occupied=new Map(), maximum=Object.create(null);
+      let afterPointId='';
+      for(let batch=0;batch<100;batch++){
+        const page=await readList(revisionId,{channelId,afterPointId,pageSize:100},signal);
+        if(page.revisionRowVersion!==revisionRowVersion)throw new PointApiError(409,'点表版本已变化，请重新读取后新增。');
+        for(const point of page.points)for(const input of point.inputs){
+          if(input.channelId!==channelId)continue;
+          if(!occupied.has(input.ioa))occupied.set(input.ioa,point.name);
+          const group=pointAddressGroup(point.type);
+          maximum[group]=Math.max(maximum[group]??0,input.ioa);
+        }
+        if(!page.nextAfterPointId){
+          const next=Object.create(null);
+          for(const group of ['signal','measurement','counter']){
+            let ioa=(maximum[group]??0)+1;
+            while(ioa<=0xffffff&&occupied.has(ioa))ioa++;
+            next[group]=ioa<=0xffffff?ioa:'';
+          }
+          return {suggestions:{[channelId]:next},occupied};
+        }
+        afterPointId=page.nextAfterPointId;
+      }
+      return null; // No suggestion from a partial catalogue.
+    },
     async get(revisionId, pointId, signal) {
       const query=new URLSearchParams({projectId,revisionId,pointId});
       const result=await request(`/api/v1/draft-points?${query}`,{signal});
@@ -69,7 +97,7 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
       const body = {schemaVersion: '1', projectId, revisionId, pointId: point.id, type: point.type,
         name: point.name, unit: point.unit, iec104Inputs: point.inputs, historyPolicy: point.historyPolicy,
         expectedRevisionRowVersion: revisionRowVersion};
-      if(reference){if(editing||!validId(reference.id)||!validVersion(reference.rowVersion))throw new PointApiError(400,'参考点身份或版本无效。');body.referencePointId=reference.id;body.expectedReferenceRowVersion=reference.rowVersion;}
+      if(reference){if(editing||!validId(reference.id)||!validVersion(reference.rowVersion))throw new PointApiError(400,'参考点身份或版本无效。');body.referencePointId=reference.id;body.expectedReferenceRowVersion=reference.rowVersion;if(reference.shiftGeneratedAddresses)body.shiftGeneratedAddresses=true;}
       if (Object.hasOwn(point,'stateSemantics')) body.stateSemantics=point.stateSemantics;
       if (editing) body.expectedPointRowVersion = point.rowVersion;
       else if (point.sourceKind === 'unbound') body.sourceKind='unbound';

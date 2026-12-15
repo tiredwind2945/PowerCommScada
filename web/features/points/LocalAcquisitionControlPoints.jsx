@@ -1,7 +1,8 @@
-import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useId,useMemo,useRef,useState} from 'react';
 import {Dialog,EmptyState,Field} from '../../shared/ui/engineering-ui.jsx';
 import {createLocalControlRequest} from '../forwarding/local-control-http.mjs';
 import {createLocalForwardClient} from '../project/local-forward-client.mjs';
+import {PointEditorContainer} from './PointMaintenanceLayout.jsx';
 import './local-acquisition-control.css';
 
 const endpoint='/api/forward-local/v1/control-targets';
@@ -32,7 +33,7 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
   const [catalog,setCatalog]=useState(null),[channel,setChannel]=useState(null),[editor,setEditor]=useState(null),[remove,setRemove]=useState(null);
   const [working,setWorking]=useState(false),[blocked,setBlocked]=useState(false),[feedback,setFeedback]=useState(''),[notice,setNotice]=useState('');
   const [choices,setChoices]=useState([]),[search,setSearch]=useState(''),[appliedSearch,setAppliedSearch]=useState('');
-  const task=useRef(null);
+  const task=useRef(null),formId=useId(),searchId=useId();
   const pending=!!editor||!!remove||working;
   useEffect(()=>{onPendingChange?.(pending);return()=>onPendingChange?.(false);},[onPendingChange,pending]);
   const refresh=useCallback(async()=>{
@@ -112,21 +113,27 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
       <button type="button" className="eg-button primary" disabled={!editable||working||!!editor||!!remove} onClick={()=>edit()}>添加{label}点</button>
     </div>
     <p className="lac-note">此处维护下游{label}点。上级命令点号请到「转发点维护」配置；保存不下发命令。</p>
-    {feedback&&<p role="alert" className="lac-error">{feedback}</p>}
+    {feedback&&!editor&&<p role="alert" className="lac-error">{feedback}</p>}
     {notice&&<p role="status">{notice}</p>}
     {catalog?.stale&&<EmptyState title="目录与当前采集配置不一致">当前控制点不会自动重新绑定。请先核对已有下游点配置。</EmptyState>}
     {catalog&&!eligible&&channel&&<EmptyState title="当前通道不支持控制点维护">请选择已启用的 IEC 104 采集通道。</EmptyState>}
     {catalog?.available&&eligible&&(visible.length?<div className="eg-table-wrap lac-table">
       <table className="eg-data-table"><thead><tr><th>命令 IOA</th><th>动作</th><th>关联采集点</th><th>设备标识</th>
       {analog&&<><th>量程 / 单位</th><th>反馈点</th></>}<th>操作</th></tr></thead><tbody>
-        {visible.map(row=><tr key={row.targetId}><td>{row.ioa}</td><td>{labels[row.action]}</td><td>{labelFor(row.pointId,choices)}</td><td>{row.equipmentId}</td>
+        {visible.map(row=><tr key={row.targetId} className={editor?.targetId===row.targetId?'selected':undefined}><td>{row.ioa}</td><td>{labels[row.action]}</td><td>{labelFor(row.pointId,choices)}</td><td>{row.equipmentId}</td>
           {analog&&<><td>{row.minimum} ～ {row.maximum} {row.unit}</td><td>{labelFor(row.feedbackPointId,choices)}</td></>}
           <td>{row.editable?<><button type="button" className="ps-point-action" disabled={!editable||working||!!editor||!!remove} onClick={()=>edit(row)}>编辑</button>
             <button type="button" className="ps-point-action" disabled={!editable||working||!!editor||!!remove} onClick={()=>setRemove(row)}>删除</button></>:<span>仅查看</span>}</td>
         </tr>)}</tbody></table></div>:<EmptyState title={'暂无'+label+'点'}/>)}
-    {editor&&<form className="lac-form" onSubmit={submit} aria-label={label+'点配置'}>
-      <div className="lac-search"><label htmlFor="lac-point-search">查找关联采集点</label>
-        <input id="lac-point-search" type="search" maxLength={128} value={search} disabled={working} onChange={e=>setSearch(e.target.value)}/>
+    {editor&&<PointEditorContainer drawer title={`${editor.targetId?'编辑':'添加'}${label}点`} busy={working}
+      onClose={()=>{if(!working)setEditor(null);}} footer={<>
+        <button type="button" className="eg-button" disabled={working} onClick={()=>setEditor(null)}>取消</button>
+        <button type="submit" form={formId} className="eg-button primary" disabled={!editable||working}>保存{label}点</button>
+      </>}>
+      <form id={formId} className="ps-compact-point-editor" onSubmit={submit} aria-label={label+'点配置'}>
+      <div className="lac-search"><label htmlFor={searchId}>查找关联采集点</label>
+        <input id={searchId} type="search" maxLength={128} value={search} disabled={working} onChange={e=>setSearch(e.target.value)}
+          onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();setAppliedSearch(search.trim());}}}/>
         <button type="button" className="eg-button" disabled={working} onClick={()=>setAppliedSearch(search.trim())}>搜索</button></div>
       <div className="lac-fields">
         <Field standard label="命令 IOA"><input type="number" required min="1" max="16777215" value={editor.ioa} disabled={working} onChange={e=>patch({ioa:e.target.value})}/></Field>
@@ -146,9 +153,10 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
               onChange={e=>patch({[key]:e.target.value})}/></Field>)}
         </>}
       </div>
-      <div className="lac-tools"><button type="button" className="eg-button" disabled={working} onClick={()=>setEditor(null)}>取消</button>
-        <button type="submit" className="eg-button primary" disabled={!editable||working}>保存{label}点</button></div>
-    </form>}
+      {feedback&&<p role="alert" className="lac-error">{feedback}</p>}
+      {blocked&&<button type="button" className="eg-button" disabled={working} onClick={()=>void refresh()}>重新读取</button>}
+      </form>
+    </PointEditorContainer>}
     {remove&&<Dialog title={'删除'+label+'点'} onClose={()=>{if(!working)setRemove(null);}} busy={working}
       footer={<><button type="button" disabled={working} onClick={()=>setRemove(null)}>取消</button>
       <button type="button" className="eg-button danger" disabled={!editable||working}

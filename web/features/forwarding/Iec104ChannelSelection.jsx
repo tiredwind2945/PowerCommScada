@@ -6,7 +6,7 @@ import {sourceEligibility, sourceCanRun} from './model.mjs';
 export function Iec104ChannelSelection({selected, mappings, ranges, channels, client, page, editable, busy, localForward=false, onSourceError, onApply, onManual, onPendingChange}) {
   const [query,setQuery]=useState(''), [chosen,setChosen]=useState(new Set()), [pointType,setPointType]=useState('signal'), [starts,setStarts]=useState({});
   const [sourcePoints,setSourcePoints]=useState(null), [firstPoint,setFirstPoint]=useState('1'), [lastPoint,setLastPoint]=useState('');
-  const [retry,setRetry]=useState(0);
+  const [retry,setRetry]=useState(0), [customStart,setCustomStart]=useState(false);
   const [preview,setPreview]=useState(null), [error,setError]=useState(''), [loading,setLoading]=useState(false), [previewPage,setPreviewPage]=useState(1), [previewPageSize,setPreviewPageSize]=useState(50);
   const request=useRef(null), sequence=useRef(0), pending=useRef(onPendingChange), sourceError=useRef(onSourceError), applying=useRef(false); pending.current=onPendingChange;sourceError.current=onSourceError;
   const ordered=useMemo(()=>channels.filter(channel=>channel.nodeId===selected.nodeId),[channels,selected.nodeId]);
@@ -81,7 +81,10 @@ export function Iec104ChannelSelection({selected, mappings, ranges, channels, cl
       <div className="fps-bulk-title"><strong role="heading" aria-level="2">批量选择转发点</strong><button type="button" disabled={locked||chosen.size>0} title={chosen.size?'请先清除通道选择':''} onClick={onManual}>逐点选择</button></div>
       <div className="fps-bulk-range"><span>每个所选通道的每张工作表</span><label>第 <input aria-label="起始点号" type="number" min="1" step="1" value={firstPoint} disabled={locked} onChange={event=>{invalidate();setFirstPoint(event.target.value);}}/> 号点</label><span>至</span><label>第 <input aria-label="结束点号" type="number" min="1" step="1" placeholder="末尾" value={lastPoint} disabled={locked} onChange={event=>{invalidate();setLastPoint(event.target.value);}}/> 号点</label></div>
       <div className="fps-bulk-options fps-bulk-options--separate"><fieldset disabled={locked}><legend>点类型</legend><div className="fps-bulk-radios">{[['signal','遥信'],['analog','遥测']].map(([value,label])=><label key={value}><input type="radio" name="batch-point-type" checked={pointType===value} onChange={()=>{changeScope();setPointType(value);}}/>{label}</label>)}</div></fieldset>
-        {['signal','analog'].map(kind=><label className="fps-bulk-start" key={kind}><span>{kind==='signal'?'遥信':'遥测'}转发起始点号</span><input aria-label={`${kind==='signal'?'遥信':'遥测'}转发起始点号`} type="number" min="1" max="16777215" step="1" value={starts[kind]??String(nextIoa[kind])} disabled={locked} onChange={event=>{const value=event.target.value;invalidate();setStarts(current=>({...current,[kind]:value}));}}/></label>)}
+        {customStart?<label className="fps-bulk-start"><span>{pointType==='signal'?'遥信':'遥测'}转发起始点号</span>
+          <input aria-label={`${pointType==='signal'?'遥信':'遥测'}转发起始点号`} type="number" min="1" max="16777215" step="1" value={start} disabled={locked} onChange={event=>{const value=event.target.value;invalidate();setStarts(current=>({...current,[pointType]:value}));}}/></label>:
+          <span>起始点号：{start}（自动建议）</span>}
+        <button type="button" disabled={locked} onClick={()=>{if(customStart){setStarts({});invalidate();}setCustomStart(!customStart);}}>{customStart?'恢复自动起号':'修改起始点号'}</button>
         <button type="button" disabled={locked||loading||!sourcePoints||!selectedIds.length} onClick={prepare}>生成编号预览</button>
       </div>
       {sourcePoints?.some(point=>!Number.isSafeInteger(point.sourceOrder)||point.sourceOrder<1||!Number.isSafeInteger(point.sourceSheetOrder)||point.sourceSheetOrder<1||typeof point.sourceSheet!=='string')&&<p className="sf-error" role="status">所选通道未完整保存点表原始顺序，请重新导入并核对原点表后按点号选择。</p>}
