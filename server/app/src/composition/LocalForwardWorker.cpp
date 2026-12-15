@@ -173,7 +173,7 @@ public:
                        const LocalForwardWorker::ControlCommitLease &lease){
         using A=LocalForwardControlConfig::Action;
         Reply out;
-        const bool mutation=a!=A::Read&&a!=A::Backup&&a!=A::JournalBackup;
+        const bool mutation=a!=A::Read&&a!=A::TargetRead&&a!=A::Backup&&a!=A::JournalBackup;
         const auto held=mutation&&lease?lease():std::shared_ptr<void>{};
         if(mutation&&!held){out.controlHttpStatus=403;out.code="CONTROL_ROUTES_FORBIDDEN";return out;}
         const auto acquisition=m_store->read();
@@ -283,6 +283,7 @@ public:
             if ((!channel.isEmpty() && p.value("channelId").toString()!=channel) || (!destination.isEmpty() && !mapped.contains(id))
                 || (!exact.isEmpty() && exact!=id) || (!pointType.isEmpty() && type!=pointType) || (!search.isEmpty() && !(nameOrId?(p.value("name").toString()+" "+id):p.value("name").toString()).contains(search,Qt::CaseInsensitive))
                 || (kind=="signal" && type!="single_point" && type!="double_point") || (kind=="measurement" && type!="analog")
+                || (kind=="measurementFamily" && type!="analog" && type!="counter")
                 || (kind=="other" && (type=="single_point" || type=="double_point" || type=="analog"))) continue;
             if (count && count%100==0 && cursors.size()<2001) cursors.append(last);
             if (numbered) {

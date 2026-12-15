@@ -10,6 +10,10 @@
 #include <QHash>
 #include <QTemporaryDir>
 #include <QLockFile>
+#include <QSaveFile>
+#include <QUuid>
+#include <algorithm>
+#include <limits>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #endif
@@ -29,8 +33,7 @@ QString bindingId(const QString &point){
     return QStringLiteral("local-input-")+QString::fromLatin1(QCryptographicHash::hash(
         point.toUtf8(),QCryptographicHash::Sha256).toHex().left(40));
 }
-std::optional<ControlTargetSet> loadTargets(const QString &path,qint64 generation,QByteArrayView sha,
-    const QJsonObject &acquisition){
+QByteArray readPrivateCatalog(const QString &path){
     const QFileInfo info(path);
     constexpr auto other=QFileDevice::ReadGroup|QFileDevice::WriteGroup|QFileDevice::ExeGroup
         |QFileDevice::ReadOther|QFileDevice::WriteOther|QFileDevice::ExeOther;
@@ -42,8 +45,11 @@ std::optional<ControlTargetSet> loadTargets(const QString &path,qint64 generatio
     QFile file(path);
     if(!file.open(QIODevice::ReadOnly))return {};
     const auto bytes=file.read(MaxManifest+1);
-    if(bytes.size()>MaxManifest)return {};
-    const auto envelope=QJsonDocument::fromJson(bytes).object();
+    return bytes.size()>MaxManifest?QByteArray{}:bytes;
+}
+std::optional<ControlTargetSet> decodeTargets(QByteArrayView bytes,qint64 generation,QByteArrayView sha,
+    const QJsonObject &acquisition){
+    const auto envelope=QJsonDocument::fromJson(bytes.toByteArray()).object();
     ControlTargetSet targets;
     if(envelope.size()!=4||envelope["schemaVersion"]!=1||envelope["forwardGeneration"]!=QString::number(generation)
         ||envelope["forwardSha256"].toString().toLatin1()!=sha||!envelope["targets"].isObject()
@@ -77,6 +83,160 @@ std::optional<ControlTargetSet> loadTargets(const QString &path,qint64 generatio
     }
     return targets;
 }
+bool existsOrLink(const QString &path){
+    const QFileInfo file(path);return file.exists()||file.isSymLink();
+}
+QString digestString(QByteArrayView bytes){
+    return bytes.isEmpty()?QString{}:QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+}
+bool simpleTarget(const ControlTarget &target){
+    if(target.approvalRequired||!target.permissives.isEmpty()||!target.protocolControl)return false;
+    if(!target.operation)return !target.feedback&&
+        (target.action==ControlAction::Open||target.action==ControlAction::Close);
+    const auto &encoding=target.protocolControl->encoding;
+    const auto feedback=target.feedback;
+    return target.action==ControlAction::Setpoint&&encoding&&encoding->typeId==50
+        &&encoding->valueSource=="parameter"&&encoding->scale=="1"&&encoding->offset=="0"
+        &&feedback&&feedback->parameterRelative&&feedback->predicate&&feedback->predicate->kind=="range"
+        &&feedback->timeoutMillis==5000&&feedback->predicate->minimum==feedback->predicate->maximum
+        &&target.operation->maximumAgeMillis==0;
+}
+std::optional<ControlTarget> makeTarget(const QJsonObject &input,const QJsonObject &acquisition,
+    QString revision,qint64 generation,const ControlTarget *previous){
+    const auto text=[&](const char *key){return input[key].toString();};
+    auto action=ControlAction::Open;
+    if(!parseControlAction(text("action"),&action)
+        ||(action!=ControlAction::Open&&action!=ControlAction::Close&&action!=ControlAction::Setpoint))return {};
+    const bool analog=action==ControlAction::Setpoint;
+    const QSet<QString> basic{"targetId","equipmentId","channelId","pointId","action","ioa"};
+    auto expected=basic;
+    if(analog)expected.unite({"minimum","maximum","step","feedbackPointId","tolerance"});
+    const auto keys=input.keys();
+    if(QSet<QString>(keys.cbegin(),keys.cend())!=expected)return {};
+    for(const auto &key:expected)if(key!="ioa"&&(!input[key].isString()||input[key].toString().size()>64))return {};
+    const auto ioa=input["ioa"].toInt(-1);
+    if(input["ioa"]!=ioa||ioa<1||ioa>0xffffff)return {};
+    if(!isControlIdentifier(text("equipmentId"))||!isControlIdentifier(text("pointId"))||
+        !isControlIdentifier(text("channelId")))return {};
+    if(previous&&(previous->equipmentId!=text("equipmentId")||previous->pointId!=text("pointId")
+        ||previous->protocolControl->channelId!=text("channelId")||previous->action!=action))return {};
+    QJsonObject channel,point,feedback;
+    for(const auto &value:acquisition["channels"].toArray()){
+        const auto row=value.toObject();if(row["id"]==text("channelId"))channel=row;
+    }
+    if(channel.isEmpty()||channel["protocol"]!="iec104"||!channel["enabled"].toBool(true))return {};
+    for(const auto &value:acquisition["points"].toArray()){
+        const auto row=value.toObject();if(row["channelId"]!=channel["id"]||!row["enabled"].toBool(true))continue;
+        if(row["id"]==text("pointId"))point=row;
+        if(analog&&row["id"]==text("feedbackPointId"))feedback=row;
+    }
+    if(point["type"]!=(analog?"analog":"single_point"))return {};
+    ControlTarget t;
+    t.targetId=previous?previous->targetId:QUuid::createUuid().toString(QUuid::WithoutBraces);
+    t.equipmentId=text("equipmentId");t.nodeId="local-node";t.pointId=text("pointId");
+    t.targetBindingId=bindingId(t.pointId);t.action=action;t.approvalRequired=false;t.enabled=true;
+    t.configRevision=std::move(revision);t.sourceGeneration=QString::number(generation);t.executionMode="protocol";
+    t.protocolControl=ControlProtocol{text("channelId"),channel["commonAddress"].toInt(),ioa,action==ControlAction::Close};
+    if(analog){
+        const auto unit=point["unit"].toString(), tolerance=text("tolerance");int cmp=0;
+        if(feedback["type"]!="analog"||feedback["unit"]!=unit||unit.isEmpty()||feedback["id"]==point["id"]
+            ||!compareControlDecimals(tolerance,u"0",&cmp)||cmp<0)return {};
+        t.parameterType=ControlParameterType::Decimal;t.minimum=text("minimum");t.maximum=text("maximum");
+        t.operation=ControlOperation{"遥调",unit,text("step"),{},0};
+        t.protocolControl->encoding=ControlEncoding{50,"parameter","","1","0"};
+        const auto id=text("feedbackPointId");
+        t.feedback=ControlFeedback{id,bindingId(id),t.sourceGeneration,false,5000,ControlPredicate{"range","",tolerance,tolerance},true};
+    }
+    if(!validateControlTarget(t))return {};
+    return t;
+}
+Result targetConfiguration(Action a,const QJsonObject &input,const QString &directory,qint64 generation,
+    QByteArrayView sha,const QJsonObject &acquisition,const std::function<bool()> &commit){
+    const auto path=QDir(directory).filePath("control-target-catalog.json");
+    const auto routePath=QDir(directory).filePath("control-routes.sqlite");
+    const auto writable=a!=Action::TargetRead;
+    std::unique_ptr<QLockFile> lock;
+    if(writable){
+        if(!commit||!commit())return {403,"CONTROL_TARGETS_FORBIDDEN",{}};
+        if(QFileInfo(path+".owner.lock").isSymLink())return {409,"CONTROL_TARGETS_CHANGED",{}};
+        lock=std::make_unique<QLockFile>(path+".owner.lock");lock->setStaleLockTime(0);
+        if(!lock->tryLock())return {409,"CONTROL_TARGETS_CHANGED",{}};
+    }
+    auto bytes=readPrivateCatalog(path);
+    const bool absent=!existsOrLink(path);
+    auto targets=decodeTargets(bytes,generation,sha,acquisition);
+    const bool available=generation>0&&(absent||bool(targets));
+    const auto stale=QStringLiteral("CONTROL_TARGET_CATALOG_STALE");
+    if(writable){
+        if(!available||input["acquisitionSha256"]!=QString::fromLatin1(sha)
+            ||input["expectedCatalogSha256"]!=digestString(bytes))return {409,stale,{}};
+        if(!targets){
+            ControlTargetSet initial;
+            initial.projectId=Project;initial.revisionId="local-control-1";
+            initial.rowVersion=0;initial.revisionRowVersion=1;
+            targets=initial;
+        }
+        auto &set=*targets;
+        const auto row=input["target"].toObject();
+        const auto id=a==Action::TargetRemove?input["targetId"].toString():row["targetId"].toString();
+        if((a==Action::TargetRemove||!id.isEmpty())&&!isControlIdentifier(id))return {422,"CONTROL_TARGETS_INVALID",{}};
+        auto it=std::find_if(set.targets.begin(),set.targets.end(),[&](const auto &t){return t.targetId==id;});
+        const bool existing=it!=set.targets.end();
+        if(!id.isEmpty()&&!existing)return {409,"CONTROL_TARGETS_CHANGED",{}};
+        if(existing){
+            if(!simpleTarget(*it))return {409,"CONTROL_TARGETS_LEGACY_READ_ONLY",{}};
+            if(existsOrLink(routePath)){
+                Store routes(routePath,Project);
+                const auto referenced=routes.openReadOnly()?routes.targetReferenced(id):std::nullopt;
+                if(!referenced||*referenced)return {409,"CONTROL_TARGETS_REFERENCED",{}};
+            }
+        }
+        if(a==Action::TargetRemove)set.targets.erase(it);
+        else{
+            const auto target=makeTarget(row,acquisition,set.revisionId,generation,existing?&*it:nullptr);
+            if(!target)return {422,"CONTROL_TARGETS_INVALID",{}};
+            const auto &p=*target->protocolControl;
+            for(const auto &other:set.targets){
+                if(other.targetId==id||!other.protocolControl)continue;
+                const auto &op=*other.protocolControl;
+                if(p.channelId==op.channelId&&p.ioa==op.ioa
+                    &&(target->action==ControlAction::Setpoint)==(other.action==ControlAction::Setpoint)
+                    &&(target->action==other.action||target->equipmentId!=other.equipmentId||target->pointId!=other.pointId))
+                    return {422,"CONTROL_TARGETS_DUPLICATE_ADDRESS",{}};
+            }
+            if(existing)*it=*target;else set.targets.push_back(*target);
+            if(target->operation)set.schemaVersion=2;
+        }
+        if(set.rowVersion==std::numeric_limits<quint64>::max()||set.targets.size()>256)return {422,"CONTROL_TARGETS_INVALID",{}};
+        ++set.rowVersion;
+        const auto json=QJsonDocument(QJsonObject{{"schemaVersion",1},{"forwardGeneration",QString::number(generation)},
+            {"forwardSha256",QString::fromLatin1(sha)},{"targets",controlTargetSetToJson(set)}}).toJson(QJsonDocument::Compact);
+        if(!decodeTargets(json,generation,sha,acquisition))return {422,"CONTROL_TARGETS_INVALID",{}};
+        if(!commit()||existsOrLink(path)==absent||readPrivateCatalog(path)!=bytes)return {409,stale,{}};
+        QSaveFile file(path);
+        if(!file.open(QIODevice::WriteOnly)||!file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)
+            ||file.write(json)!=json.size()||!file.commit())return {503,"CONTROL_TARGETS_UNAVAILABLE",{}};
+        bytes=json;
+    }
+    QJsonArray rows;
+    if(targets)for(const auto &t:targets->targets){
+        const auto &p=*t.protocolControl;
+        QJsonObject row{{"targetId",t.targetId},{"equipmentId",t.equipmentId},{"pointId",t.pointId},
+            {"channelId",p.channelId},{"ca",p.commonAddress},{"ioa",p.ioa},{"action",controlActionName(t.action)},
+            {"editable",simpleTarget(t)}};
+        if(t.operation){
+            row["unit"]=t.operation->unit;row["step"]=t.operation->step;row["minimum"]=t.minimum;row["maximum"]=t.maximum;
+            if(t.feedback){
+                row["feedbackPointId"]=t.feedback->pointId;
+                row["tolerance"]=t.feedback->predicate?t.feedback->predicate->maximum:QString{};
+            }
+        }
+        rows.append(row);
+    }
+    return {200,"OK",{{"schemaVersion",1},{"available",available},{"stale",!absent&&!available},
+        {"acquisitionGeneration",QString::number(generation)},{"acquisitionSha256",QString::fromLatin1(sha)},
+        {"catalogSha256",digestString(bytes)},{"targets",rows}}};
+}
 QJsonObject base(){
     return {{"schemaVersion",1},{"project",Project},{"active",false},{"available",false},
         {"generation","0"},{"targetRevision",""},{"draftSha256",""},{"published",QJsonArray{}},
@@ -101,7 +261,9 @@ LocalForwardControlConfig::LocalForwardControlConfig(QString dir):d(std::make_un
 LocalForwardControlConfig::~LocalForwardControlConfig()=default;
 Result LocalForwardControlConfig::run(Action a,const QJsonObject &input,qint64 acquisitionGeneration,
     QByteArrayView acquisitionDigest,const QJsonObject &acquisition,const QString &actor,const std::function<bool()> &commit){
-    const auto targets=loadTargets(QDir(d->dir).filePath("control-target-catalog.json"),
+    if(a==Action::TargetRead||a==Action::TargetSave||a==Action::TargetRemove)
+        return targetConfiguration(a,input,d->dir,acquisitionGeneration,acquisitionDigest,acquisition,commit);
+    const auto targets=decodeTargets(readPrivateCatalog(QDir(d->dir).filePath("control-target-catalog.json")),
         acquisitionGeneration,acquisitionDigest,acquisition);
     if(!targets)return a==Action::Read?Result{200,"CONTROL_TARGET_CATALOG_UNPROVISIONED",base()}
                                       :Result{409,"CONTROL_TARGET_CATALOG_UNPROVISIONED",{}};
@@ -181,7 +343,9 @@ Result LocalForwardControlConfig::run(Action a,const QJsonObject &input,qint64 a
             const auto rows=Store::decodeRows(input["routes"].toArray());
             if(!rows)return error(Store::Status::Invalid);
             result=d->store->saveDraft(*rows,*targets,generation,digest,authorized);
-        }else if(a==Action::Publish)result=d->store->publish(*targets,generation,digest,actor,allowedPublish);
+        }else if(a==Action::Publish)result=d->store->publish(*targets,generation,digest,actor,allowedPublish,
+            input["activationPolicy"]=="local104OnActivation"?Store::PublicationPolicy::Local104OnActivation
+                :Store::PublicationPolicy::ConfigurationOnly);
         else if(a==Action::Rollback)result=d->store->stageRollback(*targets,generation,digest,authorized);
         else if(a==Action::Import)result=d->store->stageImport(QJsonDocument(input["package"].toObject()).toJson(QJsonDocument::Compact),
             *targets,generation,digest,authorized);

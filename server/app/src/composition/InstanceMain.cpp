@@ -105,7 +105,7 @@ int runInstanceMain(QCoreApplication &app){
     parser.addOptions({{"instance","使用 SQLite 实例配置"},{"initialize-instance","显式创建新实例，拒绝覆盖已有实例"},
         {"initialize-only","仅创建新实例后退出，须与 initialize-instance 一起使用"},
         {"business","安装时确定的业务：forward/auxiliary/central","business"},
-        {"isolated-forward-control","仅采集转发：使用默认关闭的本机回环控制运行进程"},
+        {"isolated-forward-control","仅采集转发：旧版兼容选项，本机运行进程已由普通实例启动"},
         {"data-dir","已存在的本机私有目录","path"},{"origin","本机入口的精确 Origin","origin"},
         {"listen","HTTP 回环地址","address","127.0.0.1"},{"port","HTTP 端口","port","8000"},
         {"scada-config","辅控/集控选定后才读取的平台配置","path"},
@@ -202,13 +202,17 @@ int runInstanceMain(QCoreApplication &app){
         if(!QSet<QString>{"forward","auxiliary","central"}.contains(business)){transitioning=false;return;}
         if(!store.phase("starting",{},launchedVersion)){fail("INSTANCE_SETTINGS_UNAVAILABLE");return;}
         QStringList args;QStringList nodeArgs;
-        const bool isolated=business=="forward"&&parser.isSet("isolated-forward-control");
-        const auto forward=isolated?QCoreApplication::applicationFilePath():forwardExecutable();
+#ifdef Q_OS_UNIX
+        const bool localComposition=business=="forward";
+#else
+        const bool localComposition=false;
+#endif
+        const auto forward=localComposition?QCoreApplication::applicationFilePath():forwardExecutable();
         auto environment=QProcessEnvironment::systemEnvironment();
         if(business=="forward"){
             if(forward.isEmpty()){fail("FORWARD_EXECUTABLE_UNAVAILABLE");return;}
             args={"--forward-local","--instance-id",state.value("instanceId").toString(),"--instance-version",launchedVersion,"--data-dir",directory,"--listen",address.toString(),"--port",QString::number(port),"--origin",parser.value("origin")};
-            nodeArgs={isolated?QStringLiteral("--forward-local-control-runtime"):QStringLiteral("--local-runtime-socket"),
+            nodeArgs={localComposition?QStringLiteral("--forward-local-control-runtime"):QStringLiteral("--local-runtime-socket"),
                 directory+"/runtime.sock"};
         }else{
             // This is deliberately the first read/validation of any platform/MySQL input.

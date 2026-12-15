@@ -85,7 +85,7 @@ export function createLocalControlRouteClient({csrfToken,fetchImpl}={}) {
   return {
     read:signal=>request('',undefined,signal),
     saveDraft:(state,routes,signal)=>mutation('/draft',state,{routes},signal),
-    publish:(state,signal)=>mutation('/publish',state,{},signal),
+    publish:(state,signal)=>mutation('/publish',state,{activationPolicy:'local104OnActivation'},signal),
     rollback:(state,signal)=>mutation('/rollback',state,{},signal),
     importDraft:(state,content,signal)=>mutation('/import',state,{package:checkedControlRoutePackage(content)},signal),
     exportPublished:signal=>request('/backup',undefined,signal)

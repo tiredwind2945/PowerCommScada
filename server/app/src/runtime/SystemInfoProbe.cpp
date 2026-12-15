@@ -55,10 +55,13 @@ qint64 localForwardPid(const QString &socket) {
     if(!lock.getLockInfo(&pid,&host,&application) || pid<=0 || host!=QSysInfo::machineHostName())return 0;
     return pid;
 }
-bool localForwardProcess(const QString &proc,const QString &exe,const QString &socket) {
+bool localForwardProcess(const QString &proc,const QString &exe,const QString &socket,const QString &scada) {
     if(QFileInfo(proc).ownerId()!=uint(geteuid()) || exe.isEmpty())return false;
     const auto args=read(proc+"/cmdline",16384).split(QChar(0),Qt::SkipEmptyParts);
     if(args.size()<3 || QFileInfo(args[0]).canonicalFilePath()!=exe)return false;
+    if(exe==scada&&args==QStringList{args[0],"--forward-local-control-runtime",socket})
+        return QFileInfo(proc+"/exe").symLinkTarget()==exe
+            &&read(proc+"/cmdline",16384).split(QChar(0),Qt::SkipEmptyParts)==args;
     int firstArgument=1;
     if(QFileInfo(exe).fileName().startsWith("ld-linux")) {
         if(args.size()<6 || args[1]!="--library-path")return false;
@@ -262,7 +265,7 @@ QJsonObject collectSystemProbe(const QJsonObject &config) {
         const bool self=pid==scadaPid&&exe==scada;
         if(!self) {
             if(!localSocket.isEmpty()) {
-                if(pid!=QString::number(localPid)||!localForwardProcess(path,exe,localSocket))continue;
+                if(pid!=QString::number(localPid)||!localForwardProcess(path,exe,localSocket,scada))continue;
             } else {
             const auto expected=config["forwardDataDirectory"].toString();
             if(forward.isEmpty()||exe!=forward||expected.isEmpty())continue;

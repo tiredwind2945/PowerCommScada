@@ -108,13 +108,16 @@ void localForwardProcessUsesOnlyItsOwnLockedSocket(){
 #else
     QTemporaryDir dir;QVERIFY(dir.isValid());const auto binary=dir.filePath("powercomm-forwarderd");
     QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(),binary));
-    auto run=[&](bool viaLoader) {
-        const auto socket=dir.filePath(viaLoader?"loader.sock":"direct.sock");QProcess process;
+    auto run=[&](bool viaLoader,bool viaScada=false) {
+        const auto socket=dir.filePath(viaScada?"runtime.sock":(viaLoader?"loader.sock":"direct.sock"));QProcess process;
         const QStringList arguments{"--system-info-forward-fixture","--local-runtime-socket",socket};
-        if(viaLoader)process.start("/lib64/ld-linux-x86-64.so.2",QStringList{"--library-path",QLibraryInfo::path(QLibraryInfo::LibrariesPath),binary}+arguments);
+        if(viaScada)process.start(QCoreApplication::applicationFilePath(),{"--forward-local-control-runtime",socket});
+        else if(viaLoader)process.start("/lib64/ld-linux-x86-64.so.2",QStringList{"--library-path",QLibraryInfo::path(QLibraryInfo::LibrariesPath),binary}+arguments);
         else process.start(binary,arguments);
         if(!process.waitForStarted(5000))return false;
-        QElapsedTimer wait;wait.start();while(!QFileInfo::exists(socket+".lock")&&wait.elapsed()<5000)QTest::qWait(10);
+        QElapsedTimer wait;wait.start();
+        while(!(QFileInfo::exists(socket+".lock")&&QFileInfo::exists(socket))
+            &&process.state()!=QProcess::NotRunning&&wait.elapsed()<5000)QTest::qWait(10);
         if(!QFileInfo::exists(socket)){process.kill();process.waitForFinished();return false;}
         const QJsonObject config{{"dataDirectory",dir.path()},{"skipCapacity",true},{"scadaPid",QString::number(QCoreApplication::applicationPid())},
             {"scadaExecutable",QCoreApplication::applicationFilePath()},{"localForwardSocket",socket}};
@@ -125,7 +128,7 @@ void localForwardProcessUsesOnlyItsOwnLockedSocket(){
         const auto isolated=app::collectSystemProbe(wrong)["processes"].toArray();
         process.kill();process.waitForFinished();return platform&&forward&&rows.size()==2&&isolated.size()==1;
     };
-    QVERIFY(run(false));QVERIFY(run(true));
+    QVERIFY(run(false));QVERIFY(run(true));QVERIFY(run(false,true));
     const auto firstSocket=dir.filePath("first.sock"), secondSocket=dir.filePath("second.sock");QProcess first,second;
     first.start(binary,{"--system-info-forward-fixture","--local-runtime-socket",firstSocket});
     second.start(binary,{"--system-info-forward-fixture","--local-runtime-socket",secondSocket});
@@ -161,8 +164,9 @@ void periodicSamplerIsSharedAndRestarts(){
 };
 int main(int argc,char **argv) {
     QCoreApplication application(argc,argv);
-    if(application.arguments().contains("--system-info-forward-fixture")) {
-        const auto args=application.arguments();const auto index=args.indexOf("--local-runtime-socket");
+    const auto args=application.arguments();
+    if(args.contains("--system-info-forward-fixture")||args.value(1)=="--forward-local-control-runtime") {
+        const auto index=args.value(1)=="--forward-local-control-runtime"?1:args.indexOf("--local-runtime-socket");
         if(index<0||index+1>=args.size())return 2;const auto path=args[index+1];
         QLockFile lock(path+".lock");if(!lock.tryLock())return 3;QLocalServer listener;if(!listener.listen(path))return 4;
         return application.exec();

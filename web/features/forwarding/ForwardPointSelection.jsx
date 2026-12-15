@@ -2,13 +2,16 @@ import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {pointLabels, sourceEligibility, sourceCanRun} from './model.mjs';
 import {maintenancePointKind, maintenancePointKinds, maintenancePointTypeLabel} from '../points/point-entry.mjs';
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
-import {PointTypeTabs} from '../../shared/ui/PointTypeTabs.jsx';
+import {PointTypeTabs,fourRemotePointTabs} from '../../shared/ui/PointTypeTabs.jsx';
 import {PointNameResizeHandle} from '../../shared/ui/PointNameResizeHandle.jsx';
 import {Dialog, Icon} from '../../shared/ui/engineering-ui.jsx';
 import {Iec104ChannelSelection} from './Iec104ChannelSelection.jsx';
 import {ForwardPointInsert} from './ForwardPointInsert.jsx';
+import {LocalControlRoutePanel} from './LocalControlRoutePanel.jsx';
 import '../../shared/ui/point-maintenance.css';
 import './forward-point-selection.css';
+
+const telemetryKind=type=>maintenancePointKind(type)==='signal'?'signal':'measurement';
 
 const addressText=mapping=>mapping.iec104Address?`IOA ${mapping.iec104Address.ioa} · TI ${mapping.iec104Address.typeId}`:mapping.udpAddress?`${mapping.udpAddress.monitorIndex===undefined?'':`索引 ${mapping.udpAddress.monitorIndex} · `}${mapping.udpAddress.key}`:`${mapping.modbusAddress?.table} · ${mapping.modbusAddress?.offset}`;
 function SourceAddress({input}) {
@@ -24,36 +27,44 @@ export function addressConflictIds(mappings) {
   return ids;
 }
 
-export function ForwardPointSelection({selected,mappings,client,page,visible,editable,busy,rcdPending,onSourceError,onAdd,onAll,onApplyChannelBatch,onAddPage,onRemovePage,onBatch,onInsert,renderAddress,onApplyMapping,onEditorPending,localForward=false,editorReset,onFinishSelection,ranges=[],initialTab='selected'}) {
+export function ForwardPointSelection({selected,mappings,client,page,visible,editable,busy,rcdPending,onSourceError,onAdd,onAll,onApplyChannelBatch,onAddPage,onRemovePage,onBatch,onInsert,renderAddress,onApplyMapping,onEditorPending,localForward=false,editorReset,onFinishSelection,ranges=[],initialTab='selected',
+  controlContext=null,forwardKind,onForwardKindChange,controlScopeEditable=false,controlScopeAmbiguous=false}) {
   const [tab,setTab]=useState(initialTab),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[channel,setChannel]=useState(''),[type,setType]=useState(''),[conflictsOnly,setConflictsOnly]=useState(false);
   const [pageNumber,setPageNumber]=useState(1),[pageSize,setPageSize]=useState(50),[result,setResult]=useState(null),[loading,setLoading]=useState(false),[failure,setFailure]=useState(''),[retry,setRetry]=useState(0);
   const [remove,setRemove]=useState(null),[editor,setEditor]=useState(null),[insert,setInsert]=useState(null),[editError,setEditError]=useState('');
   const [manualSelection,setManualSelection]=useState(false),[batchPending,setBatchPending]=useState(false);
-  const [pointNameWidth,setPointNameWidth]=useState(250);
+  const [pointNameWidth,setPointNameWidth]=useState(250),[ownedKind,setOwnedKind]=useState('signal'),[controlPending,setControlPending]=useState(false);
   const serial=useRef(0),callbacks=useRef({onSourceError}),list=useRef(null);callbacks.current={onSourceError};
   const typeTabsId=useId();
   const choosingSources=tab==='sources';
+  const unified=!!controlContext;
+  const selectedKind=forwardKind??ownedKind;
+  const showingControl=unified&&!choosingSources&&['control','setpoint'].includes(selectedKind);
+  const maintenanceKind=unified?telemetryKind:maintenancePointKind;
   const conflictIds=useMemo(()=>addressConflictIds(mappings),[mappings]);
   const selectedIds=useMemo(()=>new Set(mappings.map(mapping=>mapping.sourcePointId)),[mappings]);
   const availableTypes=useMemo(()=>{
+    if(unified)return fourRemotePointTabs;
     const matching=conflictsOnly?mappings.filter(mapping=>conflictIds.has(mapping.sourcePointId)):mappings;
     const kinds=new Set(matching.map(mapping=>maintenancePointKind(mapping.expectedPointType)));
     return maintenancePointKinds.filter(([kind])=>kinds.has(kind));
-  },[mappings,conflictsOnly,conflictIds]);
-  const activeType=choosingSources||availableTypes.some(([kind])=>kind===type)?type:availableTypes[0]?.[0]||'';
+  },[mappings,conflictsOnly,conflictIds,unified]);
+  const activeType=choosingSources?type:unified?selectedKind:
+    availableTypes.some(([kind])=>kind===type)?type:availableTypes[0]?.[0]||'';
   const selectedEntries=useMemo(()=>{
     const entries=mappings.filter(mapping=>(!conflictsOnly||conflictIds.has(mapping.sourcePointId))
-      &&(!activeType||maintenancePointKind(mapping.expectedPointType)===activeType));
+      &&(!activeType||maintenanceKind(mapping.expectedPointType)===activeType));
     if(selected.protocol==='iec104Server')entries.sort((a,b)=>(a.iec104Address?.ioa??0)-(b.iec104Address?.ioa??0)||(a.mappingId<b.mappingId?-1:a.mappingId>b.mappingId?1:0));
     return entries;
-  },[mappings,conflictsOnly,conflictIds,selected.protocol,activeType]);
+  },[mappings,conflictsOnly,conflictIds,selected.protocol,activeType,maintenanceKind]);
   const selectedKey=useMemo(()=>choosingSources?'':JSON.stringify(selectedEntries.map(mapping=>[mapping.mappingId,mapping.sourcePointId])),[choosingSources,selectedEntries]);
   const requestKey=JSON.stringify([page?.revisionRowVersion,selected.destinationId,selected.nodeId,tab,search,channel,activeType,pageNumber,pageSize]);
   useEffect(()=>{setEditor(null);setRemove(null);setInsert(null);setEditError('');},[editorReset]);
-  useEffect(()=>{onEditorPending?.(!!editor||!!insert||batchPending);return()=>onEditorPending?.(false);},[!!editor,!!insert,batchPending,onEditorPending]);
+  const pointEditPending=!!editor||!!insert||batchPending||controlPending;
+  useEffect(()=>{onEditorPending?.(pointEditPending);return()=>onEditorPending?.(false);},[pointEditPending,onEditorPending]);
   useEffect(()=>{
     const n=++serial.current,abort=new AbortController();
-    if(!visible||!page||busy)return()=>abort.abort();
+    if(!visible||!page||busy||showingControl){setLoading(false);return()=>abort.abort();}
     setLoading(true);setFailure('');
     const entries=tab==='selected'?JSON.parse(selectedKey):null,selectedScope=entries?.map(entry=>entry[1]);
     void client.sourcePage({revisionRowVersion:page.revisionRowVersion,pageNumber,pageSize,nodeId:choosingSources?selected.nodeId:'',channelId:channel,pointType:choosingSources?activeType:'',q:search,acquiredOnly:choosingSources,...(!choosingSources?{selectedPointIds:selectedScope}:{})},abort.signal).then(body=>{
@@ -61,7 +72,7 @@ export function ForwardPointSelection({selected,mappings,client,page,visible,edi
       if(list.current)list.current.scrollTop=0;
     }).catch(error=>{if(abort.signal.aborted||n!==serial.current)return;setFailure(true);callbacks.current.onSourceError?.(error);}).finally(()=>{if(!abort.signal.aborted&&n===serial.current)setLoading(false);});
     return()=>abort.abort();
-  },[client,visible,busy,requestKey,selectedKey,retry]);
+  },[client,visible,busy,requestKey,selectedKey,retry,showingControl]);
   const filtersLocked=busy||rcdPending||loading||!!editor||!!remove||!!insert;
   const currentResult=result?.key===requestKey&&result.selectedKey===selectedKey?result:null;
   const locked=filtersLocked||!!failure||!currentResult;
@@ -74,6 +85,25 @@ export function ForwardPointSelection({selected,mappings,client,page,visible,edi
   const selectable=rows.filter(point=>sourceEligibility(point,selected.nodeId).eligible&&sourceCanRun(point,selected)&&point.sourceKind!=='calculated');
   const unmapped=selectable.filter(point=>!selectedIds.has(point.id));
   const setFilter=(setter,value)=>{setter(value);setPageNumber(1);};
+  const changeMaintenanceType=kind=>{
+    if(!unified){setFilter(setType,kind);return;}
+    (onForwardKindChange??setOwnedKind)(kind);
+    setQuery('');setSearch('');setConflictsOnly(false);setPageNumber(1);
+  };
+  const typeTabs=<PointTypeTabs types={availableTypes} value={activeType} id={typeTabsId} label="转发点类型"
+    disabled={filtersLocked||controlPending} onChange={changeMaintenanceType}/>;
+  if(showingControl)return <section className="fps-page" aria-label="转发点维护">
+    <div className="eg-list-pane ps-point-list fps-maintenance">
+      <div className="eg-pane-heading">{typeTabs}</div>
+      <div className="fps-control-pane" {...listRegion} tabIndex={0}>
+        {selected.protocol==='iec104Server'&&selected.iec104Server?.commonAddress?
+          <LocalControlRoutePanel key={editorReset} context={controlContext} kind={activeType}
+            commonAddress={selected.iec104Server.commonAddress} scopeEditable={controlScopeEditable}
+            ambiguous={controlScopeAmbiguous} onPendingChange={setControlPending}/>:
+          <div className="eg-empty"><strong>此转发目标不支持{activeType==='control'?'遥控':'遥调'}</strong><small>请选择 IEC 104 转发目标。</small></div>}
+      </div>
+    </div>
+  </section>;
   function switchTab(next){setTab(next);setQuery('');setSearch('');setChannel('');setType('');setConflictsOnly(false);setPageNumber(1);}
   function edit(mapping,point){setEditor({mapping:structuredClone(mapping),point});setEditError('');}
   function apply(){if(!editable)return;const issue=onApplyMapping(editor.mapping);if(issue){setEditError(issue);return;}setEditor(null);}
@@ -83,8 +113,7 @@ export function ForwardPointSelection({selected,mappings,client,page,visible,edi
   return <section className="fps-page" aria-label="转发点维护">
     <div className="eg-list-pane ps-point-list fps-maintenance">
       <div className="eg-pane-heading">
-        {!choosingSources&&<PointTypeTabs types={availableTypes} value={activeType} id={typeTabsId} label="转发点类型"
-          disabled={filtersLocked} onChange={kind=>setFilter(setType,kind)}/>}
+        {!choosingSources&&typeTabs}
         <form className="eg-toolbar eg-point-toolbar eg-data-toolbar" onSubmit={event=>{event.preventDefault();if(filtersLocked)return;setSearch(query.trim());setPageNumber(1);setRetry(value=>value+1);}}>
           {choosingSources&&<>
             <select aria-label="采集通道筛选" value={channel} disabled={filtersLocked} onChange={event=>setFilter(setChannel,event.target.value)}><option value="">全部采集通道</option>{(result?.channels||[]).map(item=><option value={item.channelId} key={item.channelId}>{item.name||item.channelId}</option>)}</select>

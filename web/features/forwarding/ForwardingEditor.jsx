@@ -17,14 +17,13 @@ import './forwarding.css';
 import {ForwardingWorkflow} from '../common/ForwardingWorkflow.jsx';
 import {RcdImport} from './RcdImport.jsx';
 import {SimpleForwarding} from './SimpleForwarding.jsx';
-import {LocalControlRoutePanel} from './LocalControlRoutePanel.jsx';
 import {ForwardPointSelection} from './ForwardPointSelection.jsx';
 import {previewIec104Numbering} from './renumber.mjs';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 import {HelpTooltip} from '../../shared/ui/Tooltip.jsx';
 export function ForwardingEditor({context}) {
   const sharedForwarding = ['forward', 'auxiliary', 'central'].includes(context.business);
-  const [detailed, setDetailed] = useState(false), [controlRoutesOpen,setControlRoutesOpen]=useState(false);
+  const [detailed, setDetailed] = useState(false), [pointKind,setPointKind]=useState('signal');
   const simpleMode = sharedForwarding && !detailed;
   const [page, setPage] = useState(null), [configuration, setConfiguration] = useState(null), [baseline, setBaseline] = useState('');
   const [selectedId, setSelectedId] = useState(''), [step, setStep] = useState(0), [newProtocol, setNewProtocol] = useState('iec104Server'), [selectionView, setSelectionView] = useState(false);
@@ -51,8 +50,7 @@ export function ForwardingEditor({context}) {
   leaveState.current = {canPrompt:(dirty || editorPending) && !!configuration && !busy && !unknown && !rcdPending && !accessBlocked};
   latestFailure.current = failure;
 
-  useEffect(()=>{if(!context.visible)setControlRoutesOpen(false);},[context.visible]);
-  useEffect(()=>{setControlRoutesOpen(false);setEditorPending(false);setEditorReset(value=>value+1);setPendingSelectId('');setNewSelectionId('');},[context.actorUserId,context.epoch,context.projectId,context.revisionId]);
+  useEffect(()=>{setPointKind('signal');setEditorPending(false);setEditorReset(value=>value+1);setPendingSelectId('');setNewSelectionId('');},[context.actorUserId,context.epoch,context.projectId,context.revisionId]);
   useEffect(()=>{if(pendingSelectId&&configuration?.destinations.some(item=>item.destinationId===pendingSelectId)){setPendingSelectId('');void selectPoints(pendingSelectId);}},[pendingSelectId,configuration]);
 
   useEffect(() => {
@@ -406,13 +404,11 @@ export function ForwardingEditor({context}) {
     if(issues.length)return issues[0];
     patchMapping(candidate.mappingId,candidate);return '';
   }
-  if(sharedForwarding&&!detailed)return <>{leaveDialog}{context.localForward&&context.business==='forward'&&context.visible&&controlRoutesOpen&&
-    <LocalControlRoutePanel context={context} onClose={()=>setControlRoutesOpen(false)}/>}<SimpleForwarding
+  if(sharedForwarding&&!detailed)return <>{leaveDialog}<SimpleForwarding
     context={context} page={page} configuration={configuration} selectedId={selectedId} baseline={baseline}
     nodes={nodes} sourceReady={sourceReady||context.browseForwarding} editable={editable} busy={busy} conflict={conflict} unknown={unknown} rcdPending={rcdPending} accessBlocked={accessBlocked}
     dirty={dirty} runtimeTarget={runtimeTarget} selectionView={selectionView}
     onEditorPending={setEditorPending} editorPending={editorPending} editorReset={editorReset}
-    onControlRoutes={context.localForward&&context.business==='forward'?()=>setControlRoutesOpen(true):undefined}
     onView={value=>{setNewSelectionId('');value?void selectPoints():setSelectionView(false);}} onSelect={id=>{setNewSelectionId('');setSelectedId(id);}} onAdvanced={context.localForward?undefined:()=>{setNewSelectionId('');setSelectionView(false);setDetailed(true);}}
     onCommitTarget={(candidate,creating)=>{update(next=>({...next,destinations:creating?[...next.destinations,candidate]:next.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item)}));setSelectedId(candidate.destinationId);if(creating){setNewSelectionId(candidate.destinationId);setPendingSelectId(candidate.destinationId);}}}
     onRemove={id=>{update(next=>withIec104Ranges({...next,destinations:next.destinations.filter(item=>item.destinationId!==id),mappings:next.mappings.filter(item=>item.destinationId!==id)},(next.iec104Ranges||[]).filter(item=>item.destinationId!==id)));if(selectedId===id)setSelectedId(configuration.destinations.find(item=>item.destinationId!==id)?.destinationId||'');}}
@@ -421,6 +417,11 @@ export function ForwardingEditor({context}) {
     onDiscardBlocked={()=>{suspended.current=null;setAccessBlocked(false);setEditorPending(false);setEditorReset(value=>value+1);}}
   >{selected&&configuration&&!context.browseForwarding?<ForwardPointSelection key={selectedId} initialTab={selectedId===newSelectionId?'sources':'selected'} selected={selected} mappings={mappings} client={client} page={page} visible={context.visible&&selectionView} editable={editable} busy={busy} rcdPending={rcdPending}
     onEditorPending={setEditorPending} localForward={context.localForward} editorReset={editorReset} onSourceError={failure} onFinishSelection={()=>setNewSelectionId('')}
+    controlContext={context.localForward&&context.business==='forward'?context:null} forwardKind={pointKind} onForwardKindChange={setPointKind}
+    controlScopeEditable={editable&&!dirty&&!rcdPending&&(configuration.destinations.filter(item=>item.protocol==='iec104Server'&&
+      item.iec104Server?.commonAddress===selected.iec104Server?.commonAddress).length===1)}
+    controlScopeAmbiguous={configuration.destinations.filter(item=>item.protocol==='iec104Server'&&
+      item.iec104Server?.commonAddress===selected.iec104Server?.commonAddress).length>1}
     onAdd={addPoint} onAll={()=>void addAllCurrentPoints()} onApplyChannelBatch={applyChannelBatch} onAddPage={addPagePoints} onRemovePage={removePagePoints} onBatch={batchMappings} onInsert={insertForwardPoint} onApplyMapping={applyMapping} onRenumber={renumberMappings} ranges={configuration.iec104Ranges}
     renderAddress={(mapping,point,onPatch)=><ForwardingAddressFields mapping={mapping} sourcePoint={point} protocol={selected.protocol} patrol={selected.udpSender?.payloadProfileId==='ev8000.point.v1'} editable={editable} onPatch={onPatch}/>}/>:<div className="sf-empty">请先添加转发目标。</div>}</SimpleForwarding></>;
 

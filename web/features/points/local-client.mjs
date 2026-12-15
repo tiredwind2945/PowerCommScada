@@ -24,14 +24,14 @@ export function createLocalPointClient({csrfToken},fetchImpl) {
  const local=createLocalForwardClient({csrfToken,fetchImpl});
  const read=async signal=>{abort(signal);const result=await local.read();abort(signal);return result;};
  const pointView=(point,generation)=>({id:point.id,name:point.name,type:point.type,unit:point.unit||'',sourceOrder:point.sourceOrder,sourceSheet:point.sourceSheet,rowVersion:generation,inputs:[{bindingId:point.id,channelId:point.channelId,ioa:point.address,typeId:point.typeId,enabled:point.enabled??true}],historyPolicy:null});
- async function page(_revision,{pageNumber=1,pageSize=50,channelId='',text='',kind='',expectedRevisionRowVersion}={},signal){
+ async function page(_revision,{pageNumber=1,pageSize=50,channelId='',text='',kind='',measurementFamily=false,expectedRevisionRowVersion}={},signal){
    abort(signal);const s=await local.directory(signal);abort(signal);
    if(expectedRevisionRowVersion&&s.generation!==expectedRevisionRowVersion)throw conflict();
    if(kind&&!maintenancePointKinds.some(([key])=>key===kind))throw Error('点类型筛选无效。');
-   const result=await local.catalog({generation:s.generation,sha256:s.sha256,limit:String(pageSize),pageNumber:String(pageNumber),channelId,q:text,kind,searchFields:'nameId'},signal);abort(signal);
+   const result=await local.catalog({generation:s.generation,sha256:s.sha256,limit:String(pageSize),pageNumber:String(pageNumber),channelId,q:text,kind:kind==='measurement'&&measurementFamily?'measurementFamily':kind,searchFields:'nameId'},signal);abort(signal);
    if(result.generation!==s.generation||result.sha256!==s.sha256)throw conflict();
    const data=result.catalog,totalPages=Math.max(1,Math.ceil(data?.count/pageSize));
-   if(!data||!Number.isSafeInteger(data.count)||data.count<0||!Number.isSafeInteger(data.pageNumber)||data.pageNumber<1||data.pageNumber>totalPages||!Array.isArray(data.points)||data.points.length>pageSize||kind&&data.points.some(p=>maintenancePointKind(p.type)!==kind)||typeof data.afterPointId!=='string'||!(data.nextAfterPointId===null||typeof data.nextAfterPointId==='string'))throw Error('采集点表响应无效。');
+   if(!data||!Number.isSafeInteger(data.count)||data.count<0||!Number.isSafeInteger(data.pageNumber)||data.pageNumber<1||data.pageNumber>totalPages||!Array.isArray(data.points)||data.points.length>pageSize||kind&&data.points.some(p=>maintenancePointKind(p.type)!==kind&&!(measurementFamily&&kind==='measurement'&&p.type==='counter'))||typeof data.afterPointId!=='string'||!(data.nextAfterPointId===null||typeof data.nextAfterPointId==='string'))throw Error('采集点表响应无效。');
    return {revisionRowVersion:s.generation,points:data.points.map(p=>pointView(p,s.generation)),afterPointId:data.afterPointId,nextAfterPointId:data.nextAfterPointId,pageNumber:data.pageNumber,pageSize,totalCount:data.count,totalPages};
  }
  async function get(_revision,id,signal){const s=await read(signal),point=s.configuration.points.find(p=>p.id===id);if(!point)throw new LocalForwardError('点位不存在。',{status:404,code:'POINT_NOT_FOUND'});return pointView(point,s.generation);}

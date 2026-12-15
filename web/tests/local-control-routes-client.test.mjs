@@ -58,7 +58,7 @@ test('writes dispatch only separate versioned draft and release operations throu
     assert.equal(opts.headers['X-CSRF-Token'],'fixture');
   }
   assert.equal(calls[0][1].headers['X-CSRF-Token'],undefined);
-  assert.deepEqual(JSON.parse(calls[2][1].body),{schemaVersion:1,expectedGeneration:'2',draftSha256:'a'.repeat(64)});
+  assert.deepEqual(JSON.parse(calls[2][1].body),{schemaVersion:1,expectedGeneration:'2',draftSha256:'a'.repeat(64),activationPolicy:'local104OnActivation'});
   assert.equal(JSON.parse(calls[4][1].body).package.sha256,'b'.repeat(64));
   assert.throws(()=>checkedControlRoutePackage({...packageValue,commands:[]}));
 });

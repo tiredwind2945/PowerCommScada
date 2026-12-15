@@ -222,7 +222,7 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         bool pageOk=false;const auto pageValue=page.toInt(&pageOk);
         valid=valid && generation(input.value("generation"),&gen) && hash.size()==64 && hash.toLatin1().size()==64
             && std::all_of(hash.begin(),hash.end(),[](QChar c){return (c>='0' && c<='9') || (c>='a' && c<='f');})
-            && limitOk && limit>=1 && limit<=400 && (kind.isEmpty() || kind=="signal" || kind=="measurement" || kind=="other")
+            && limitOk && limit>=1 && limit<=400 && (kind.isEmpty() || kind=="signal" || kind=="measurement" || kind=="measurementFamily" || kind=="other")
             && (pointType.isEmpty() || pointType=="single_point" || pointType=="double_point" || pointType=="analog")
             && (searchFields.isEmpty() || searchFields=="nameId")
             && (input.value("order").toString().isEmpty() || (input.value("order").toString()=="source" && page.isEmpty()))

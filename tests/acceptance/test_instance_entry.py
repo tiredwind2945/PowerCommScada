@@ -86,8 +86,7 @@ class InstanceEntryTests(unittest.TestCase):
         self.assertFalse((self.directory/'mysql-control').exists())
 
     @unittest.skipUnless(os.name == 'posix', 'Requires a private Unix runtime socket')
-    def test_explicit_isolated_control_runtime_stays_disarmed_without_enrollment(self):
-        self.command.append('--isolated-forward-control')
+    def test_normal_instance_runs_with_no_control_routes(self):
         self.start()
         self.assertTrue((self.directory/'runtime.sock').is_socket())
         self.assertFalse((self.directory/'control-journal.sqlite').exists())

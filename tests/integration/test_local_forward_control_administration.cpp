@@ -1,3 +1,4 @@
+#include "repositories/forwardcontrolroutestore.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/LocalForwardControlHttpApi.h"
 #include "powercommscada/control/Control.h"
@@ -31,7 +32,11 @@ QJsonObject configuration(){
         {"channels",QJsonArray{QJsonObject{{"id","c1"},{"name","input"},{"enabled",true},{"protocol","iec104"},
             {"address","127.0.0.1"},{"port",2404},{"commonAddress",1},{"timeZone","UTC"}}}},
         {"points",QJsonArray{QJsonObject{{"id","p1"},{"channelId","c1"},{"name","observed"},{"type","single_point"},
-            {"address",1},{"typeId",1},{"enabled",true}}}},
+            {"address",1},{"typeId",1},{"enabled",true}},
+            QJsonObject{{"id","p2"},{"channelId","c1"},{"name","setting observation"},{"type","analog"},{"address",10},
+                {"typeId",13},{"unit","kV"},{"enabled",true}},
+            QJsonObject{{"id","p3"},{"channelId","c1"},{"name","readback"},{"type","analog"},{"address",11},
+                {"typeId",13},{"unit","kV"},{"enabled",true}}}},
         {"destinations",QJsonArray{}},{"mappings",QJsonArray{}}};
 }
 }
@@ -84,6 +89,45 @@ void TestLocalForwardControlAdministration::httpRouteOperationsNeverActivate(){
     QCOMPARE(await(api.handle(post,Action::Stage)).status,403);
     post.headers.insert("x-csrf-token",body(loggedIn)["csrfToken"].toString());
     QCOMPARE(await(api.handle(post,Action::Stage)).status,409);
+
+    const auto catalogPath=QDir(path).filePath("control-target-catalog.json");
+    const auto blank=await(api.handle(get,Action::TargetRead));QCOMPARE(blank.status,200);
+    QVERIFY(body(blank)["available"].toBool());
+    QVERIFY(body(blank)["editable"].toBool());
+    QVERIFY(!QFileInfo::exists(catalogPath));
+    const auto saveTarget=[&](Action action,const QJsonObject &last,const QJsonObject &extra){
+        auto request=post;auto payload=extra;
+        payload["schemaVersion"]=1;payload["acquisitionSha256"]=last["acquisitionSha256"];
+        payload["expectedCatalogSha256"]=last["catalogSha256"];
+        request.body=QJsonDocument(payload).toJson(QJsonDocument::Compact);
+        return await(api.handle(request,action));
+    };
+    const QJsonObject remote{{"targetId",""},{"channelId","c1"},{"pointId","p1"},{"equipmentId","device-1"},
+        {"action","close"},{"ioa",70}};
+    const auto first=saveTarget(Action::TargetSave,body(blank),{{"target",remote}});
+    QCOMPARE(first.status,200);
+    const auto t=body(first)["targets"].toArray().first().toObject();
+    QCOMPARE(t["ioa"].toInt(),70);
+    QVERIFY(t["editable"].toBool());
+    QCOMPARE(saveTarget(Action::TargetSave,body(blank),{{"target",remote}}).status,409);
+    QCOMPARE(saveTarget(Action::TargetSave,body(first),{{"target",remote}}).status,422);
+    QJsonObject adjustment{{"targetId",""},{"channelId","c1"},{"pointId","p2"},{"equipmentId","device-2"},
+        {"action","setpoint"},{"ioa",71},{"minimum","16"},{"maximum","30"},{"step","0.5"},
+        {"feedbackPointId","p2"},{"tolerance","0.1"}};
+    QCOMPARE(saveTarget(Action::TargetSave,body(first),{{"target",adjustment}}).status,422);
+    adjustment["feedbackPointId"]="p3";
+    const auto second=saveTarget(Action::TargetSave,body(first),{{"target",adjustment}});
+    QCOMPARE(second.status,200);
+    QCOMPARE(body(second)["targets"].toArray().size(),2);
+    const auto forForwarding=await(api.handle(get,Action::Read));
+    QCOMPARE(forForwarding.status,200);
+    QCOMPARE(body(forForwarding)["targets"].toArray().size(),2);
+    QCOMPARE(body(forForwarding)["active"].toBool(),false);
+    const auto removed=saveTarget(Action::TargetRemove,body(second),{{"targetId",t["targetId"]}});
+    QCOMPARE(removed.status,200);
+    QCOMPARE(body(removed)["targets"].toArray().size(),1);
+    QVERIFY(!QFileInfo::exists(QDir(path).filePath("control-journal.sqlite")));
+    QVERIFY(QFile::remove(catalogPath)); // Reset disposable fixture for the independent legacy scenario below.
 
     control::ControlTarget target;
     target.targetId="close-1";target.equipmentId="equipment-1";target.nodeId="local-node";target.pointId="p1";
@@ -189,6 +233,29 @@ void TestLocalForwardControlAdministration::httpRouteOperationsNeverActivate(){
     QVERIFY(writeManifest(QByteArray(64,'0')));
     QCOMPARE(body(await(api.handle(get,Action::Read)))["available"],QJsonValue(false));
     QCOMPARE(send(Action::Publish,"1",body(imported)["draftSha256"].toString()).status,409);
+    targets.targets[0].approvalRequired=false;
+    QVERIFY(writeManifest(forwardSha));
+    using RouteStore=PowerCommForwarder::Infrastructure::ForwardControlRouteStore;
+    {
+        RouteStore reader(QDir(path).filePath("control-routes.sqlite"),"local-project");
+        QVERIFY(reader.openReadOnly());
+        QVERIFY(!reader.read(targets).local104OnActivation);
+    }
+    const auto importedDigest=body(imported)["draftSha256"].toString();
+    QCOMPARE(send(Action::Publish,"1",importedDigest,{{"activationPolicy","unknown"}}).status,400);
+    const auto released=send(Action::Publish,"1",importedDigest,{{"activationPolicy","local104OnActivation"}});
+    QCOMPARE(released.status,200);
+    QCOMPARE(body(released)["active"],QJsonValue(false));
+    {
+        RouteStore reader(QDir(path).filePath("control-routes.sqlite"),"local-project");
+        QVERIFY(reader.openReadOnly());
+        const auto state=reader.read(targets);
+        QCOMPARE(state.generation,2);
+        QVERIFY(state.local104OnActivation);
+    }
+    const auto currentTargets=await(api.handle(get,Action::TargetRead));
+    QCOMPARE(currentTargets.status,200);
+    QCOMPARE(saveTarget(Action::TargetRemove,body(currentTargets),{{"targetId","close-1"}}).status,409);
     worker.stop();QVERIFY(auth.stop(&error));
 }
 QTEST_GUILESS_MAIN(TestLocalForwardControlAdministration)

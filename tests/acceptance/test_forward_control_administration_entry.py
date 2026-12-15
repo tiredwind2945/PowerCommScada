@@ -50,12 +50,16 @@ def run(binary):
                 else:
                     raise AssertionError("Forward-local loopback health endpoint did not respond")
                 assert request(port, "GET", base)[0] == 401
+                target_url = "/api/forward-local/v1/control-targets"
+                assert request(port, "GET", target_url)[0] == 401
                 headers = {"Origin": origin, "Content-Type": "application/json"}
                 status, response_headers, login = request(port, "POST", "/api/v1/auth/login", headers,
                     {"schemaVersion": "1", "username": "admin", "password": "admin123"})
                 assert status == 200, login
                 cookie = next(v for k, v in response_headers if k.lower() == "set-cookie").split(";")[0]
                 headers["Cookie"] = cookie
+                status, _, point_catalog = request(port, "GET", target_url, headers)
+                assert status == 200 and point_catalog["available"] is False and point_catalog["targets"] == [], point_catalog
                 status, _, state = request(port, "GET", base, headers)
                 assert status == 200, state
                 assert state["available"] is state["active"] is False, state

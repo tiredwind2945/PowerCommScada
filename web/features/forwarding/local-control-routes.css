@@ -1,4 +1,4 @@
-.fcr-dialog.eg-dialog-wide{width:min(1080px,calc(100vw - 48px));max-width:calc(100vw - 48px)}
+.fps-control-pane{min-width:0;min-height:0;overflow:auto;padding:12px}
 .fcr-page{display:grid;gap:12px;color:var(--pc-ink,#182e4b);font-size:14px}
 .fcr-page p{margin:0}
 .fcr-safety{padding:10px 12px;border:1px solid var(--pc-control-border,#ccd7e5);border-radius:var(--pc-control-radius,6px);background:var(--pc-surface-subtle,#f6f8fc)}

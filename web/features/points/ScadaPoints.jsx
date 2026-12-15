@@ -9,13 +9,14 @@ import {saveSwitchStates} from './bulk-switch-states.mjs';
 import {savePointHistory} from './bulk-history.mjs';
 import {UnboundPointEditor} from './UnboundPointEditor.jsx';
 import {CompactPointEditor} from './CompactPointEditor.jsx';
+import {LocalAcquisitionControlPoints} from './LocalAcquisitionControlPoints.jsx';
 import {canInsertPoint,createPointEntry,maintenancePointKind,maintenancePointKinds,maintenancePointTypeLabel,suggestedPointAddress} from './point-entry.mjs';
 import {createDataClient} from '../data/client.mjs';
 import {loadPublishedReadings,resolvePublishedPoints} from './published-readings.mjs';
 import {createPublishedPageClient} from '../project/published-client.mjs';
 import {CalculationEditor} from '../calculations/CalculationEditor.jsx';
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
-import {PointTypeTabs} from '../../shared/ui/PointTypeTabs.jsx';
+import {PointTypeTabs,fourRemotePointTabs} from '../../shared/ui/PointTypeTabs.jsx';
 import {PointNameResizeHandle} from '../../shared/ui/PointNameResizeHandle.jsx';
 import {Badge, Dialog, Icon} from '../../shared/ui/engineering-ui.jsx';
 import '../../shared/ui/point-maintenance.css';
@@ -30,6 +31,7 @@ function PointEditorContainer({drawer,title,onClose,busy,children}) {
 }
 export function ScadaPoints({context, embedded = false, fixedChannelId, onEditorChange, drawer = false, channelOptions = [], onStartEditing}) {
   const published = !!context.published;
+  const unified=drawer&&!!context.localForward;
   const canRead = published || context.editable;
   const [revisionId, setRevisionId] = useState(context.revisionId || '');
   const [channelId, setChannelId] = useState('');
@@ -51,7 +53,9 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
-  const [pointKind,setPointKind]=useState('');
+  const [pointKind,setPointKind]=useState(unified?'signal':'');
+  const [targetEditing,setTargetEditing]=useState(false);
+  const controlKind=unified&&['control','setpoint'].includes(pointKind);
   const [availableKinds,setAvailableKinds]=useState([]);
   const typeTabsId=useId(),searchInput=useRef(null);
   const [verificationOpen, setVerificationOpen] = useState(false);
@@ -88,7 +92,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   editorChange.current = onEditorChange;
   function cancel() {sequence.current++; controller.current?.abort(); setBusy(false);}
   useEffect(() => () => {sequence.current++; controller.current?.abort(); editorChange.current?.(false);}, []);
-  useEffect(() => {editorChange.current?.(!!editor || !!deletion || bulkOpen || bulkHistoryOpen || bulkStateOpen);}, [!!editor, !!deletion, bulkOpen, bulkHistoryOpen, bulkStateOpen]);
+  useEffect(() => {editorChange.current?.(!!editor || !!deletion || bulkOpen || bulkHistoryOpen || bulkStateOpen || targetEditing);}, [!!editor, !!deletion, bulkOpen, bulkHistoryOpen, bulkStateOpen,targetEditing]);
   useEffect(() => {
     const next = {projectId: context.projectId, csrfToken: context.csrfToken, epoch: context.epoch,
       revisionId: context.revisionId || '', embedded, fixedChannelId, published};
@@ -99,14 +103,14 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     if (scopeChanged) {
       lastCursor.current = '';pageNumberRef.current=1; setRevisionId(next.revisionId); setChannelId('');
       setEditor(null);setInsertReference(null);setCreatedPointView(null); setEditing(false); setSelected(''); setSearch(''); setAppliedSearch(''); setVerificationOpen(false);
-      setPointKind('');setAvailableKinds([]);
+      setPointKind(unified?'signal':'');setAvailableKinds([]);
       setUnknownPoint(null);setReadback(null);setUnitSelection([]);setBulkOpen(false);setBulkHistoryOpen(false);setBulkStateOpen(false);
       setDeletion(null);
     }
-    if (embedded && idPattern.test(next.revisionId)) {
+    if (embedded && idPattern.test(next.revisionId) && (scopeChanged||!controlKind)) {
       // A refresh keeps the current batch and unsaved editor for conflict review.
       void load(false, scopeChanged, true, next.revisionId, fixedChannelId ?? '', scopeChanged ? '' : appliedSearch,
-        {kind:scopeChanged?'':pointKind});
+        {kind:scopeChanged?(unified?'signal':''):pointKind});
     }
     return () => {sequence.current++; controller.current?.abort();};
   }, [context.projectId, context.csrfToken, context.epoch, context.revisionId,
@@ -119,7 +123,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   }
   function readPoints(id,{pageNumber=1,afterPointId='',channelId='',text='',size=pageSize,kind=pointKind,expectedRevisionRowVersion}={},signal){
     if (publishedClient) return publishedClient.read({pageNumber,limit:size,channelId,text,kind,expectedRevisionRowVersion},signal);
-    return embedded?client.page(id,{pageNumber,pageSize:size,channelId,text,...(drawer?{kind}:{}),expectedRevisionRowVersion},signal):client.list(id,{afterPointId,channelId,text},signal);
+    return embedded?client.page(id,{pageNumber,pageSize:size,channelId,text,...(drawer?{kind,measurementFamily:unified}:{}),expectedRevisionRowVersion},signal):client.list(id,{afterPointId,channelId,text},signal);
   }
   async function readMaintenancePage(id, options, signal) {
     let version;
@@ -155,7 +159,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       const query={afterPointId,channelId:requestedChannelId,text:requestedText,pageNumber:target,
         size:options.size??pageSize,kind:options.kind??pointKind,expectedRevisionRowVersion:options.navigation?page?.revisionRowVersion:undefined};
       const signal=controller.current.signal;
-      const maintenance=drawer&&(automatic||!page&&!availableKinds.length||options.refreshKinds)
+      const maintenance=drawer&&!unified&&(automatic||!page&&!availableKinds.length||options.refreshKinds)
         ?await readMaintenancePage(requestedRevisionId,query,signal):null;
       const result=maintenance?.result??await readPoints(requestedRevisionId,query,signal);
       if (serial !== sequence.current || requestScope !== activeScope.current) return;
@@ -179,7 +183,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       const stored = context.localForward&&insertReference&&!editing?await client.insert(effectiveRevisionId,page.revisionRowVersion,point,insertReference.id,controller.current.signal):await client.save(effectiveRevisionId, page.revisionRowVersion, point, editing, controller.current.signal,insertReference&&!editing?insertReference:undefined);
       if (serial !== sequence.current || requestScope !== activeScope.current) return;
       committed = true; if (embedded) focusAfterSave.current = requestScope; setEditor(null);setUnknownPoint(null);setReadback(null); setSelected(stored.id);setInsertReference(null);setSearch(editing?search:'');setAppliedSearch(editing?appliedSearch:drawer?stored.id:'');if(drawer&&!editing)setCreatedPointView({name:stored.name,...previousView});setPage(null); context.onChanged(effectiveRevisionId);
-      const savedKind=drawer&&!editing?maintenancePointKind(stored.type):pointKind;
+      const savedKind=drawer&&!editing?(unified&&stored.type==='counter'?'measurement':maintenancePointKind(stored.type)):pointKind;
       if(savedKind!==pointKind)setPointKind(savedKind);
       const query={afterPointId,pageNumber:editing?page.pageNumber||1:1,channelId:effectiveChannelId,
         text:editing?appliedSearch:drawer?stored.id:'',kind:savedKind};
@@ -275,10 +279,11 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     lastCursor.current = '';pageNumberRef.current=1;setCreatedPointView(null); setAppliedSearch(text); setPage(null); setUnitSelection([]); setSelected('');
     void load(false, true, false, effectiveRevisionId, effectiveChannelId, text);
   }
-  const filtersLocked=!canRead||busy||!!editor||!!deletion||bulkOpen||bulkHistoryOpen||bulkStateOpen;
+  const filtersLocked=!canRead||busy||!!editor||!!deletion||bulkOpen||bulkHistoryOpen||bulkStateOpen||targetEditing;
   function changePointKind(kind) {
     if(kind===pointKind||filtersLocked)return;
     setPointKind(kind);setCreatedPointView(null);lastCursor.current='';pageNumberRef.current=1;setPage(null);setUnitSelection([]);setSelected('');
+    if(unified&&['control','setpoint'].includes(kind))return;
     void load(false,true,false,effectiveRevisionId,effectiveChannelId,appliedSearch,{kind});
   }
   async function saveUnits() {
@@ -357,14 +362,23 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     : <PointEditor centralHistory={context.business==='central'} value={editor} onChange={setEditor} onSave={save} onCancel={closeEditor} busy={busy} editing={editing} allowEmptyInputs={editing || editor.inputProtocol === 'iec61850'} typeOptions={editor.inputProtocol === 'iec61850' ? [{value:'single_point',label:'单点状态'},{value:'analog',label:'模拟量'}] : undefined} inputProtocolOptions={[{value:'iec104',label:'IEC104'},{value:'iec61850',label:'IEC61850 MMS（高级模型）'}]} canSave={canEdit&&!unknownPoint && (!editing || (latest?.rowVersion === editor.rowVersion && latest?.type === editor.type))} saveLabel={embedded ? '保存' : undefined} hint={embedded ? '保存的配置，发布后生效。' : undefined}/>);
   const unknownView=unknownPoint&&<section className="pc-point-hint" aria-label="点位保存结果核查"><p>原逻辑点 ID：{unknownPoint.pointId}。保存结果未知，已停止再次保存；请按原 ID 读取当前定义核对。</p><button className="pc-point-button" type="button" disabled={busy||!context.editable} onClick={checkUnknownPoint}>按原逻辑点 ID 核对</button>{readback&&<><PointDetail centralHistory={context.business==='central'} point={readback}/><button className="pc-point-button" type="button" disabled={busy} onClick={()=>{setEditor(clone(readback));setEditing(true);setUnknownPoint(null);setReadback(null);setPage(null);setMessage('已采用读回定义，请重新读取点表核验当前草稿与点位版本后编辑。');}}>采用读回定义，转入编辑</button></>}</section>;
   const rebase = editor && editing && latest && latest.rowVersion !== editor.rowVersion && <p className={embedded ? 'eg-inline-alert' : 'pc-point-hint'}>点位版本已变化，请核对最新输入与历史策略。<button className={embedded ? 'eg-button' : 'pc-point-button'} id="draft-point-rebase" type="button" disabled={busy || latest.type !== editor.type} onClick={()=>{setSelected(editor.id);setEditor({...editor,rowVersion:latest.rowVersion});}}>以新版本继续编辑</button></p>;
-  const typePanel=drawer&&availableKinds.some(([kind])=>kind===pointKind)
+  const displayedKinds=unified?fourRemotePointTabs:availableKinds;
+  const typePanel=drawer&&displayedKinds.some(([kind])=>kind===pointKind)
     ?{role:'tabpanel',id:`${typeTabsId}-panel`,'aria-labelledby':`${typeTabsId}-${pointKind}`,tabIndex:0}:undefined;
+  if(embedded&&controlKind)return <div className="eg-device-points eg-config-data">
+    <section className="eg-list-pane ps-point-list" aria-label="采集点列表">
+      <div className="eg-pane-heading"><PointTypeTabs types={displayedKinds} value={pointKind} id={typeTabsId}
+        label="采集点类型" disabled={filtersLocked} onChange={changePointKind}/></div>
+      <div {...typePanel} className="lac-pane"><LocalAcquisitionControlPoints context={context}
+        channelId={effectiveChannelId} kind={pointKind} onPendingChange={setTargetEditing}/></div>
+    </section>
+  </div>;
   if (embedded) return <div className={`eg-device-points eg-config-data${drawer&&editor?' ps-point-editing':''}`}>
     <section className={`eg-list-pane${drawer?' ps-point-list':''}`} aria-label={drawer?'采集点列表':undefined}>
       <input id="draft-point-version" type="hidden" readOnly value={page?.revisionRowVersion || ''}/>
       <div className="eg-pane-heading">
         {!drawer&&<div><h2>{effectiveChannelId ? '采集点表' : '工程总点表'} <button className="eg-icon-button" id="draft-point-check" ref={refreshButton} type="button" title="重新读取本页点表" aria-label="重新读取点表" disabled={!canRead || busy || bulkHistoryOpen || bulkStateOpen} onClick={()=>load()}><Icon name="refresh" size={16}/></button></h2><p>{effectiveChannelId || '全部设备'} · {page ? `本页 ${page.points.length} 个逻辑点` : busy ? '正在读取' : '待读取'}</p></div>}
-        {drawer&&<PointTypeTabs types={availableKinds} value={pointKind} id={typeTabsId}
+        {drawer&&<PointTypeTabs types={displayedKinds} value={pointKind} id={typeTabsId}
           label="采集点类型" disabled={filtersLocked} onChange={changePointKind}/>}
         <div className="eg-toolbar eg-point-toolbar eg-data-toolbar">
           <label className="eg-search"><Icon name="search"/><input ref={searchInput} type="search" value={search} onChange={event=>setSearch(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();searchAllPoints();}}} aria-label={drawer?'按名称或点位 ID 搜索':'搜索完整点表'} placeholder="搜索名称或点位 ID"/></label>

@@ -56,7 +56,7 @@ export function LocalControlJournalPanel({csrfToken,canExport,canRecover,onClose
     if(result&&alive.current)downloadLocalControlJson(result,'forward-control-journal.json');
   }
   return <Dialog title="控制日志备份与恢复" titleAside={<Badge>只恢复历史</Badge>} onClose={onClose} busy={!!pending} wide
-    footer={<button type="button" className="pc-control" disabled={!!pending} onClick={onClose}>返回控制路由</button>}>
+    footer={<button type="button" className="pc-control" disabled={!!pending} onClick={onClose}>返回点表</button>}>
     <section className="fcr-page" aria-label="控制日志备份和历史恢复">
       <p className="fcr-safety">恢复不会执行、重发命令或解除未知结果互锁。备份含操作员和命令历史，请按现场记录保管。</p>
       <div className="fcr-tools">

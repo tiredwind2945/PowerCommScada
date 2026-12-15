@@ -1,9 +1,15 @@
 # Local Forward control ingress (loopback commissioning only)
 
-The normal Local Forward process does not expose this ingress. The explicit Unix
-instance option `--isolated-forward-control` selects the installed SCADA Server's
-private runtime composition. It owns the same `runtime.sock` and reuses the same
-acquisition runtime. Do not run it alongside the default runtime on that socket.
+On Unix, the ordinary Forward instance starts the installed SCADA Server's local
+runtime composition. It uses the existing private `runtime.sock` and one
+acquisition runtime. The former `--isolated-forward-control` option is no longer
+required. Do not start a second runtime on the same socket.
+
+The separate certificate profile below stays opt-in. Where a valid published
+no-approval route set has been published for startup activation, the built-in
+plaintext loopback profile below needs neither a startup option nor a separate
+ingress manifest. Legacy publications stay configuration-only until re-published
+with the current publication intent.
 
 The instance directory and files must be owned by the service user without group
 or other access. No private configuration or certificates should be committed.
@@ -46,10 +52,23 @@ or a reusable permit. Protocol completion remains separate from value readback.
 
 ## Native plaintext IEC 104 relay (loopback only)
 
-The alternative `plain104-loopback` mode reuses the chosen existing IEC 104
-forwarding server. It has no review endpoint or TLS credentials and creates no
-new TCP listener. Enable it only in the explicit isolated runtime with the
-Framework server-setup capability.
+The `plain104-loopback` mode reuses the existing IEC 104 forwarding server
+with no review endpoint, TLS credentials or new TCP listener. In a normal
+instance without `control-ingress.json`, it is selected at activation only
+when the current catalog and published routes match the active acquisition
+generation and the publication recorded startup intent. The publish request may
+include `activationPolicy: "local104OnActivation"`; omitting it (including an
+old client or legacy release) means configuration only. The intent is committed
+with the exact route generation and digest, never retroactively granted by a
+database upgrade or restored from a route backup. Enabled routes must use one upstream label and common address, and
+must resolve to exactly one enabled existing loopback forwarding destination
+with that common address. Non-loopback or ambiguous endpoints, absent/disabled
+routes and stale bindings cannot send commands. Changes to published routes
+fence the previous control path immediately; the next runtime activation
+rechecks the new routes. Normal telemetry does not require control routes.
+
+For explicit channel selection in isolated testing, the optional private
+ingress manifest accepts the fields below.
 
 The private ingress manifest accepts exactly seven fields in this mode:
 `schemaVersion` (1), `mode` (`plain104-loopback`), `forwardGeneration`,
@@ -58,7 +77,8 @@ credential), and `upstreamChannel` (the active model's IEC 104 server channel
 ID). Only a literal loopback listen address and literal loopback downstream
 client targets are accepted. Enabled published rows must match the upstream
 common address and route label; targets must have `approvalRequired: false`.
-A disabled, absent or invalid manifest leaves the monitoring path unchanged.
+An invalid explicit manifest does not fall back to automatic control. Missing
+or invalid candidates leave the monitoring path unchanged.
 
 An accepted upstream select only reserves the exact operation in that session.
 An execute for the same value and action triggers the existing downstream

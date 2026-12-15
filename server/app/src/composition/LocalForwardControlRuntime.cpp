@@ -124,11 +124,12 @@ public:
     }
     bool start(){
         if(!privateOwner(QFileInfo(dir.absolutePath())))return false;
+        automatic=!hasEnrollment();
         enrollment=privateFile(dir,"control-ingress.json",4096);
         manifest=privateFile(dir,"control-target-catalog.json",2*1024*1024);
         const auto config=QJsonDocument::fromJson(enrollment).object();
         const auto current=QJsonDocument::fromJson(manifest).object();
-        relay=config["mode"]=="plain104-loopback";
+        relay=automatic||config["mode"]=="plain104-loopback";
 #if !defined(LOCAL_NATIVE_RELAY)
         if(relay)return false;
 #endif
@@ -137,18 +138,43 @@ public:
         const auto requestRole=role(config["requester"],epoch),reviewRole=role(config["reviewer"],epoch);
         routeGeneration=positive(config["routeGeneration"]);
         peer=config["peer"].toString();
-        if(config["schemaVersion"]!=1
+        if(!automatic&&(config["schemaVersion"]!=1
             ||config["forwardGeneration"]!=QString::number(generation)||config["forwardSha256"]!=QString::fromLatin1(digest)
             ||!routeGeneration||!isControlIdentifier(peer)
             ||(relay?(config.size()!=7||!isControlIdentifier(upstreamChannel))
                 :(config.size()!=9||config["mode"]!="isolated-loopback"||port<1||port>65535||config["port"]!=port
                     ||!requestRole||!reviewRole||requestRole->fingerprint==reviewRole->fingerprint
-                    ||requestRole->actor.actorId==reviewRole->actor.actorId))
-            ||current.size()!=4||current["schemaVersion"]!=1||current["forwardGeneration"]!=QString::number(generation)
+                    ||requestRole->actor.actorId==reviewRole->actor.actorId))))return false;
+        if(current.size()!=4||current["schemaVersion"]!=1||current["forwardGeneration"]!=QString::number(generation)
             ||current["forwardSha256"]!=QString::fromLatin1(digest)||!sha256(QString::fromLatin1(digest))
             ||!decodeControlTargetSet(QJsonDocument(current["targets"].toObject()).toJson(QJsonDocument::Compact),&targets)
             ||targets.projectId!=Project||!targets.scenes.isEmpty()||targets.targets.size()>256)return false;
         if(!relay){requester=*requestRole;reviewer=*reviewRole;}
+        const auto published=readRoutes();
+        if(published.status!=ForwardControlRouteStore::Status::Ok||published.generation<=0)return false;
+        if(automatic){
+            if(!published.local104OnActivation)return false;
+            routeGeneration=quint64(published.generation);
+            quint16 ca=0;
+            for(const auto &row:published.published){
+                if(!row.route.enabled)continue;
+                if(!ca){ca=row.commonAddress;peer=row.route.upstreamId;}
+                if(row.commonAddress!=ca||row.route.upstreamId!=peer)return false;
+            }
+            if(!ca)return false;
+            for(const auto &channel:runtime.project().channels){
+                const auto *cfg=std::get_if<Iec104ServerConfig>(&channel.config);
+                if(!cfg||!channel.enabled||channel.role!=ChannelRole::Server||cfg->commonAddress!=ca
+                    ||!QHostAddress(cfg->listenAddress).isLoopback())continue;
+                const auto &rules=runtime.project().forwardRules;
+                if(!std::any_of(rules.cbegin(),rules.cend(),[&](const auto &rule){
+                    return rule.enabled&&rule.targetChannelId==channel.id;
+                }))continue;
+                if(!upstreamChannel.isEmpty())return false; // Do not guess between destinations.
+                upstreamChannel=channel.id.value;
+            }
+        }
+        if(quint64(published.generation)!=routeGeneration)return false;
         if(relay){
             for(const auto &channel:runtime.project().channels)if(channel.id.value==upstreamChannel){
                 const auto *cfg=std::get_if<Iec104ServerConfig>(&channel.config);
@@ -157,8 +183,6 @@ public:
             }
             if(!upstreamCa)return false;
         }
-        const auto published=readRoutes();
-        if(published.status!=ForwardControlRouteStore::Status::Ok||quint64(published.generation)!=routeGeneration)return false;
         publishedSnapshot=ForwardControlRouteStore::encodeRows(published.published);
         QVector<ForwardControlRoute> enabled;
         for(const auto &entry:published.published){
@@ -290,13 +314,18 @@ private:
         ForwardControlRouteStore current(dir.filePath("control-routes.sqlite"),Project);
         return current.openReadOnly()?current.read(targets):ForwardControlRouteStore::Result{};
     }
+    bool hasEnrollment() const {
+        const QFileInfo file(dir.filePath("control-ingress.json"));
+        return file.exists()||file.isSymLink();
+    }
     bool stillCurrent(){
         if(revoked||runtime.state()!=ProjectRuntimeState::Running)return false;
         const auto published=readRoutes();
         if(!privateOwner(QFileInfo(dir.absolutePath()))
-            ||privateFile(dir,"control-ingress.json",4096)!=enrollment
+            ||(automatic?hasEnrollment():privateFile(dir,"control-ingress.json",4096)!=enrollment)
             ||privateFile(dir,"control-target-catalog.json",2*1024*1024)!=manifest
             ||published.status!=ForwardControlRouteStore::Status::Ok||quint64(published.generation)!=routeGeneration
+            ||(automatic&&!published.local104OnActivation)
             ||ForwardControlRouteStore::encodeRows(published.published)!=publishedSnapshot){
             // A new configuration, revoked enrollment or unavailable authority
             // cannot reactivate implicitly. Activation uses a fresh owner.
@@ -310,7 +339,7 @@ private:
     qint64 generation;
     QByteArray digest,enrollment,manifest;
     quint64 epoch,routeGeneration=0;
-    bool revoked=false,relay=false;
+    bool revoked=false,relay=false,automatic=false;
     QString peer,upstreamChannel;
     quint16 upstreamCa=0;
     QHash<quint32,QString> relayPoints;
@@ -343,7 +372,8 @@ int runLocalForwardControlRuntime(QCoreApplication &app){
     PowerCommForwarder::LocalRuntimeService runtime;
     const QDir dir(path.absolutePath());
     runtime.setActivationHook([dir](auto &r,qint64 generation,const QByteArray &digest)->std::unique_ptr<QObject>{
-        if(!QFileInfo::exists(dir.filePath("control-ingress.json")))return {};
+        const QFileInfo catalog(dir.filePath("control-target-catalog.json"));
+        if(!catalog.exists()&&!catalog.isSymLink())return {};
         auto owner=std::make_unique<ControlRuntime>(dir,r,generation,digest);
         if(!owner->start()){qWarning("isolated forward control ingress not armed");return {};}
         return owner;

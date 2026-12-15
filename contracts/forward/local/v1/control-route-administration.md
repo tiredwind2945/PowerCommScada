@@ -43,3 +43,28 @@ current acquisition channel generation. The reply reports channel and observatio
 generations separately, and the local client rejects mismatches, stale data and
 replies from another instance or configuration. A successful response proves only that context. It explicitly
 returns `executionSupported:false`: the query neither grants control nor dispatches.
+
+For the normal Unix loopback runtime, a new publish request may explicitly add
+`activationPolicy: "local104OnActivation"` as described in [control runtime
+ingress](control-runtime-ingress.md). Publication does not send commands or load
+a new runtime. The optional intent applies only to the same version at the next
+activation. Old publications and requests with no policy remain configuration
+only. Backup, import and rollback never carry this intent.
+
+### Acquisition-side control points
+
+The **采集点维护** workspace uses the separate `GET /api/forward-local/v1/control-targets`
+catalog. The two telemetry tabs do not use it. A target describes a downstream
+command IOA and its related acquisition observations; the forwarding route
+separately assigns the upper-station IOA. TI45 accepts a single-point
+observation for the device. TI50 requires a distinct readback measurement on
+the same acquisition channel, matching units, range and a readback tolerance.
+
+The catalog's `/save` and `/remove` actions are authenticated HTTPS configuration
+writes with CSRF, checked acquisition and catalog digests, and the existing
+project point and control configuration permissions. They never open an
+executor or publish a forwarding route. A target used by a forwarding draft,
+published or rollback route cannot be changed from this interface. Older
+approval, interlock or advanced target definitions remain visible and are
+not flattened by the simple editor. If the acquisition generation changes,
+the old bound catalog stays inactive and must be reconciled before editing.

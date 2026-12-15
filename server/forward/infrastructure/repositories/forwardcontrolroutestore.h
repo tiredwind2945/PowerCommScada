@@ -21,6 +21,7 @@ public:
     using Authorize=std::function<bool(QStringView project,const Entries &previous,const Entries &proposed)>;
     using PublishAuthorize=std::function<bool(QStringView actor,QStringView project,
         const Entries &previous,const Entries &proposed)>;
+    enum class PublicationPolicy { ConfigurationOnly, Local104OnActivation };
     enum class Status { Ok, Invalid, Conflict, Forbidden, Unavailable };
     struct Result {
         Status status=Status::Unavailable;
@@ -28,19 +29,22 @@ public:
         QByteArray draftSha256;
         Entries published;
         std::optional<Entries> draft;
+        bool local104OnActivation=false;
     };
 
     ForwardControlRouteStore(QString absolutePath,QString project);
     ~ForwardControlRouteStore();
     bool open();
     bool openReadOnly();
+    std::optional<bool> targetReferenced(QStringView targetId);
     static std::optional<Entries> decodeRows(const QJsonArray &);
     static QJsonArray encodeRows(const Entries &);
     Result read(const Targets &currentTargets);
     Result saveDraft(const Entries &,const Targets &,qint64 expectedGeneration,
                      QByteArray expectedDraftSha256,const Authorize &);
     Result publish(const Targets &,qint64 expectedGeneration,QByteArray draftSha256,
-                   QStringView authenticatedActor,const PublishAuthorize &);
+                   QStringView authenticatedActor,const PublishAuthorize &,
+                   PublicationPolicy policy=PublicationPolicy::ConfigurationOnly);
     // A route-only backup; never includes actor credentials or operations.
     std::optional<QByteArray> exportPublished(const Targets &currentTargets);
     // Restore is only an authorized draft. The package cannot set the live generation.

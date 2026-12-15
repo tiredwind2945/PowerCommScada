@@ -12,7 +12,7 @@ using transport::HttpRequest;
 constexpr qsizetype MaximumRequest=132*1024;
 QStringView permission(Action action){
     switch(action){
-    case Action::Read:return u"forward.control.routes.read";
+    case Action::TargetRead:case Action::Read:return u"forward.control.routes.read";
     case Action::Publish:return u"forward.control.routes.publish";
     case Action::Backup:return u"forward.control.routes.export";
     case Action::JournalBackup:return u"forward.control.journal.export";
@@ -34,8 +34,21 @@ bool authorized(const identity::CurrentSessionResult &result,QStringView action)
     }
     return false;
 }
+bool targetAction(Action action){
+    return action==Action::TargetRead||action==Action::TargetSave||action==Action::TargetRemove;
+}
+bool targetAuthorized(const identity::CurrentSessionResult &session,Action action){
+    if(!authorized(session,permission(action)))return false;
+    return !targetAction(action)||action==Action::TargetRead||authorized(session,u"point.edit");
+}
 bool validInput(const QJsonObject &o,Action action){
     static const QRegularExpression recoveryHash(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+    if(action==Action::TargetSave||action==Action::TargetRemove){
+        const auto digest=o["expectedCatalogSha256"].toString();
+        const bool core=o.size()==4&&o["schemaVersion"]==1&&recoveryHash.match(o["acquisitionSha256"].toString()).hasMatch()
+            &&o["expectedCatalogSha256"].isString()&&(digest.isEmpty()||recoveryHash.match(digest).hasMatch());
+        return core&&(action==Action::TargetSave?o["target"].isObject():o["targetId"].isString());
+    }
     if(action==Action::JournalPreview||action==Action::JournalRecover){
         const bool merge=action==Action::JournalRecover;
         return o.size()==(merge?4:2)&&o["schemaVersion"]==1&&o["archive"].isObject()
@@ -43,7 +56,9 @@ bool validInput(const QJsonObject &o,Action action){
                 &&recoveryHash.match(o["expectedSha256"].toString()).hasMatch()));
     }
     const bool stage=action==Action::Stage,import=action==Action::Import;
-    if(o.size()!=(stage||import?4:3)||o["schemaVersion"]!=1||!o["expectedGeneration"].isString()
+    const bool policy=action==Action::Publish&&o.contains("activationPolicy");
+    if(o.size()!=(stage||import||policy?4:3)||(policy&&o["activationPolicy"]!="local104OnActivation")
+        ||o["schemaVersion"]!=1||!o["expectedGeneration"].isString()
         ||!o["draftSha256"].isString()||(stage&&!o["routes"].isArray())||(import&&!o["package"].isObject()))return false;
     bool ok=false;const auto text=o["expectedGeneration"].toString();const auto generation=text.toLongLong(&ok);
     const auto digest=o["draftSha256"].toString();
@@ -66,7 +81,7 @@ LocalForwardControlHttpApi::LocalForwardControlHttpApi(identity::BoundedAuthenti
 QFuture<HttpResponse> LocalForwardControlHttpApi::handle(const HttpRequest &request,Action action){
     const auto context=S::responseContext(request);
     const bool journal=action==Action::JournalBackup||action==Action::JournalPreview||action==Action::JournalRecover;
-    const bool write=action!=Action::Read&&action!=Action::Backup&&action!=Action::JournalBackup;
+    const bool write=action!=Action::Read&&action!=Action::TargetRead&&action!=Action::Backup&&action!=Action::JournalBackup;
     if(request.method!=(write?"POST":"GET"))return S::ready(response(context,405,"METHOD_INVALID"));
     if(!request.query.isEmpty())return S::ready(response(context,400,"REQUEST_INVALID"));
     S::CookieResult cookie;
@@ -92,7 +107,7 @@ QFuture<HttpResponse> LocalForwardControlHttpApi::handle(const HttpRequest &requ
     return submitted.result.then(this,[this,context,action,write,input=std::move(input),token](const identity::CurrentSessionResult &first)
         ->QFuture<HttpResponse>{
         if(!first.succeeded())return S::ready(response(context,first.outcome==identity::CurrentSessionOutcome::InvalidSession?401:503,"AUTH_SESSION_INVALID"));
-        if(!authorized(first,permission(action)))return S::ready(response(context,403,"CONTROL_ROUTES_FORBIDDEN"));
+        if(!targetAuthorized(first,action))return S::ready(response(context,403,"CONTROL_ROUTES_FORBIDDEN"));
         LocalForwardWorker::ControlCommitLease lease;
         const auto actor=first.success->user.userId;
         if(write){
@@ -107,7 +122,7 @@ QFuture<HttpResponse> LocalForwardControlHttpApi::handle(const HttpRequest &requ
                 pending.result.waitForFinished();
                 if(pending.result.resultCount()!=1)return {};
                 const auto &current=pending.result.result();
-                if(!authorized(current,permission(action))||current.success->user.userId!=actor)return {};
+                if(!targetAuthorized(current,action)||current.success->user.userId!=actor)return {};
                 return lock;
             };
         }
@@ -118,10 +133,12 @@ QFuture<HttpResponse> LocalForwardControlHttpApi::handle(const HttpRequest &requ
             if(!checked.accepted())return S::ready(S::unavailableResponse(context,false));
             return checked.result.then(this,[context,action,reply,secure](const identity::CurrentSessionResult &current){
                 if(!current.succeeded())return response(context,current.outcome==identity::CurrentSessionOutcome::InvalidSession?401:503,"AUTH_SESSION_INVALID");
-                if(!authorized(current,permission(action)))return response(context,403,"CONTROL_ROUTES_FORBIDDEN");
+                if(!targetAuthorized(current,action))return response(context,403,"CONTROL_ROUTES_FORBIDDEN");
                 if(reply.controlHttpStatus!=200)return response(context,reply.controlHttpStatus,reply.code);
                 auto body=reply.catalog;
-                if(action!=Action::Backup&&action!=Action::JournalBackup
+                if(targetAction(action)){
+                    body["editable"]=secure&&body["available"].toBool()&&targetAuthorized(current,Action::TargetSave);
+                }else if(action!=Action::Backup&&action!=Action::JournalBackup
                     &&action!=Action::JournalPreview&&action!=Action::JournalRecover){
                     const bool enabled=body["available"].toBool();
                     body["permissions"]=QJsonObject{{"edit",enabled&&secure&&authorized(current,u"forward.control.routes.edit")},

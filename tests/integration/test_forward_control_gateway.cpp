@@ -1,11 +1,13 @@
 #include "powercommscada/integration/forward/ForwardControlGateway.h"
 #include "powercommscada/integration/forward/LocalRuntimeClient.h"
+#include "powercommscada/integration/forward/LocalForwardCoordinator.h"
 #include "repositories/localcontrolrepository.h"
 #include "repositories/forwardcontrolroutestore.h"
 #include "forwardruntimehost.h"
 #include <powercomm/app/model/projectmodeljsoncodec.h>
 #include <QCryptographicHash>
 #include "powercommscada/app/LocalForwardDownlink.h"
+#include "powercommscada/app/LocalForwardControlConfig.h"
 #include <powercomm/app/runtime/projectruntime.h>
 #include <powercomm/iec104/iec104server.h>
 #include <powercomm/iec104/iec104client.h>
@@ -368,11 +370,14 @@ void TestForwardControlGateway::throughRealForwardExecutor(){
 void TestForwardControlGateway::throughProductProcess_data(){
     QTest::addColumn<bool>("analog");
     QTest::addColumn<bool>("plain");
-    QTest::newRow("TLS-TI45")<<false<<false;
-    QTest::newRow("TLS-TI50")<<true<<false;
+    QTest::addColumn<bool>("standard");
+    QTest::newRow("TLS-TI45")<<false<<false<<false;
+    QTest::newRow("TLS-TI50")<<true<<false<<false;
 #if defined(SCADA_TEST_NATIVE_104) && defined(POWERCOMM_APP_IEC104_SERVER_SETUP_V1)
-    QTest::newRow("plain-TI45")<<false<<true;
-    QTest::newRow("plain-TI50")<<true<<true;
+    QTest::newRow("plain-TI45")<<false<<true<<false;
+    QTest::newRow("plain-TI50")<<true<<true<<false;
+    QTest::newRow("standard-TI45")<<false<<true<<true;
+    QTest::newRow("standard-TI50")<<true<<true<<true;
 #endif
 }
 void TestForwardControlGateway::throughProductProcess(){
@@ -381,6 +386,7 @@ void TestForwardControlGateway::throughProductProcess(){
 #else
     QFETCH(bool,analog);
     QFETCH(bool,plain);
+    QFETCH(bool,standard);
     using namespace PowerComm::App;
     QTemporaryDir dir;QVERIFY(dir.isValid());
     if(!plain)for(const QString name:{"server","requester","reviewer"})QVERIFY(makeCertificate(dir.path(),name));
@@ -405,6 +411,7 @@ void TestForwardControlGateway::throughProductProcess(){
     PowerComm::Iec104::Iec104Server device;
     device.setPointValue(30,PointType::YX,false,0);
     if(analog){
+        if(standard)device.setPointValue(32,PointType::YC,false,18.0f);
         device.setPointValue(31,PointType::YC,false,18.0f);
         device.setTypedCommandMapping(21,50,31,13,true,0);
     }else device.setTypedCommandMapping(21,45,30,1,true,0);
@@ -439,7 +446,44 @@ void TestForwardControlGateway::throughProductProcess(){
         rule.mappingGroupId={"group-1"};model.forwardRules.append(rule);
     }
     const auto bytes=ProjectModelJsonCodec::encode(model);QVERIFY(bytes);
-    const auto sha=QCryptographicHash::hash(bytes.value(),QCryptographicHash::Sha256).toHex();
+    const auto socket=dir.filePath("runtime.sock");
+    QStringList args{"--forward-local-control-runtime",socket};
+    if(standard){
+        QTcpServer webPort;QVERIFY(webPort.listen(QHostAddress::LocalHost,0));
+        const auto port=QString::number(webPort.serverPort());webPort.close();
+        args={"--instance","--business","forward","--data-dir",dir.path(),"--port",port,"--origin","http://127.0.0.1:"+port};
+        QProcess init;
+        auto initArgs=args;initArgs<<"--initialize-instance"<<"--initialize-only";
+        init.start(QStringLiteral(SCADA_TEST_SERVER),initArgs);
+        QVERIFY2(init.waitForFinished(8000)&&init.exitCode()==0,init.readAllStandardError().constData());
+    }
+    auto sha=QCryptographicHash::hash(bytes.value(),QCryptographicHash::Sha256).toHex();
+    QString generation="7";
+    QJsonObject acquisition;
+    if(standard){
+        QJsonArray points{QJsonObject{{"id","point-1"},{"channelId","channel-1"},{"name","status"},{"type","single_point"},
+            {"address",30},{"typeId",1},{"enabled",true}}};
+        if(analog){
+            points.append(QJsonObject{{"id","feedback-1"},{"channelId","channel-1"},{"name","feedback"},
+                {"type","analog"},{"address",31},{"typeId",13},{"unit","degC"},{"enabled",true}});
+            points.append(QJsonObject{{"id","analog-1"},{"channelId","channel-1"},{"name","setpoint reference"},
+                {"type","analog"},{"address",32},{"typeId",13},{"unit","degC"},{"enabled",true}});
+        }
+        const QJsonObject configuration{{"schemaVersion",1},{"points",points},
+            {"channels",QJsonArray{QJsonObject{{"id","channel-1"},{"name","loopback"},{"enabled",true},{"protocol","iec104"},
+                {"address","127.0.0.1"},{"port",devicePort},{"commonAddress",1},{"timeZone","UTC"}}}},
+            {"destinations",QJsonArray{QJsonObject{{"id","upstream-1"},{"name","upstream"},{"enabled",true},{"protocol","iec104Server"},
+                {"address","127.0.0.1"},{"port",gatewayPort},{"commonAddress",1},{"timeZone","UTC"}}}},
+            {"mappings",QJsonArray{QJsonObject{{"id","mapping-1"},{"pointId","point-1"},{"destinationId","upstream-1"},
+                {"enabled",true},{"address",101},{"typeId",1}}}}};
+        PowerCommForwarder::LocalForwardConfigStore config(dir.path());
+        QString error;QVERIFY2(config.open(&error),qPrintable(error));
+        const auto saved=config.replace(configuration,0);
+        QVERIFY2(saved.ok(),qPrintable(saved.error));
+        generation=QString::number(saved.snapshot.generation);
+        sha=saved.snapshot.sha256;
+        acquisition=saved.snapshot.configuration;
+    }
     auto targets=published();targets.projectId="local-project";auto &target=targets.targets[0];target.nodeId="local-node";target.approvalRequired=!plain;
     if(analog){
         targets.schemaVersion=2;target.action=ControlAction::Setpoint;target.parameterType=ControlParameterType::Decimal;
@@ -450,21 +494,61 @@ void TestForwardControlGateway::throughProductProcess(){
     }
     const auto shaText=QString::fromLatin1(sha);
     const auto encode=[](const QJsonObject &o){return QJsonDocument(o).toJson(QJsonDocument::Compact);};
-    const QJsonObject catalog{{"schemaVersion",1},{"forwardGeneration","7"},
-        {"forwardSha256",shaText},{"targets",QJsonDocument::fromJson(encodeControlTargetSet(targets)).object()}};
-    QVERIFY(write("control-target-catalog.json",encode(catalog)));
+    using Config=powercommscada::app::LocalForwardControlConfig;
+    using Action=Config::Action;
+    Config administration(dir.path());
+    const auto configure=[&](Action action,const QJsonObject &input={}){
+        return administration.run(action,input,generation.toLongLong(),sha,acquisition,"reviewer",[]{return true;});
+    };
+    QString targetId=target.targetId;
+    if(standard){
+        // Produce exactly the catalogue the acquisition UI would save, not a hand-built manifest.
+        const auto before=configure(Action::TargetRead);
+        QCOMPARE(before.status,200);
+        QJsonObject row{{"targetId",""},{"channelId","channel-1"},{"pointId",analog?"analog-1":"point-1"},
+            {"equipmentId","breaker"},{"action",analog?"setpoint":"close"},{"ioa",21}};
+        if(analog){
+            row["minimum"]="16";row["maximum"]="30";row["step"]="0.5";row["feedbackPointId"]="feedback-1";
+            row["tolerance"]="0.1";
+        }
+        const auto saved=configure(Action::TargetSave,{{"target",row},{"acquisitionSha256",before.body["acquisitionSha256"]},
+            {"expectedCatalogSha256",before.body["catalogSha256"]}});
+        QCOMPARE(saved.status,200);
+        const auto option=configure(Action::Read).body["targets"].toArray().first().toObject();
+        targetId=option["targetId"].toString();QVERIFY(!targetId.isEmpty());
+        QFile catalog(dir.filePath("control-target-catalog.json"));QVERIFY(catalog.open(QIODevice::ReadOnly));
+        const auto envelope=QJsonDocument::fromJson(catalog.readAll()).object();
+        QVERIFY(decodeControlTargetSet(encode(envelope["targets"].toObject()),&targets));
+        QCOMPARE(targets.targets.first().targetId,targetId);
+    }else{
+        const QJsonObject catalog{{"schemaVersion",1},{"forwardGeneration",generation},
+            {"forwardSha256",shaText},{"targets",QJsonDocument::fromJson(encodeControlTargetSet(targets)).object()}};
+        QVERIFY(write("control-target-catalog.json",encode(catalog)));
+    }
     using Store=PowerCommForwarder::Infrastructure::ForwardControlRouteStore;
     Store store(dir.filePath("control-routes.sqlite"),targets.projectId);
-    QVERIFY(store.open());
-    const Store::Entries entries{{{"gateway-a",requestPoint,target.action,"local-project","close-1","revision-1","7",
-        true,analog?QStringLiteral("degC"):QString{}},1,11}};
-    const auto publish=[&](qint64 generation){
-        const auto draft=store.saveDraft(entries,targets,generation,{},[](auto &&...){return true;});
-        return store.publish(targets,generation,draft.draftSha256,u"reviewer",[](auto &&...){return true;});
+    if(!standard)QVERIFY(store.open());
+    const Store::Entries entries{{{"gateway-a",requestPoint,targets.targets.first().action,"local-project",targetId,
+        targets.revisionId,generation,true,analog?QStringLiteral("degC"):QString{}},1,11}};
+    const auto publish=[&](qint64 generation,bool enabled=true,bool activationIntent=false){
+        auto rows=entries;if(!enabled)rows[0].route.enabled=false;
+        if(standard){
+            const auto expected=QString::number(generation);
+            const auto draft=configure(Action::Stage,{{"routes",Store::encodeRows(rows)},{"expectedGeneration",expected},{"draftSha256",""}});
+            if(draft.status!=200)return Store::Status::Invalid;
+            QJsonObject input{{"expectedGeneration",expected},{"draftSha256",draft.body["draftSha256"]}};
+            if(activationIntent)input["activationPolicy"]="local104OnActivation";
+            return configure(Action::Publish,input).status==200?Store::Status::Ok:Store::Status::Invalid;
+        }
+        const auto draft=store.saveDraft(rows,targets,generation,{},[](auto &&...){return true;});
+        return store.publish(targets,generation,draft.draftSha256,u"reviewer",[](auto &&...){return true;}).status;
     };
-    QCOMPARE(publish(0).status,Store::Status::Ok);
+    // The ordinary upgrade path already has an enabled, matching legacy publication.
+    // It must remain configuration-only until explicitly re-published under the new policy.
+    QCOMPARE(publish(0,!plain||standard),Store::Status::Ok);
+    const int enabledGeneration=plain?2:1;
     QJsonObject enrollment{{"schemaVersion",1},{"mode","isolated-loopback"},{"port",int(gatewayPort)},
-        {"forwardGeneration","7"},{"forwardSha256",shaText},{"routeGeneration","1"},{"peer","gateway-a"},
+        {"forwardGeneration",generation},{"forwardSha256",shaText},{"routeGeneration",QString::number(enabledGeneration)},{"peer","gateway-a"},
         {"requester",QJsonObject{{"id","gateway-role"},{"sha256",QString::fromLatin1(requester.digest(QCryptographicHash::Sha256).toHex())}}},
         {"reviewer",QJsonObject{{"id","reviewer"},{"sha256",QString::fromLatin1(approver.digest(QCryptographicHash::Sha256).toHex())}}}};
 
@@ -475,15 +559,25 @@ void TestForwardControlGateway::throughProductProcess(){
     struct RuntimeProcess : QProcess {
         ~RuntimeProcess(){if(state()!=NotRunning){terminate();if(!waitForFinished(4000)){kill();waitForFinished(1000);}}}
     } process;
-    const auto socket=dir.filePath("runtime.sock");
     process.setProcessChannelMode(QProcess::MergedChannels);
-    process.start(QStringLiteral(SCADA_TEST_SERVER),{"--forward-local-control-runtime",socket});
-    QVERIFY(process.waitForStarted());QTRY_VERIFY(QFileInfo::exists(socket));
-    LocalRuntimeClient runtime(socket);QString error;
-    QVERIFY2(runtime.connectToRuntime(&error),qPrintable(error));
-    const auto activate=[&]{return runtime.prepare(7,sha,bytes.value()).ok&&runtime.activate(7,sha).ok;};
-    QVERIFY(activate());
-    QTRY_COMPARE(runtime.status().state,QStringLiteral("running"));
+    const auto startProcess=[&]{
+        process.start(QStringLiteral(SCADA_TEST_SERVER),args);
+        return process.waitForStarted();
+    };
+    const auto stopProcess=[&]{process.terminate();return process.waitForFinished(6000)&&process.exitCode()==0;};
+    const auto openPort=[&]{
+        QTcpSocket probe;probe.connectToHost(QHostAddress::LocalHost,gatewayPort);
+        return probe.waitForConnected(50);
+    };
+    QVERIFY(startProcess());QTRY_VERIFY(QFileInfo::exists(socket));
+    auto runtime=std::make_unique<LocalRuntimeClient>(socket);
+    const auto activate=[&]{return runtime->prepare(7,sha,bytes.value()).ok&&runtime->activate(7,sha).ok;};
+    if(standard){
+        QTRY_VERIFY_WITH_TIMEOUT(openPort(),8000);
+    }else{
+        QString error;QVERIFY2(runtime->connectToRuntime(&error),qPrintable(error));
+        QVERIFY(activate());QTRY_COMPARE(runtime->status().state,QStringLiteral("running"));
+    }
     if(!plain){
         QTcpSocket absent;absent.connectToHost(QHostAddress::LocalHost,gatewayPort);
         QVERIFY(!absent.waitForConnected(300));
@@ -500,11 +594,19 @@ void TestForwardControlGateway::throughProductProcess(){
         monitor.disconnect();
     }
     QVERIFY(!QFileInfo::exists(dir.filePath("control-journal.sqlite")));
-    QVERIFY(runtime.stop().ok);
-    QVERIFY(write("control-ingress.json",encode(enrollment)));
-    QVERIFY(activate());
-    QTRY_COMPARE(runtime.status().state,QStringLiteral("running"));
-    QTRY_VERIFY(runtime.readControlPreflight(7,sha,u"channel-1",u"point-1",u"binding-1",1).ok);
+    if(standard)QVERIFY(stopProcess());else QVERIFY(runtime->stop().ok);
+    if(plain)QCOMPARE(publish(1,true,standard),Store::Status::Ok);
+    if(!standard)QVERIFY(write("control-ingress.json",encode(enrollment)));
+    if(standard){
+        QVERIFY(!QFileInfo::exists(dir.filePath("control-ingress.json")));
+        QVERIFY(startProcess());
+        QTRY_VERIFY_WITH_TIMEOUT(openPort(),8000);
+        QTRY_VERIFY(QFileInfo::exists(dir.filePath("control-journal.sqlite")));
+    }else{
+        QVERIFY(activate());
+        QTRY_COMPARE(runtime->status().state,QStringLiteral("running"));
+        QTRY_VERIFY(runtime->readControlPreflight(7,sha,u"channel-1",u"point-1",u"binding-1",1).ok);
+    }
 
     if(plain){
         using PowerComm::Iec104::Iec104Client;
@@ -560,13 +662,13 @@ void TestForwardControlGateway::throughProductProcess(){
         QVERIFY(select(11));
         QTRY_COMPARE(replies.size(),4);
         QVERIFY(replies.last().at(2).toBool());
-        QCOMPARE(publish(1).status,Store::Status::Ok);
+        QCOMPARE(publish(enabledGeneration),Store::Status::Ok);
         QVERIFY(execute());
         QTRY_COMPARE(replies.size(),5);
         QVERIFY(!replies.last().at(2).toBool());
         QCOMPARE(hardware.size(),1);
         QCOMPARE(phases.size(),2);
-        QVERIFY(runtime.stop().ok);
+        if(standard)QVERIFY(stopProcess());else QVERIFY(runtime->stop().ok);
         return;
     }
 
@@ -614,10 +716,10 @@ void TestForwardControlGateway::throughProductProcess(){
         return command&&command.value()?command.value()->reasonCode:QString{};
     };
     if(analog)QTRY_COMPARE(reason(),QStringLiteral("CONTROL_PROTOCOL_FEEDBACK_MATCHED"));
-    QCOMPARE(publish(1).status,Store::Status::Ok);
+    QCOMPARE(publish(1),Store::Status::Ok);
     QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
     QCOMPARE(hardware.size(),1);
-    QVERIFY(runtime.stop().ok);
+    QVERIFY(runtime->stop().ok);
     QTRY_COMPARE(review.state(),QAbstractSocket::UnconnectedState);
     QTcpSocket closed;closed.connectToHost(QHostAddress::LocalHost,gatewayPort);
     QVERIFY(!closed.waitForConnected(300));

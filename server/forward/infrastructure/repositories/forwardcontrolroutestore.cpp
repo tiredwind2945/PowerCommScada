@@ -7,10 +7,12 @@
 #include <QJsonDocument>
 #include <QLockFile>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QThread>
 #include <QUuid>
 #include <limits>
+#include <algorithm>
 
 namespace PowerCommForwarder::Infrastructure {
 using namespace powercommscada::control;
@@ -99,7 +101,7 @@ struct ForwardControlRouteStore::Impl{
     QThread *owner=QThread::currentThread();
     std::unique_ptr<QLockFile> lock;
     bool ready=false, readOnly=false;
-    struct State{qint64 generation;QByteArray live,previous,draft,digest;};
+    struct State{qint64 generation;QByteArray live,previous,draft,digest;bool local104OnActivation=false;};
     bool exec(const QString &sql,const QVariantList &args={},bool one=false){
         QSqlQuery q(db);
         if(!q.prepare(sql))return false;
@@ -123,6 +125,21 @@ struct ForwardControlRouteStore::Impl{
         q.finish();
         if(s.generation>0){
             if(!queryPublication(q,s.generation)||!q.next()||q.value(0).toByteArray()!=sha(s.live))return {};
+            q.finish();
+            // Old databases have no runtime intent table. Treat published rows
+            // from such databases as configuration only, including after upgrade.
+            if(!q.exec("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='control_route_local104'")||!q.next())return {};
+            const bool hasIntentTable=q.value(0).toInt()==1;
+            q.finish();
+            if(hasIntentTable){
+                if(!q.prepare("SELECT sha FROM control_route_local104 WHERE generation=?"))return {};
+                q.addBindValue(s.generation);
+                if(!q.exec())return {};
+                if(q.next()){
+                    if(q.value(0).toByteArray()!=sha(s.live))return {};
+                    s.local104OnActivation=true;
+                }else if(q.lastError().isValid())return {};
+            }
         }
         return s;
     }
@@ -136,6 +153,13 @@ struct ForwardControlRouteStore::Impl{
         }
         if(!actor.isEmpty()&&!exec("INSERT INTO control_route_publish(generation,actor,sha,at_utc) VALUES(?,?,?,?)",
             {next.generation,actor.toString(),sha(next.live),QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},true)){
+            if(!db.rollback())ready=false;
+            return false;
+        }
+        if(!actor.isEmpty()&&next.local104OnActivation
+            &&(!exec("CREATE TABLE IF NOT EXISTS control_route_local104(generation INTEGER PRIMARY KEY,sha BLOB NOT NULL)")
+                ||!exec("INSERT INTO control_route_local104(generation,sha) VALUES(?,?)",
+                    {next.generation,sha(next.live)},true))) {
             if(!db.rollback())ready=false;
             return false;
         }
@@ -208,13 +232,24 @@ bool ForwardControlRouteStore::openReadOnly(){
     if(d->ready&&!d->state())d->ready=false;
     return d->ready;
 }
+std::optional<bool> ForwardControlRouteStore::targetReferenced(QStringView id){
+    const auto s=d->state();
+    if(!s||!isControlIdentifier(id))return {};
+    for(const auto &bytes:{s->live,s->previous,s->draft}){
+        if(bytes.isEmpty())continue;
+        const auto rows=decode(bytes);
+        if(!rows)return {};
+        if(std::any_of(rows->cbegin(),rows->cend(),[&](const auto &row){return row.route.targetId==id;}))return true;
+    }
+    return false;
+}
 ForwardControlRouteStore::Result ForwardControlRouteStore::read(const Targets &targets){
     const auto s=d->state();
     if(!s)return {};
     const auto live=decode(s->live);
     if(targets.projectId!=d->project||!live||!valid(*live,targets))return {Status::Conflict,s->generation};
     const auto draft=s->draft.isEmpty()?std::nullopt:decode(s->draft);
-    return {Status::Ok,s->generation,s->digest,*live,draft};
+    return {Status::Ok,s->generation,s->digest,*live,draft,s->local104OnActivation};
 }
 ForwardControlRouteStore::Result ForwardControlRouteStore::saveDraft(const Entries &entries,const Targets &targets,
     qint64 generation,QByteArray expected,const Authorize &authorize){
@@ -229,7 +264,7 @@ ForwardControlRouteStore::Result ForwardControlRouteStore::saveDraft(const Entri
     return {Status::Ok,generation,next.digest,*live};
 }
 ForwardControlRouteStore::Result ForwardControlRouteStore::publish(const Targets &targets,qint64 generation,
-    QByteArray expected,QStringView actor,const PublishAuthorize &authorize){
+    QByteArray expected,QStringView actor,const PublishAuthorize &authorize,PublicationPolicy policy){
     const auto s=d->state();
     if(!s)return {};
     if(s->generation!=generation||s->digest!=expected||expected.isEmpty()||generation==std::numeric_limits<qint64>::max())
@@ -240,9 +275,10 @@ ForwardControlRouteStore::Result ForwardControlRouteStore::publish(const Targets
         return isControlIdentifier(actor)&&authorize&&authorize(actor,project,old,next);
     };
     if(!authorized(check,d->project,*previous,*proposed))return {Status::Forbidden,generation};
-    const auto next=Impl::State{generation+1,s->draft,s->live,QByteArray(""),QByteArray("")};
+    const auto next=Impl::State{generation+1,s->draft,s->live,QByteArray(""),QByteArray(""),
+        policy==PublicationPolicy::Local104OnActivation};
     if(!d->replace(next,*s,actor))return {};
-    return {Status::Ok,next.generation,{},*proposed};
+    return {Status::Ok,next.generation,{},*proposed,std::nullopt,next.local104OnActivation};
 }
 std::optional<QByteArray> ForwardControlRouteStore::exportPublished(const Targets &targets){
     const auto current=read(targets);

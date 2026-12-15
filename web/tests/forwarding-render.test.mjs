@@ -54,12 +54,22 @@ test('central uses the shared forwarding editor and retains the detailed configu
   assert.match(markup, /详细转发配置/);
   assert.doesNotMatch(markup, /中心转发配置/);
 });
-test('only a local forward workspace exposes the control route configuration entry', () => {
+test('local point maintenance uses exactly four tabs without a separate control entry',()=>{
   const view=business=>render(ForwardingEditor,{context:{business,localForward:business==='forward',visible:true,
     editable:true,projectId:'local-project',revisionId:'local-config',actorUserId:'tester'}});
-  assert.match(view('forward'),/>控制路由<\/button>/);
-  assert.doesNotMatch(view('central'),/>控制路由</);
-  assert.doesNotMatch(view('auxiliary'),/>控制路由</);
+  for(const business of ['forward','central','auxiliary'])assert.doesNotMatch(view(business),/>控制路由<\/button>/);
+  const props={selected:{destinationId:'target-1',nodeId:'node-1',protocol:'iec104Server',iec104Server:{commonAddress:1}},
+    mappings:[],client:{},controlContext:{localForward:true,csrfToken:'token',actorUserId:'tester'},
+    controlScopeEditable:true};
+  const markup=render(ForwardPointSelection,props);
+  const tabs=[...markup.matchAll(/role="tab"[^>]*>[\s\S]*?<\/svg>([^<]+)<\/button>/g)].map(match=>match[1]);
+  assert.deepEqual(tabs,['遥信','遥测','遥控','遥调']);
+  const control=render(ForwardPointSelection,{...props,forwardKind:'control'});
+  assert.match(control,/role="tabpanel"/);
+  assert.match(control,/aria-label="转发遥控点"/);
+  assert.doesNotMatch(control,/title="控制路由"|<dialog/);
+  const other=render(ForwardPointSelection,{...props,controlContext:null});
+  assert.doesNotMatch(other,/>遥控<\/button>|>遥调<\/button>/);
 });
 test('central compact view retains forwarding errors and publication warning', () => {
   const markup = render(SimpleForwarding, {...simpleProps, context: {business: 'central', revisionId: 'draft-1'}, message: '采集点读取失败', errors: ['输出地址冲突']});

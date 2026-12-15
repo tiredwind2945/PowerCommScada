@@ -127,6 +127,15 @@ int runLocalForwardMain(QCoreApplication &application) {
     route("GET","channels",Action::Channels);
     route("GET","diagnostics",Action::Diagnostics);
     using ControlAction=LocalForwardControlHttpApi::Action;
+    http.addAsyncRoute("GET","/api/forward-local/v1/control-targets",[&controlConfigApi](const auto &r){
+        return controlConfigApi.handle(r,ControlAction::TargetRead);
+    });
+    http.addAsyncRoute("POST","/api/forward-local/v1/control-targets/save",[&controlConfigApi](const auto &r){
+        return controlConfigApi.handle(r,ControlAction::TargetSave);
+    });
+    http.addAsyncRoute("POST","/api/forward-local/v1/control-targets/remove",[&controlConfigApi](const auto &r){
+        return controlConfigApi.handle(r,ControlAction::TargetRemove);
+    });
     const auto controlRoute=[&](const QString &method,const QString &suffix,ControlAction action) {
         http.addAsyncRoute(method,"/api/forward-local/v1/control-routes"+suffix,[&controlConfigApi,action](const auto &r){
             return controlConfigApi.handle(r,action);
