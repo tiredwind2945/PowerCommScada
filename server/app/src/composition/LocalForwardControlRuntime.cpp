@@ -1,6 +1,10 @@
 #include "powercommscada/app/LocalForwardDownlink.h"
 #include "powercommscada/integration/forward/ForwardControlGateway.h"
 #include "api/localruntimeservice.h"
+#if defined(POWERCOMMSCADA_NATIVE_104_BRIDGE) && defined(POWERCOMM_APP_IEC104_SERVER_SETUP_V1)
+#include "powercommscada/integration/forward/ForwardIec104ControlBridge.h"
+#define LOCAL_NATIVE_RELAY 1
+#endif
 #include "repositories/forwardcontrolroutestore.h"
 #include "repositories/localcontrolrepository.h"
 
@@ -71,7 +75,7 @@ bool sameActor(const ControlActor &a,const ControlActor &b){
     return !a.system&&a.actorId==b.actorId&&a.sessionId==b.sessionId&&a.authzVersion==b.authzVersion;
 }
 bool matches(const ProjectRuntime &runtime,const ControlTarget &target){
-    if(target.nodeId!="local-node"||!target.enabled||!target.approvalRequired||!target.protocolControl
+    if(target.nodeId!="local-node"||!target.enabled||!target.protocolControl
         ||target.executionMode!="protocol")return false;
     const auto &p=*target.protocolControl;
     const auto &model=runtime.project();
@@ -111,6 +115,10 @@ public:
         : dir(std::move(dir)), runtime(runtime), generation(generation), digest(std::move(digest)),
           epoch(qMax(quint64(1),QRandomGenerator::system()->generate64())) {}
     ~ControlRuntime() override {
+#if defined(LOCAL_NATIVE_RELAY)
+        if(relay)runtime.channelManager()->setIec104ServerSetup({});
+        bridge.reset();
+#endif
         if(gateway)gateway->close();
         if(downlink)downlink->stop();
     }
@@ -120,21 +128,35 @@ public:
         manifest=privateFile(dir,"control-target-catalog.json",2*1024*1024);
         const auto config=QJsonDocument::fromJson(enrollment).object();
         const auto current=QJsonDocument::fromJson(manifest).object();
+        relay=config["mode"]=="plain104-loopback";
+#if !defined(LOCAL_NATIVE_RELAY)
+        if(relay)return false;
+#endif
+        upstreamChannel=config["upstreamChannel"].toString();
         const auto port=config["port"].toInt(0);
         const auto requestRole=role(config["requester"],epoch),reviewRole=role(config["reviewer"],epoch);
         routeGeneration=positive(config["routeGeneration"]);
         peer=config["peer"].toString();
-        if(config.size()!=9||config["schemaVersion"]!=1||config["mode"]!="isolated-loopback"
+        if(config["schemaVersion"]!=1
             ||config["forwardGeneration"]!=QString::number(generation)||config["forwardSha256"]!=QString::fromLatin1(digest)
-            ||!routeGeneration||port<1||port>65535||config["port"]!=port||!isControlIdentifier(peer)
-            ||!requestRole||!reviewRole||requestRole->fingerprint==reviewRole->fingerprint
-            ||requestRole->actor.actorId==reviewRole->actor.actorId
+            ||!routeGeneration||!isControlIdentifier(peer)
+            ||(relay?(config.size()!=7||!isControlIdentifier(upstreamChannel))
+                :(config.size()!=9||config["mode"]!="isolated-loopback"||port<1||port>65535||config["port"]!=port
+                    ||!requestRole||!reviewRole||requestRole->fingerprint==reviewRole->fingerprint
+                    ||requestRole->actor.actorId==reviewRole->actor.actorId))
             ||current.size()!=4||current["schemaVersion"]!=1||current["forwardGeneration"]!=QString::number(generation)
             ||current["forwardSha256"]!=QString::fromLatin1(digest)||!sha256(QString::fromLatin1(digest))
             ||!decodeControlTargetSet(QJsonDocument(current["targets"].toObject()).toJson(QJsonDocument::Compact),&targets)
             ||targets.projectId!=Project||!targets.scenes.isEmpty()||targets.targets.size()>256)return false;
-        requester=*requestRole;
-        reviewer=*reviewRole;
+        if(!relay){requester=*requestRole;reviewer=*reviewRole;}
+        if(relay){
+            for(const auto &channel:runtime.project().channels)if(channel.id.value==upstreamChannel){
+                const auto *cfg=std::get_if<Iec104ServerConfig>(&channel.config);
+                if(cfg&&channel.enabled&&channel.role==ChannelRole::Server&&QHostAddress(cfg->listenAddress).isLoopback())
+                    upstreamCa=cfg->commonAddress;
+            }
+            if(!upstreamCa)return false;
+        }
         const auto published=readRoutes();
         if(published.status!=ForwardControlRouteStore::Status::Ok||quint64(published.generation)!=routeGeneration)return false;
         publishedSnapshot=ForwardControlRouteStore::encodeRows(published.published);
@@ -144,36 +166,57 @@ public:
             const auto target=std::find_if(targets.targets.cbegin(),targets.targets.cend(),
                 [&](const auto &t){return t.targetId==entry.route.targetId;});
             if(entry.route.upstreamId!=peer||target==targets.targets.cend()||target->sourceGeneration!=QString::number(generation)
-                ||!matches(runtime,*target))return false;
+                ||target->approvalRequired==relay||!matches(runtime,*target)
+                ||(relay&&entry.commonAddress!=upstreamCa))return false;
             enabled.push_back(entry.route);
+            if(relay){
+                const auto wireKey=keyFor(entry.route.action,entry.informationAddress);
+                if(relayPoints.contains(wireKey))return false;
+                relayPoints.insert(wireKey,entry.route.upstreamPointId);
+            }
             targetIds.insert(target->targetId);
         }
         if(enabled.isEmpty())return false;
 
         auto tls=QSslConfiguration::defaultConfiguration();
-        tls.setProtocol(QSsl::TlsV1_3OrLater);
-        tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
-        tls.setLocalCertificate(QSslCertificate(privateFile(dir,"control-server.pem",64*1024),QSsl::Pem));
-        const auto key=privateFile(dir,"control-server-key.pem",64*1024);
-        auto localKey=QSslKey(key,QSsl::Rsa,QSsl::Pem);
-        if(localKey.isNull())localKey=QSslKey(key,QSsl::Ec,QSsl::Pem);
-        tls.setPrivateKey(localKey);
-        tls.setCaCertificates(QSslCertificate::fromData(privateFile(dir,"control-ca.pem",128*1024),QSsl::Pem));
-        if(tls.localCertificate().isNull()||tls.privateKey().isNull()||tls.caCertificates().isEmpty())return false;
+        if(!relay){
+            tls.setProtocol(QSsl::TlsV1_3OrLater);
+            tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
+            tls.setLocalCertificate(QSslCertificate(privateFile(dir,"control-server.pem",64*1024),QSsl::Pem));
+            const auto key=privateFile(dir,"control-server-key.pem",64*1024);
+            auto localKey=QSslKey(key,QSsl::Rsa,QSsl::Pem);
+            if(localKey.isNull())localKey=QSslKey(key,QSsl::Ec,QSsl::Pem);
+            tls.setPrivateKey(localKey);
+            tls.setCaCertificates(QSslCertificate::fromData(privateFile(dir,"control-ca.pem",128*1024),QSsl::Pem));
+            if(tls.localCertificate().isNull()||tls.privateKey().isNull()||tls.caCertificates().isEmpty())return false;
+        }
 
         journal=std::make_unique<LocalControlRepository>(dir.filePath("control-journal.sqlite"),targets);
         if(!journal->openAndRecover(QDateTime::currentDateTimeUtc()))return false;
         service=std::make_unique<ControlService>(*journal,[this](const auto &actor,QStringView permission,
             const auto &target,QStringView project,const auto &){
             if(project!=QLatin1String(Project)||!targetIds.contains(target.targetId)||!stillCurrent())return false;
-            if(sameActor(actor,requester.actor))
-                return permission==u"control.request"||permission==u"control.read"||permission==u"control.cancel"||permission==u"point.read";
+            const bool mayRequest=permission==u"control.request"||permission==u"control.read"
+                ||permission==u"control.cancel"||permission==u"point.read";
+            if(relay){
+                const auto session=relaySessions.constFind(actor.sessionId);
+                return mayRequest&&session!=relaySessions.cend()&&sameActor(actor,*session);
+            }
+            if(sameActor(actor,requester.actor))return mayRequest;
             if(sameActor(actor,reviewer.actor))return permission==u"control.approve"||permission==u"point.read";
             return false;
         },[this](QStringView p,const auto &t){return downlink->runtimeState(p,t);},
           [this](const auto &c){return downlink->enqueue(c);},true,ControlService::Clock{},
-          ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint);
-        gateway=std::make_unique<ForwardControlGateway>(Project,enabled,*service,*journal,
+          relay?ProtocolExecutionPolicy::ForwardLoopbackWithoutApproval:ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint);
+        if(relay){
+            admission=std::make_unique<ForwardControlAdmission>(*service,enabled,
+                [this](QStringView handle)->std::optional<ForwardControlPeer>{
+                    const auto actor=relaySessions.constFind(handle.toString());
+                    if(actor!=relaySessions.cend()&&stillCurrent())return ForwardControlPeer{peer,*actor};
+                    return {};
+                },true);
+            coordinator=std::make_unique<ForwardControlSession>(*admission,*service,*journal);
+        }else gateway=std::make_unique<ForwardControlGateway>(Project,enabled,*service,*journal,
             [this](QByteArrayView fingerprint)->std::optional<TrustedControlGateway>{
                 if(fingerprint==requester.fingerprint&&stillCurrent())return TrustedControlGateway{Project,{peer,requester.actor}};
                 return {};
@@ -189,12 +232,60 @@ public:
                 return LocalForwardDownlink::LiveContext{targets.revisionId,QString::number(generation),
                     state->streamId,digest,routeGeneration,epoch};
             },[this](const auto &c,ControlStatus status){
-                gateway->deliverReceipt(c.projectId,c.commandId,c.executionGeneration,status);
-            },true);
-        return downlink->start(u"local-project",targets.revisionId,QString::number(generation),epoch)
-            &&gateway->listen(tls,quint16(port));
+                if(gateway)gateway->deliverReceipt(c.projectId,c.commandId,c.executionGeneration,status);
+#if defined(LOCAL_NATIVE_RELAY)
+                else if(bridge)bridge->deliverReceipt(c.projectId,c.commandId,c.executionGeneration,status);
+#endif
+            },true,relay?LocalForwardDownlink::Policy::LoopbackRelay:LocalForwardDownlink::Policy::IndependentlyApproved);
+        if(!downlink->start(u"local-project",targets.revisionId,QString::number(generation),epoch))return false;
+        if(!relay)return gateway->listen(tls,quint16(port));
+#if defined(LOCAL_NATIVE_RELAY)
+        runtime.channelManager()->setIec104ServerSetup([this](const ChannelDefinition &channel,auto &server){
+            if(channel.id.value==upstreamChannel)setupRelay(server);
+        });
+        return true;
+#else
+        return false;
+#endif
     }
 private:
+    static quint32 keyFor(ControlAction action,quint32 ioa){return (quint32(action)<<24)|ioa;}
+#if defined(LOCAL_NATIVE_RELAY)
+    using Server=PowerComm::Iec104::Iec104Server;
+    using Command=PowerComm::Iec104::ServerCommand;
+    void setupRelay(Server &server){
+        bridge.reset();
+        handles.clear();
+        relaySessions.clear();
+        QList<quint32> discrete,analog;
+        for(auto it=relayPoints.cbegin();it!=relayPoints.cend();++it){
+            auto &list=it.key()>>24==quint32(ControlAction::Setpoint)?analog:discrete;
+            const auto ioa=it.key()&0xffffff;
+            if(!list.contains(ioa))list.append(ioa);
+        }
+        if(!server.configureExternalControlCommands(discrete,analog,5000))return;
+        bridge=std::make_unique<ForwardIec104ControlBridge>(server,*coordinator,
+            [this](const Command &req)->std::optional<ForwardIec104ControlBridge::Binding>{
+                const auto handle=handles.value(req.sessionId);
+                const auto action=req.typeId==50?ControlAction::Setpoint:
+                    (req.value.toBool()?ControlAction::Close:ControlAction::Open);
+                const auto point=relayPoints.value(keyFor(action,req.ioa));
+                if(handle.isEmpty()||point.isEmpty()||!stillCurrent())return {};
+                return ForwardIec104ControlBridge::Binding{handle,point};
+            });
+        connect(&server,&Server::sessionActiveChanged,this,[this](quint64 id,bool active){
+            const auto old=handles.take(id);
+            if(!old.isEmpty())relaySessions.remove(old);
+            if(!active)return;
+            const auto handle=QUuid::createUuid().toString(QUuid::WithoutBraces);
+            handles.insert(id,handle);
+            // A local transport identity for correlation and audit, not a claim
+            // that the plain TCP peer proved a human or system identity.
+            relaySessions.insert(handle,ControlActor{"local-104-relay",handle,epoch,false});
+        });
+        connect(&server,&Server::sessionClosed,this,[this](quint64 id){relaySessions.remove(handles.take(id));});
+    }
+#endif
     ForwardControlRouteStore::Result readRoutes(){
         ForwardControlRouteStore current(dir.filePath("control-routes.sqlite"),Project);
         return current.openReadOnly()?current.read(targets):ForwardControlRouteStore::Result{};
@@ -219,8 +310,12 @@ private:
     qint64 generation;
     QByteArray digest,enrollment,manifest;
     quint64 epoch,routeGeneration=0;
-    bool revoked=false;
-    QString peer;
+    bool revoked=false,relay=false;
+    QString peer,upstreamChannel;
+    quint16 upstreamCa=0;
+    QHash<quint32,QString> relayPoints;
+    QHash<quint64,QString> handles;
+    QHash<QString,ControlActor> relaySessions;
     Role requester,reviewer;
     QSet<QString> targetIds;
     ControlTargetSet targets;
@@ -229,6 +324,11 @@ private:
     std::unique_ptr<ControlService> service;
     std::unique_ptr<ForwardControlGateway> gateway;
     std::unique_ptr<LocalForwardDownlink> downlink;
+    std::unique_ptr<ForwardControlAdmission> admission;
+    std::unique_ptr<ForwardControlSession> coordinator;
+#if defined(LOCAL_NATIVE_RELAY)
+    std::unique_ptr<ForwardIec104ControlBridge> bridge;
+#endif
 };
 } // namespace
 

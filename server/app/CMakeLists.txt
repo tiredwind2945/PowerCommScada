@@ -257,3 +257,8 @@ target_sources(powercommscada-server PRIVATE src/composition/LocalForwardControl
 target_link_libraries(powercommscada-server PRIVATE
     powercommscada_local_forward_downlink powercommscada_forward_control_gateway
     powercommscada_control_route_store powercommscada_local_control_repository powercommforwarder_transport)
+
+if(TARGET powercommscada_forward_iec104_control)
+    target_link_libraries(powercommscada-server PRIVATE powercommscada_forward_iec104_control)
+    target_compile_definitions(powercommscada-server PRIVATE POWERCOMMSCADA_NATIVE_104_BRIDGE=1)
+endif()

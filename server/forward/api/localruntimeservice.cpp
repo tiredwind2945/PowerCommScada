@@ -291,12 +291,13 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
                 m_runtime = std::move(next); m_activeGeneration = gen; m_activeHash = QString::fromLatin1(m_candidate->configurationSha256);
                 m_lastError.clear(); m_outputFailure=false;
                 m_candidate.reset();
-                if (m_runtime->runtime().project().channels.isEmpty()) ok = true;
-                else { const auto started = m_runtime->start(); ok = bool(started); if (!started) m_lastError = started.error().message.left(512); }
-                if(ok&&m_activationHook){
+                if(m_activationHook){
                     try { m_activationOwner=m_activationHook(m_runtime->runtime(),gen,m_activeHash.toLatin1()); }
                     catch (...) { qWarning("local runtime activation extension unavailable"); }
                 }
+                if (m_runtime->runtime().project().channels.isEmpty()) ok = true;
+                else { const auto started = m_runtime->start(); ok = bool(started); if (!started) m_lastError = started.error().message.left(512); }
+                if(!ok)m_activationOwner.reset();
                 code = ok ? "OK" : "START_FAILED";
                 }
             } else code = "MODEL_INVALID";

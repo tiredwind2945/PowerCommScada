@@ -158,12 +158,12 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
     ForwardControlSession coordinator(admission,service,repository);
     using Decision=ForwardControlSession::Decision;
 
-    ForwardIec104ControlBridge bridge(gateway,coordinator,[&](quint64 session,quint32 ioa)
+    ForwardIec104ControlBridge bridge(gateway,coordinator,[&](const ServerCommand &request)
         -> std::optional<ForwardIec104ControlBridge::Binding>{
-        const auto handle=authenticatedSessions.value(session);
+        const auto handle=authenticatedSessions.value(request.sessionId);
         if(handle.isEmpty())return {};
         for(const auto &entry:activeRoutes.published)
-            if(entry.informationAddress==ioa&&entry.commonAddress==1&&entry.route.upstreamId=="test-master")
+            if(entry.informationAddress==request.ioa&&entry.commonAddress==1&&entry.route.upstreamId=="test-master")
                 return ForwardIec104ControlBridge::Binding{handle,entry.route.upstreamPointId};
         return {};
     });

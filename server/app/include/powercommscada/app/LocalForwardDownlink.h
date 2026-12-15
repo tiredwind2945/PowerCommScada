@@ -18,8 +18,9 @@ public:
     };
     using ContextProvider=std::function<std::optional<LiveContext>(const control::ControlCommand &)>;
     using Receipt=std::function<void(const control::ControlCommand &,control::ControlStatus)>;
+    enum class Policy { IndependentlyApproved, LoopbackRelay };
     LocalForwardDownlink(PowerComm::App::ProjectRuntime &,control::IControlRepository &,
-        control::ControlService &,QString nodeJournal,ContextProvider,Receipt,bool enabled=false);
+        control::ControlService &,QString nodeJournal,ContextProvider,Receipt,bool enabled=false,Policy policy=Policy::IndependentlyApproved);
     ~LocalForwardDownlink() override;
     bool start(QStringView project,QStringView revision,QStringView sourceGeneration,quint64 executionGeneration);
     std::optional<control::ControlRuntimeState> runtimeState(QStringView project,const control::ControlTarget &) const;

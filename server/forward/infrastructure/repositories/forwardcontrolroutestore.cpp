@@ -45,7 +45,7 @@ bool valid(const Entries &entries,const Targets &targets){
             ||(r.enabled&&(!t->enabled||t->executionMode!="protocol"||!t->protocolControl)))
             return false;
         if(analog){
-            if(!t->operation||t->parameterType!=ControlParameterType::Decimal||!t->approvalRequired
+            if(!t->operation||t->parameterType!=ControlParameterType::Decimal
                 ||!t->feedback||!t->feedback->parameterRelative||!t->protocolControl
                 ||!t->protocolControl->encoding||t->protocolControl->encoding->typeId!=50
                 ||r.engineeringUnit.isEmpty()||r.engineeringUnit!=t->operation->unit)return false;

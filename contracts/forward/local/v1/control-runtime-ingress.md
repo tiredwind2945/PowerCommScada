@@ -43,3 +43,25 @@ length-prefixed JSON TLS transport with its own sequence starting at `"1"`:
 Both request and review sequences are strictly increasing canonical decimal
 strings. The approval references the reviewed row version, not a point/address
 or a reusable permit. Protocol completion remains separate from value readback.
+
+## Native plaintext IEC 104 relay (loopback only)
+
+The alternative `plain104-loopback` mode reuses the chosen existing IEC 104
+forwarding server. It has no review endpoint or TLS credentials and creates no
+new TCP listener. Enable it only in the explicit isolated runtime with the
+Framework server-setup capability.
+
+The private ingress manifest accepts exactly seven fields in this mode:
+`schemaVersion` (1), `mode` (`plain104-loopback`), `forwardGeneration`,
+`forwardSha256`, `routeGeneration`, `peer` (route source label, not a
+credential), and `upstreamChannel` (the active model's IEC 104 server channel
+ID). Only a literal loopback listen address and literal loopback downstream
+client targets are accepted. Enabled published rows must match the upstream
+common address and route label; targets must have `approvalRequired: false`.
+A disabled, absent or invalid manifest leaves the monitoring path unchanged.
+
+An accepted upstream select only reserves the exact operation in that session.
+An execute for the same value and action triggers the existing downstream
+select/execute flow. A disconnect, an expired selection or a changed revision
+does not authorize replay. The upstream execution receipt reflects the
+downstream protocol result, not TI50's separate actual-value observation.

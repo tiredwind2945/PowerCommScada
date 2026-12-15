@@ -55,6 +55,7 @@ struct LocalForwardDownlink::Impl{
     QString stream,sourceGeneration;
     quint64 epoch=0;
     bool enabled=false;
+    Policy policy;
     QString project,revision;
     struct Pending{
         ControlCommand intent;
@@ -65,7 +66,7 @@ struct LocalForwardDownlink::Impl{
     std::optional<Pending> operation;
 
     Impl(ProjectRuntime &r,IControlRepository &j,ControlService &s,QString nodeJournal,
-         ContextProvider c,Receipt cb,bool armed)
+         ContextProvider c,Receipt cb,bool armed,Policy policy)
         :runtime(r),journal(j),service(s),current(std::move(c)),receipt(std::move(cb)),
          executor(&r,std::move(nodeJournal),
             [this](const auto &request,auto phase,const auto &digest){
@@ -76,7 +77,7 @@ struct LocalForwardDownlink::Impl{
                 return QtFuture::makeReadyValueFuture(grant);
             },[this](const auto &request,const auto &grant){
                 return authorized(request,grant.digest,QDateTime::currentDateTimeUtc());
-            },armed),enabled(armed) {}
+            },armed),enabled(armed),policy(policy) {}
     std::optional<Context> context(const ControlCommand &c){
         try{
             auto ctx=current?current(c):std::nullopt;
@@ -114,8 +115,8 @@ struct LocalForwardDownlink::Impl{
     }
 };
 LocalForwardDownlink::LocalForwardDownlink(ProjectRuntime &r,IControlRepository &j,ControlService &s,QString nodeJournal,
-    ContextProvider provider,Receipt sink,bool enabled)
-    :d(std::make_unique<Impl>(r,j,s,std::move(nodeJournal),std::move(provider),std::move(sink),enabled)){
+    ContextProvider provider,Receipt sink,bool enabled,Policy policy)
+    :d(std::make_unique<Impl>(r,j,s,std::move(nodeJournal),std::move(provider),std::move(sink),enabled,policy)){
     connect(&d->observations,&ManagedPointSource::invalidated,this,[this]{
         d->stream=QUuid::createUuid().toString(QUuid::WithoutBraces);
     });
@@ -226,7 +227,9 @@ ControlDispatchOutcome LocalForwardDownlink::enqueue(const ControlCommand &c){
     if(thread()!=QThread::currentThread()||!ready()||d->executor.busy()||d->operation
         ||c.projectId!=d->project||c.target.configRevision!=d->revision||!c.idempotencyKey.startsWith("f.")
         ||!validateControlCommand(c)||c.archived||c.status!=ControlStatus::Dispatching
-        ||!c.target.approvalRequired||c.approver.actorId.isEmpty()
+        ||(d->policy==Policy::IndependentlyApproved
+            ? (!c.target.approvalRequired||c.approver.actorId.isEmpty())
+            : (c.target.approvalRequired||!c.approver.actorId.isEmpty()))
         ||!c.target.protocolControl||c.target.executionMode!="protocol")return ControlDispatchOutcome::NotSent;
     const auto live=d->context(c);
     const auto gen=channelEpoch(d->runtime,c.target);

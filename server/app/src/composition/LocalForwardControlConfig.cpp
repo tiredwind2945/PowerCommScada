@@ -53,7 +53,7 @@ std::optional<ControlTargetSet> loadTargets(const QString &path,qint64 generatio
     for(const auto &v:acquisition["points"].toArray()){const auto p=v.toObject();points.insert(p["id"].toString(),p);}
     for(const auto &v:acquisition["channels"].toArray()){const auto c=v.toObject();channels.insert(c["id"].toString(),c);}
     for(const auto &t:targets.targets){
-        if(!t.enabled||t.nodeId!="local-node"||t.executionMode!="protocol"||!t.protocolControl||!t.approvalRequired
+        if(!t.enabled||t.nodeId!="local-node"||t.executionMode!="protocol"||!t.protocolControl
             ||t.sourceGeneration!=QString::number(generation)||t.targetBindingId!=bindingId(t.pointId))
             return {};
         const auto p=points.value(t.pointId),channel=channels.value(t.protocolControl->channelId);

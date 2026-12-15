@@ -162,10 +162,14 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
     if(!m_enabled)return "CONTROL_DISABLED";
     // The v2 execution/feedback capability is enabled only after the complete
     // typed Forward path has been assembled and negotiated. Never down-convert.
-    const bool forwardSetpoint=m_protocolPolicy==ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint
+    const bool forwardPolicy=(m_protocolPolicy==ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint
+            &&command.target.approvalRequired)
+        ||(m_protocolPolicy==ProtocolExecutionPolicy::ForwardLoopbackWithoutApproval
+            &&!command.target.approvalRequired);
+    const bool forwardSetpoint=forwardPolicy
         &&command.idempotencyKey.startsWith("f.")&&command.target.operation
         &&command.target.executionMode=="protocol"&&!command.actor.system
-        &&command.target.action==ControlAction::Setpoint&&command.target.approvalRequired
+        &&command.target.action==ControlAction::Setpoint
         &&command.target.parameterType==ControlParameterType::Decimal&&!command.target.operation->unit.isEmpty()
         &&command.target.feedback&&command.target.feedback->parameterRelative
         &&command.target.protocolControl&&command.target.protocolControl->encoding
@@ -186,8 +190,7 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
             ? m_protocolPolicy==ProtocolExecutionPolicy::AutomaticScenes&&scene
             : (m_protocolPolicy==ProtocolExecutionPolicy::HumanDiscrete&&!scene)
                 ||m_protocolPolicy==ProtocolExecutionPolicy::HumanDiscreteAndScenes
-                ||(m_protocolPolicy==ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint
-                    &&command.idempotencyKey.startsWith("f.")&&!scene);
+                ||(forwardPolicy&&command.idempotencyKey.startsWith("f.")&&!scene);
         if(!policy||!command.target.protocolControl
             ||(!forwardSetpoint&&(command.target.action==ControlAction::Setpoint
                 ||command.target.parameterType!=ControlParameterType::None)))
@@ -339,7 +342,8 @@ ControlResult ControlService::request(const ControlRequest &request,const Contro
         ||command.target.operation->unit!=*request.expectedEngineeringUnit))
         return failure(ControlOutcome::Conflict,"CONTROL_TARGET_UNIT_CONFLICT");
     if(command.target.operation&&command.target.action==ControlAction::Setpoint
-        &&m_protocolPolicy==ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint
+        &&(m_protocolPolicy==ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint
+            ||m_protocolPolicy==ProtocolExecutionPolicy::ForwardLoopbackWithoutApproval)
         &&(!request.expectedAction||!request.expectedEngineeringUnit||request.expectedEngineeringUnit->isEmpty()))
         return failure(ControlOutcome::InvalidRequest,"CONTROL_SETPOINT_ROUTE_REQUIRED");
     if(command.target.configRevision!=request.configRevision||command.target.sourceGeneration!=request.sourceGeneration)

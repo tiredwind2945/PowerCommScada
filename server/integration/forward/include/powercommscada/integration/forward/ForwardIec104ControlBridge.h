@@ -2,6 +2,7 @@
 
 #include "powercommscada/integration/forward/ForwardControlSession.h"
 #include <powercomm/iec104/iec104server.h>
+#include <QPointer>
 
 namespace powercommscada::integration::forward_ {
 
@@ -10,9 +11,9 @@ namespace powercommscada::integration::forward_ {
 class ForwardIec104ControlBridge final : public QObject {
 public:
     struct Binding { QString authenticatedSession, upstreamPointId; };
-    // Supplied by the host's authenticated ingress and published point mapping.
-    // The numeric IEC session and command fields are lookup keys, not credentials.
-    using Resolver = std::function<std::optional<Binding>(quint64 transportSession,quint32 ioa)>;
+    // Supplied by the host and published point mapping. An IEC session is a
+    // correlation key, never proof of a peer identity.
+    using Resolver = std::function<std::optional<Binding>(const PowerComm::Iec104::ServerCommand &)>;
     ForwardIec104ControlBridge(PowerComm::Iec104::Iec104Server &,ForwardControlSession &,Resolver);
     ~ForwardIec104ControlBridge() override;
 
@@ -20,11 +21,11 @@ public:
     ForwardControlSession::Decision deliverReceipt(QStringView project,QStringView commandId,
         quint64 executionGeneration,control::ControlStatus);
 private:
-    struct Pending { QString handle; quint64 token=0; };
+    struct Pending { QString handle; quint64 token=0, selectionToken=0; };
     void onRequest(quint64,const PowerComm::Iec104::ServerCommand &);
     void forget(quint64);
     void forgetAll();
-    PowerComm::Iec104::Iec104Server &m_server;
+    QPointer<PowerComm::Iec104::Iec104Server> m_server;
     ForwardControlSession &m_coordinator;
     Resolver m_resolve;
     QHash<quint64,Pending> m_sessions;

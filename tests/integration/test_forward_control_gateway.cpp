@@ -8,6 +8,7 @@
 #include "powercommscada/app/LocalForwardDownlink.h"
 #include <powercomm/app/runtime/projectruntime.h>
 #include <powercomm/iec104/iec104server.h>
+#include <powercomm/iec104/iec104client.h>
 #include <QTcpServer>
 
 #include <QElapsedTimer>
@@ -364,15 +365,25 @@ void TestForwardControlGateway::throughRealForwardExecutor(){
     }
     downlink->stop();
 }
-void TestForwardControlGateway::throughProductProcess_data(){throughRealForwardExecutor_data();}
+void TestForwardControlGateway::throughProductProcess_data(){
+    QTest::addColumn<bool>("analog");
+    QTest::addColumn<bool>("plain");
+    QTest::newRow("TLS-TI45")<<false<<false;
+    QTest::newRow("TLS-TI50")<<true<<false;
+#if defined(SCADA_TEST_NATIVE_104) && defined(POWERCOMM_APP_IEC104_SERVER_SETUP_V1)
+    QTest::newRow("plain-TI45")<<false<<true;
+    QTest::newRow("plain-TI50")<<true<<true;
+#endif
+}
 void TestForwardControlGateway::throughProductProcess(){
 #ifndef Q_OS_UNIX
     QSKIP("The control runtime requires a verified private Unix directory");
 #else
     QFETCH(bool,analog);
+    QFETCH(bool,plain);
     using namespace PowerComm::App;
     QTemporaryDir dir;QVERIFY(dir.isValid());
-    for(const QString name:{"server","requester","reviewer"})QVERIFY(makeCertificate(dir.path(),name));
+    if(!plain)for(const QString name:{"server","requester","reviewer"})QVERIFY(makeCertificate(dir.path(),name));
     const auto server=cert(dir.path(),"server"), requester=cert(dir.path(),"requester"),
         approver=cert(dir.path(),"reviewer");
     const auto write=[&](const QString &name,const QByteArray &bytes){
@@ -380,10 +391,12 @@ void TestForwardControlGateway::throughProductProcess(){
         return file.open(QIODevice::WriteOnly)&&file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)
             &&file.write(bytes)==bytes.size()&&file.commit();
     };
-    QFile key(dir.filePath("server.key"));QVERIFY(key.open(QIODevice::ReadOnly));
-    QVERIFY(write("control-server-key.pem",key.readAll()));
-    QVERIFY(write("control-server.pem",server.toPem()));
-    QVERIFY(write("control-ca.pem",requester.toPem()+approver.toPem()));
+    if(!plain){
+        QFile key(dir.filePath("server.key"));QVERIFY(key.open(QIODevice::ReadOnly));
+        QVERIFY(write("control-server-key.pem",key.readAll()));
+        QVERIFY(write("control-server.pem",server.toPem()));
+        QVERIFY(write("control-ca.pem",requester.toPem()+approver.toPem()));
+    }
 
     QTcpServer reserved;QVERIFY(reserved.listen(QHostAddress::LocalHost,0));
     QTcpServer second;QVERIFY(second.listen(QHostAddress::LocalHost,0));
@@ -410,9 +423,24 @@ void TestForwardControlGateway::throughProductProcess(){
         model.points.push_back({{"feedback-1"},"readback","",PointKind::Measurement,ValueType::Real,"degC"});
         model.bindings.push_back({{"feedback-binding"},{"feedback-1"},ch.id,BindingMode::DataInput,Iec104Address{31,13},true});
     }
+    if(plain){
+        ChannelDefinition upstream;
+        upstream.id={"upstream-1"};upstream.name="plain upstream";
+        upstream.role=ChannelRole::Server;
+        Iec104ServerConfig config;config.listenAddress="127.0.0.1";config.port=gatewayPort;
+        upstream.config=config;model.channels.append(upstream);
+        model.points.push_back({{"monitor-1"},"forwarded","",PointKind::Status,ValueType::Boolean,{}});
+        model.bindings.push_back({{"out-1"},{"monitor-1"},upstream.id,BindingMode::DataOutput,Iec104Address{101,1},true});
+        model.mappingGroups.push_back({{"group-1"},"monitoring",true});
+        MappingRule mapping;mapping.id={"mapping-1"};mapping.sourcePointId={"point-1"};
+        mapping.targetPointId={"monitor-1"};mapping.groupId={"group-1"};
+        model.mappings.append(mapping);
+        ForwardRule rule;rule.id={"forward-1"};rule.sourceChannelId=ch.id;rule.targetChannelId=upstream.id;
+        rule.mappingGroupId={"group-1"};model.forwardRules.append(rule);
+    }
     const auto bytes=ProjectModelJsonCodec::encode(model);QVERIFY(bytes);
     const auto sha=QCryptographicHash::hash(bytes.value(),QCryptographicHash::Sha256).toHex();
-    auto targets=published();targets.projectId="local-project";auto &target=targets.targets[0];target.nodeId="local-node";
+    auto targets=published();targets.projectId="local-project";auto &target=targets.targets[0];target.nodeId="local-node";target.approvalRequired=!plain;
     if(analog){
         targets.schemaVersion=2;target.action=ControlAction::Setpoint;target.parameterType=ControlParameterType::Decimal;
         target.minimum="16";target.maximum="30";target.operation=ControlOperation{"setpoint","degC","0.5",{},0};
@@ -440,6 +468,10 @@ void TestForwardControlGateway::throughProductProcess(){
         {"requester",QJsonObject{{"id","gateway-role"},{"sha256",QString::fromLatin1(requester.digest(QCryptographicHash::Sha256).toHex())}}},
         {"reviewer",QJsonObject{{"id","reviewer"},{"sha256",QString::fromLatin1(approver.digest(QCryptographicHash::Sha256).toHex())}}}};
 
+    if(plain){
+        enrollment.remove("port");enrollment.remove("requester");enrollment.remove("reviewer");
+        enrollment["mode"]="plain104-loopback";enrollment["upstreamChannel"]="upstream-1";
+    }
     struct RuntimeProcess : QProcess {
         ~RuntimeProcess(){if(state()!=NotRunning){terminate();if(!waitForFinished(4000)){kill();waitForFinished(1000);}}}
     } process;
@@ -452,14 +484,91 @@ void TestForwardControlGateway::throughProductProcess(){
     const auto activate=[&]{return runtime.prepare(7,sha,bytes.value()).ok&&runtime.activate(7,sha).ok;};
     QVERIFY(activate());
     QTRY_COMPARE(runtime.status().state,QStringLiteral("running"));
-    QTcpSocket absent;absent.connectToHost(QHostAddress::LocalHost,gatewayPort);
-    QVERIFY(!absent.waitForConnected(300));
+    if(!plain){
+        QTcpSocket absent;absent.connectToHost(QHostAddress::LocalHost,gatewayPort);
+        QVERIFY(!absent.waitForConnected(300));
+    }else{
+        using PowerComm::Iec104::Iec104Client;
+        Iec104Client monitor;monitor.setAutoReconnect(false);
+        QSignalSpy denied(&monitor,&Iec104Client::commandFinished);
+        monitor.connectTo("127.0.0.1",gatewayPort);
+        QTRY_COMPARE(monitor.state(),Iec104Client::Connected);
+        QVERIFY(analog?monitor.sendSetpointCommand(11,22.5f,true):monitor.sendRemoteSelect(11,true));
+        QTRY_COMPARE(denied.size(),1);
+        QVERIFY(!denied.last().at(2).toBool());
+        QCOMPARE(phases.size(),0);
+        monitor.disconnect();
+    }
     QVERIFY(!QFileInfo::exists(dir.filePath("control-journal.sqlite")));
     QVERIFY(runtime.stop().ok);
     QVERIFY(write("control-ingress.json",encode(enrollment)));
     QVERIFY(activate());
     QTRY_COMPARE(runtime.status().state,QStringLiteral("running"));
     QTRY_VERIFY(runtime.readControlPreflight(7,sha,u"channel-1",u"point-1",u"binding-1",1).ok);
+
+    if(plain){
+        using PowerComm::Iec104::Iec104Client;
+        Iec104Client client;
+        client.setAutoReconnect(false);
+        QSignalSpy replies(&client,&Iec104Client::commandFinished);
+        QSignalSpy telemetry(&client,&Iec104Client::yxDataReceived);
+        client.connectTo("127.0.0.1",gatewayPort);
+        QTRY_COMPARE(client.state(),Iec104Client::Connected);
+        device.setPointValue(30,PointType::YX,true,0,0,true);
+        QTRY_VERIFY(!telemetry.isEmpty()); // Same port still sends monitoring data.
+        const auto select=[&](quint32 address,float value=22.5f){
+            return analog?client.sendSetpointCommand(address,value,true):client.sendRemoteSelect(address,true);
+        };
+        const auto execute=[&]{
+            return analog?client.sendSetpointCommand(11,22.5f,false):client.sendRemoteExecute(11,true);
+        };
+        QTest::qWait(50);
+        QVERIFY(execute()); // Direct execute must never reach the device.
+        QTRY_COMPARE(replies.size(),1);
+        QVERIFY(!replies.last().at(2).toBool());
+        QCOMPARE(phases.size(),0);
+        replies.clear();
+        QVERIFY(select(12)); // IOA outside published points.
+        QTRY_COMPARE(replies.size(),1);
+        QVERIFY(!replies.last().at(2).toBool());
+        if(analog){
+            QVERIFY(select(11,31.0f)); // Out of range.
+            QTRY_COMPARE(replies.size(),2);
+            QVERIFY(!replies.last().at(2).toBool());
+            replies.removeLast();
+        }
+        QVERIFY(select(11));
+        QTRY_COMPARE(replies.size(),2);
+        QVERIFY(replies.last().at(2).toBool());
+        QCOMPARE(phases.size(),0); // Select alone never writes to the device.
+        LocalControlRepository reader(dir.filePath("control-journal.sqlite"),targets);
+        QVERIFY(reader.openForArchiveRead());
+        const auto commands=reader.listCommands(u"local-project");
+        QVERIFY(commands&&commands.value().size()==1);
+        const auto command=commands.value().first();
+        QCOMPARE(command.status,ControlStatus::Ready); // No reviewer or approvals endpoint.
+        QVERIFY(command.approver.actorId.isEmpty());
+        QVERIFY(execute());
+        QTRY_COMPARE(replies.size(),3);
+        QVERIFY(replies.last().at(2).toBool());
+        QTRY_COMPARE(hardware.size(),1);
+        QCOMPARE(phases.size(),2);
+        if(analog)device.setPointValue(31,PointType::YC,false,22.5f,0,true);
+        const auto read=[&]{return reader.findCommand(u"local-project",command.commandId);};
+        QTRY_VERIFY(read()&&read().value()&&read().value()->status==ControlStatus::ProtocolCompleted);
+        if(analog)QCOMPARE(read().value()->reasonCode,QStringLiteral("CONTROL_PROTOCOL_FEEDBACK_MATCHED"));
+        QVERIFY(select(11));
+        QTRY_COMPARE(replies.size(),4);
+        QVERIFY(replies.last().at(2).toBool());
+        QCOMPARE(publish(1).status,Store::Status::Ok);
+        QVERIFY(execute());
+        QTRY_COMPARE(replies.size(),5);
+        QVERIFY(!replies.last().at(2).toBool());
+        QCOMPARE(hardware.size(),1);
+        QCOMPARE(phases.size(),2);
+        QVERIFY(runtime.stop().ok);
+        return;
+    }
 
     QSslSocket client, review;
     client.setSslConfiguration(tls(dir.path(),"requester",{server}));
