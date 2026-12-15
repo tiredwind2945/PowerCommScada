@@ -33,6 +33,15 @@ const drawings=new Map([
   ]}]
 ]);
 
+// The legacy SVG backgrounds are different buildings. Their exact drawing
+// keys are resolved by floorArtwork; never use a CAD sheet for these plans.
+const builtInRooms={
+  floor1:[...row(64,250,[70,330,612,890],'控制室 继保室 通信室'),
+    ...row(310,488,[70,330,612,890],'蓄电池室 消防泵房 门厅')],
+  floor2:[...row(64,250,[70,330,612,890],'值班室 资料室 会议室'),
+    ...row(310,488,[70,480,890],'设备间 休息室')]
+};
+
 const calibratedDrawings=new WeakMap();
 function calibratedDrawing(background){
   if(!background)return undefined;
@@ -45,7 +54,7 @@ export function calibratedFloor(scene){
 }
 
 const interiors=[
-  [/楼梯/,'stairs'],[/通讯|通信|机房/,'racks'],[/运行分析/,'analysis'],[/主控|控制室|集控/,'control'],
+  [/楼梯/,'stairs'],[/通讯|通信|机房|继保/,'racks'],[/运行分析/,'analysis'],[/主控|控制室|集控/,'control'],
   [/值班/,'duty'],[/办公/,'office'],[/会议/,'meeting'],[/档案|资料/,'files'],[/休息/,'lounge'],
   [/卫生间/,'bath'],[/备品|工具|库房|储藏/,'shelves'],[/门厅|大厅/,'lobby'],[/电池/,'battery'],
   [/开关室|配电|电源室/,'power']
@@ -77,20 +86,15 @@ function drawingRooms(scene){
 export function floorRelief(scene,art){
   if(!scene)return null;
   const preset=calibratedDrawing(scene.cadBackground);
-  const image=preset?.image||({floor1:floorArt.ground,floor2:floorArt.upper})[art?.scope];
-  if(image?.template){
-    const zones=image.regions.map(({name,l,t,w,h})=>({
-      key:'template-'+name,name,box:[l,t,l+w,t+h],template:true
-    }));
-    return {image,zones,bounds:[0,0,image.width,image.height]};
-  }
-  const zones=preset?.zones||(scene.cadBackground?drawingRooms(scene):[]);
+  const image=preset?.image;
+  const zones=image?.rooms||preset?.zones||(scene.cadBackground?drawingRooms(scene):builtInRooms[art?.scope]||[]);
   if(!zones.length||zones.length>100)return null;
   const rooms=zones.map(({box,name,key},i)=>({box,name,key:key||'zone-'+i,void:name.endsWith('上空'),
     interior:interiors.find(([pattern])=>pattern.test(name))?.[1]}));
   const bounds=[Math.min(...zones.map(z=>z.box[0])),Math.min(...zones.map(z=>z.box[1])),
     Math.max(...zones.map(z=>z.box[2])),Math.max(...zones.map(z=>z.box[3]))];
-  if(preset)return {zones:rooms.map(room=>({...room,drawing:image.file})),bounds,image};
+  if(preset)return {zones:rooms.map(room=>({...room,drawing:image.file,
+    ...(image.rooms?{room:{key:room.key,name:room.name,box:room.box}}:{})})),bounds,image};
   const bg=scene.cadBackground;
   const walls=bg?.plan.segments.filter(s=>s.layer==='pdf:wall').map(segment=>{
     const points=[segment.a,segment.b].map(p=>cadToScene(p,bg.transform));
@@ -101,17 +105,6 @@ export function floorRelief(scene,art){
     return 'M'+points.map(p=>p.x+','+p.y).join('L');
   }).join('');
   return {zones:rooms,bounds,walls};
-}
-
-// The illustration groups by room type only. Do not project CAD coordinates
-// onto the template, or infer a room from an equipment name or a reading.
-function templateRoom(name){
-  const room=normalize(name||'');
-  if(/^(通信|通讯)(机房|室)$/.test(room))return '通讯机房';
-  if(/^(主控|主控制|控制)室$/.test(room))return '主控室';
-  if(/^(?:\d+KV)?配电(?:装置)?室$/.test(room))return '配电室';
-  if(/^(?:#\d+)?楼梯间$/.test(room))return '楼梯';
-  return room;
 }
 
 // On this B1 drawing the southwest and northwest sumps sit beside stairwells
@@ -128,8 +121,8 @@ function sumpRoom(device){
 // rooms with equal names and provisional coordinates are not position evidence.
 export function reliefDirectory(zones,groups){
   const result=zones.map(zone=>({...zone,members:[]}));
-  const {template,drawing}=zones[0]||{};
-  const other={key:'unassigned',name:template?'其他设备':'未分房设备',members:[]};
+  const {drawing}=zones[0]||{};
+  const other={key:'unassigned',name:'未分房设备',members:[]};
   const unmatched=groups.filter(group=>group.key==='unmatched');
   const available=result.filter(zone=>!zone.void);
   for(const group of groups){
@@ -141,10 +134,12 @@ export function reliefDirectory(zones,groups){
     for(const member of group.members){
       const {x,y,placementStatus,label}=member.marker;
       let matches=known;
-      if(template){
-        const source=group.room?.name||(group.areaId?(uniqueArea?group.name:''):label);
-        const type=templateRoom(source);
-        matches=available.filter(zone=>zone.name===type);
+      if((drawing==='1F'||drawing==='2F')&&known.length!==1){
+        // Room names may repeat. A provisional point cannot disambiguate
+        // the two AC rooms. Do not assign equipment to a double-height void.
+        const named=available.filter(zone=>normalize(zone.name)===normalize(group.areaId?group.name:label||''));
+        const candidates=group.areaId||named.length?named:available;
+        matches=placementStatus==='provisional'?named:candidates.filter(({box:[l,t,r,b]})=>x>l&&x<r&&y>t&&y<b);
       }else if(!group.areaId&&!group.room){
         matches=placementStatus!=='provisional'?available.filter(({box:[l,t,r,b]})=>x>l&&x<r&&y>t&&y<b)
           :available.filter(zone=>label&&normalize(label)===normalize(zone.name));

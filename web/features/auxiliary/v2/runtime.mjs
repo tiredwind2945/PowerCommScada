@@ -1526,7 +1526,7 @@ function illustratedDeviceRow(device,selectedId){
   const alarm=device.activeAlarm||device.card.sample.tone==='danger';
   const state=alarm?'alarm':device.status;
   const [value,...extra]=view.fields;
-  const location=locationReference?.template&&device.locationContext?.source==='directory'?device.locationContext.label:'';
+  const location=locationReference?.mappedFloor&&device.locationContext?.source==='directory'?device.locationContext.label:'';
   const secondary=location||(extra.length?extra.map(field=>field.label+' '+field.value).join(' · '):value?.label||view.location);
   const detail=alarm&&!device.statusLabel.includes('告警')?'告警 · '+device.statusLabel:device.statusLabel;
   return `<button type="button" class="aux-live-row" data-select-device="${esc(device.id)}" data-state="${esc(state)}"

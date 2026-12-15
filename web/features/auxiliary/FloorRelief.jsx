@@ -62,20 +62,47 @@ export function FloorRelief(props){
   </div>;
 }
 
+function FloorArtwork({image:{file,width,height,warmFinish}}){
+  const id=React.useId();
+  return <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="楼层固定陈设示意">
+    <defs>
+      <image id={id+'-base'} href={floors[file]} width={width} height={height}/>
+      <clipPath id={id+'-warm'}><path d={warmFinish}/></clipPath>
+      <filter id={id+'-tile'} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        {/* Match the prototype's light grey tile. Alpha selects the warm cast
+            by red-green difference, tapering off before saturated markings. */}
+        <feColorMatrix type="matrix" values="
+          .315 .540 .065 0 0
+          .184 .663 .061 0 0
+          .182 .540 .215 0 0
+             7   -7    0 0 0"/>
+        <feComponentTransfer result="tile">
+          <feFuncA type="table" tableValues="0 .34 .84 1 1 1 1 1 .94 .78 .48 .16 0"/>
+        </feComponentTransfer>
+        <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="tile"/></feMerge>
+      </filter>
+    </defs>
+    <use href={'#'+id+'-base'} filter={`url(#${id}-tile)`}/>
+    <use href={'#'+id+'-base'} clipPath={`url(#${id}-warm)`} opacity=".7"/>
+  </svg>;
+}
+
 function IllustratedFloor({plan,rooms,active,zoom,frame,onRoom,navigation}){
   const id=React.useId();
-  const {width,height,file,regions}=plan.image;
+  const {width,height,regions}=plan.image;
   const byKey=new Map(rooms.map(room=>[room.key,room]));
   return <div className="aux-floor-drawing" style={{width:width*zoom,height:height*zoom,left:-frame.x*zoom,top:-frame.y*zoom}}>
-    <img src={floors[file]} alt="楼层固定陈设示意" draggable={false}/>
-    {plan.zones.map(({key,name},index)=>{
+    <FloorArtwork image={plan.image}/>
+    {plan.zones.map(({key,name,void:isVoid},index)=>{
       const room=byKey.get(key),chosen=active===key;
-      const {l,t,w,h,x,y,points}=regions[index];
-      const label=room?roomLabel(room):name;
-      const position={left:x*zoom,top:y*zoom};
+      const {l,t,w,h,x,y,points,caption}=regions[index];
       const shape={left:l*zoom,top:t*zoom,width:w*zoom,height:h*zoom,
         clipPath:'polygon('+points.map(([a,b])=>a+'% '+b+'%').join(',')+')'};
-      return <div className="aux-photo-zone" key={key} data-tone={room?.alarms?'alarm':undefined} data-active={chosen||undefined}>
+      if(isVoid)return <div key={key} className="aux-photo-void" aria-hidden="true" style={shape}/>;
+      const label=room?roomLabel(room):name;
+      const position={left:x*zoom,top:y*zoom};
+      return <div className="aux-photo-zone" key={key} data-tone={room?.alarms?'alarm':undefined} data-active={chosen||undefined}
+        data-size={w<150?'compact':w<260?'medium':'wide'}>
         {room&&<button type="button" id={id+'-'+index} className="aux-photo-hit" style={shape} title={label} aria-label={label} aria-pressed={chosen}
           onPointerDown={navigation.startPan} onPointerMove={navigation.movePan} onPointerUp={navigation.finishPan}
           onPointerCancel={navigation.stopPan} onLostPointerCapture={navigation.stopPan}
@@ -84,7 +111,7 @@ function IllustratedFloor({plan,rooms,active,zoom,frame,onRoom,navigation}){
             <polygon points={points.map(pair=>pair.join(',')).join(' ')} vectorEffect="non-scaling-stroke"/>
           </svg>
         </button>}
-        <label htmlFor={room?id+'-'+index:undefined} aria-hidden="true" className="aux-photo-tag" style={position}>{name}
+        <label htmlFor={room?id+'-'+index:undefined} aria-hidden="true" className="aux-photo-tag" style={position}>{caption||name}
           <AlarmCount count={room?.alarms}/>
         </label>
       </div>;

@@ -181,16 +181,18 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const localDisplay=useState({relief:null});
   const [display,setDisplay]=floorDisplay||localDisplay;
   const relief=!!plan&&(display.relief??!!overviewGroup);
-  const placedRooms=useMemo(()=>scene?moduleLocationRooms(scene,roomMarkers,devices,areas):[],[scene,roomMarkers,devices,areas]);
+  const sourceRooms=useMemo(()=>scene?moduleLocationRooms(scene,roomMarkers,devices,areas):[],[scene,roomMarkers,devices,areas]);
+  const assignedRooms=useMemo(()=>plan?reliefDirectory(plan.zones,sourceRooms):[],[plan,sourceRooms]);
+  // Calibrated rooms carry the actual drawing bounds in both views. The
+  // illustration pixels are used only by the 2.5D overlay.
+  const placedRooms=plan?.image?.rooms?assignedRooms:sourceRooms;
   const linkedRoom=useMemo(()=>sf6Room(plan,loadedMap?.linked,visibleModels,markers),[plan,loadedMap,visibleModels,markers]);
   const flatRooms=useMemo(()=>linkedRoom?[...placedRooms,linkedRoom]:placedRooms,[placedRooms,linkedRoom]);
   const illustratedRooms=useMemo(()=>{
-    if(!plan)return [];
-    const assigned=reliefDirectory(plan.zones,placedRooms);
-    return linkedRoom?assigned.map(room=>room.key===linkedRoom.key?
-      describeRoom({...room,members:[...room.members,...linkedRoom.members]}):room):assigned;
-  },[plan,placedRooms,linkedRoom]);
-  const floor=useMemo(()=>plan?describeRoom({key:'all-placed',name:plan.image?.template?plan.image.file+' 全部设备':'本图设备',box:plan.bounds,template:plan.image?.template,
+    return linkedRoom?assignedRooms.map(room=>room.key===linkedRoom.key?
+      describeRoom({...room,members:[...room.members,...linkedRoom.members]}):room):assignedRooms;
+  },[assignedRooms,linkedRoom]);
+  const floor=useMemo(()=>plan?describeRoom({key:'all-placed',name:plan.image?.rooms?plan.image.file+' 全部设备':'本图设备',box:plan.bounds,
     members:flatRooms.flatMap(room=>room.members)}):null,[plan,flatRooms]);
   const rooms=relief?(roomKey===floor.key?[...illustratedRooms,floor]:illustratedRooms):flatRooms;
   const activeRoom=rooms.find(room=>room.key===roomKey);
@@ -220,7 +222,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
     if(!scene)return;
     const entry=overviewGroup?.entries.find(item=>item.equipmentIds.includes(context?.selectedEquipmentId))||overviewGroup?.entries[0];
     callbacks.current.onLocationChange?.({projectId,revisionId,stationId:context?.stationId,overviewScope:overviewGroup?.id,
-      illustrated:relief&&!!plan.image,template:relief&&!!floor.template,screenId:entry?.screenId||scene.screenId,screenName:entry?.name||screenName,roomGroups:JSON.parse(directoryKey),roomKey,
+      illustrated:relief&&!!plan.image,mappedFloor:relief&&!!plan.image?.rooms,screenId:entry?.screenId||scene.screenId,screenName:entry?.name||screenName,roomGroups:JSON.parse(directoryKey),roomKey,
       directoryIds:JSON.parse(listKey),unplacedAlarmIds:JSON.parse(unplacedKey),roomEntryFocus:roomFilter.entryFocus});
   },[scene?.screenId,screenName,relief,directoryKey,roomKey,listKey,unplacedKey,roomFilter.entryFocus,overviewGroup,projectId,revisionId,context?.stationId,context?.selectedEquipmentId]);
   useEffect(()=>{
@@ -293,7 +295,8 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
     stopIconDrag();setAdjustIcons(false);navigation.reset();
     const directory=next?illustratedRooms:flatRooms;
     const id=selectedDeviceId||activeRoom?.equipmentIds[0];
-    const room=id&&directory.find(item=>item.equipmentIds.includes(id)&&(selectedDeviceId||activeRoom.equipmentIds.every(value=>item.equipmentIds.includes(value))));
+    const sameRoom=plan?.image?.rooms&&directory.find(item=>item.key===activeRoom?.key);
+    const room=sameRoom||id&&directory.find(item=>item.equipmentIds.includes(id)&&(selectedDeviceId||activeRoom.equipmentIds.every(value=>item.equipmentIds.includes(value))));
     if(next&&!room&&!selectedDeviceId)openRoom(floor.key,'',false,[floor]);
     else openRoom(room?.key||'','',!!selectedDeviceId,directory);
     setDisplay(current=>({...current,relief:next}));
