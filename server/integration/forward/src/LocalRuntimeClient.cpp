@@ -3,6 +3,7 @@
 
 #include <QCryptographicHash>
 #include <QElapsedTimer>
+#include <QDateTime>
 #include <QSet>
 #include <QUuid>
 #include <limits>
@@ -61,6 +62,7 @@ LocalRuntimeClient::Result LocalRuntimeClient::request(QJsonObject body, int tim
     QSet<QString> expected{"schemaVersion","type","requestId","instanceId","command","ok","code","state","generation","configSha256","error"};
     if (command=="readPoints" || command=="readChanges" || command=="readSoe") expected.unite({"points","streamEpoch","nextSequence","droppedEvents"});
     if (command=="readChannels") expected.insert("channels");
+    if (command=="controlPreflight") expected.insert("controlContext");
     if (command=="status") expected.unite({"soeRetained","soeDropped","pointDropped","soeRejected","soeEpoch","soeFirst","soeNext"});
     const auto keys = message.keys(); const auto generationValue = message.value("generation");
     bool parsed = false; const auto gen = generationValue.toString().toLongLong(&parsed);
@@ -91,6 +93,10 @@ LocalRuntimeClient::Result LocalRuntimeClient::request(QJsonObject body, int tim
             return uncertain("RESPONSE_INVALID");
     }
     if (command=="readChannels") result.channels=message.value("channels").toArray();
+    if (command=="controlPreflight") {
+        if (!message.value("controlContext").isObject()) return uncertain("RESPONSE_INVALID");
+        result.controlContext=message.value("controlContext").toObject();
+    }
     if (command=="status") {
         const auto parseCounter=[&](const char *key,quint64 *target) {
             const auto value=message.value(key); const auto text=value.toString(); bool okay=false;
@@ -160,6 +166,39 @@ LocalRuntimeClient::Result LocalRuntimeClient::readChannels(const QStringList &i
         if (row.size()!=2 || row.value("id")!=ids[i] || !row.value("state").isString() || !states.contains(row.value("state").toString()))
             return uncertain("RESPONSE_INVALID");
     }
+    return result;
+}
+LocalRuntimeClient::Result LocalRuntimeClient::readControlPreflight(qint64 gen,QByteArrayView hash,
+    QStringView channel,QStringView point,QStringView binding,quint16 commonAddress) {
+    const auto validId=[](QStringView value) {
+        if(value.isEmpty()||value.size()>128)return false;
+        const auto plain=[](QChar c){return (c>=u'a'&&c<=u'z')||(c>=u'A'&&c<=u'Z')||(c>=u'0'&&c<=u'9');};
+        if(!plain(value.front()))return false;
+        for(const auto c:value)if(!plain(c)&&c!=u'_'&&c!=u'-'&&c!=u'.'&&c!=u':')return false;
+        return true;
+    };
+    const auto hashText=QString::fromLatin1(hash.data(),hash.size());
+    if(gen<=0||!commonAddress||!digest(hashText)||!validId(channel)||!validId(point)||!validId(binding))
+        return {false,false,"REQUEST_INVALID"};
+    auto result=request({{"type","controlPreflight"},{"generation",QString::number(gen)},{"configSha256",hashText},
+        {"channelId",channel.toString()},{"pointId",point.toString()},{"bindingId",binding.toString()},
+        {"commonAddress",commonAddress}},NormalTimeoutMs);
+    if(!result.ok){
+        if(!result.controlContext.isEmpty())return uncertain("RESPONSE_INVALID");
+        return result;
+    }
+    const auto &c=result.controlContext;
+    const auto liveGen=c["channelGeneration"].toString();
+    bool parsed=false;const auto channelGen=liveGen.toULongLong(&parsed);
+    const auto rawUtc=c["observedAtUtc"].toString();
+    const auto utc=QDateTime::fromString(rawUtc,Qt::ISODateWithMs);
+    const auto age=utc.msecsTo(QDateTime::currentDateTimeUtc());
+    if(result.code!="CONTROL_CONTEXT_VERIFIED"||result.state!="running"||result.generation!=gen||result.configSha256!=hashText
+        ||c.size()!=8||c["channelId"]!=channel.toString()||c["pointId"]!=point.toString()||c["bindingId"]!=binding.toString()
+        ||!parsed||!channelGen||liveGen!=QString::number(channelGen)||!c["channelGeneration"].isString()
+        ||c["observationGeneration"]!=liveGen||!validId(c["streamEpoch"].toString())
+        ||!utc.isValid()||utc.toUTC().toString(Qt::ISODateWithMs)!=rawUtc||age<0||age>30000
+        ||c["executionSupported"]!=QJsonValue(false))return uncertain("RESPONSE_INVALID");
     return result;
 }
 LocalRuntimeClient::Result LocalRuntimeClient::prepare(qint64 gen, const QByteArray &hash, const QByteArray &model) {

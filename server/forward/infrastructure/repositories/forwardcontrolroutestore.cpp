@@ -1,0 +1,261 @@
+#include "forwardcontrolroutestore.h"
+
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLockFile>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QThread>
+#include <QUuid>
+#include <limits>
+
+namespace PowerCommForwarder::Infrastructure {
+using namespace powercommscada::control;
+using namespace powercommscada::integration::forward_;
+using Entries=ForwardControlRouteStore::Entries;
+using Targets=ForwardControlRouteStore::Targets;
+using Status=ForwardControlRouteStore::Status;
+
+namespace {
+constexpr int MaxRoutes=256,MaxPayload=128*1024;
+constexpr int AppId=0x50435254; // PCRT
+const QByteArray Empty="[]";
+QByteArray sha(const QByteArray &bytes){return QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();}
+bool valid(const Entries &entries,const Targets &targets){
+    if(entries.size()>MaxRoutes||!validateControlTargetSet(targets))return false;
+    QHash<QString,ControlTarget> byId;
+    for(const auto &t:targets.targets)byId.insert(t.targetId,t);
+    QSet<QString> keys;
+    QHash<QString,QString> wireBindings,pointBindings;
+    for(const auto &entry:entries){
+        const auto &r=entry.route;
+        const auto t=byId.constFind(r.targetId);
+        const bool analog=r.action==ControlAction::Setpoint;
+        bool generationOkay=false;
+        const auto generation=r.sourceGeneration.toULongLong(&generationOkay);
+        if(t==byId.cend()||r.projectId!=targets.projectId||r.configRevision!=targets.revisionId
+            ||r.configRevision!=t->configRevision||r.sourceGeneration!=t->sourceGeneration||r.action!=t->action
+            ||!isControlIdentifier(r.upstreamId)||!isControlIdentifier(r.upstreamPointId)
+            ||!isControlIdentifier(t->pointId)||!isControlIdentifier(t->equipmentId)
+            ||!generationOkay||!generation||QString::number(generation)!=r.sourceGeneration
+            ||!entry.commonAddress||!entry.informationAddress||entry.informationAddress>0xffffff
+            ||(r.enabled&&(!t->enabled||t->executionMode!="protocol"||!t->protocolControl)))
+            return false;
+        if(analog){
+            if(!t->operation||t->parameterType!=ControlParameterType::Decimal||!t->approvalRequired
+                ||!t->feedback||!t->feedback->parameterRelative||!t->protocolControl
+                ||!t->protocolControl->encoding||t->protocolControl->encoding->typeId!=50
+                ||r.engineeringUnit.isEmpty()||r.engineeringUnit!=t->operation->unit)return false;
+        }else if((r.action!=ControlAction::Open&&r.action!=ControlAction::Close)||t->operation
+                 ||!r.engineeringUnit.isEmpty()||t->parameterType!=ControlParameterType::None)return false;
+        const auto wire=r.upstreamId+"/"+QString::number(entry.commonAddress)+"/"
+            +QString::number(entry.informationAddress)+(analog?"/50":"/45");
+        const auto point=r.upstreamId+"/"+r.upstreamPointId;
+        const auto binding=point+"/"+t->equipmentId+"/"+t->pointId;
+        const auto key=wire+"/"+controlActionName(r.action);
+        if(keys.contains(key)||(wireBindings.contains(wire)&&wireBindings.value(wire)!=binding)
+            ||(pointBindings.contains(point)&&pointBindings.value(point)!=wire))return false;
+        keys.insert(key);wireBindings.insert(wire,binding);pointBindings.insert(point,wire);
+    }
+    return true;
+}
+QByteArray encode(const Entries &entries){
+    QJsonArray a;
+    for(const auto &x:entries){const auto &r=x.route;
+        a.append(QJsonObject{{"ca",int(x.commonAddress)},{"ioa",int(x.informationAddress)},
+            {"project",r.projectId},{"revision",r.configRevision},{"sourceGeneration",r.sourceGeneration},
+            {"enabled",r.enabled},{"peer",r.upstreamId},{"point",r.upstreamPointId},{"target",r.targetId},
+            {"unit",r.engineeringUnit},{"action",controlActionName(r.action)}});
+    }
+    return QJsonDocument(a).toJson(QJsonDocument::Compact);
+}
+std::optional<Entries> decode(const QByteArray &bytes){
+    if(bytes.size()>MaxPayload)return {};
+    const auto json=QJsonDocument::fromJson(bytes);
+    if(!json.isArray()||json.array().size()>MaxRoutes)return {};
+    Entries entries;
+    for(const auto &v:json.array()){
+        const auto o=v.toObject();
+        auto action=ControlAction::Open;
+        const int ca=o["ca"].toInt(-1),ioa=o["ioa"].toInt(-1);
+        if(ca<1||ca>65535||ioa<1||ioa>0xffffff||!parseControlAction(o["action"].toString(),&action))return {};
+        entries.append({{o["peer"].toString(),o["point"].toString(),action,o["project"].toString(),o["target"].toString(),
+            o["revision"].toString(),o["sourceGeneration"].toString(),o["enabled"].toBool(),o["unit"].toString()},
+            quint16(ca),quint32(ioa)});
+    }
+    if(encode(entries)!=bytes)return {}; // Exactly the expected fields and types.
+    return entries;
+}
+bool authorized(const ForwardControlRouteStore::Authorize &check,QStringView project,const Entries &old,const Entries &next){
+    try {return check&&check(project,old,next);} catch(...){return false;}
+}
+}
+struct ForwardControlRouteStore::Impl{
+    QString path,project,name;
+    QSqlDatabase db;
+    QThread *owner=QThread::currentThread();
+    std::unique_ptr<QLockFile> lock;
+    bool ready=false;
+    struct State{qint64 generation;QByteArray live,previous,draft,digest;};
+    bool exec(const QString &sql,const QVariantList &args={},bool one=false){
+        QSqlQuery q(db);
+        if(!q.prepare(sql))return false;
+        for(const auto &v:args)q.addBindValue(v);
+        return q.exec()&&(!one||q.numRowsAffected()==1);
+    }
+    bool queryPublication(QSqlQuery &q,qint64 generation){
+        if(!q.prepare("SELECT sha FROM control_route_publish WHERE generation=?"))return false;
+        q.addBindValue(generation);
+        return q.exec();
+    }
+    std::optional<State> state(){
+        if(!ready||owner!=QThread::currentThread())return {};
+        QSqlQuery q(db);
+        if(!q.exec("SELECT generation,live,previous,draft,sha FROM control_route_state WHERE id=1")||!q.next())return {};
+        State s{q.value(0).toLongLong(),q.value(1).toByteArray(),q.value(2).toByteArray(),
+            q.value(3).toByteArray(),q.value(4).toByteArray()};
+        if(s.generation<0||!decode(s.live)||!decode(s.previous)
+            ||(!s.draft.isEmpty()&&(!decode(s.draft)||sha(s.draft)!=s.digest))
+            ||(s.draft.isEmpty()&&!s.digest.isEmpty()))return {};
+        q.finish();
+        if(s.generation>0){
+            if(!queryPublication(q,s.generation)||!q.next()||q.value(0).toByteArray()!=sha(s.live))return {};
+        }
+        return s;
+    }
+    bool replace(const State &next,const State &expected,QStringView actor={}){
+        if(!db.transaction())return false;
+        if(!exec("UPDATE control_route_state SET generation=?,live=?,previous=?,draft=COALESCE(?,X''),sha=COALESCE(?,X'') "
+            "WHERE id=1 AND generation=? AND sha=COALESCE(?,X'')",
+            {next.generation,next.live,next.previous,next.draft,next.digest,expected.generation,expected.digest},true)){
+            if(!db.rollback())ready=false;
+            return false;
+        }
+        if(!actor.isEmpty()&&!exec("INSERT INTO control_route_publish(generation,actor,sha,at_utc) VALUES(?,?,?,?)",
+            {next.generation,actor.toString(),sha(next.live),QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},true)){
+            if(!db.rollback())ready=false;
+            return false;
+        }
+        if(db.commit())return true;
+        db.rollback();ready=false; // Never report an uncertain commit as success.
+        return false;
+    }
+};
+ForwardControlRouteStore::ForwardControlRouteStore(QString path,QString project):d(std::make_unique<Impl>()){
+    d->path=std::move(path);d->project=std::move(project);
+}
+ForwardControlRouteStore::~ForwardControlRouteStore(){
+    if(d->db.isValid()){d->db.close();d->db=QSqlDatabase{};QSqlDatabase::removeDatabase(d->name);}
+}
+std::optional<Entries> ForwardControlRouteStore::decodeRows(const QJsonArray &rows){
+    return decode(QJsonDocument(rows).toJson(QJsonDocument::Compact));
+}
+QJsonArray ForwardControlRouteStore::encodeRows(const Entries &rows){
+    return QJsonDocument::fromJson(encode(rows)).array();
+}
+bool ForwardControlRouteStore::open(){
+    const QFileInfo f(d->path);
+    if(d->owner!=QThread::currentThread()||d->db.isValid()||!f.isAbsolute()||f.isSymLink()
+        ||(f.exists()&&!f.isFile())||f.size()>4*1024*1024||!isControlIdentifier(d->project))return false;
+    d->lock=std::make_unique<QLockFile>(d->path+".owner.lock");d->lock->setStaleLockTime(0);
+    if(!d->lock->tryLock())return false;
+    d->name="forward-routes-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+    d->db=QSqlDatabase::addDatabase("QSQLITE",d->name);
+    d->db.setDatabaseName(d->path);
+    if(!d->db.open()||!d->exec("PRAGMA synchronous=FULL"))return false;
+    QSqlQuery q(d->db);
+    if(!q.exec("PRAGMA user_version")||!q.next())return false;
+    const int schema=q.value(0).toInt();q.finish();
+    if(!q.exec("PRAGMA application_id")||!q.next())return false;
+    const int app=q.value(0).toInt();q.finish();
+    if(schema==0&&app==0){
+        if(!q.exec("SELECT count(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'")
+           ||!q.next()||q.value(0).toInt()!=0)return false;
+        q.finish();
+        if(!d->db.transaction())return false;
+        if(!d->exec("CREATE TABLE control_route_state(id INTEGER PRIMARY KEY CHECK(id=1),project TEXT NOT NULL,"
+                "generation INTEGER NOT NULL,live BLOB NOT NULL,previous BLOB NOT NULL,draft BLOB NOT NULL,sha BLOB NOT NULL)")
+            ||!d->exec("INSERT INTO control_route_state VALUES(1,?,0,?,?,X'',X'')",{d->project,Empty,Empty},true)
+            ||!d->exec("CREATE TABLE control_route_publish(generation INTEGER PRIMARY KEY,actor TEXT NOT NULL,"
+                "sha BLOB NOT NULL,at_utc TEXT NOT NULL)")
+            ||!d->exec("PRAGMA application_id="+QString::number(AppId))
+            ||!d->exec("PRAGMA user_version=1")||!d->db.commit()){d->db.rollback();return false;}
+    }else if(schema!=1||app!=AppId)return false;
+    if(!q.exec("SELECT project FROM control_route_state WHERE id=1")||!q.next()||q.value(0).toString()!=d->project)return false;
+    q.finish();d->ready=true;
+    if(!d->state()){d->ready=false;return false;}
+    return true;
+}
+ForwardControlRouteStore::Result ForwardControlRouteStore::read(const Targets &targets){
+    const auto s=d->state();
+    if(!s)return {};
+    const auto live=decode(s->live);
+    if(targets.projectId!=d->project||!live||!valid(*live,targets))return {Status::Conflict,s->generation};
+    const auto draft=s->draft.isEmpty()?std::nullopt:decode(s->draft);
+    return {Status::Ok,s->generation,s->digest,*live,draft};
+}
+ForwardControlRouteStore::Result ForwardControlRouteStore::saveDraft(const Entries &entries,const Targets &targets,
+    qint64 generation,QByteArray expected,const Authorize &authorize){
+    const auto s=d->state();
+    if(!s)return {};
+    if(s->generation!=generation||s->digest!=expected)return {Status::Conflict,s->generation};
+    if(targets.projectId!=d->project||!valid(entries,targets)||encode(entries).size()>MaxPayload)return {Status::Invalid,generation};
+    const auto live=decode(s->live);
+    if(!live||!authorized(authorize,d->project,*live,entries))return {Status::Forbidden,generation};
+    auto next=*s;next.draft=encode(entries);next.digest=sha(next.draft);
+    if(!d->replace(next,*s))return {};
+    return {Status::Ok,generation,next.digest,*live};
+}
+ForwardControlRouteStore::Result ForwardControlRouteStore::publish(const Targets &targets,qint64 generation,
+    QByteArray expected,QStringView actor,const PublishAuthorize &authorize){
+    const auto s=d->state();
+    if(!s)return {};
+    if(s->generation!=generation||s->digest!=expected||expected.isEmpty()||generation==std::numeric_limits<qint64>::max())
+        return {Status::Conflict,s->generation};
+    const auto previous=decode(s->live),proposed=decode(s->draft);
+    if(!previous||!proposed||targets.projectId!=d->project||!valid(*proposed,targets))return {Status::Invalid,generation};
+    const auto check=[&](QStringView project,const Entries &old,const Entries &next){
+        return isControlIdentifier(actor)&&authorize&&authorize(actor,project,old,next);
+    };
+    if(!authorized(check,d->project,*previous,*proposed))return {Status::Forbidden,generation};
+    const auto next=Impl::State{generation+1,s->draft,s->live,QByteArray(""),QByteArray("")};
+    if(!d->replace(next,*s,actor))return {};
+    return {Status::Ok,next.generation,{},*proposed};
+}
+std::optional<QByteArray> ForwardControlRouteStore::exportPublished(const Targets &targets){
+    const auto current=read(targets);
+    if(current.status!=Status::Ok)return {};
+    const auto bytes=encode(current.published);
+    return QJsonDocument(QJsonObject{{"schemaVersion",1},{"project",d->project},
+        {"generation",QString::number(current.generation)},{"sha256",QString::fromLatin1(sha(bytes))},
+        {"routes",QJsonDocument::fromJson(bytes).array()}}).toJson(QJsonDocument::Compact);
+}
+ForwardControlRouteStore::Result ForwardControlRouteStore::stageImport(QByteArrayView bytes,const Targets &targets,
+    qint64 generation,QByteArray expected,const Authorize &authorize){
+    if(bytes.size()>MaxPayload+1024)return {Status::Invalid};
+    const auto package=QJsonDocument::fromJson(bytes.toByteArray()).object();
+    if(package.size()!=5||package["schemaVersion"]!=1||package["project"]!=d->project
+        ||!package["routes"].isArray()||!package["generation"].isString()||!package["sha256"].isString())
+        return {Status::Invalid};
+    const auto version=package["generation"].toString();
+    bool flag=false;const auto exportedGeneration=version.toLongLong(&flag);
+    if(!flag||exportedGeneration<0||QString::number(exportedGeneration)!=version)return {Status::Invalid};
+    const auto payload=QJsonDocument(package["routes"].toArray()).toJson(QJsonDocument::Compact);
+    if(package["sha256"].toString().toLatin1()!=sha(payload))return {Status::Invalid};
+    const auto parsed=decode(payload);
+    if(!parsed)return {Status::Invalid};
+    return saveDraft(*parsed,targets,generation,std::move(expected),authorize);
+}
+ForwardControlRouteStore::Result ForwardControlRouteStore::stageRollback(const Targets &targets,qint64 generation,
+    QByteArray expected,const Authorize &authorize){
+    const auto s=d->state();
+    if(!s)return {};
+    if(s->generation==0||s->generation!=generation||s->digest!=expected)return {Status::Conflict,s->generation};
+    const auto previous=decode(s->previous);
+    if(!previous)return {};
+    return saveDraft(*previous,targets,generation,std::move(expected),authorize);
+}
+}

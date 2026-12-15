@@ -49,3 +49,22 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 
 
 2026-11-25：正式采集保存的重新导入调用共享工程规划器，文件载荷另带 `reimport:true,resolutions`，成功或需核对时返回 `reimportReport`。来源基线随配置草稿、发布和配置 ZIP 保留。`GET drafts`、显式 `GET draft?draftId=...&includeConfiguration=true`、按 UUID/基础代次/摘要 `POST draft/discard` 及目录 `includeSourceFiles=true` 的边界见[配置契约](../../../configuration/v1/README.md)。它们沿用本机认证及写入屏障，不绕过运行进程核验。
+
+
+### 控制路由备份包
+
+[control-route-package.schema.json](control-route-package.schema.json) 描述可导出的控制路由数据。
+包只包含工程、来源发布代次、路由及摘要，不含主站证书、用户凭据、控制记录或任何投运授权。
+导入须再次对照本机已发布目标、重新验证编辑权限，并只能写入草稿；来源代次不覆盖本机代次。
+目前这是内部配置仓的文件契约，不代表已对外提供 HTTP 导入或激活接口。
+
+### 独立可信控制入口（回环开发验证）
+
+[control-gateway-request.schema.json](control-gateway-request.schema.json) 定义独立 mTLS 控制请求。
+只接受经过当前允许名单登记的证书身份，每条请求都重新核对授权会话。消息不携带可以自报的主体、
+项目、审批字段或指令目标地址；只携带稳定的发布点 ID、阶段、参数与关联号。连接内序号从 1 严格
+递增，同一个已认证网关的操作 ID 跨重连绑定同一持久化记录，不允许重放为新命令。
+
+回应中的 `accepted` 是预置或撤销被受理，`pending` 是等待执行结果；只有经过核对的下行执行结果
+才能生成 `protocol-accepted`，它不代表独立的现场实际值已验证。结果未知不回成功，也不会自动重发。
+该入口只绑定本机回环，不透明转发明文 104，也没有生产启动或审批接口。

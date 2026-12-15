@@ -93,8 +93,57 @@ QString LocalRuntimeService::state() const {
 }
 void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonObject &message) {
     const auto type = message.value("type").toString(); bool ok = false; QString code = "INVALID_REQUEST";
-    QJsonArray points, channels;
+    QJsonArray points, channels; QJsonObject controlContext;
     if (type == "status" && fields(message,{})) { ok = true; code = "OK"; }
+    else if(type=="controlPreflight"&&fields(message,{"generation","configSha256","channelId","pointId","bindingId","commonAddress"})){
+        const auto gen=generation(message["generation"]);
+        const auto channelId=message["channelId"].toString(),pointId=message["pointId"].toString(),
+            bindingId=message["bindingId"].toString();
+        const auto ca=message["commonAddress"].toInt(-1);
+        if(!gen||channelId.isEmpty()||channelId.size()>128||pointId.isEmpty()||pointId.size()>128
+            ||bindingId.isEmpty()||bindingId.size()>128||ca<1||ca>65535||message["commonAddress"]!=ca)
+            code="CONTROL_CONTEXT_INVALID";
+        else if(gen!=m_activeGeneration||message["configSha256"]!=m_activeHash)
+            code="CONTROL_REVISION_CHANGED";
+        else if(!m_runtime||state()!="running"||m_pointSource.needsResubscribe())
+            code="CONTROL_RUNTIME_NOT_CURRENT";
+        else{
+            auto &runtime=m_runtime->runtime();
+            const auto binding=m_pointSource.bindings().constFind(pointId);
+            const ChannelDefinition *channel=nullptr;
+            for(const auto &c:runtime.project().channels)if(c.id.value==channelId){channel=&c;break;}
+            if(!channel||channel->protocol!=ProtocolKind::Iec104||channel->role!=ChannelRole::Client
+                ||std::get<Iec104ClientConfig>(channel->config).commonAddress!=ca
+                ||binding==m_pointSource.bindings().cend()||!binding->enabled||binding->id.value!=bindingId
+                ||binding->channelId.value!=channelId||binding->mode!=BindingMode::DataInput)
+                code="CONTROL_BINDING_CHANGED";
+            else{
+                const auto stat=runtime.channelManager()->statistics({channelId});
+                const auto seen=m_pointSource.latest().constFind(pointId);
+                if(!stat||!stat.value().generation||stat.value().state!=ChannelState::Running
+                    ||seen==m_pointSource.latest().cend()||seen->propagation.originBindingId!=binding->id
+                    ||seen->propagation.originChannelId!=binding->channelId
+                    ||seen->propagation.originGeneration!=stat.value().generation)code="CONTROL_EVIDENCE_UNAVAILABLE";
+                else{
+                    const auto &sample=seen->current;
+                    const auto received=sample.receiveTimestamp.absoluteUtc;
+                    const auto age=received.msecsTo(QDateTime::currentDateTimeUtc());
+                    const auto &q=sample.quality;
+                    if(!received.isValid()||age<0||age>30000||q.validity!=Validity::Good
+                        ||q.oldData||q.failure||q.blocked||q.substituted||q.overflow||q.test)
+                        code="CONTROL_EVIDENCE_NOT_FRESH";
+                    else{
+                        ok=true;code="CONTROL_CONTEXT_VERIFIED";
+                        controlContext={{"channelId",channelId},{"pointId",pointId},{"bindingId",bindingId},
+                            {"channelGeneration",QString::number(stat.value().generation)},
+                            {"observationGeneration",QString::number(seen->propagation.originGeneration)},
+                            {"streamEpoch",m_journal.epoch()},{"observedAtUtc",received.toUTC().toString(Qt::ISODateWithMs)},
+                            {"executionSupported",false}}; // A read-only snapshot is never a grant.
+                    }
+                }
+            }
+        }
+    }
     else if (type=="readChannels" && fields(message,{"channelIds"}) && message.value("channelIds").isArray()) {
         const auto ids=message.value("channelIds").toArray(); QSet<QString> seen;
         ok=!ids.isEmpty() && ids.size()<=256;
@@ -259,6 +308,7 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
         response.insert("soeNext",QString::number(m_soeJournal.nextSequence()));
     }
     if (type=="readChannels") response.insert("channels",channels);
+    if (type=="controlPreflight") response.insert("controlContext",controlContext);
     if (type=="readPoints" || type=="readChanges" || type=="readSoe") {
         if (type!="readPoints") response.insert("points",points);
         const auto &journal=type=="readSoe"?m_soeJournal:m_journal;

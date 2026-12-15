@@ -20,6 +20,9 @@ bool sameRequest(const ControlRequest &request,const ControlActor &actor,const C
     return request.projectId==command.projectId&&request.commandId==command.commandId
         &&request.idempotencyKey==command.idempotencyKey&&request.targetId==command.target.targetId
         &&request.parameter==command.parameter&&request.configRevision==command.target.configRevision
+        &&(!request.expectedAction||*request.expectedAction==command.target.action)
+        &&(!request.expectedEngineeringUnit||(command.target.operation
+            &&*request.expectedEngineeringUnit==command.target.operation->unit))
         &&request.sourceGeneration==command.target.sourceGeneration&&request.deadlineUtc==command.deadlineUtc
         &&actor.actorId==command.actor.actorId&&actor.system==command.actor.system;
 }
@@ -159,7 +162,18 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
     if(!m_enabled)return "CONTROL_DISABLED";
     // The v2 execution/feedback capability is enabled only after the complete
     // typed Forward path has been assembled and negotiated. Never down-convert.
-    if(command.target.operation)return "CONTROL_DEVICE_OPERATIONS_UNAVAILABLE";
+    const bool forwardSetpoint=m_protocolPolicy==ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint
+        &&command.idempotencyKey.startsWith("f.")&&command.target.operation
+        &&command.target.executionMode=="protocol"&&!command.actor.system
+        &&command.target.action==ControlAction::Setpoint&&command.target.approvalRequired
+        &&command.target.parameterType==ControlParameterType::Decimal&&!command.target.operation->unit.isEmpty()
+        &&command.target.feedback&&command.target.feedback->parameterRelative
+        &&command.target.protocolControl&&command.target.protocolControl->encoding
+        &&command.target.protocolControl->encoding->typeId==50;
+    if(command.target.operation&&!forwardSetpoint)return "CONTROL_DEVICE_OPERATIONS_UNAVAILABLE";
+    if(forwardSetpoint&&!encodeControlWireValue(*command.target.protocolControl->encoding,
+            *command.target.operation,command.parameter.value))
+        return "CONTROL_PROTOCOL_UNSUPPORTED";
     if(command.archived)return "CONTROL_ARCHIVED";
     const auto checked=effectiveNow(nowUtc);
     if(!checked.isValid()||checked>=command.deadlineUtc)return "CONTROL_EXPIRED";
@@ -171,9 +185,12 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
         const bool policy=command.actor.system
             ? m_protocolPolicy==ProtocolExecutionPolicy::AutomaticScenes&&scene
             : (m_protocolPolicy==ProtocolExecutionPolicy::HumanDiscrete&&!scene)
-                ||m_protocolPolicy==ProtocolExecutionPolicy::HumanDiscreteAndScenes;
+                ||m_protocolPolicy==ProtocolExecutionPolicy::HumanDiscreteAndScenes
+                ||(m_protocolPolicy==ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint
+                    &&command.idempotencyKey.startsWith("f.")&&!scene);
         if(!policy||!command.target.protocolControl
-            ||command.target.action==ControlAction::Setpoint||command.target.parameterType!=ControlParameterType::None)
+            ||(!forwardSetpoint&&(command.target.action==ControlAction::Setpoint
+                ||command.target.parameterType!=ControlParameterType::None)))
             return "CONTROL_PROTOCOL_UNSUPPORTED";
     }else if(command.target.executionMode!="simulation")return "CONTROL_PROTOCOL_UNSUPPORTED";
     if(!allowed(command.actor,u"control.request",command,checked))return "CONTROL_FORBIDDEN";
@@ -220,7 +237,8 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
     if(!state||!state->nodeOnline||!state->sessionEpoch)return "CONTROL_NODE_OFFLINE";
     if(protocol){if(!state->supportsProtocol||(command.target.feedback&&!state->supportsProtocolFeedback)
             ||(command.idempotencyKey.startsWith("s.")&&!state->supportsProtocolScenes)
-            ||(command.actor.system&&!state->supportsAutomaticProtocol))return "CONTROL_PROTOCOL_UNSUPPORTED";}
+            ||(command.actor.system&&!state->supportsAutomaticProtocol)
+            ||(forwardSetpoint&&!state->supportsForwardFloatSetpoint))return "CONTROL_PROTOCOL_UNSUPPORTED";}
     else {
         if(!state->supportsSimulation)return "CONTROL_SIMULATION_UNSUPPORTED";
         if(command.actor.system&&!state->supportsAutomaticSimulation)return "CONTROL_AUTOMATIC_UNSUPPORTED";
@@ -302,7 +320,8 @@ ControlResult ControlService::request(const ControlRequest &request,const Contro
     if(!prior)return databaseFailure(prior.error());
     if(prior.value()) {
         if(!validateControlCommand(*prior.value()))return failure(ControlOutcome::Unavailable,"CONTROL_STORAGE_INVALID");
-        if(!sameRequest(request,actor,*prior.value()))return failure(ControlOutcome::Conflict,"CONTROL_IDEMPOTENCY_CONFLICT");
+        if(request.rejectReplay||!sameRequest(request,actor,*prior.value()))
+            return failure(ControlOutcome::Conflict,"CONTROL_IDEMPOTENCY_CONFLICT");
         if(!allowed(actor,u"control.read",*prior.value(),nowUtc))return failure(ControlOutcome::Forbidden,"CONTROL_FORBIDDEN");
         return {ControlOutcome::Success,{},*prior.value()};
     }
@@ -312,6 +331,17 @@ ControlResult ControlService::request(const ControlRequest &request,const Contro
     if(!target)return databaseFailure(target.error());
     if(!target.value()||!validateControlTarget(*target.value()))return failure(ControlOutcome::NotFound,"CONTROL_TARGET_NOT_FOUND");
     ControlCommand command;command.target=*target.value();
+    if(request.requireIndependentApproval&&!command.target.approvalRequired)
+        return failure(ControlOutcome::Forbidden,"CONTROL_GATEWAY_APPROVAL_POLICY_REQUIRED");
+    if(request.expectedAction&&command.target.action!=*request.expectedAction)
+        return failure(ControlOutcome::Conflict,"CONTROL_TARGET_ACTION_CONFLICT");
+    if(request.expectedEngineeringUnit&&(!command.target.operation
+        ||command.target.operation->unit!=*request.expectedEngineeringUnit))
+        return failure(ControlOutcome::Conflict,"CONTROL_TARGET_UNIT_CONFLICT");
+    if(command.target.operation&&command.target.action==ControlAction::Setpoint
+        &&m_protocolPolicy==ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint
+        &&(!request.expectedAction||!request.expectedEngineeringUnit||request.expectedEngineeringUnit->isEmpty()))
+        return failure(ControlOutcome::InvalidRequest,"CONTROL_SETPOINT_ROUTE_REQUIRED");
     if(command.target.configRevision!=request.configRevision||command.target.sourceGeneration!=request.sourceGeneration)
         return failure(ControlOutcome::Conflict,"CONTROL_TARGET_VERSION_CONFLICT");
     command.projectId=request.projectId;command.commandId=request.commandId;command.idempotencyKey=request.idempotencyKey;

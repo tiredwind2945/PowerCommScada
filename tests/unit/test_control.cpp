@@ -1,9 +1,13 @@
 #include "powercommscada/control/ControlService.h"
+#include "powercommscada/integration/forward/ForwardControlAdmission.h"
 #include "powercommscada/control/ProtocolControlAuthorization.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
 #include <QTest>
+#include <QTemporaryDir>
+#include "repositories/localcontrolrepository.h"
+#include "repositories/forwardcontrolroutestore.h"
 
 using namespace powercommscada;
 using namespace powercommscada::control;
@@ -146,6 +150,13 @@ realtime::PointPartitionBatch protocolFeedbackBatch(const Harness &h){
 class TestControl final:public QObject {
     Q_OBJECT
 private slots:
+    void forwardAdmissionUsesCommonControlService();
+    void authenticatedGatewayRequiresIndependentApproval();
+    void localRepositoryPersistsAndFencesUnknown();
+    void localRepositoryRequiresCurrentAuthorization();
+    void forwardRoutePublicationAndRollback();
+    void forwardSetpointRequiresExplicitCapabilityAndUnit();
+    void forwardAdmissionRejectsUnsafeRoutes();
     void protocolServiceDurablePhaseAuthorization();
     void protocolServiceAdmissionAndIntentFailures();
     void durableAuthorizationRejectsChangedRow_data();
@@ -191,6 +202,230 @@ private slots:
     void interruptedAndArchivedRecordsDoNotResume();
     void protocolTargetExplicitlyUnsupported();
 };
+namespace {
+using namespace powercommscada::integration::forward_;
+ForwardControlRoute forwardingRoute(){
+    return {"master-a","upstream-breaker",ControlAction::Open,"project-1","breaker-open","revision-1","7",true};
+}
+ForwardControlOperation forwardingOperation(){
+    return {"upstream-breaker",ControlAction::Open,"op-1",now.addSecs(120)};
+}
+std::optional<ForwardControlPeer> forwardingPeer(QStringView session){
+    if(session!=u"trusted-session")return {};
+    return ForwardControlPeer{"master-a",requester()};
+}
+}
+void TestControl::localRepositoryPersistsAndFencesUnknown(){
+    using PowerCommForwarder::Infrastructure::LocalControlRepository;
+    QTemporaryDir dir; QVERIFY(dir.isValid());
+    const auto file=dir.filePath("commands.sqlite");
+    auto published=targetSet();published.targets[0].approvalRequired=false;
+    int dispatches=0;
+    const ControlRuntimeState runtime{"revision-1","7",9,true,true,true,true};
+    const auto allowed=[](const ControlActor &,QStringView,const ControlTarget &,QStringView,const QDateTime &){return true;};
+    {
+        LocalControlRepository repository(file,published);
+        QVERIFY(repository.openAndRecover(now));
+        ControlService service(repository,allowed,[&](QStringView,const ControlTarget&){return runtime;},
+            [&](const ControlCommand&){++dispatches;return ControlDispatchOutcome::Sent;},true,[]{return now;});
+        auto first=service.request(request(),requester(),now);
+        QVERIFY2(first.succeeded(),qPrintable(first.reasonCode));
+        QCOMPARE(first.command->status,ControlStatus::Ready);
+        auto sent=service.dispatch(u"project-1",u"command-1",first.command->rowVersion,now.addSecs(1));
+        QVERIFY2(sent.succeeded(),qPrintable(sent.reasonCode));
+        QCOMPARE(sent.command->status,ControlStatus::Sent);
+        QCOMPARE(dispatches,1);
+        LocalControlRepository duplicate(file,published);
+        QVERIFY(!duplicate.openAndRecover(now));
+    }
+    LocalControlRepository recovered(file,published);
+    QVERIFY(recovered.openAndRecover(now.addSecs(2)));
+    const auto saved=recovered.findCommand(u"project-1",u"command-1");
+    QVERIFY(saved&&saved.value());
+    QCOMPARE(saved.value()->status,ControlStatus::ResultUnknown);
+    ControlService service(recovered,allowed,[&](QStringView,const ControlTarget&){return runtime;},
+        [&](const ControlCommand&){++dispatches;return ControlDispatchOutcome::Sent;},true,[]{return now;});
+    const auto repeated=service.request(request(),requester(),now.addSecs(3));
+    QVERIFY(repeated.succeeded());
+    QCOMPARE(repeated.command->status,ControlStatus::ResultUnknown);
+    auto retry=request(); retry.commandId="command-2"; retry.idempotencyKey="key-2";
+    QCOMPARE(service.request(retry,requester(),now.addSecs(4)).reasonCode,QStringLiteral("CONTROL_TARGET_BUSY"));
+    QVERIFY(!service.dispatch(u"project-1",u"command-1",saved.value()->rowVersion,now.addSecs(4)).succeeded());
+    QCOMPARE(dispatches,1);
+}
+void TestControl::localRepositoryRequiresCurrentAuthorization(){
+    using PowerCommForwarder::Infrastructure::LocalControlRepository;
+    QTemporaryDir dir; QVERIFY(dir.isValid());
+    LocalControlRepository repository(dir.filePath("commands.sqlite"),targetSet());
+    QVERIFY(repository.openAndRecover(now));
+    const ControlRuntimeState runtime{"revision-1","7",9,true,true,true,true};
+    int authorizations=0;
+    ControlService service(repository,[&](const ControlActor &,QStringView permission,const ControlTarget &,
+            QStringView,const QDateTime &){return permission!=u"control.request"||++authorizations==1;},
+        [&](QStringView,const ControlTarget&){return runtime;},
+        [](const ControlCommand&){return ControlDispatchOutcome::NotSent;},true,[]{return now;});
+    QCOMPARE(service.request(request(),requester(),now).outcome,ControlOutcome::Forbidden);
+    const auto untouched=repository.findCommand(u"project-1",u"command-1");
+    QVERIFY(untouched&&!untouched.value());
+}
+
+void TestControl::forwardSetpointRequiresExplicitCapabilityAndUnit(){
+    Harness h(true,ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint);prepareProtocolFeedback(h);
+    auto &set=h.repository.published;set.schemaVersion=2;
+    auto &target=set.targets[0];
+    target.action=ControlAction::Setpoint;target.parameterType=ControlParameterType::Decimal;
+    target.minimum="16";target.maximum="30";
+    target.operation=ControlOperation{"Temperature","degC","0.5",{},0};
+    target.protocolControl->encoding=ControlEncoding{50,"parameter","","1","0"};
+    target.feedback->predicate=ControlPredicate{"range","","0.1","0.1"};
+    target.feedback->parameterRelative=true;
+    h.feedbackRuntime->observation->value=18.0;
+    auto route=forwardingRoute();route.action=ControlAction::Setpoint;route.engineeringUnit="degC";
+    auto op=forwardingOperation();op.action=ControlAction::Setpoint;op.parameter={ControlParameterType::Decimal,"22.5"};
+    const auto submit=[&](const auto &candidate){
+        return ForwardControlAdmission(*h.service,{candidate},forwardingPeer,true).submit(u"trusted-session",op,now);
+    };
+    auto wrong=route;wrong.engineeringUnit="degF";
+    QCOMPARE(submit(wrong).reasonCode,QStringLiteral("CONTROL_TARGET_UNIT_CONFLICT"));
+    wrong.engineeringUnit.clear();
+    QCOMPARE(submit(wrong).reasonCode,QStringLiteral("FORWARD_CONTROL_UNIT_REQUIRED"));
+    QCOMPARE(submit(route).reasonCode,QStringLiteral("CONTROL_PROTOCOL_UNSUPPORTED"));
+    h.runtime.supportsForwardFloatSetpoint=true;
+    op.parameter.value="22.25";
+    QCOMPARE(submit(route).outcome,ControlOutcome::InvalidRequest);
+    op.parameter.value="31";
+    QCOMPARE(submit(route).outcome,ControlOutcome::InvalidRequest);
+    op.parameter.value="nan";
+    QCOMPARE(submit(route).outcome,ControlOutcome::InvalidRequest);
+    QCOMPARE(h.repository.writes,0);
+    op.parameter.value="22.5";
+    const auto accepted=submit(route);
+    QVERIFY2(accepted.succeeded(),qPrintable(accepted.reasonCode));
+    QCOMPARE(accepted.command->status,ControlStatus::AwaitingApproval);
+    QCOMPARE(h.dispatches,0);
+    op.parameter.value="23.0";
+    QCOMPARE(submit(route).reasonCode,QStringLiteral("CONTROL_IDEMPOTENCY_CONFLICT"));
+}
+
+void TestControl::forwardRoutePublicationAndRollback(){
+    using PowerCommForwarder::Infrastructure::ForwardControlRouteStore;
+    using Status=ForwardControlRouteStore::Status;
+    QTemporaryDir dir;QVERIFY(dir.isValid());
+    const auto file=dir.filePath("route-catalog.sqlite");
+    Harness h(true,ProtocolExecutionPolicy::HumanDiscrete);prepareProtocolFeedback(h);
+    auto targets=h.repository.published;
+    const auto canDraft=[](QStringView,const auto &,const auto &){return true;};
+    const auto canPublish=[](QStringView actor,QStringView project,const auto &,const auto &){
+        return actor==u"publisher"&&project==u"project-1";
+    };
+    const auto route=forwardingRoute();
+    const ForwardControlRouteStore::Entries entries{{route,1,11}};
+    QByteArray oldSha,exported;
+    {
+        ForwardControlRouteStore store(file,"project-1");
+        QVERIFY(store.open());
+        QCOMPARE(store.read(targets).generation,0);
+        const auto draft=store.saveDraft(entries,targets,0,{},canDraft);
+        QCOMPARE(draft.status,Status::Ok);
+        oldSha=draft.draftSha256;
+        QVERIFY(!oldSha.isEmpty());
+        QVERIFY(store.read(targets).published.isEmpty());
+        QCOMPARE(store.saveDraft(entries,targets,0,{},canDraft).status,Status::Conflict);
+        QCOMPARE(store.publish(targets,0,oldSha,u"editor",canPublish).status,Status::Forbidden);
+        auto changed=targets;changed.targets[0].sourceGeneration="8";
+        QCOMPARE(store.publish(changed,0,oldSha,u"publisher",canPublish).status,Status::Invalid);
+        const auto published=store.publish(targets,0,oldSha,u"publisher",canPublish);
+        QCOMPARE(published.status,Status::Ok);
+        QCOMPARE(published.generation,1);
+        QCOMPARE(published.published.size(),1);
+        const auto backup=store.exportPublished(targets);QVERIFY(backup);
+        exported=*backup;
+        QCOMPARE(store.publish(targets,0,oldSha,u"publisher",canPublish).status,Status::Conflict);
+        auto duplicate=entries;duplicate.append(entries.first());
+        QCOMPARE(store.saveDraft(duplicate,targets,1,{},canDraft).status,Status::Invalid);
+    }
+    ForwardControlRouteStore reopened(file,"project-1");
+    QVERIFY(reopened.open());
+    QCOMPARE(reopened.read(targets).published.size(),1);
+    const auto rollback=reopened.stageRollback(targets,1,{},canDraft);
+    QCOMPARE(rollback.status,Status::Ok);
+    QVERIFY(!rollback.draftSha256.isEmpty());
+    QCOMPARE(reopened.read(targets).published.size(),1); // Rollback draft is not live.
+    const auto published=reopened.publish(targets,1,rollback.draftSha256,u"publisher",canPublish);
+    QCOMPARE(published.status,Status::Ok);
+    QCOMPARE(published.generation,2);
+    QVERIFY(published.published.isEmpty());
+    auto corrupted=exported;corrupted.replace("breaker-open","breaker-other");
+    QCOMPARE(reopened.stageImport(corrupted,targets,2,{},canDraft).status,Status::Invalid);
+    const auto imported=reopened.stageImport(exported,targets,2,{},canDraft);
+    QCOMPARE(imported.status,Status::Ok);
+    QVERIFY(reopened.read(targets).published.isEmpty());
+    const auto restored=reopened.publish(targets,2,imported.draftSha256,u"publisher",canPublish);
+    QCOMPARE(restored.status,Status::Ok);
+    QCOMPARE(restored.generation,3);
+    QCOMPARE(restored.published.size(),1);
+}
+
+void TestControl::authenticatedGatewayRequiresIndependentApproval(){
+    Harness h;h.repository.published.targets.first().approvalRequired=false;
+    auto op=forwardingOperation();op.requireNewRequest=true;
+    ForwardControlAdmission ingress(*h.service,{forwardingRoute()},forwardingPeer,true);
+    QCOMPARE(ingress.submit(u"trusted-session",op,now).reasonCode,
+             QStringLiteral("CONTROL_GATEWAY_APPROVAL_POLICY_REQUIRED"));
+    QCOMPARE(h.repository.writes,0);
+    QCOMPARE(h.dispatches,0);
+}
+
+void TestControl::forwardAdmissionUsesCommonControlService(){
+    Harness h;
+    ForwardControlAdmission ingress(*h.service,{forwardingRoute()},forwardingPeer,true);
+    const auto first=ingress.submit(u"trusted-session",forwardingOperation(),now);
+    QVERIFY2(first.succeeded(),qPrintable(first.reasonCode));
+    QCOMPARE(first.command->status,ControlStatus::AwaitingApproval);
+    QCOMPARE(first.command->target.targetId,QStringLiteral("breaker-open"));
+    QCOMPARE(h.repository.writes,1);
+    QCOMPARE(h.dispatches,0);
+    const auto repeated=ingress.submit(u"trusted-session",forwardingOperation(),now);
+    QVERIFY(repeated.succeeded());
+    QCOMPARE(repeated.command->commandId,first.command->commandId);
+    QCOMPARE(h.repository.writes,1);
+    auto changed=forwardingOperation();changed.deadlineUtc=now.addSecs(99);
+    QCOMPARE(ingress.submit(u"trusted-session",changed,now).outcome,ControlOutcome::Conflict);
+    auto republished=forwardingRoute();republished.configRevision="revision-2";
+    ForwardControlAdmission nextRevision(*h.service,{republished},forwardingPeer,true);
+    QCOMPARE(nextRevision.submit(u"trusted-session",forwardingOperation(),now).reasonCode,
+             QStringLiteral("CONTROL_IDEMPOTENCY_CONFLICT"));
+    h.readAllowed=false;
+    QCOMPARE(ingress.submit(u"trusted-session",forwardingOperation(),now).outcome,ControlOutcome::Forbidden);
+    QCOMPARE(h.dispatches,0);
+}
+void TestControl::forwardAdmissionRejectsUnsafeRoutes(){
+    Harness h;auto route=forwardingRoute();auto op=forwardingOperation();
+    const auto submit=[&](QVector<ForwardControlRoute> routes,bool enabled=true,QStringView session=u"trusted-session"){
+        return ForwardControlAdmission(*h.service,std::move(routes),forwardingPeer,enabled).submit(session,op,now);
+    };
+    QCOMPARE(submit({route},false).outcome,ControlOutcome::Disabled);
+    QCOMPARE(submit({route},true,u"unknown").outcome,ControlOutcome::Forbidden);
+    QCOMPARE(submit({}).outcome,ControlOutcome::Forbidden);
+    QCOMPARE(submit({route,route}).outcome,ControlOutcome::Conflict);
+    auto wrong=route;wrong.upstreamId="master-b";
+    QCOMPARE(submit({wrong}).outcome,ControlOutcome::Forbidden);
+    wrong=route;wrong.enabled=false;
+    QCOMPARE(submit({wrong}).outcome,ControlOutcome::Forbidden);
+    wrong=route;wrong.configRevision="old-revision";
+    QCOMPARE(submit({wrong}).outcome,ControlOutcome::Conflict);
+    wrong=route;wrong.sourceGeneration="6";
+    QCOMPARE(submit({wrong}).outcome,ControlOutcome::Conflict);
+    wrong=route;wrong.action=op.action=ControlAction::Close;
+    QCOMPARE(submit({wrong}).reasonCode,QStringLiteral("CONTROL_TARGET_ACTION_CONFLICT"));
+    op.action=ControlAction::Setpoint;
+    QCOMPARE(submit({route}).outcome,ControlOutcome::Unsupported);
+    op=forwardingOperation();h.requesterAllowed=false;
+    QCOMPARE(submit({route}).outcome,ControlOutcome::Forbidden);
+    QCOMPARE(h.repository.writes,0);
+    QCOMPARE(h.dispatches,0);
+}
+
 void TestControl::typedExecutionRemainsUnavailable(){
     Harness h(true,ProtocolExecutionPolicy::HumanDiscrete);prepareProtocolFeedback(h);
     auto &t=h.repository.published.targets[0];t.action=ControlAction::Start;

@@ -17,7 +17,8 @@ struct ControlResult {
 };
 enum class ControlDispatchOutcome { NotSent, Sent, ResultUnknown };
 // Internal host policy, never accepted from an HTTP payload.
-enum class ProtocolExecutionPolicy { Disabled, HumanDiscrete, HumanDiscreteAndScenes, AutomaticScenes };
+enum class ProtocolExecutionPolicy { Disabled, HumanDiscrete, HumanDiscreteAndScenes, AutomaticScenes,
+    ForwardDiscreteAndFloatSetpoint };
 
 class ControlService final {
 public:

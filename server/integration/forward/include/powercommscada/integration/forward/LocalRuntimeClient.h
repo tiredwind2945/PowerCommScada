@@ -24,6 +24,7 @@ public:
         quint64 soeRetained=0, soeDropped=0, pointDropped=0, soeRejected=0;
         QString soeEpoch;
         quint64 soeFirst=0,soeNext=0;
+        QJsonObject controlContext;
     };
     explicit LocalRuntimeClient(QString path);
     bool connectToRuntime(QString *error);
@@ -37,6 +38,9 @@ public:
     Result readChanges(const QString &streamEpoch,quint64 afterSequence);
     Result readSoe(const QString &streamEpoch,quint64 afterSequence);
     Result readChannels(const QStringList &channelIds);
+    // A context proof for the current monitoring instance, never permission to send.
+    Result readControlPreflight(qint64 generation,QByteArrayView configSha256,
+        QStringView channelId,QStringView pointId,QStringView bindingId,quint16 commonAddress);
 private:
     Result request(QJsonObject body, int timeoutMs);
     Result readJournal(const QString &type,const QString &epoch,quint64 after);

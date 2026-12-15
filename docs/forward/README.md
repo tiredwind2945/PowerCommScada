@@ -6,6 +6,7 @@ Forward 负责采集、运行映射和转发，源码位于 [server/forward](../
 
 - [采集与转发](../modules/采集与转发.md)
 - [配置归属维护](configuration-authority.md)
+- [采集转发遥控、遥调实施计划](采集转发控制实施计划.md)
 - [本机服务 API](../../contracts/forward/local/v1/README.md)及[旧管理 API](../../contracts/forward/management/v1/README.md)
 - [受管协议](../../contracts/README.md)及 [Forward 迁入决定](../architecture/ADR-0003-单仓模块化与Forward迁移.md)
 

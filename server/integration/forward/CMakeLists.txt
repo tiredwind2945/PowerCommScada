@@ -79,3 +79,36 @@ add_library(powercommscada_forward_local_model STATIC
 target_include_directories(powercommscada_forward_local_model PUBLIC include)
 target_link_libraries(powercommscada_forward_local_model PUBLIC
     powercommscada_integration_forward powercommscada_project powercommforwarder_local_config powercomm_local_transport powercomm_pointtable Qt6::Core Qt6::Network)
+
+# Internal command admission is independently testable without an IEC listener.
+add_library(powercommscada_forward_control_admission STATIC
+    include/powercommscada/integration/forward/ForwardControlAdmission.h
+    src/ForwardControlAdmission.cpp
+    include/powercommscada/integration/forward/ForwardControlSession.h
+    src/ForwardControlSession.cpp)
+target_include_directories(powercommscada_forward_control_admission PUBLIC include)
+target_link_libraries(powercommscada_forward_control_admission PUBLIC powercommscada_control)
+
+# New external execution is an optional capability of the Framework source
+# checkout. Keep the locked/older deployment profile free of new API references.
+if(TARGET PowerComm::IEC104 AND EXISTS "${POWERCOMMFRAMEWORK_SOURCE_DIR}/core/include/powercomm/iec104/iec104server.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${POWERCOMMFRAMEWORK_SOURCE_DIR}/core/include/powercomm/iec104/iec104server.h")
+    file(STRINGS "${POWERCOMMFRAMEWORK_SOURCE_DIR}/core/include/powercomm/iec104/iec104server.h"
+        _external_control_api REGEX "^#define POWERCOMM_IEC104_EXTERNAL_SINGLE_COMMAND_V1 1$")
+    if(_external_control_api)
+        add_library(powercommscada_forward_iec104_control STATIC
+            include/powercommscada/integration/forward/ForwardIec104ControlBridge.h
+            src/ForwardIec104ControlBridge.cpp)
+        target_link_libraries(powercommscada_forward_iec104_control PUBLIC
+            powercommscada_forward_control_admission PowerComm::IEC104)
+    endif()
+endif()
+
+# Closed-by-default authenticated control ingress; never linked into a running
+# product until its production credential and policy owners are configured.
+add_library(powercommscada_forward_control_gateway STATIC
+    include/powercommscada/integration/forward/ForwardControlGateway.h
+    src/ForwardControlGateway.cpp)
+target_link_libraries(powercommscada_forward_control_gateway PUBLIC
+    powercommscada_forward_control_admission powercommscada_transport_qttlsframe)

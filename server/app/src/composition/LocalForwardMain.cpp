@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QCryptographicHash>
 #include "powercommscada/app/LocalForwardHttpApi.h"
+#include "powercommscada/app/LocalForwardControlHttpApi.h"
 #include "powercommscada/app/LocalForwardRealtimeApi.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/WebShellHttpApi.h"
@@ -74,6 +75,7 @@ int runLocalForwardMain(QCoreApplication &application) {
     SystemInfoHttpApi systemInfoApi(auth,systemInfo);
     const auto identity=instanceId.isEmpty()?"legacy-"+QString::fromLatin1(QCryptographicHash::hash(directory.toUtf8(),QCryptographicHash::Sha256).toHex()):instanceId;
     LocalForwardHttpApi localApi(auth,worker,policy,nullptr,identity);
+    LocalForwardControlHttpApi controlConfigApi(auth,worker,policy,commitGate);
     LocalForwardMcp mcp(worker,directory,identity,parser.value(origin));
     const bool mcpAvailable=mcp.start();
     if (!mcpAvailable) qWarning("local MCP listener unavailable");
@@ -124,6 +126,23 @@ int runLocalForwardMain(QCoreApplication &application) {
     route("GET","events",Action::Events);
     route("GET","channels",Action::Channels);
     route("GET","diagnostics",Action::Diagnostics);
+    using ControlAction=LocalForwardControlHttpApi::Action;
+    const auto controlRoute=[&](const QString &method,const QString &suffix,ControlAction action) {
+        http.addAsyncRoute(method,"/api/forward-local/v1/control-routes"+suffix,[&controlConfigApi,action](const auto &r){
+            return controlConfigApi.handle(r,action);
+        });
+    };
+    controlRoute("GET","",ControlAction::Read); controlRoute("POST","/draft",ControlAction::Stage);
+    controlRoute("POST","/publish",ControlAction::Publish); controlRoute("POST","/rollback",ControlAction::Rollback);
+    controlRoute("POST","/import",ControlAction::Import); controlRoute("GET","/backup",ControlAction::Backup);
+    const auto journalRoute=[&](const QString &method,const QString &suffix,ControlAction action) {
+        http.addAsyncRoute(method,"/api/forward-local/v1/control-journal"+suffix,[&controlConfigApi,action](const auto &r){
+            return controlConfigApi.handle(r,action);
+        });
+    };
+    journalRoute("GET","/backup",ControlAction::JournalBackup);
+    journalRoute("POST","/preview",ControlAction::JournalPreview);
+    journalRoute("POST","/recover",ControlAction::JournalRecover);
     http.addWebSocketRoute("/api/forward-local/v1/realtime",
         [&realtime](const auto &request) { return realtime.canAccept(request); },
         [&realtime](const auto &request,auto *peer) { realtime.accept(request,peer); });

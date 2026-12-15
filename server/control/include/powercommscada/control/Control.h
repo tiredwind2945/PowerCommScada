@@ -149,6 +149,10 @@ struct ControlRequest {
     QString sourceGeneration;
     QDateTime deadlineUtc;
     bool sceneValidated = false; // Internal only; never accepted from HTTP.
+    std::optional<ControlAction> expectedAction; // Internal ingress guard; not a client field.
+    std::optional<QString> expectedEngineeringUnit; // Published upstream route, never wire metadata.
+    bool rejectReplay = false; // Authenticated ingress requires a fresh durable operation.
+    bool requireIndependentApproval = false; // Gateway policy; never a wire flag.
 };
 
 struct ControlRuntimeState {
@@ -167,6 +171,7 @@ struct ControlRuntimeState {
     bool supportsProtocolFeedback = false; // Explicit protocol-feedback capability, never inferred from simulation.
     bool supportsProtocolScenes = false;
     bool supportsAutomaticProtocol = false;
+    bool supportsForwardFloatSetpoint = false; // Explicit host admission and downstream capability.
 };
 
 QString controlActionName(ControlAction value);

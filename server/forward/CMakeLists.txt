@@ -53,6 +53,18 @@ target_link_libraries(powercommforwarder_storage PUBLIC
     powercommforwarder_scada_protocol Qt6::Core Qt6::Sql
 )
 
+# Separate command journal for local control; no MySQL or protocol listener dependency.
+powercomm_forward_library(powercommscada_local_control_repository
+    infrastructure/repositories/localcontrolrepository.cpp
+    infrastructure/repositories/localcontrolrepository.h)
+target_link_libraries(powercommscada_local_control_repository PUBLIC powercommscada_control PRIVATE Qt6::Sql)
+powercomm_forward_library(powercommscada_control_route_store
+    infrastructure/repositories/forwardcontrolroutestore.cpp
+    infrastructure/repositories/forwardcontrolroutestore.h)
+target_link_libraries(powercommscada_control_route_store
+    PUBLIC powercommscada_forward_control_admission PRIVATE Qt6::Sql)
+
+
 # The local configuration repository owns SQLite connections and complete
 # configuration/audit transactions, independently of SCADA persistence modules.
 powercomm_forward_library(powercommforwarder_configuration_repository

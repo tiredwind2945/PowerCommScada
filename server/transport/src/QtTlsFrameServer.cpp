@@ -39,7 +39,7 @@ QtTlsFrameConnection::SendResult QtTlsFrameConnection::trySend(QByteArrayView pa
 {
     if (m_closed || payload.isEmpty() || payload.size() > MaximumFrameBytes)
         return SendResult::Invalid;
-    if (m_socket->bytesToWrite() + payload.size() + 4 > MaximumFrameBytes + 4)
+    if (m_socket->bytesToWrite() + payload.size() + 4 > m_sendQueueLimit)
         return SendResult::Backpressure;
     QByteArray frame(payload.size() + 4, Qt::Uninitialized);
     qToBigEndian<quint32>(quint32(payload.size()),
@@ -60,6 +60,15 @@ void QtTlsFrameConnection::setReceiveLimit(qsizetype limit)
     }
     m_receiveLimit = limit;
     m_socket->setReadBufferSize(limit + 4);
+}
+
+void QtTlsFrameConnection::setSendQueueLimit(qsizetype limit)
+{
+    if (limit < 5 || limit > MaximumFrameBytes + 4 || m_socket->bytesToWrite() > limit) {
+        close();
+        return;
+    }
+    m_sendQueueLimit = limit;
 }
 
 void QtTlsFrameConnection::close()

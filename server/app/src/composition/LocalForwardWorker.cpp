@@ -169,6 +169,21 @@ public:
         reply.draft = readDraft(id).draft;
         return reply;
     }
+    Reply controlRoutes(LocalForwardControlConfig::Action a,const QJsonObject &input,const QString &actor,
+                       const LocalForwardWorker::ControlCommitLease &lease){
+        using A=LocalForwardControlConfig::Action;
+        Reply out;
+        const bool mutation=a!=A::Read&&a!=A::Backup&&a!=A::JournalBackup;
+        const auto held=mutation&&lease?lease():std::shared_ptr<void>{};
+        if(mutation&&!held){out.controlHttpStatus=403;out.code="CONTROL_ROUTES_FORBIDDEN";return out;}
+        const auto acquisition=m_store->read();
+        if(!acquisition.ok()){out.code="CONTROL_ROUTES_UNAVAILABLE";return out;}
+        if(!m_controlConfig)m_controlConfig=std::make_unique<LocalForwardControlConfig>(m_directory);
+        const auto &snapshot=acquisition.snapshot;
+        const auto result=m_controlConfig->run(a,input,snapshot.generation,snapshot.sha256,snapshot.configuration,actor,
+            [&]{return bool(held);});
+        out.controlHttpStatus=result.status;out.code=result.code;out.catalog=result.body;return out;
+    }
     Reply read() {
         const auto value=m_store->read();
         return value.ok() ? Reply{Coordinator::Status::Ok,value.snapshot,{},"OK",{},false,{}}
@@ -361,6 +376,7 @@ public:
     }
 private:
     QString m_directory,m_socket;
+    std::unique_ptr<LocalForwardControlConfig> m_controlConfig;
     std::unique_ptr<Store> m_store;
     std::unique_ptr<Coordinator> m_coordinator;
     std::unique_ptr<QTimer> m_timer;
@@ -434,6 +450,12 @@ QFuture<Reply> LocalForwardWorker::discardDraft(QString id,qint64 base,QByteArra
 QFuture<Reply> LocalForwardWorker::publishDraft(QString id) { return submit([id=std::move(id)](Worker &w){return w.publishDraft(id);}); }
 QFuture<Reply> LocalForwardWorker::rebuild(QString id, qint64 generation) {
     return submit([id=std::move(id),generation](Worker &worker){return worker.rebuild(id,generation);});
+}
+QFuture<Reply> LocalForwardWorker::controlRoutes(LocalForwardControlConfig::Action a,QJsonObject input,QString actor,
+    ControlCommitLease lease){
+    return submit([a,input=std::move(input),actor=std::move(actor),lease=std::move(lease)](Worker&w){
+        return w.controlRoutes(a,input,actor,lease);
+    });
 }
 QFuture<Reply> LocalForwardWorker::read() { return submit([](Worker &w){return w.read();}); }
 QFuture<Reply> LocalForwardWorker::readDirectory(bool includeSourceFiles) { return submit([includeSourceFiles](Worker &w){return w.readDirectory(includeSourceFiles);}); }

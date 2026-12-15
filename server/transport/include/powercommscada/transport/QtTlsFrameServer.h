@@ -22,6 +22,7 @@ public:
     bool send(QByteArrayView payload);
     SendResult trySend(QByteArrayView payload);
     void setReceiveLimit(qsizetype limit);
+    void setSendQueueLimit(qsizetype limit);
     void close();
 
 signals:
@@ -37,6 +38,7 @@ private:
     QByteArray m_buffer;
     QByteArray m_peerCertificateSha256;
     qsizetype m_receiveLimit = 16 * 1024;
+    qsizetype m_sendQueueLimit = MaximumFrameBytes + 4;
     bool m_closed = false;
 };
 

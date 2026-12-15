@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/integration/forward/LocalForwardCoordinator.h"
+#include "powercommscada/app/LocalForwardControlConfig.h"
 #include "powercommscada/integration/forward/LocalForwardPointImport.h"
 #include <QFuture>
 #include <QObject>
@@ -34,12 +35,15 @@ public:
         QJsonObject pointFileCheck;
         QJsonObject reimportReport;
         QJsonArray drafts;
+        int controlHttpStatus=503;
     };
     LocalForwardWorker(QString dataDirectory, QString runtimeSocket);
     ~LocalForwardWorker();
     bool start(QString *error);
     void stop();
     QFuture<Reply> read();
+    using ControlCommitLease=std::function<std::shared_ptr<void>()>;
+    QFuture<Reply> controlRoutes(LocalForwardControlConfig::Action,QJsonObject,QString,ControlCommitLease);
     QFuture<Reply> mcpGrant(std::optional<bool> enabled = std::nullopt, QString actor = {});
     QFuture<Reply> mcpSnapshot(QString baseDraftId);
     QFuture<Reply> mcpReceipt(QString jobId);

@@ -45,6 +45,12 @@ constexpr std::array kPermissionKeys = {
     "point.edit", // Draft point definitions, individual role-history policy reuse and engineering published input/history-configuration reads.
     "forwarding.read",
     "forwarding.edit",
+    "forward.control.routes.read",
+    "forward.control.routes.edit", // Includes staging recovery/import; never enables the runtime.
+    "forward.control.routes.publish",
+    "forward.control.routes.export",
+    "forward.control.journal.export",
+    "forward.control.journal.recover",
     "forward.mcp.manage", // Grants or revokes the local draft-only MCP binding.
     "screen.edit", // Includes moving equipment-associated elements; keeps the same scene CAS and publication authorization.
     "rule.edit", // Includes individual alarm policy edits and same-template role reuse; publication remains separate.

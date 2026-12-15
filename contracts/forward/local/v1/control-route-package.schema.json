@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Forward local control route package v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "generation", "sha256", "routes"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "project": {"$ref": "#/$defs/id"},
+    "generation": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,18})$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "routes": {
+      "type": "array", "maxItems": 256,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["ca", "ioa", "project", "revision", "sourceGeneration", "enabled", "peer", "point", "target", "unit", "action"],
+        "properties": {
+          "ca": {"type": "integer", "minimum": 1, "maximum": 65535},
+          "ioa": {"type": "integer", "minimum": 1, "maximum": 16777215},
+          "project": {"$ref": "#/$defs/id"},
+          "revision": {"$ref": "#/$defs/id"},
+          "sourceGeneration": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
+          "enabled": {"type": "boolean"},
+          "peer": {"$ref": "#/$defs/id"},
+          "point": {"$ref": "#/$defs/id"},
+          "target": {"$ref": "#/$defs/id"},
+          "unit": {"type": "string", "maxLength": 32},
+          "action": {"enum": ["open", "close", "setpoint"]}
+        }
+      }
+    }
+  },
+  "$defs": { "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"} }
+}

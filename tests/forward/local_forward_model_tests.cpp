@@ -349,11 +349,15 @@ private slots:
         QTcpServer sourceProbe, targetProbe;
         QVERIFY(sourceProbe.listen(QHostAddress::LocalHost,0)); QVERIFY(targetProbe.listen(QHostAddress::LocalHost,0));
         const auto sourcePort = sourceProbe.serverPort(), targetPort = targetProbe.serverPort();
-        // Keep the dummy source listener open so the test cannot connect to an
-        // unrelated service if an ephemeral port is reused.
-        targetProbe.close();
+        sourceProbe.close();targetProbe.close();
+        PowerComm::Iec104::Iec104Server device;
+        device.setPointValue(1,1,true,0);
+        device.start("127.0.0.1",sourcePort);
+        QTRY_VERIFY(device.isRunning());
         auto testConfig = config(); auto channels = testConfig["channels"].toArray(); auto channel = channels[0].toObject();
         channel["port"] = sourcePort; channels[0] = channel; testConfig["channels"] = channels;
+        auto configuredPoints=testConfig["points"].toArray();auto configuredPoint=configuredPoints[0].toObject();
+        configuredPoint["typeId"]=1;configuredPoints[0]=configuredPoint;testConfig["points"]=configuredPoints;
         auto destinations = testConfig["destinations"].toArray(); auto destination = destinations[0].toObject();
         destination["port"] = targetPort; destinations[0] = destination; testConfig["destinations"] = destinations;
         const auto built = buildLocalForwardRuntimeModel(testConfig); QVERIFY2(built.ok(),qPrintable(built.error));
@@ -371,11 +375,43 @@ private slots:
         result = request(connection,responses,{{"type","activate"},{"generation","1"},{"configSha256",QString::fromLatin1(configHash)}});
         QVERIFY2(result.value("ok").toBool(),qPrintable(QString::fromUtf8(QJsonDocument(result).toJson())));
         QCOMPARE(result.value("generation"),QJsonValue("1"));
-        result = request(connection,responses,{{"type","stop"}}); QVERIFY(result.value("ok").toBool());
-        QElapsedTimer timer; timer.start();
-        do { QTest::qWait(10); result = request(connection,responses,{{"type","status"}}); }
-        while (result.value("state") != "stopped" && timer.elapsed() < 5000);
-        QCOMPARE(result.value("state"),QJsonValue("stopped"));
+        const auto binding=QStringLiteral("local-input-")+QString::fromLatin1(
+            QCryptographicHash::hash("p1",QCryptographicHash::Sha256).toHex().left(40));
+        QJsonObject proof{{"type","controlPreflight"},{"generation","1"},{"configSha256",QString::fromLatin1(configHash)},
+            {"channelId","c1"},{"pointId","p1"},{"bindingId",binding},{"commonAddress",1}};
+        auto wrong=proof;wrong["generation"]="2";
+        QCOMPARE(request(connection,responses,wrong)["code"],QJsonValue("CONTROL_REVISION_CHANGED"));
+        QTRY_COMPARE_WITH_TIMEOUT(request(connection,responses,proof)["code"],QJsonValue("CONTROL_CONTEXT_VERIFIED"),7000);
+        const auto status=request(connection,responses,proof)["controlContext"].toObject();
+        QCOMPARE(status["executionSupported"],QJsonValue(false));
+        QCOMPARE(status["bindingId"],QJsonValue(binding));
+        QVERIFY(!status["channelGeneration"].toString().isEmpty());
+        QCOMPARE(status["observationGeneration"],status["channelGeneration"]);
+        wrong=proof;wrong["bindingId"]="wrong";
+        QCOMPARE(request(connection,responses,wrong)["code"],QJsonValue("CONTROL_BINDING_CHANGED"));
+        connection.close();
+        // The public blocking client belongs to a different thread from the
+        // server. This exercises its correlation and shape checks on the wire.
+        using Client=powercommscada::integration::forward_::LocalRuntimeClient;
+        Client::Result observed,mismatch,stopped;
+        auto owner=std::unique_ptr<QThread>(QThread::create([&]{
+            Client client(dir.filePath("runtime.sock"));QString socketError;
+            if(!client.connectToRuntime(&socketError))return;
+            observed=client.readControlPreflight(1,configHash,u"c1",u"p1",binding,1);
+            mismatch=client.readControlPreflight(2,configHash,u"c1",u"p1",binding,1);
+            stopped=client.stop();
+        }));
+        owner->start();
+        QElapsedTimer completed;completed.start();
+        while(!owner->isFinished()&&completed.elapsed()<5000)QTest::qWait(5);
+        if(!owner->isFinished())service.shutdown();
+        owner->wait();
+        QVERIFY2(observed.ok,qPrintable(observed.code));
+        QCOMPARE(observed.controlContext["executionSupported"],QJsonValue(false));
+        QCOMPARE(observed.controlContext["channelGeneration"],observed.controlContext["observationGeneration"]);
+        QVERIFY(!mismatch.ok&&!mismatch.unknown);
+        QCOMPARE(mismatch.code,QStringLiteral("CONTROL_REVISION_CHANGED"));
+        QVERIFY2(stopped.ok,qPrintable(stopped.code));
         service.shutdown();
     }
     void forwardProcessRestartsWithNoPersistedRuntimeState() {

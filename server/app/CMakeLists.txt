@@ -128,13 +128,15 @@ target_include_directories(powercommscada_app PUBLIC include PRIVATE src)
 # Forward-only configuration work owns its SQLite connection and blocking local
 # runtime client on one dedicated worker thread.
 add_library(powercommscada_local_forward_worker STATIC
-    include/powercommscada/app/LocalForwardWorker.h src/composition/LocalForwardWorker.cpp)
+    include/powercommscada/app/LocalForwardWorker.h src/composition/LocalForwardWorker.cpp
+    include/powercommscada/app/LocalForwardControlConfig.h src/composition/LocalForwardControlConfig.cpp)
 target_include_directories(powercommscada_local_forward_worker PUBLIC include)
-target_link_libraries(powercommscada_local_forward_worker PUBLIC powercommscada_forward_local_model Qt6::Core)
+target_link_libraries(powercommscada_local_forward_worker PUBLIC powercommscada_forward_local_model PRIVATE powercommscada_control_route_store powercommscada_local_control_repository Qt6::Core)
 target_sources(powercommscada_app PRIVATE
     include/powercommscada/app/InstanceMain.h src/composition/InstanceMain.cpp
     include/powercommscada/app/InstanceConfigurationStore.h src/runtime/InstanceConfigurationStore.cpp
     include/powercommscada/app/LocalForwardHttpApi.h src/http/LocalForwardHttpApi.cpp
+    include/powercommscada/app/LocalForwardControlHttpApi.h src/http/LocalForwardControlHttpApi.cpp
     include/powercommscada/app/LocalForwardRealtimeApi.h src/http/LocalForwardRealtimeApi.cpp
     include/powercommscada/app/LocalForwardMain.h src/composition/LocalForwardMain.cpp
     src/mcp/LocalForwardMcp.h src/mcp/LocalForwardMcp.cpp
@@ -243,3 +245,10 @@ target_sources(powercommscada_app PRIVATE src/composition/CalculationComposition
 
 target_sources(powercommscada_app PRIVATE src/http/ReportHttpApi.cpp)
 target_link_libraries(powercommscada_app PUBLIC powercommscada_report)
+
+# Isolated downlink composition. Does not arm the shipping forward-local entry.
+add_library(powercommscada_local_forward_downlink STATIC
+    include/powercommscada/app/LocalForwardDownlink.h src/runtime/LocalForwardDownlink.cpp)
+target_include_directories(powercommscada_local_forward_downlink PUBLIC include)
+target_link_libraries(powercommscada_local_forward_downlink PUBLIC
+    powercommscada_control powercommforwarder_scada)

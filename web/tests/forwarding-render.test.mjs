@@ -54,6 +54,13 @@ test('central uses the shared forwarding editor and retains the detailed configu
   assert.match(markup, /详细转发配置/);
   assert.doesNotMatch(markup, /中心转发配置/);
 });
+test('only a local forward workspace exposes the control route configuration entry', () => {
+  const view=business=>render(ForwardingEditor,{context:{business,localForward:business==='forward',visible:true,
+    editable:true,projectId:'local-project',revisionId:'local-config',actorUserId:'tester'}});
+  assert.match(view('forward'),/>控制路由<\/button>/);
+  assert.doesNotMatch(view('central'),/>控制路由</);
+  assert.doesNotMatch(view('auxiliary'),/>控制路由</);
+});
 test('central compact view retains forwarding errors and publication warning', () => {
   const markup = render(SimpleForwarding, {...simpleProps, context: {business: 'central', revisionId: 'draft-1'}, message: '采集点读取失败', errors: ['输出地址冲突']});
   assert.match(markup, /sf-page--central/);

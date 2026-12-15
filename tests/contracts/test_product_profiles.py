@@ -82,8 +82,12 @@ def check(build: Path, source: Path, configuration: str = "") -> None:
             "history", "control", "rules", "screens", "diagnostics", "persistence")}
         for target in targets.values():
             forward = target["name"].startswith("powercommforwarder")
-            owner = json.loads((reply / target["jsonFile"]).read_text()).get("paths", {}).get("source", "")
-            common = owner.replace("\\", "/").startswith("server/") and (
+            owner = json.loads((reply / target["jsonFile"]).read_text()).get("paths", {}).get("source", "").replace("\\", "/")
+            # Integration test executables may deliberately link both products' internals.
+            # Keep traversing every dependency of shipping targets, not test-only roots.
+            if owner == "tests" or owner.startswith("tests/"):
+                continue
+            common = owner.startswith("server/") and (
                 target["name"] in shared or target["name"].startswith((
                     "powercommscada_persistence_", "powercommscada_integration_")))
             if not forward and not common:

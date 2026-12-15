@@ -333,3 +333,38 @@ add_executable(powercommscada_integration_mysql_statistics test_mysql_statistics
 target_link_libraries(powercommscada_integration_mysql_statistics PRIVATE powercommscada_persistence_mysql powercommscada_statistics Qt6::Sql Qt6::Test)
 add_test(NAME powercommscada_integration_mysql_statistics COMMAND powercommscada_integration_mysql_statistics)
 set_tests_properties(powercommscada_integration_mysql_statistics PROPERTIES TIMEOUT 180 LABELS "integration;mysql;statistics")
+
+# Opt-in external IEC 104 capability in the development Framework checkout.
+if(TARGET powercommscada_forward_iec104_control)
+    add_executable(powercommscada_forward_control_loopback test_forward_control_loopback.cpp)
+    target_link_libraries(powercommscada_forward_control_loopback PRIVATE
+        powercommscada_forward_iec104_control powercommscada_local_control_repository powercommscada_control_route_store Qt6::Test)
+    add_test(NAME powercommscada_forward_control_loopback COMMAND powercommscada_forward_control_loopback)
+    set_tests_properties(powercommscada_forward_control_loopback PROPERTIES TIMEOUT 25 LABELS "control;loopback")
+endif()
+
+add_executable(powercommscada_forward_control_gateway_test test_forward_control_gateway.cpp)
+target_link_libraries(powercommscada_forward_control_gateway_test PRIVATE
+    powercommscada_forward_control_gateway powercommscada_local_control_repository powercommscada_local_forward_downlink powercommscada_control_route_store powercommforwarder_runtime Qt6::Test)
+add_test(NAME powercommscada_forward_control_gateway_test COMMAND powercommscada_forward_control_gateway_test)
+set_tests_properties(powercommscada_forward_control_gateway_test PROPERTIES TIMEOUT 30 LABELS "control;loopback;tls")
+
+add_executable(powercommscada_local_control_recovery_test test_local_control_recovery.cpp)
+target_link_libraries(powercommscada_local_control_recovery_test PRIVATE
+    powercommscada_local_control_repository Qt6::Test Qt6::Sql)
+add_test(NAME powercommscada_local_control_recovery_test COMMAND powercommscada_local_control_recovery_test)
+set_tests_properties(powercommscada_local_control_recovery_test PROPERTIES TIMEOUT 30 LABELS "control;recovery")
+
+add_executable(powercommscada_local_forward_control_administration_test test_local_forward_control_administration.cpp)
+target_link_libraries(powercommscada_local_forward_control_administration_test PRIVATE
+    powercommscada_app powercommscada_local_forward_worker powercommscada_local_forward_identity
+    powercommscada_control powercommscada_local_control_repository powercommforwarder_local_config Qt6::Test)
+add_test(NAME powercommscada_local_forward_control_administration_test COMMAND powercommscada_local_forward_control_administration_test)
+set_tests_properties(powercommscada_local_forward_control_administration_test PROPERTIES TIMEOUT 30 LABELS "control;configuration")
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME powercommscada_forward_control_administration_entry
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/acceptance/test_forward_control_administration_entry.py"
+            --binary "$<TARGET_FILE:powercommscada-server>")
+    set_tests_properties(powercommscada_forward_control_administration_entry PROPERTIES TIMEOUT 25 LABELS "control;configuration;loopback")
+endif()
