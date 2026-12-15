@@ -1,0 +1,45 @@
+# Local Forward control ingress (loopback commissioning only)
+
+The normal Local Forward process does not expose this ingress. The explicit Unix
+instance option `--isolated-forward-control` selects the installed SCADA Server's
+private runtime composition. It owns the same `runtime.sock` and reuses the same
+acquisition runtime. Do not run it alongside the default runtime on that socket.
+
+The instance directory and files must be owned by the service user without group
+or other access. No private configuration or certificates should be committed.
+A private `control-ingress.json` accepts exactly these fields:
+
+| Field | Value |
+|---|---|
+| `schemaVersion` | 1 |
+| `mode` | `isolated-loopback` |
+| `port` | TCP port on IPv4 localhost only |
+| `forwardGeneration`, `forwardSha256` | Current acquisition generation (decimal string), exact digest |
+| `routeGeneration` | Exact published control route generation (decimal string) |
+| `peer` | Stable upstream identity in enabled route rows |
+| `requester`, `reviewer` | Each contains only `id` and a lower-case SHA-256 certificate fingerprint `sha256`. Both identities and both certificates must differ. |
+
+The same directory holds `control-target-catalog.json`, the published routes
+database, and `control-server.pem`, `control-server-key.pem` and `control-ca.pem`.
+No remote, DNS, or plaintext control listener/target is added. Missing or invalid
+configuration leaves acquisition running without a control listener. Changing the
+enrollment, catalog or published route generation invalidates the armed snapshot.
+Stopping the runtime closes the listener and abandons in-flight operations without
+retry. This is not a field operating procedure.
+
+Request certificates use the [control request schema](control-gateway-request.schema.json)
+and can never approve. The separate reviewer certificate can use the same
+length-prefixed JSON TLS transport with its own sequence starting at `"1"`:
+
+- `{schemaVersion,sequence,stage:"review"}`: replies with `result:"ok"` and
+  `pending` containing the unexpired pending review records among the most recent
+  commands. Each contains the exact command ID, row version, requester, target,
+  point, equipment, action, value, unit and deadline.
+- `{schemaVersion,sequence,stage:"approve",commandId,rowVersion}`: replies
+  `result:"approved"` only if the exact command transitioned to ready after
+  all current checks. It does not send the command. Unsuccessful checks return
+  `"rejected"`; invalid role or frame closes the connection.
+
+Both request and review sequences are strictly increasing canonical decimal
+strings. The approval references the reviewed row version, not a point/address
+or a reusable permit. Protocol completion remains separate from value readback.

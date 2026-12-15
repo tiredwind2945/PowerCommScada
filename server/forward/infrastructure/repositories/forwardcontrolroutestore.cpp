@@ -98,7 +98,7 @@ struct ForwardControlRouteStore::Impl{
     QSqlDatabase db;
     QThread *owner=QThread::currentThread();
     std::unique_ptr<QLockFile> lock;
-    bool ready=false;
+    bool ready=false, readOnly=false;
     struct State{qint64 generation;QByteArray live,previous,draft,digest;};
     bool exec(const QString &sql,const QVariantList &args={},bool one=false){
         QSqlQuery q(db);
@@ -127,7 +127,7 @@ struct ForwardControlRouteStore::Impl{
         return s;
     }
     bool replace(const State &next,const State &expected,QStringView actor={}){
-        if(!db.transaction())return false;
+        if(readOnly||!db.transaction())return false;
         if(!exec("UPDATE control_route_state SET generation=?,live=?,previous=?,draft=COALESCE(?,X''),sha=COALESCE(?,X'') "
             "WHERE id=1 AND generation=? AND sha=COALESCE(?,X'')",
             {next.generation,next.live,next.previous,next.draft,next.digest,expected.generation,expected.digest},true)){
@@ -188,6 +188,25 @@ bool ForwardControlRouteStore::open(){
     q.finish();d->ready=true;
     if(!d->state()){d->ready=false;return false;}
     return true;
+}
+bool ForwardControlRouteStore::openReadOnly(){
+    const QFileInfo f(d->path);
+    if(d->owner!=QThread::currentThread()||d->db.isValid()||!f.isAbsolute()||f.isSymLink()
+        ||!f.isFile()||f.size()>4*1024*1024||!isControlIdentifier(d->project))return false;
+    d->readOnly=true;
+    d->name="forward-routes-reader-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+    d->db=QSqlDatabase::addDatabase("QSQLITE",d->name);
+    d->db.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=0");
+    d->db.setDatabaseName(d->path);
+    if(!d->db.open()||!d->exec("PRAGMA query_only=ON"))return false;
+    const auto check=[&](const QString &sql,const QVariant &expected){
+        QSqlQuery q(d->db);
+        return q.exec(sql)&&q.next()&&q.value(0)==expected;
+    };
+    d->ready=check("PRAGMA user_version",1)&&check("PRAGMA application_id",AppId)
+        &&check("SELECT project FROM control_route_state WHERE id=1",d->project);
+    if(d->ready&&!d->state())d->ready=false;
+    return d->ready;
 }
 ForwardControlRouteStore::Result ForwardControlRouteStore::read(const Targets &targets){
     const auto s=d->state();

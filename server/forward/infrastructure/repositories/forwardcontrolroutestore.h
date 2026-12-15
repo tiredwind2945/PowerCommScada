@@ -33,6 +33,7 @@ public:
     ForwardControlRouteStore(QString absolutePath,QString project);
     ~ForwardControlRouteStore();
     bool open();
+    bool openReadOnly();
     static std::optional<Entries> decodeRows(const QJsonArray &);
     static QJsonArray encodeRows(const Entries &);
     Result read(const Targets &currentTargets);

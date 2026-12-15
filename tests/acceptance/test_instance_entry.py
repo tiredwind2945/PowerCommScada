@@ -85,6 +85,15 @@ class InstanceEntryTests(unittest.TestCase):
         self.assertFalse((self.directory/'mysql').exists())
         self.assertFalse((self.directory/'mysql-control').exists())
 
+    @unittest.skipUnless(os.name == 'posix', 'Requires a private Unix runtime socket')
+    def test_explicit_isolated_control_runtime_stays_disarmed_without_enrollment(self):
+        self.command.append('--isolated-forward-control')
+        self.start()
+        self.assertTrue((self.directory/'runtime.sock').is_socket())
+        self.assertFalse((self.directory/'control-journal.sqlite').exists())
+        self.assertFalse((self.directory/'control-node.sqlite').exists())
+        self.assertEqual(self.request('GET','/api/v1/health')[0],200)
+
     def test_web_has_no_initialization_reselection_or_retry_mutation(self):
         self.start()
         for path in ('/api/v1/instance/business','/api/v1/instance/start','/api/v1/web/business','/api/v1/web/business/reselect'):

@@ -252,3 +252,8 @@ add_library(powercommscada_local_forward_downlink STATIC
 target_include_directories(powercommscada_local_forward_downlink PUBLIC include)
 target_link_libraries(powercommscada_local_forward_downlink PUBLIC
     powercommscada_control powercommforwarder_scada)
+
+target_sources(powercommscada-server PRIVATE src/composition/LocalForwardControlRuntime.cpp)
+target_link_libraries(powercommscada-server PRIVATE
+    powercommscada_local_forward_downlink powercommscada_forward_control_gateway
+    powercommscada_control_route_store powercommscada_local_control_repository powercommforwarder_transport)

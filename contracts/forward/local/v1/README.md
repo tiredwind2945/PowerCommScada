@@ -68,3 +68,5 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 回应中的 `accepted` 是预置或撤销被受理，`pending` 是等待执行结果；只有经过核对的下行执行结果
 才能生成 `protocol-accepted`，它不代表独立的现场实际值已验证。结果未知不回成功，也不会自动重发。
 该入口只绑定本机回环，不透明转发明文 104，也没有生产启动或审批接口。
+
+The separate [loopback control runtime ingress](control-runtime-ingress.md) is opt-in; route publication alone never arms it.

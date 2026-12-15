@@ -77,7 +77,7 @@ void LocalRuntimeService::resetPointStream() {
     m_journal.reset();
 }
 bool LocalRuntimeService::listen(const QString &path, QString *error) { return m_listener.listen(path,error); }
-void LocalRuntimeService::shutdown() { m_listener.close(); m_transfer.reset(); m_candidate.reset(); if (m_runtime) m_runtime->stop(); }
+void LocalRuntimeService::shutdown() { m_listener.close(); m_transfer.reset(); m_candidate.reset(); m_activationOwner.reset(); if (m_runtime) m_runtime->stop(); }
 QString LocalRuntimeService::state() const {
     if (!m_runtime) return "stopped";
     if (m_outputFailure) return "error";
@@ -221,6 +221,7 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
             else code = "MODEL_INVALID";
         }
     } else if (type == "stop" && fields(message,{})) {
+        m_activationOwner.reset();
         if (!m_runtime) ok = true;
         else ok = bool(m_runtime->stop());
         if (ok) m_outputFailure = false;
@@ -229,6 +230,7 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
         const auto gen = generation(message.value("generation"));
         if (m_candidate && gen == m_candidate->generation && message.value("configSha256").toString().toLatin1() == m_candidate->configurationSha256
             && state() == "stopped") {
+            m_activationOwner.reset();
             // Local channels must not wait for another device's interrogation.
             auto next = std::make_unique<ForwardRuntimeHost>(false); const auto loaded = next->load(m_candidate->model);
             if (loaded) {
@@ -260,8 +262,10 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
                         m_outputFailure=true;
                         m_lastError=snapshot.error.message.left(512);
                         QTimer::singleShot(0,this,[this,current,gen] {
-                            if (m_runtime.get()==current && m_activeGeneration==gen && m_outputFailure)
+                            if (m_runtime.get()==current && m_activeGeneration==gen && m_outputFailure) {
+                                m_activationOwner.reset();
                                 (void)current->stop();
+                            }
                         });
                         return;
                     }
@@ -289,6 +293,10 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
                 m_candidate.reset();
                 if (m_runtime->runtime().project().channels.isEmpty()) ok = true;
                 else { const auto started = m_runtime->start(); ok = bool(started); if (!started) m_lastError = started.error().message.left(512); }
+                if(ok&&m_activationHook){
+                    try { m_activationOwner=m_activationHook(m_runtime->runtime(),gen,m_activeHash.toLatin1()); }
+                    catch (...) { qWarning("local runtime activation extension unavailable"); }
+                }
                 code = ok ? "OK" : "START_FAILED";
                 }
             } else code = "MODEL_INVALID";

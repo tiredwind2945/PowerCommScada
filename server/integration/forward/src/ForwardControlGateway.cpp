@@ -1,6 +1,7 @@
 #include "powercommscada/integration/forward/ForwardControlGateway.h"
 
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QUuid>
 #include <limits>
 #include <utility>
@@ -27,8 +28,8 @@ bool scoped(QStringView project,const QVector<ForwardControlRoute> &routes){
 }
 }
 ForwardControlGateway::ForwardControlGateway(QString project,QVector<ForwardControlRoute> routes,
-    control::ControlService &service,control::IControlRepository &repository,CredentialLookup lookup,bool enabled)
-    : m_project(std::move(project)),m_lookup(std::move(lookup)),m_enabled(enabled&&scoped(m_project,routes)),
+    control::ControlService &service,control::IControlRepository &repository,CredentialLookup lookup,bool enabled,ReviewerLookup review)
+    : m_review(std::move(review)),m_service(service),m_repository(repository),m_project(std::move(project)),m_lookup(std::move(lookup)),m_enabled(enabled&&scoped(m_project,routes)),
       m_admission(service,std::move(routes),[this](QStringView handle){return peer(handle);},m_enabled),
       m_session(m_admission,service,repository)
 {
@@ -74,7 +75,7 @@ std::optional<ForwardControlPeer> ForwardControlGateway::peer(QStringView handle
 }
 void ForwardControlGateway::connected(QtTlsFrameConnection *connection){
     const auto identity=credential(connection->peerCertificateSha256());
-    if(!identity){connection->close();return;}
+    if(!identity){connectReviewer(connection);return;}
     // One live authenticated transport per exact gateway identity. A new
     // transport never inherits a previous selection or execution token.
     for(const auto &client:m_clients)
@@ -85,6 +86,65 @@ void ForwardControlGateway::connected(QtTlsFrameConnection *connection){
     connection->setSendQueueLimit(16*1024);
     connect(connection,&QtTlsFrameConnection::disconnected,this,[this,handle]{forget(handle);});
     connect(connection,&QtTlsFrameConnection::frameReceived,this,[this,handle](const QByteArray &p){receive(handle,p);});
+}
+void ForwardControlGateway::connectReviewer(QtTlsFrameConnection *connection){
+    const auto lookup=[this,connection]()->std::optional<control::ControlActor>{
+        if(!m_enabled||!m_review)return {};
+        try{
+            const auto actor=m_review(connection->peerCertificateSha256());
+            if(actor&&!actor->system&&control::isControlIdentifier(actor->actorId)
+                &&!actor->sessionId.isEmpty()&&actor->authzVersion)return actor;
+        }catch(...){}
+        return {};
+    };
+    const auto admitted=lookup();
+    if(!admitted){connection->close();return;}
+    connection->setReceiveLimit(GatewayFrameLimit);
+    connection->setSendQueueLimit(16*1024);
+    connect(connection,&QtTlsFrameConnection::frameReceived,this,
+        [this,connection,lookup,admitted,sequence=quint32(0)](const QByteArray &bytes) mutable {
+        const auto actor=lookup();
+        if(!actor||actor->actorId!=admitted->actorId||actor->sessionId!=admitted->sessionId
+            ||actor->authzVersion!=admitted->authzVersion){connection->close();return;}
+        const auto frame=QJsonDocument::fromJson(bytes).object();
+        const auto stage=frame["stage"].toString(), id=frame["commandId"].toString();
+        if(sequence==std::numeric_limits<quint32>::max()||frame["schemaVersion"]!=1
+            ||frame["sequence"]!=QString::number(sequence+1)){
+            connection->close();return;
+        }
+        QJsonObject response{{"schemaVersion",1},{"sequence",QString::number(++sequence)},
+            {"stage",stage},{"result","rejected"}};
+        const auto now=QDateTime::currentDateTimeUtc();
+        const auto pending=[&](const control::ControlCommand &c){
+            return !c.archived&&c.status==ControlStatus::AwaitingApproval&&c.deadlineUtc>now
+                &&c.actor.actorId!=actor->actorId&&c.idempotencyKey.startsWith("f.")
+                &&c.target.approvalRequired;
+        };
+        if(stage=="review"&&frame.size()==3){
+            QJsonArray choices;
+            const auto commands=m_repository.listCommands(m_project,12);
+            if(commands){
+                for(const auto &c:commands.value())if(pending(c))
+                    choices.append(QJsonObject{{"commandId",c.commandId},{"rowVersion",QString::number(c.rowVersion)},
+                        {"requestedBy",c.actor.actorId},{"targetId",c.target.targetId},{"pointId",c.target.pointId},
+                        {"equipmentId",c.target.equipmentId},{"action",control::controlActionName(c.target.action)},
+                        {"value",c.parameter.value},{"unit",c.target.operation?c.target.operation->unit:QString()},
+                        {"deadlineUtc",c.deadlineUtc.toString(Qt::ISODateWithMs)}});
+                response["result"]="ok";response["pending"]=choices;
+            }
+        }else if(stage=="approve"&&frame.size()==5&&control::isControlIdentifier(id)){
+            bool valid=false;
+            const auto version=frame["rowVersion"].toString().toULongLong(&valid);
+            const auto found=m_repository.findCommand(m_project,id);
+            if(valid&&version&&frame["rowVersion"]==QString::number(version)&&found&&found.value()
+                &&pending(*found.value())){
+                const auto approved=m_service.approve(m_project,id,version,*actor,now);
+                if(approved.succeeded()&&approved.command->status==ControlStatus::Ready)
+                    response["result"]="approved";
+            }
+        }else{connection->close();return;}
+        if(!connection->send(QJsonDocument(response).toJson(QJsonDocument::Compact)))connection->close();
+    });
 }
 void ForwardControlGateway::forget(const QString &handle){
     // Invalidate admission before notifying the coordinator, so no closing

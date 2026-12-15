@@ -8,11 +8,17 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <optional>
+#include <functional>
 
 namespace PowerCommForwarder {
 class LocalRuntimeService final : public QObject {
 public:
     explicit LocalRuntimeService(QObject *parent = nullptr);
+    // Optional owner is constructed only after a configuration was activated;
+    // destroyed before stopping or replacing the one true protocol runtime.
+    using ActivationHook=std::function<std::unique_ptr<QObject>(
+        PowerComm::App::ProjectRuntime &,qint64,const QByteArray &)>;
+    void setActivationHook(ActivationHook hook) { m_activationHook=std::move(hook); }
     bool listen(const QString &path, QString *error);
     void shutdown();
 private:
@@ -22,6 +28,8 @@ private:
     PowerComm::ForwardWire::LocalRuntimeModelTransfer m_transfer;
     std::optional<PowerComm::ForwardWire::LocalRuntimeModelTransfer::Prepared> m_candidate;
     std::unique_ptr<ForwardRuntimeHost> m_runtime;
+    std::unique_ptr<QObject> m_activationOwner;
+    ActivationHook m_activationHook;
     QTimer m_transferDeadline;
     QElapsedTimer m_transferElapsed;
     QString m_instanceId, m_activeHash, m_lastError;
