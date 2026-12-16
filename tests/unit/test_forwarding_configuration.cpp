@@ -203,6 +203,21 @@ void ForwardingConfigurationTest::stagedControlMetadataRoundTripsWithoutAuthorit
     ForwardingConfiguration decoded;QVERIFY(decodeForwardingConfiguration(encoded,&decoded));
     QCOMPARE(decoded.controlPoints.size(),1);QCOMPARE(decoded.controlMappings.first().ioa,21u);
     QVERIFY(!decoded.controlPoints.first().enabled);QVERIFY(decoded.controlPoints.first().approvalRequired);
+    auto preference=c;
+    preference.acquisitionControlModes=QJsonObject{{"channel-1","direct"}};
+    QVERIFY(!validateForwardingConfiguration(preference));
+    preference.controlPoints[0].protocolControl->selectBeforeExecute=false;
+    const auto preferred=encodeForwardingConfiguration(preference);
+    QVERIFY2(decodeForwardingConfiguration(preferred,&decoded,&diagnostic),qPrintable(diagnostic));
+    QCOMPARE(decoded.acquisitionControlModes,preference.acquisitionControlModes);
+    QVERIFY(!decoded.controlPoints[0].protocolControl->selectBeforeExecute);
+    QVERIFY(!decoded.controlPoints[0].enabled&&decoded.controlPoints[0].approvalRequired);
+    auto json=forwardingConfigurationToJson(preference);
+    for(const QJsonValue &badModes:{QJsonValue(QJsonArray{}),QJsonValue(QJsonObject{}),
+        QJsonValue(QJsonObject{{"channel-1",true}}),QJsonValue(QJsonObject{{"bad/channel","direct"}})}){
+        json["acquisitionControlModes"]=badModes;
+        QVERIFY(!decodeForwardingConfiguration(bytes(json),&decoded));
+    }
     auto bad=c;bad.controlPoints[0].enabled=true;QVERIFY(!validateForwardingConfiguration(bad));
     bad=c;bad.controlMappings.append(c.controlMappings[0]);QVERIFY(!validateForwardingConfiguration(bad));
     bad=c;bad.controlPoints.clear();QVERIFY(!validateForwardingConfiguration(bad));

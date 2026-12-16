@@ -114,6 +114,7 @@ QJsonObject forwardingConfigurationToJson(const ForwardingConfiguration&c)
             {"targetId",m.targetId},{"action",m.action},{"ioa",qint64(m.ioa)}});
         result["controlMappings"]=controls;
     }
+    if(!c.acquisitionControlModes.isEmpty())result["acquisitionControlModes"]=c.acquisitionControlModes;
     return result;
 }
 QByteArray encodeForwardingConfiguration(const ForwardingConfiguration&c)
@@ -127,6 +128,7 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
     QStringList rootFields{"schemaVersion","projectId","destinations","mappings","iec104Ranges"};
     if(o.contains("controlPoints"))rootFields.append("controlPoints");
     if(o.contains("controlMappings"))rootFields.append("controlMappings");
+    if(o.contains("acquisitionControlModes"))rootFields.append("acquisitionControlModes");
     if(!fields(o,rootFields,error)||o["schemaVersion"]!=QJsonValue(2)||!string(o,"projectId",&c.projectId,error)||!o.value("destinations").isArray()||!o.value("mappings").isArray()||!o.value("iec104Ranges").isArray())return fail(error,QStringLiteral("转发配置根字段或版本无效"));
     if(o.value("destinations").toArray().size()>MaximumForwardingDestinations||o.value("mappings").toArray().size()>MaximumForwardingMappings)return fail(error,QStringLiteral("转发配置对象数量超限"));
     for(const auto&v:o.value("destinations").toArray()){
@@ -185,6 +187,11 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
             ||!integer(r,"firstInputIoa",1,0xffffff,&x.firstInputIoa,error)||!integer(r,"lastInputIoa",1,0xffffff,&x.lastInputIoa,error)
             ||!integer(r,"firstOutputIoa",1,0xffffff,&x.firstOutputIoa,error)||!boolean(r,"enabled",&x.enabled,error))return false;
         c.iec104Ranges.append(x);
+    }
+    if(o.contains("acquisitionControlModes")){
+        if(!o["acquisitionControlModes"].isObject())return fail(error,QStringLiteral("采集控制方式配置无效"));
+        c.acquisitionControlModes=o["acquisitionControlModes"].toObject();
+        if(c.acquisitionControlModes.isEmpty())return fail(error,QStringLiteral("空采集控制方式应省略"));
     }
     if(o.contains("controlPoints")){
         const auto points=o["controlPoints"].toArray();
@@ -247,6 +254,11 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
     }
     QHash<QString,const control::ControlTarget*> points;
     QHash<QString,const control::ControlTarget*> commands;
+    if(c.acquisitionControlModes.size()>256)return fail(error,QStringLiteral("采集控制方式超过容量上限"));
+    for(auto it=c.acquisitionControlModes.constBegin();it!=c.acquisitionControlModes.constEnd();++it){
+        if(!isForwardingIdentifier(it.key())||(it.value()!="direct"&&it.value()!="selectBeforeExecute"))
+            return fail(error,QStringLiteral("采集通道或控制方式无效"));
+    }
     if(c.controlPoints.size()>256)return fail(error,QStringLiteral("采集控制点超过容量上限"));
     for(const auto &t:c.controlPoints){
         const auto action=control::controlActionName(t.action);
@@ -257,6 +269,9 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
             ||(action!="open"&&action!="close"&&action!="setpoint")||!control::validateDeviceOperationTarget(t,error))
             return fail(error,QStringLiteral("采集控制点定义无效或重复"));
         const auto &p=*t.protocolControl;
+        const auto configured=c.acquisitionControlModes.value(p.channelId);
+        if(!configured.isUndefined()&&(configured=="selectBeforeExecute")!=p.selectBeforeExecute)
+            return fail(error,QStringLiteral("控制点执行方式与采集通道设置不一致"));
         const auto &encoding=*p.encoding;
         if(!p.ioa||encoding.scale!="1"||encoding.offset!="0"
             ||(analog?(encoding.typeId!=50||t.parameterType!=control::ControlParameterType::Decimal||!t.feedback

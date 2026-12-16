@@ -268,6 +268,28 @@ void TestPublicationPreparationGate::extendedBundleRequiresCompactCapability()
     auto missing=approved.value().publication;missing.requiredCapabilities.remove("pointSnapshotCompactV2");
     QVERIFY(!workflow.begin(missing,node,approved.value().authorization,&prepare));
     QVERIFY(workflow.begin(approved.value().publication,node,approved.value().authorization,&prepare));
+
+    bundle->manifest.iec104ControlInventory=QJsonObject{{"schemaVersion",1},{"rows",QJsonArray{
+        QJsonObject{{"destinationId","out-1"},{"targetId","control-1"},{"action","close"},
+            {"upstreamCa",1},{"upstreamIoa",100},{"channelId","channel-1"},{"downstreamCa",1},
+            {"downstreamIoa",10},{"downstreamMode","direct"}}}}};
+    tasks.current.runtimeBundle=project::RuntimeBundleArtifact{*bundle,*plan,2};
+    tasks.current.task.modelSha256=QCryptographicHash::hash(encodeRuntimeBundleManifest(bundle->manifest),QCryptographicHash::Sha256).toHex();
+    RuntimeBundleBudget inventoryBudget(RuntimeBundleBudget::MaximumBytes);
+    project::PublicationPreparationGate inventoryGate(tasks,true,&inventoryBudget);
+    const auto deniedInventory=inventoryGate.authorize(u"publication-1",session(),node,declared,now);
+    QVERIFY(!deniedInventory);QCOMPARE(deniedInventory.error().diagnosticCode,QString("PUBLICATION_NODE_IEC104_CONTROL_INVENTORY_REQUIRED"));
+    declared.insert("iec104ControlInventoryV1");
+    QVERIFY(!inventoryGate.authorize(u"publication-1",session(),node,declared,now));
+    node.negotiatedCapabilities=declared;
+    auto inventoryApproved=inventoryGate.authorize(u"publication-1",session(),node,declared,now);
+    QVERIFY2(inventoryApproved,inventoryApproved?"":qPrintable(inventoryApproved.error().diagnosticCode));
+    QVERIFY(inventoryApproved.value().publication.requiredCapabilities.contains("iec104ControlInventoryV1"));
+    project::ForwardPublicationWorkflow inventoryWorkflow(validator);
+    auto missingInventory=inventoryApproved.value().publication;
+    missingInventory.requiredCapabilities.remove("iec104ControlInventoryV1");
+    QVERIFY(!inventoryWorkflow.begin(missingInventory,node,inventoryApproved.value().authorization,&prepare));
+    QVERIFY(inventoryWorkflow.begin(inventoryApproved.value().publication,node,inventoryApproved.value().authorization,&prepare));
 }
 
 void TestPublicationPreparationGate::bundleRequiresExactSourceAndNegotiatedCapabilities()

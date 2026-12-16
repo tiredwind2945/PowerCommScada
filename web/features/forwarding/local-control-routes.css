@@ -27,3 +27,5 @@
 .fcr-preview-counts div{display:flex;gap:6px}
 .fcr-preview-counts dt{color:var(--pc-muted,#60718a)}
 .fcr-preview-counts dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+
+.fcr-table .fcr-col-command{width:172px}.fcr-table .fcr-col-mode{width:112px}

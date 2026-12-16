@@ -147,6 +147,33 @@ QJsonObject identityJson(const ControlCommand &command) {
 }
 }
 
+static bool managedHumanFloatShape(const ControlCommand &command){
+    const auto &t=command.target;
+    return !command.actor.system&&!command.idempotencyKey.startsWith("s.")&&!command.idempotencyKey.startsWith("f.")
+        &&!command.commandId.startsWith("s.")&&!command.commandId.startsWith("f.")
+        &&t.approvalRequired&&t.executionMode=="protocol"&&t.action==ControlAction::Setpoint
+        &&t.operation&&!t.operation->unit.trimmed().isEmpty()&&!t.operation->step.isEmpty()
+        &&t.parameterType==ControlParameterType::Decimal&&t.feedback&&t.feedback->parameterRelative
+        &&t.feedback->pointId!=t.pointId&&t.feedback->bindingId!=t.targetBindingId
+        &&t.feedback->predicate&&t.feedback->predicate->kind=="range"
+        &&t.protocolControl&&!t.protocolControl->close&&t.protocolControl->encoding
+        &&t.protocolControl->encoding->typeId==50&&t.protocolControl->encoding->valueSource=="parameter";
+}
+bool isManagedHumanFloatSetpoint(const ControlCommand &command){
+    return managedHumanFloatShape(command)&&command.target.protocolControl->selectBeforeExecute;
+}
+bool isManagedHumanDirect(const ControlCommand &command){
+    const auto &t=command.target;
+    if(command.projectId=="local-project"||t.nodeId=="local-node"||command.actor.system
+        ||command.idempotencyKey.startsWith("s.")||command.idempotencyKey.startsWith("f.")
+        ||command.commandId.startsWith("s.")||command.commandId.startsWith("f.")
+        ||!t.approvalRequired||t.executionMode!="protocol"||!t.protocolControl||t.protocolControl->selectBeforeExecute
+        ||!t.feedback||t.feedback->pointId==t.pointId||t.feedback->bindingId==t.targetBindingId)return false;
+    if(t.operation)return managedHumanFloatShape(command);
+    return !t.protocolControl->encoding&&t.parameterType==ControlParameterType::None
+        &&(t.action==ControlAction::Open||t.action==ControlAction::Close)
+        &&t.protocolControl->close==(t.action==ControlAction::Close)&&!t.feedback->parameterRelative;
+}
 QString controlActionName(ControlAction value) {
     switch(value) { case ControlAction::Open:return "open"; case ControlAction::Close:return "close";
     case ControlAction::Start:return "start"; case ControlAction::Stop:return "stop"; case ControlAction::Setpoint:return "setpoint";

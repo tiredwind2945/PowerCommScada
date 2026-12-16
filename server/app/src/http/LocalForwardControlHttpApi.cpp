@@ -54,7 +54,8 @@ bool validInput(const QJsonObject &o,Action action){
             for(const auto &value:ops){
                 const auto op=value.toObject();
                 if(op.size()!=2||!((op["action"]=="save"&&op["target"].isObject())
-                    ||(op["action"]=="remove"&&op["targetId"].isString())))return false;
+                    ||(op["action"]=="remove"&&op["targetId"].isString())
+                    ||(op["action"]=="channelMode"&&op["channelMode"].isObject())))return false;
             }
             return true;
         }
@@ -72,8 +73,9 @@ bool validInput(const QJsonObject &o,Action action){
         return o.size()==2&&o["schemaVersion"]==1&&ok&&generation>0&&QString::number(generation)==text;
     }
     const bool stage=action==Action::Stage,import=action==Action::Import;
+    const bool modes=stage&&o.contains("channelModes");
     const bool policy=action==Action::Publish&&o.contains("activationPolicy");
-    if(o.size()!=(stage||import||policy?4:3)||(policy&&o["activationPolicy"]!="local104OnActivation")
+    if(o.size()!=(stage||import||policy?4:3)+(modes?1:0)||(modes&&!o["channelModes"].isObject())||(policy&&o["activationPolicy"]!="local104OnActivation")
         ||o["schemaVersion"]!=1||!o["expectedGeneration"].isString()
         ||!o["draftSha256"].isString()||(stage&&!o["routes"].isArray())||(import&&!o["package"].isObject()))return false;
     bool ok=false;const auto text=o["expectedGeneration"].toString();const auto generation=text.toLongLong(&ok);

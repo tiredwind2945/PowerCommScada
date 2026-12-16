@@ -1,3 +1,4 @@
+import {ForwardControlTable,ForwardControlToolbar} from './ForwardControlMaintenance.jsx';
 import {usePointSequenceColumn} from '../../shared/ui/PointNameResizeHandle.jsx';
 import {forwardCounterTab,forwardMaintenanceKind,supportsCounterForwarding} from './forward-point-tabs.mjs';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
@@ -73,18 +74,20 @@ export function PublishedForwardPointSelection({selected,configuration,revisionI
   return <section className="fps-page" aria-label="已发布转发点维护">
     <div className="eg-list-pane ps-point-list fps-maintenance">
       <div className="eg-pane-heading"><PointTypeTabs types={[...fourRemotePointTabs,forwardCounterTab]} value={kind} id={id} label="转发点类型" onChange={changeKind}/>
-        <PointMaintenanceToolbar search={query} onSearchChange={setQuery} placeholder="搜索输出地址或源点 ID"
-          searchLabel="搜索输出地址或源点 ID" onSearch={()=>{setSearch(query.trim().toLowerCase());setNumber(1);}}/>
+        {command?<ForwardControlToolbar modeStatus={selected.protocol==='iec104Server'?{label:'主站下令',value:'仅配置工程映射'}:undefined} search={query} onSearchChange={setQuery} onSearch={()=>{setSearch(query.trim().toLowerCase());setNumber(1);}}/>:<PointMaintenanceToolbar search={query} onSearchChange={setQuery} placeholder="搜索输出地址或源点 ID"
+          searchLabel="搜索输出地址或源点 ID" onSearch={()=>{setSearch(query.trim().toLowerCase());setNumber(1);}}/>}
       </div>
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${kind}`} tabIndex={0} className="eg-table-wrap ps-point-table-wrap">
-        {slice.length?<table className="eg-data-table ps-point-table">
+        {command?<ForwardControlTable rows={slice.map(row=>({key:row.id,
+          name:currentNames?.names.get(row.pointId)||row.pointId||'—',identifier:row.pointId,action:row.type,address:row.output,status:'工程映射'
+        }))} offset={offset} empty={selected.protocol!=='iec104Server'?'此目标不支持该类型':search?'没有匹配的控制点':'暂无转发控制点'}/>:slice.length?<table className="eg-data-table ps-point-table">
           <colgroup>{sequenceColumn.col}<col/><col className="ps-col-type"/><col style={{width:180}}/><col className="ps-col-value"/></colgroup>
-          <thead><tr>{sequenceColumn.heading}<th scope="col">{command?'下游控制点':'采集点名称'}</th><th scope="col">{command?'动作':'点类型'}</th>
-            <th scope="col">{command?'上级公共地址 / 命令点号':'输出地址'}</th><th scope="col">配置状态</th></tr></thead>
+          <thead><tr>{sequenceColumn.heading}<th scope="col">采集点名称</th><th scope="col">点类型</th>
+            <th scope="col">输出地址</th><th scope="col">配置状态</th></tr></thead>
           <tbody>{slice.map((row,index)=><tr key={row.id}>
             <td className="ps-point-row-index">{offset+index+1}</td>
             <td title={row.pointId}>{currentNames?.names.get(row.pointId)||row.pointId||'—'}</td><td>{row.type}</td><td>{row.output}</td>
-            <td><Badge tone={row.enabled?'blue':'neutral'}>{command?'工程映射':row.enabled?'配置启用':'配置停用'}</Badge></td>
+            <td><Badge tone={row.enabled?'blue':'neutral'}>{row.enabled?'配置启用':'配置停用'}</Badge></td>
           </tr>)}</tbody>
         </table>:<div className="eg-empty"><strong>{(command&&selected.protocol!=='iec104Server'||kind==='other'&&!supportsCounterForwarding(selected))?'此目标不支持该类型':search?'没有匹配的逐点映射':'暂无逐点映射'}</strong>
           {ranges.length>0&&<p>此目标另有按地址区间转发的配置，见下方。</p>}</div>}

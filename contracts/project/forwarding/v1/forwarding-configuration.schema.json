@@ -31,6 +31,14 @@
         "$ref": "#/$defs/mapping"
       }
     },
+    "acquisitionControlModes": {
+      "description": "Optional draft-only IEC 104 acquisition channel preference. Stored with engineering configuration and never sent to a runtime.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 256,
+      "propertyNames": {"$ref": "#/$defs/identifier"},
+      "additionalProperties": {"enum": ["direct", "selectBeforeExecute"]}
+    },
     "controlPoints": {
       "description": "Staged downstream points, not runtime control targets.",
       "type": "array",

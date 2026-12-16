@@ -44,7 +44,7 @@ struct State {
     int blockOnForwardCheck=0;
     bool permitValue=true;
     bool feedbackAvailable=true,feedbackHealthy=true;
-    bool supportsSimulation=true;QString runtimeGeneration=QStringLiteral("7");
+    bool supportsSimulation=true,supportsTyped=false,supportsManagedDirect=false;QString runtimeGeneration=QStringLiteral("7");
     std::atomic<bool> revoked{false},wrongThread{false};
     std::atomic<int> factories{0},saves{0},authentications{0},dispatches{0},rejectedAudits{0},forwardChecks{0};
     QThread *owner=QThread::currentThread();
@@ -193,11 +193,13 @@ struct Harness {
     identity::BoundedAuthenticationWorker auth{[state=state](QString*){return std::make_unique<IdentityBackend>(state);}};
     app::AuthenticationHttpPolicy policy{{"https://scada.example.com"}};
     app::ControlHttpApi api;
-    explicit Harness(bool enabled=true,bool protocol=false,bool release=false):api(auth,policy,[state=state]{return std::make_unique<Backend>(state);},
+    explicit Harness(bool enabled=true,bool protocol=false,bool release=false,bool typed=false,bool managedDirect=false):api(auth,policy,[state=state]{return std::make_unique<Backend>(state);},
         [state=state](QStringView,const ControlTarget&t){
             ControlRuntimeState result{"revision-live",state->runtimeGeneration,9,true,true,true,state->supportsSimulation};
-            result.supportsProtocol=true;result.feedbackMonitoring=state->feedbackHealthy;result.streamId="stream-1";
-            if(t.pointId=="remote-point"||(t.pointId=="feedback"&&state->feedbackAvailable)) {realtime::PointState p;p.pointId=t.pointId;p.bindingId=t.targetBindingId;p.sourceGeneration=7;p.value=state->permitValue;
+            result.supportsProtocol=true;result.supportsProtocolFeedback=state->supportsTyped||state->supportsManagedDirect;
+            result.supportsManagedFloatSetpoint=state->supportsTyped;result.supportsManagedDirect=state->supportsManagedDirect;
+            result.feedbackMonitoring=state->feedbackHealthy;result.streamId="stream-1";
+            if(t.pointId=="remote-point"||(t.pointId=="feedback"&&state->feedbackAvailable)) {realtime::PointState p;p.pointId=t.pointId;p.bindingId=t.targetBindingId;p.sourceGeneration=7;p.value=state->supportsTyped&&t.pointId=="feedback"?realtime::TypedValue(18.0):realtime::TypedValue(state->permitValue);
                 p.quality.validity=realtime::Validity::Good;p.quality.freshness=realtime::Freshness::Fresh;p.receivedTime={QDateTime::currentSecsSinceEpoch(),0};result.observation=p;}
             return std::optional<ControlRuntimeState>{result};},
         [state=state](const ControlCommand&command,std::function<bool()>authorize){
@@ -233,7 +235,7 @@ struct Harness {
             if(!wire::validJournalRecord(record))return QJsonObject{};
             state->lastReleaseReceipt={{"record",record},{"journalVersion",record["version"]},{"journalSha256",QString::fromLatin1(wire::journalRecordDigest(record))}};
             return state->lastReleaseReceipt;
-        }){if(!auth.start())qFatal("identity worker failed");}
+        },typed,managedDirect){if(!auth.start())qFatal("identity worker failed");}
     ~Harness(){api.stop();auth.stop();}
     transport::HttpRequest get(QString path="/api/v1/control/commands",QString query="projectId=project-1"){
         transport::HttpRequest r;r.method="GET";r.path=path;r.query=query;
@@ -315,8 +317,53 @@ private slots:
     void releaseReceiptMustMatchApprovedJournalAndExecution();
     void releaseReconcilesPersistedNodeReceiptAfterFreshTwoPersonReview();
     void archivedRecoveryNeverCreatesLiveRelease();
+    void publishedTypedRuntimeIsAuthorizedAndCapabilityBound();
 };
 #include "device_control_http_cases.inc"
+
+void TestControlHttpApi::publishedTypedRuntimeIsAuthorizedAndCapabilityBound(){
+    Harness h(true,true,false,true,true);
+    h.state->set.schemaVersion=2;
+    auto &t=h.state->set.targets[0];t.equipmentId="fan";t.action=ControlAction::Setpoint;t.executionMode="protocol";
+    t.parameterType=ControlParameterType::Decimal;t.minimum="16";t.maximum="30";
+    t.operation=ControlOperation{"温度","kV","0.5",{},0};
+    t.protocolControl=ControlProtocol{"channel-1",1,500,false,ControlEncoding{50,"parameter","","1","0"},false};
+    t.feedback=ControlFeedback{"feedback","feedback-binding","7",false,5000,ControlPredicate{"range","","0.1","0.1"},true};
+    const auto get=[&] {return wait(h.api.published(h.get()));};
+    const auto verify=[&](QJsonObject body,bool ready){
+        QCOMPARE(body["schemaVersion"],QJsonValue(4));
+        QCOMPARE(body["targetSet"].toObject()["schemaVersion"],QJsonValue(2));
+        QCOMPARE(body["capabilities"].toObject()["typedProtocol"],QJsonValue(ready));
+        QCOMPARE(body["capabilities"].toObject()["managedDirect"],QJsonValue(ready));
+        const auto rows=body["runtime"].toArray();QCOMPARE(rows.size(),1);
+        QCOMPARE(rows.first().toObject()["current"],QJsonValue(ready));
+    };
+    auto response=get();QCOMPARE(response.status,200);verify(json(response),false);
+    h.state->supportsTyped=true;
+    response=get();QCOMPARE(response.status,200);verify(json(response),false);
+    h.state->supportsManagedDirect=true;
+    response=get();QCOMPARE(response.status,200);verify(json(response),true);
+    QCOMPARE(json(response)["runtime"].toArray().first().toObject()["reasonCode"],QJsonValue(""));
+    auto reviewPermissions=permissions();reviewPermissions.removeAll("control.request");
+    h.state->reviewerAuthorization.bindings={binding("user-2",reviewPermissions)};
+    const auto reviewer=wait(h.api.published(h.asReviewer(h.get())));QCOMPARE(reviewer.status,200);
+    const auto reviewBody=json(reviewer);const auto reviewRow=reviewBody["runtime"].toArray().first().toObject();
+    QVERIFY(reviewBody["capabilities"].toObject()["typedProtocol"].toBool());
+    QVERIFY(reviewBody["capabilities"].toObject()["managedDirect"].toBool());
+    QVERIFY(!reviewRow["current"].toBool());
+    QVERIFY(!reviewRow["availableActions"].toArray().contains(QJsonValue("control.request")));
+    QVERIFY(reviewRow["availableActions"].toArray().contains(QJsonValue("control.approve")));
+
+    QCOMPARE(h.state->dispatches.load(),0);QVERIFY(h.state->commands.isEmpty());
+    auto expanded=h.state->set.targets[0];
+    expanded.equipmentId="other-device";
+    for(int i=0;i<32;++i){expanded.targetId="copy-"+QString::number(i);h.state->set.targets.append(expanded);}
+    response=get();QCOMPARE(response.status,422);
+    QVERIFY(response.body.contains("CONTROL_PUBLISHED_RUNTIME_PAGE_REQUIRED"));
+    const auto scoped=wait(h.api.published(h.get("/api/v1/control/published-targets","projectId=project-1&equipmentId=fan")));
+    QCOMPARE(scoped.status,200);verify(json(scoped),true);
+    QCOMPARE(h.state->dispatches.load(),0);
+}
 
 void TestControlHttpApi::deviceTargetPagesAndLegacyIsolation(){
     Harness h;h.state->set.schemaVersion=2;
@@ -332,7 +379,16 @@ void TestControlHttpApi::deviceTargetPagesAndLegacyIsolation(){
         auto invalid=query;invalid.query+=suffix;QCOMPARE(wait(h.api.targetPage(invalid)).status,400);
     }
     auto changed=h.get("/api/v2/control/targets","projectId=project-1&expectedRowVersion=2");QCOMPARE(wait(h.api.targetPage(changed)).status,409);
-    QCOMPARE(wait(h.api.published(h.get())).status,422);
+    const auto published=wait(h.api.published(h.get()));QCOMPARE(published.status,200);
+    QCOMPARE(json(published)["targetSet"].toObject()["schemaVersion"],QJsonValue(2));
+    QCOMPARE(json(published)["runtime"].toArray().size(),1);
+    QVERIFY(!json(published)["runtime"].toArray()[0].toObject()["current"].toBool());
+    const auto legacyDraft=h.get("/api/v1/control/targets","projectId=project-1&revisionId=revision-live");
+    QCOMPARE(wait(h.api.targets(legacyDraft)).status,403); // Point scope cannot read an engineering draft.
+    const auto pointScope=h.state->authorization.bindings;
+    h.state->authorization.bindings={binding("user-1",permissions())};
+    QCOMPARE(wait(h.api.targets(legacyDraft)).status,422); // Authorized editors must still use v2 for editing.
+    h.state->authorization.bindings=pointScope;
     QCOMPARE(h.state->dispatches.load(),0);
     h.state->revokeDuringRead=true;QCOMPARE(wait(h.api.targetPage(query)).status,403);
     h.state->revokeDuringRead=false;h.state->authorization.bindings={binding("user-1",permissions())};

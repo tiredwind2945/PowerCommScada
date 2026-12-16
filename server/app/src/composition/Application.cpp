@@ -680,8 +680,12 @@ bool Application::start(QString *error)
         if (m_businessProfile.fullScada() && m_config.controlEnabled && m_authentication) supportedOptionalCapabilities.insert(QStringLiteral("controlContextV1"));
         if (m_businessProfile.fullScada() && m_config.protocolControlEnabled && m_config.controlEnabled && m_authentication)
             supportedOptionalCapabilities.unite({QStringLiteral("controlProtocolV1"), QStringLiteral("controlProtocolFeedbackV1"),QStringLiteral("controlProtocolSceneV1")});
-        if(m_partitionBudget)supportedOptionalCapabilities.unite({"runtimeBundleV1","partitionedPointStreamV1"});
+        if(m_partitionBudget)supportedOptionalCapabilities.unite({"runtimeBundleV1","partitionedPointStreamV1","iec104ControlInventoryV1"});
         if(m_businessProfile.fullScada() && m_authentication)supportedOptionalCapabilities.insert("controlProtocolJournalQueryV1");
+        if(m_businessProfile.fullScada()&&m_config.typedProtocolControlEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)
+            supportedOptionalCapabilities.insert("controlTypedDeviceV2");
+        if(m_businessProfile.fullScada()&&m_config.managedDirectEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)
+            supportedOptionalCapabilities.insert("controlManagedDirectV1");
         if(m_businessProfile.fullScada() && m_config.automaticProtocolControlEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlAutomaticProtocolV1");
         if(m_businessProfile.fullScada() && m_config.protocolControlReleaseEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlProtocolReleaseV1");
         if (!connectionObserverInstalled
@@ -1410,7 +1414,7 @@ void Application::registerRoutes()
             controlRuntime,controlDispatch,m_config.controlEnabled,m_config.protocolControlEnabled,m_config.automaticProtocolControlEnabled,m_config.protocolControlReleaseEnabled,
             [this](const auto &command,const auto &fields,std::function<bool()> authorize){
                 auto guard=m_scopeRuntime?m_scopeRuntime->guard(m_scopeRuntime->generation(),command.projectId,!fields.isEmpty()):transport::OutboundGuard{};
-                return exchangeControlRecovery(m_forwardIngress.get(),command,fields,std::move(authorize),std::move(guard));});
+                return exchangeControlRecovery(m_forwardIngress.get(),command,fields,std::move(authorize),std::move(guard));},m_config.typedProtocolControlEnabled,m_config.managedDirectEnabled);
         m_transport->addAsyncRoute("GET", "/api/v1/control/targets", [this](const auto &r){return m_controlHttpApi->targets(r);});
         m_transport->addAsyncRoute("GET", "/api/v2/control/targets", [this](const auto &r){return m_controlHttpApi->targetPage(r);});
         m_transport->addAsyncRoute("POST", "/api/v2/control/targets/patch", [this](const auto &r){return m_controlHttpApi->patchTargets(r);});

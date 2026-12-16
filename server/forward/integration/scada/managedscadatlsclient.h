@@ -49,7 +49,7 @@ public:
     const ForwardWelcome *welcome() const;
     bool isReady() const { return m_welcome.has_value(); }
     bool setProtocolControlJournal(QString path);
-    bool setProtocolControlOptions(bool automaticProtocolEnabled,bool releaseEnabled);
+    bool setProtocolControlOptions(bool automaticProtocolEnabled,bool releaseEnabled,bool typedProtocolEnabled=false,bool managedDirectEnabled=false);
     bool protocolControlReady() const { return m_protocolExecutor && m_protocolExecutor->healthy(); }
     void setControlSimulationJournal(QString path) { m_controlJournal = std::move(path); }
 
@@ -214,7 +214,8 @@ private:
     std::shared_ptr<QPromise<ProtocolExecutionGrant>> m_protocolPromise;
     quint64 m_protocolAuthorizationSerial=0;
     int m_protocolAuthorizedPhases=0;
-    bool m_automaticProtocolEnabled=false,m_protocolReleaseEnabled=false;
+    bool m_automaticProtocolEnabled=false,m_protocolReleaseEnabled=false,m_typedProtocolEnabled=false,m_managedDirectEnabled=false;
+    std::shared_ptr<std::atomic_bool> m_typedProtocolCurrent;
     QJsonObject m_protocolReleaseRequest,m_protocolReleaseCheck;
     std::shared_ptr<std::atomic_bool> m_protocolReleaseCurrent;
     quint64 m_protocolRecoverySerial=0;

@@ -1,33 +1,33 @@
-import {usePointSequenceColumn} from '../../shared/ui/PointNameResizeHandle.jsx';
 import React,{useCallback,useEffect,useId,useMemo,useRef,useState} from 'react';
-import {Dialog,EmptyState,Field} from '../../shared/ui/engineering-ui.jsx';
+import {Dialog,Field} from '../../shared/ui/engineering-ui.jsx';
 import {createLocalControlRequest} from '../forwarding/local-control-http.mjs';
 import {createLocalForwardClient} from '../project/local-forward-client.mjs';
 import {numberedOption,optionNumbers} from './numbered-options.mjs';
 import {PointPasteDialog} from './PointPasteDialog.jsx';
 import {checkPasteConflict,controlPasteFields,controlPastePrompt} from './acquisition-control-paste.mjs';
 import {CommandPointAddressField} from './CommandPointAddressField.jsx';
-import {TablePagination} from '../../shared/ui/TablePagination.jsx';
-import {checkedLocalControlCatalog,labels,listStagedTargets,localControlTargetsEndpoint as endpoint} from './local-control-point-stage.mjs';
-import {PointEditorContainer,PointMaintenanceToolbar} from './PointMaintenanceLayout.jsx';
+import {checkedLocalControlCatalog,downstreamModes,labels,listStagedTargets,localControlTargetsEndpoint as endpoint} from './local-control-point-stage.mjs';
+import {AcquisitionControlPointList} from './AcquisitionControlPointList.jsx';
+import {PointEditorContainer} from './PointMaintenanceLayout.jsx';
+import {Iec104ModeDialog} from './Iec104ChannelMode.jsx';
 import './local-acquisition-control.css';
 
 const id=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 const empty={targetId:'',equipmentId:'',pointId:'',ioa:'',minimum:'',maximum:'',step:'',feedbackPointId:'',tolerance:''};
 const selectedOptions=(points,selected='',name='')=>!selected||points.some(p=>p.id===selected)?points:[...points,{id:selected,name:name||''}];
-export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingChange}){
-  const sequenceColumn=usePointSequenceColumn();
+export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingChange,tabs,typePanel}){
   const analog=kind==='setpoint',label=analog?'遥调':'遥控';
   const request=useMemo(()=>createLocalControlRequest({endpoint,csrfToken:context.csrfToken}),[context.csrfToken]);
   const local=useMemo(()=>createLocalForwardClient({csrfToken:context.csrfToken}),[context.csrfToken]);
   const [catalog,setCatalog]=useState(null),[channel,setChannel]=useState(null),[editor,setEditor]=useState(null),[remove,setRemove]=useState(null);
+  const [modeEdit,setModeEdit]=useState(null);
   const [paste,setPaste]=useState(null);
   const [working,setWorking]=useState(false),[blocked,setBlocked]=useState(false),[feedback,setFeedback]=useState('');
   const [query,setQuery]=useState(''),[filter,setFilter]=useState(''),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(50);
   const stage=context.controlPointStage;
   const [choices,setChoices]=useState([]),[search,setSearch]=useState(''),[appliedSearch,setAppliedSearch]=useState('');
-  const task=useRef(null),formId=useId(),searchId=useId();
-  const pending=!!editor||!!remove||!!paste||working;
+  const task=useRef(null),seenRefresh=useRef(context.refreshVersion),formId=useId(),searchId=useId();
+  const pending=!!editor||!!remove||!!paste||!!modeEdit||working;
   useEffect(()=>{onPendingChange?.(pending);return()=>onPendingChange?.(false);},[onPendingChange,pending]);
   const refresh=useCallback(async()=>{
     if(task.current||!channelId)return;
@@ -42,16 +42,37 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
     finally{if(task.current===abort){task.current=null;setWorking(false);}}
   },[request,local,channelId]);
   useEffect(()=>{
-    setCatalog(null);setChannel(null);setPaste(null);setEditor(null);setRemove(null);setChoices([]);setQuery('');setFilter('');setPage(1);
+    setCatalog(null);setChannel(null);setPaste(null);setModeEdit(null);setEditor(null);setRemove(null);setChoices([]);setQuery('');setFilter('');setPage(1);
     void refresh();
     return()=>{task.current?.abort();task.current=null;};
   },[refresh,context.epoch]);
+  useEffect(()=>{
+    if(seenRefresh.current===context.refreshVersion)return;
+    seenRefresh.current=context.refreshVersion;
+    void refresh();
+  },[refresh,context.refreshVersion]);
   const eligible=channel?.protocol==='iec104'&&channel.enabled!==false;
   const baseline=stage?.current.catalog;
   const conflicted=!!(baseline&&catalog&&(baseline.catalogSha256!==catalog.catalogSha256||baseline.acquisitionSha256!==catalog.acquisitionSha256));
-  const editable=!!(stage&&catalog?.editable&&context.editable&&eligible&&!blocked&&!conflicted);
-  const rows=listStagedTargets(catalog,conflicted?[]:stage?.current.operations)
-    .filter(row=>row.channelId===channelId&&(row.action==='setpoint')===analog);
+  const modePending=stage?.current.operations.find(op=>op.action==='channelMode');
+  const editable=!!(!modePending&&stage&&catalog?.editable&&context.editable&&eligible&&!blocked&&!conflicted);
+  const channelRows=listStagedTargets(catalog,conflicted?[]:stage?.current.operations).filter(row=>row.channelId===channelId);
+  const rows=channelRows.filter(row=>(row.action==='setpoint')===analog);
+  const modeForPoint=row=>row.downstreamMode||'selectBeforeExecute';
+  const savedModes=catalog?.channelModes||{};
+  const explicitMode=modePending?.channelMode.channelId===channelId?modePending.channelMode.mode:
+    Object.hasOwn(savedModes,channelId)?savedModes[channelId]:undefined;
+  const currentMode=explicitMode?downstreamModes[explicitMode]:channelRows.some(row=>modeForPoint(row)==='direct')
+    ?'沿用原点位设置':'预置后执行';
+  const modeAffected=modeEdit?channelRows.filter(row=>modeForPoint(row)!==modeEdit.mode):[];
+  const canEditMode=editable&&!pending&&!stage?.current.operations.length;
+  function saveMode(){
+    if(!modeEdit?.confirmed||!editable||working||stage.current.operations.length||modeEdit.catalog!==catalog
+      ||modeAffected.some(row=>!row.editable)||modeEdit.mode===explicitMode)return;
+    stage.current.catalog=catalog;
+    stage.current.operations=[{action:'channelMode',key:'channel-mode-'+channelId,channelMode:{channelId,mode:modeEdit.mode}}];
+    stage.current.onChange();setModeEdit(null);setFeedback('已暂存本通道执行方式，保存前不会改变运行配置。');
+  }
   const filtered=rows.filter(row=>[row.pointName,row.feedbackPointName,row.pointId,row.ioa].some(v=>String(v??'').toLowerCase().includes(filter.toLowerCase())));
   const totalPages=Math.max(1,Math.ceil(filtered.length/pageSize)),currentPage=Math.min(page,totalPages);
   const visible=filtered.slice((currentPage-1)*pageSize,currentPage*pageSize);
@@ -112,7 +133,7 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
     const target={targetId:savedId,equipmentId,pointId,action,ioa:Number(ioa),channelId,
       ...(anchor?{afterTargetId:anchor}:{}),...(analog?{minimum,maximum,step,feedbackPointId,tolerance}:{})};
     const point=choices.find(p=>p.id===pointId),feedbackPoint=choices.find(p=>p.id===feedbackPointId);
-    const view={...target,targetId:key,ca:channel.commonAddress,editable:true,
+    const view={...target,targetId:key,ca:channel.commonAddress,editable:true,downstreamMode:editor.downstreamMode||explicitMode||'selectBeforeExecute',
       pointName:point?.name||editor.pointName,feedbackPointName:feedbackPoint?.name||editor.feedbackPointName,
       unit:point?.unit||editor.unit||''};
     if(queue(key,{action:'save',key,target,view})){setEditor(null);setFeedback('');}
@@ -164,7 +185,7 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
         const target={targetId:'',equipmentId:point.id,pointId:point.id,action:row.action,ioa:Number(row.ioa),channelId,
           ...(paste.afterTargetId?{afterTargetId:paste.afterTargetId}:{}),
           ...(analog?{minimum:row.minimum,maximum:row.maximum,step:row.step,feedbackPointId:partner.id,tolerance:row.tolerance}:{})};
-        const view={...target,targetId:key,ca:channel.commonAddress,editable:true,pointName:point.name,feedbackPointName:partner?.name,unit:point.unit||''};
+        const view={...target,targetId:key,ca:channel.commonAddress,editable:true,downstreamMode:editor.downstreamMode||explicitMode||'selectBeforeExecute',pointName:point.name,feedbackPointName:partner?.name,unit:point.unit||''};
         checkPasteConflict(occupied,target,t=>t.ioa,row.line);
         occupied.push(view);
         result.push({name:row.name,detail:`${labels[row.action]} / ${row.ioa}${partner?` / 反馈：${partner.name} / ${row.minimum}～${row.maximum}（步长 ${row.step}，允许偏差 ${row.tolerance}）`:''}`,
@@ -184,36 +205,53 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
     pending.onChange();
     setFeedback('');
   }
-  if(!channelId)return <EmptyState title="请先选择采集通道"/>;
-  return <section className="lac-config" aria-label={'采集'+label+'点'}>
-    <PointMaintenanceToolbar search={query} onSearchChange={setQuery} onSearch={()=>{setFilter(query.trim());setPage(1);}}
-      searchLabel="搜索点名或设备命令点号" placeholder="搜索点名或设备命令点号" locked={working||!!editor||!!paste}>
-      <button type="button" className="eg-button" disabled={working||!!remove||!!paste||!!editor&&!blocked} onClick={()=>void refresh()}>重新读取</button>
-      {stage&&<button type="button" className="eg-button primary" disabled={!editable||working||!!editor||!!remove||!!paste} onClick={()=>edit()}>添加点</button>}
-      {stage&&<button type="button" className="eg-button" disabled={!editable||working||!!editor||!!remove||!!paste} onClick={()=>setPaste({})}>粘贴新增</button>}
-    </PointMaintenanceToolbar>
-    <p className="lac-note">此处维护下游{label}点。上级命令点号请到「转发点维护」配置；保存不下发命令。</p>
-    {feedback&&!editor&&<p role="alert" className="lac-error">{feedback}</p>}
-    {conflicted&&<p role="alert">已保存目录发生变化。请先放弃本次未保存的修改，再重新读取。</p>}
-    {catalog?.stale&&<><EmptyState title="目录与当前采集配置不一致">当前控制点不会自动重新绑定。请根据当前采集版本复核已有控制点，不能直接操作旧绑定。</EmptyState>
-      {Array.isArray(catalog.reviewReferences)&&<ul>{catalog.reviewReferences.filter(row=>row.channelId===channelId&&(row.action==='setpoint')===analog)
-        .map((row,index)=><li key={index}>{labels[row.action]||'控制点'} · 设备命令点号 {row.ioa}</li>)}</ul>}</>}
-    {catalog&&!eligible&&channel&&<EmptyState title="当前通道不支持控制点维护">请选择已启用的 IEC 104 采集通道。</EmptyState>}
-    {catalog?.available&&eligible&&(visible.length?<div className="eg-table-wrap lac-table ps-point-table-wrap">
-      <table className="eg-data-table ps-point-table"><colgroup>{sequenceColumn.col}<col style={{width:110}}/><col className="ps-col-type"/><col/>{analog&&<><col className="ps-col-address"/><col/></>}{stage&&<col className="ps-col-actions"/>}</colgroup>
-      <thead><tr>{sequenceColumn.heading}<th>设备命令点号</th><th>动作</th><th>关联采集点</th>
-      {analog&&<><th>量程 / 单位</th><th>反馈点</th></>}{stage&&<th>操作</th>}</tr></thead><tbody>
-        {visible.map((row,index)=><tr key={row.targetId} className={editor?.targetId===row.targetId?'selected':undefined}><td className="ps-point-row-index">{(currentPage-1)*pageSize+index+1}</td><td>{row.ioa}</td><td>{labels[row.action]}</td><td>{row.pointName||row.pointId}</td>
-          {analog&&<><td>{row.minimum} ～ {row.maximum} {row.unit}</td><td>{row.feedbackPointName||row.feedbackPointId}</td></>}
-          {stage&&<td>{row.editable?<><button type="button" className="ps-point-action" disabled={!editable||working||!!editor||!!remove||!!paste} onClick={()=>edit(row)}>编辑</button>
-            {catalog.targets.some(t=>t.targetId===row.targetId)&&<button type="button" className="ps-point-action"
-              disabled={!editable||working||!!editor||!!remove||!!paste} onClick={()=>edit(null,row.targetId)}>插入</button>}
-            {catalog.targets.some(t=>t.targetId===row.targetId)&&<button type="button" className="ps-point-action"
-              disabled={!editable||working||!!editor||!!remove||!!paste} onClick={()=>setPaste({afterTargetId:row.targetId})}>粘贴插入</button>}
-            <button type="button" className="ps-point-action" disabled={!editable||working||!!editor||!!remove||!!paste} onClick={()=>setRemove(row)}>删除</button></>:<span>仅查看</span>}</td>}
-        </tr>)}</tbody></table></div>:<EmptyState title={filter?'没有匹配的点位':'暂无'+label+'点'}/>)}
-    {catalog?.available&&eligible&&<TablePagination pageNumber={currentPage} pageSize={pageSize} totalCount={filtered.length} totalPages={totalPages} loading={working}
-      disabled={!!editor||!!remove||!!paste} onPage={value=>setPage(value==='last'?totalPages:value)} onPageSize={value=>{setPageSize(value);setPage(1);}}/>}
+  const available=!!(channelId&&catalog?.available&&eligible);
+  const localLocked=working||!!editor||!!remove||!!paste||!!modeEdit;
+  const tableRows=available?visible.map((row,index)=>{
+    const showEdit=!!stage&&row.editable,saved=catalog.targets.some(t=>t.targetId===row.targetId);
+    const name=row.pointName||row.pointId,address=`${row.ca} / ${row.ioa}`;
+    const staged=!saved||!!stage?.current.operations.some(op=>op.key===row.targetId||
+      op.action==='channelMode'&&op.channelMode.channelId===channelId);
+    return {id:row.targetId,sequence:(currentPage-1)*pageSize+index+1,selected:editor?.targetId===row.targetId,
+      name,device:channel?.name||'',identity:`点位 ID：${row.pointId}`,action:labels[row.action],
+      address,addressTitle:`公共地址 / IOA：${address}`,mode:downstreamModes[modeForPoint(row)],
+      range:analog?`${row.minimum} ～ ${row.maximum} ${row.unit}`:undefined,
+      feedback:row.feedbackPointName||row.feedbackPointId,feedbackId:row.feedbackPointId,
+      status:staged?'待保存':'已保存',actionNote:row.editable?undefined:'仅查看',
+      editDisabled:!editable||localLocked,insertDisabled:!editable||localLocked,
+      onEdit:showEdit?()=>edit(row):undefined,onRemove:showEdit?()=>setRemove(row):undefined,
+      onInsert:showEdit&&saved?()=>edit(null,row.targetId):undefined,
+      onPasteInsert:showEdit&&saved?()=>setPaste({afterTargetId:row.targetId}):undefined};
+  }):[];
+  const emptyState=!channelId?{title:'请先选择采集通道'}:catalog?.stale
+    ?{title:'目录与当前采集配置不一致',detail:'当前控制点不会自动重新绑定。请根据当前采集版本复核已有控制点，不能直接操作旧绑定。'}
+    :catalog&&!eligible&&channel?{title:'当前通道不支持控制点维护',detail:'请选择已启用的 IEC 104 采集通道。'}
+    :working&&!catalog?{title:'正在读取点表'}:!available
+    ?{title:'点表尚未读取',onRetry:blocked&&!localLocked?refresh:undefined}
+    :{title:filter?'未找到匹配点':'暂无'+label+'点',detail:filter?'调整搜索条件后重试。':editable?'可以添加点。':undefined};
+  return <AcquisitionControlPointList tabs={tabs} typePanel={typePanel} kind={kind}
+    modeStatus={eligible&&catalog?.available?{label:'设备执行',value:currentMode,
+      pending:modePending?.channelMode.channelId===channelId,disabled:!canEditMode,
+      onEdit:stage?()=>setModeEdit({catalog,mode:explicitMode||'selectBeforeExecute',confirmed:false}):undefined}:undefined}
+    search={query} onSearchChange={setQuery} onSearch={()=>{setFilter(query.trim());setPage(1);}}
+    locked={localLocked} rows={tableRows} showActions={!!stage}
+    onAdd={stage?()=>edit():undefined} onPaste={stage?()=>setPaste({}):undefined}
+    addDisabled={!editable} pasteDisabled={!editable}
+    empty={emptyState}
+    pagination={available?{pageNumber:currentPage,pageSize,totalCount:filtered.length,totalPages,loading:working,
+      disabled:localLocked,onPage:value=>setPage(value==='last'?totalPages:value),onPageSize:value=>{setPageSize(value);setPage(1);}}:undefined}
+    footnote={(feedback&&!editor||conflicted||catalog?.stale)&&<>
+      {feedback&&!editor&&<p role="alert" className="eg-inline-alert">{feedback}</p>}
+      {conflicted&&<p role="alert">已保存目录发生变化。请先放弃本次未保存的修改，再重新读取。</p>}
+      {catalog?.stale&&Array.isArray(catalog.reviewReferences)&&<ul>{catalog.reviewReferences.filter(row=>row.channelId===channelId&&(row.action==='setpoint')===analog)
+        .map((row,index)=><li key={index}>{labels[row.action]||'控制点'} · 设备命令点号 {row.ioa}</li>)}</ul>}
+    </>}>
+    {modeEdit&&<Iec104ModeDialog title="设置设备执行方式" label="设备执行方式" mode={modeEdit.mode}
+      onChange={mode=>setModeEdit({...modeEdit,mode,confirmed:false})} onClose={()=>setModeEdit(null)} onApply={saveMode}
+      disabled={!editable||!modeEdit.confirmed||modeEdit.mode===explicitMode||modeAffected.some(row=>!row.editable)}
+      rows={modeAffected.map(row=>({key:row.targetId,name:row.pointName||row.pointId,action:labels[row.action],address:row.ioa,readOnly:!row.editable}))}
+      warning="已被转发配置引用的点不能原地切换。保存不下发命令；已运行的控制实例需经授权重新加载。"
+      confirmed={modeEdit.confirmed} onConfirm={confirmed=>setModeEdit({...modeEdit,confirmed})}/>}
     {paste&&<PointPasteDialog title={paste.afterTargetId?'粘贴插入'+label+'点':'粘贴新增'+label+'点'}
       prompt={controlPastePrompt(analog)} busy={working} onClose={()=>setPaste(null)} review={reviewPaste} onApply={applyPaste}/>}
     {editor&&<PointEditorContainer drawer title={`${editor.targetId?'编辑':editor.afterTargetId?'插入':'添加'}${label}点`} busy={working}
@@ -245,7 +283,7 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
         </>}
       </div>
       {feedback&&<p role="alert" className="lac-error">{feedback}</p>}
-      {blocked&&<button type="button" className="eg-button" disabled={working} onClick={()=>void refresh()}>重新读取</button>}
+      {blocked&&<button type="button" className="eg-button" disabled={working} onClick={()=>void refresh()}>重试</button>}
       </form>
     </PointEditorContainer>}
     {remove&&<Dialog title={'删除'+label+'点'} onClose={()=>{if(!working)setRemove(null);}} busy={working}
@@ -254,5 +292,5 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
         onClick={()=>{if(queue(remove.targetId,{action:'remove',key:remove.targetId,targetId:remove.targetId}))setRemove(null);}}>确认删除</button></>}>
       <p>移除设备命令点号 {remove.ioa} 的{label}点？点击「保存并生效」后才会保存，原关联采集点保持不变。</p>
     </Dialog>}
-  </section>;
+  </AcquisitionControlPointList>;
 }

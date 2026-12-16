@@ -172,9 +172,14 @@ struct ControlRuntimeState {
     bool supportsProtocolFeedback = false; // Explicit protocol-feedback capability, never inferred from simulation.
     bool supportsProtocolScenes = false;
     bool supportsAutomaticProtocol = false;
-    bool supportsForwardFloatSetpoint = false; // Explicit host admission and downstream capability.
+    bool supportsForwardFloatSetpoint = false; // Explicit local relay admission and downstream capability.
+    bool supportsManagedDirect = false; // Independently negotiated on the managed node session.
+    bool supportsManagedFloatSetpoint = false; // Negotiated on the authenticated managed node session.
 };
 
+// Structural predicate only; caller still enforces published target, auth, and capabilities.
+bool isManagedHumanFloatSetpoint(const ControlCommand &command);
+bool isManagedHumanDirect(const ControlCommand &command);
 QString controlActionName(ControlAction value);
 QString controlParameterTypeName(ControlParameterType value);
 QString controlStatusName(ControlStatus value);

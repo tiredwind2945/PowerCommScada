@@ -40,7 +40,7 @@ public:
     using Dispatch=std::function<QJsonObject(const control::ControlCommand &,std::function<bool()>)>;
     using RecoveryExchange=std::function<QJsonObject(const control::ControlCommand &,const QJsonObject &,std::function<bool()>)>;
     ControlHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,
-        ControlHttpBackendFactory, RuntimeProvider, Dispatch, bool enabled=false, bool protocolEnabled=false, bool automaticProtocolEnabled=false, bool releaseEnabled=false, RecoveryExchange recovery={});
+        ControlHttpBackendFactory, RuntimeProvider, Dispatch, bool enabled=false, bool protocolEnabled=false, bool automaticProtocolEnabled=false, bool releaseEnabled=false, RecoveryExchange recovery={}, bool typedProtocolEnabled=false, bool managedDirectEnabled=false);
     ~ControlHttpApi();
     QFuture<transport::HttpResponse> targets(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> patchTargets(const transport::HttpRequest &);
@@ -71,7 +71,7 @@ private:
     Dispatch m_dispatch;
     RecoveryExchange m_recovery;
     bool m_automaticProtocolEnabled=false,m_releaseEnabled=false;
-    bool m_enabled=false, m_stopping=false, m_protocolEnabled=false;
+    bool m_enabled=false, m_stopping=false, m_protocolEnabled=false,m_typedProtocolEnabled=false,m_managedDirectEnabled=false;
     QThreadPool m_pool;
     mutable QMutex m_mutex;
     qsizetype m_inFlight=0;quint64 m_rejected=0;

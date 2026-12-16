@@ -1,7 +1,7 @@
 # 单设备执行增量
 
 本增量仅面向当前人类身份发起的单设备命令，不开放 v2 场景或内部主体。
-控制总开关仍默认关闭。实现及联合验收完成前不得广告设备操作能力。
+控制总开关仍默认关闭。纳管 v2 的协议协商首批仅接纳人工发起、另一人批准的 TI50 预置执行，需要独立参数相对反馈。中心只有显式启用 `control.typedProtocolEnabled` 且现有纳管协议控制已启用才可协商。Forward 也必须独立显式启用。控制请求的 `engineeringUnit` 只校验它是否等于发布目标单位，不是授权依据。已有离散动作的请求形状和审批不变。
 
 - App 的 `Iec104ControlRequest` v2 携带 TI45～50 与小端编码值；选择和执行必须逐字节相同，选择关联只能消费一次。v1 保持 TI45 布尔语义。
 - 中心执行摘要绑定完整 v2 命令、工程值、协议实际值及编码字节；Forward 不向旧节点降级。
@@ -12,3 +12,5 @@
 - 模式和设定值核对本次工程参数，按已发布谓词与容差匹配；查证只能读取原命令，不重新发送。
 
 本文是实施契约，不是完成或验收声明。
+
+纳管直控是另一项默认关闭的能力 `controlManagedDirectV1`。中心 `control.managedDirectEnabled` 与节点 `--control-protocol-managed-direct` 均须显式启用，另需协商 `controlContextV1`、`controlProtocolV1`、`controlProtocolFeedbackV1`；TI50 还须协商 `controlTypedDeviceV2`。仅接受已发布并指定直控的人工 TI45 分合或 TI50 设定值，仍需独立审批与独立反馈。直控只省协议预置，不省发前授权；同一摘要只允许一次绑定当前会话、节点和配置的 `execute` 授权，不发 `select`。不增加新报文字段，不降级，不允许未认证的明文 IEC 104 上级下令。

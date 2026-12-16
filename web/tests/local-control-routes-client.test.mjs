@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkedControlRoutePackage,checkedControlRouteSnapshot,controlRouteDraftIssue,
-  createLocalControlRouteClient,makeControlRoute,sameControlRoutes} from '../features/forwarding/local-control-routes-client.mjs';
+  applyChannelMode,inheritChannelMode,sameChannelModes,createLocalControlRouteClient,makeControlRoute,sameControlRoutes} from '../features/forwarding/local-control-routes-client.mjs';
 
 const target={targetId:'out-1',equipmentId:'device-a',pointId:'local-point',action:'open',revision:'cut-3',sourceGeneration:'7',unit:''};
 const input={ca:'1',ioa:'17',peer:'master-a',point:'master-point-a',enabled:false};
@@ -85,4 +85,14 @@ test('round-trips explicit direct mode without changing legacy route defaults',(
   assert.throws(()=>makeControlRoute({...direct,upstreamMode:'select'},target));
   const close={...target,targetId:'out-2',action:'close'};
   assert.match(controlRouteDraftIssue([direct,makeControlRoute(input,close)],[target,close]),/冲突/);
+});
+
+test('channel mode applies across control and setpoint without changing other scopes',()=>{
+  const rows=[route,{...route,action:'setpoint'},{...route,ca:2}];
+  const configured=applyChannelMode(rows,1,'direct');
+  assert.deepEqual(configured.map(row=>row.upstreamMode),['direct','direct',undefined]);
+  assert.deepEqual(applyChannelMode(configured,1,'selectBeforeExecute'),rows);
+  assert.deepEqual(inheritChannelMode(route,{'1':'direct'}),configured[0]);
+  assert.ok(sameChannelModes({'1':'direct'},{'1':'direct'}));
+  assert.throws(()=>checkedControlRouteSnapshot({...snapshot,publishedModes:{'1':'mixed'}}));
 });

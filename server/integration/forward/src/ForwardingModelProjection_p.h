@@ -14,6 +14,7 @@
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/app/model/projectmodel.h>
 #include <powercomm/app/model/projectmodeljsoncodec.h>
+#include <powercomm/forwardmodel/RuntimeBundleModel.h>
 
 namespace powercommscada::integration::forward_ {
 inline QString forwardingProjectionId(QStringView kind, QStringView project,
@@ -78,7 +79,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
         if(id.isEmpty()||destinationIds.contains(id)||!destination.value("enabled").isBool())return QStringLiteral("MODEL_FORWARDING_INVALID");
         destinationIds.insert(id);
         if(!destination.value("enabled").toBool()||(!targetNodeId.isEmpty()&&node!=targetNodeId))continue;
-        const auto nativeId=forwardingProjectionId(u"channel",source.projectId,id);
+        const auto nativeId=PowerComm::ForwardModel::runtimeForwardingChannelId(source.projectId,id);
         if(!reserve(nativeId))return QStringLiteral("MODEL_FORWARDING_ID_COLLISION");
         ChannelDefinition channel;channel.id={nativeId};channel.name=destination.value("name").toString();
         const auto protocol=destination.value("protocol").toString();

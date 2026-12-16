@@ -241,6 +241,12 @@ PublicationPreparationGate::authorize(
                 return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_BUNDLE_CAPABILITY_MISMATCH")));
             publication.requiredCapabilities.insert(name);
         }
+        if(!source.runtimeBundle->bundle.manifest.iec104ControlInventory.isEmpty()){
+            const auto name=QStringLiteral("iec104ControlInventoryV1");
+            if(!admittedSession.negotiatedCapabilities.contains(name)||!admittedCapabilities.contains(name))
+                return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_IEC104_CONTROL_INVENTORY_REQUIRED")));
+            publication.requiredCapabilities.insert(name);
+        }
         if (source.runtimeBundle->bundle.manifest.schemaVersion == 2) {
             const auto name = QStringLiteral("pointSnapshotCompactV2");
             if (!admittedSession.negotiatedCapabilities.contains(name) || !admittedCapabilities.contains(name))

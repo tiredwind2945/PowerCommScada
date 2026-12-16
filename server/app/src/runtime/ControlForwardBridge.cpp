@@ -32,6 +32,10 @@ std::optional<control::ControlRuntimeState> runtime(ForwardIngress *ingress,QStr
         &&session->welcome()->negotiatedCapabilities.contains("controlContextV1");
     state.supportsProtocolFeedback=state.supportsProtocol
         &&session->welcome()->negotiatedCapabilities.contains("controlProtocolFeedbackV1");
+    state.supportsManagedDirect=state.supportsProtocolFeedback
+        &&session->welcome()->negotiatedCapabilities.contains("controlManagedDirectV1");
+    state.supportsManagedFloatSetpoint=state.supportsProtocolFeedback
+        &&session->welcome()->negotiatedCapabilities.contains("controlTypedDeviceV2");
     state.supportsProtocolScenes=state.supportsProtocolFeedback&&session->welcome()->negotiatedCapabilities.contains("controlProtocolSceneV1");
     state.supportsAutomaticProtocol=state.supportsProtocolScenes&&session->welcome()->negotiatedCapabilities.contains("controlAutomaticProtocolV1");
     state.supportsSimulation=session->welcome()->negotiatedCapabilities.contains("controlSimulationV1");

@@ -37,7 +37,8 @@ QJsonObject configuration(){
                 {"typeId",13},{"unit","kV"},{"enabled",true}},
             QJsonObject{{"id","p3"},{"channelId","c1"},{"name","readback"},{"type","analog"},{"address",11},
                 {"typeId",13},{"unit","kV"},{"enabled",true}}}},
-        {"destinations",QJsonArray{}},{"mappings",QJsonArray{}}};
+        {"destinations",QJsonArray{QJsonObject{{"id","out-1"},{"name","output"},{"protocol","iec104Server"},
+            {"enabled",false},{"address","127.0.0.1"},{"port",12404},{"commonAddress",1}}}},{"mappings",QJsonArray{}}};
 }
 }
 class TestLocalForwardControlAdministration final:public QObject{
@@ -135,9 +136,30 @@ void TestLocalForwardControlAdministration::httpRouteOperationsNeverActivate(){
     QCOMPARE(forForwarding.status,200);
     QCOMPARE(body(forForwarding)["targets"].toArray().size(),2);
     QCOMPARE(body(forForwarding)["active"].toBool(),false);
-    const auto removed=saveTarget(Action::TargetRemove,body(second),{{"targetId",t["targetId"]}});
+    const auto channelMode=[](QString channel,QString mode){
+        return QJsonObject{{"operations",QJsonArray{QJsonObject{{"action","channelMode"},
+            {"channelMode",QJsonObject{{"channelId",channel},{"mode",mode}}}}}}};
+    };
+    QCOMPARE(saveTarget(Action::TargetBatch,body(second),channelMode("missing","selectBeforeExecute")).status,422);
+    QCOMPARE(saveTarget(Action::TargetBatch,body(first),channelMode("c1","selectBeforeExecute")).status,409);
+    const auto preset=saveTarget(Action::TargetBatch,body(second),channelMode("c1","selectBeforeExecute"));
+    QCOMPARE(preset.status,200);
+    QCOMPARE(body(preset)["channelModes"].toObject()["c1"],QJsonValue("selectBeforeExecute"));
+    const auto presetTargets=body(preset)["targets"].toArray();
+    QCOMPARE(presetTargets.size(),2);
+    for(const auto &value:presetTargets)QVERIFY(!value.toObject().contains("downstreamMode"));
+    QCOMPARE(saveTarget(Action::TargetSave,body(preset),{{"target",adjustment}}).status,422);
+    const auto collectionModeSaved=saveTarget(Action::TargetBatch,body(preset),channelMode("c1","direct"));
+    QCOMPARE(collectionModeSaved.status,200);
+    QCOMPARE(body(collectionModeSaved)["channelModes"].toObject()["c1"],QJsonValue("direct"));
+    for(const auto &value:body(collectionModeSaved)["targets"].toArray())QCOMPARE(value.toObject()["downstreamMode"],QJsonValue("direct"));
+    const auto removed=saveTarget(Action::TargetRemove,body(collectionModeSaved),{{"targetId",t["targetId"]}});
     QCOMPARE(removed.status,200);
     QCOMPARE(body(removed)["targets"].toArray().size(),1);
+    auto nextTarget=remote;
+    const auto inherited=saveTarget(Action::TargetSave,body(removed),{{"target",nextTarget}});
+    QCOMPARE(inherited.status,200);
+    QCOMPARE(body(inherited)["targets"].toArray().last().toObject()["downstreamMode"],QJsonValue("direct"));
     QVERIFY(!QFileInfo::exists(QDir(path).filePath("control-journal.sqlite")));
     QVERIFY(QFile::remove(catalogPath)); // Reset disposable fixture for the independent legacy scenario below.
 
@@ -281,6 +303,23 @@ void TestLocalForwardControlAdministration::httpRouteOperationsNeverActivate(){
     QCOMPARE(directRelease.status,200);
     QCOMPARE(body(directRelease)["published"].toArray().first().toObject(),direct);
     QCOMPARE(body(directRelease)["active"],QJsonValue(false));
+    const auto configured=QJsonObject{{"1","direct"}};
+    QCOMPARE(send(Action::Stage,"3","",{{"routes",QJsonArray{route}},{"channelModes",configured}}).status,422);
+    QCOMPARE(send(Action::Stage,"3","",{{"routes",QJsonArray{}},{"channelModes",QJsonObject{{"99","direct"}}}}).status,422);
+    const auto modeDraft=send(Action::Stage,"3","",{{"routes",QJsonArray{}},{"channelModes",configured}});
+    QCOMPARE(modeDraft.status,200);
+    QCOMPARE(body(modeDraft)["draftModes"].toObject(),configured);
+    const auto modeLive=send(Action::Publish,"3",body(modeDraft)["draftSha256"].toString(),
+        {{"activationPolicy","local104OnActivation"}});
+    QCOMPARE(modeLive.status,200);
+    QCOMPARE(body(modeLive)["publishedModes"].toObject(),configured);
+    QCOMPARE(body(modeLive)["published"].toArray().size(),0);
+    const auto modeBackup=await(api.handle(get,Action::Backup));QCOMPARE(modeBackup.status,200);
+    QCOMPARE(body(modeBackup)["channelModes"].toObject(),configured);
+    const auto modeRestored=send(Action::Import,"4","",{{"package",body(modeBackup)}});
+    QCOMPARE(modeRestored.status,200);
+    QCOMPARE(body(modeRestored)["draftModes"].toObject(),configured);
+
     worker.stop();QVERIFY(auth.stop(&error));
 }
 QTEST_GUILESS_MAIN(TestLocalForwardControlAdministration)

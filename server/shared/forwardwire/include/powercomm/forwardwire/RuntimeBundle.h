@@ -2,6 +2,7 @@
 
 #include <powercomm/forwardwire/RuntimePartitionPlan.h>
 #include <QHash>
+#include <QJsonObject>
 
 namespace PowerComm::ForwardWire {
 
@@ -25,6 +26,7 @@ struct RuntimeBundleManifest {
     QVector<RuntimeBundlePartition> partitions;
     QVector<RuntimeBundleBlock> blocks;
     int schemaVersion = 1;
+    QJsonObject iec104ControlInventory; // Node-scoped, non-executable metadata; empty = absent.
 };
 struct RuntimeBundle {
     RuntimeBundleManifest manifest;
@@ -44,6 +46,8 @@ inline bool runtimeBundleHasMms(const RuntimeBundle &bundle) {
         if(block.contains("\"iec61850Resources\":"))return true;
     return false;
 }
+// Separate attestation for a catalog covered by the manifest digest; empty for a legacy manifest.
+QByteArray runtimeBundleIec104ControlInventorySha256(const RuntimeBundleManifest &);
 bool validateRuntimeBundleManifest(const RuntimeBundleManifest &, QString *error = nullptr);
 // Activation waits for bounded, serial acquisition initialization as well as
 // model loading. Invalid manifests retain the baseline deadline.

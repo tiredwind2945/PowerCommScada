@@ -1932,10 +1932,11 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if(restore&&(target.revisionRowVersion!==restore.rowVersion||(project.activeRevisionId||'')!==restore.baseRevisionId))
         throw Error('还原版本或工程生效版本已变化，请核对当前工程。');
       const auxiliaryMms = host.context?.business === 'auxiliary' && target.channels.some(channel => channel.protocolId === 'iec61850');
-      if((['central','forward'].includes(host.context?.business) || auxiliaryMms || (restore&&target.nodes.length>1)) && target.nodes.length){
+      if((['central','forward','auxiliary'].includes(host.context?.business) || (restore&&target.nodes.length>1)) && target.nodes.length){
         const versions=await client.artifactVersions(revisionId,target.nodes[0]);
         if(data!==engineering||flow.generation!==generation)return;
-        if(versions.artifactFormat==='bundle_v1'){
+        const useBundle=host.context?.business!=='auxiliary'||auxiliaryMms||versions.iec104ControlInventoryRequired===true||(restore&&target.nodes.length>1);
+        if(versions.artifactFormat==='bundle_v1'&&useBundle){
           if(versions.bundlePreparationEnabled!==true)throw Error('当前草稿需要分区发布，但服务尚未启用。草稿已保留，尚未下发；请联系管理员启用分区发布后重新发布。');
           flow.phase='idle';flow.message='正在准备分区发布…';
           flow.partitionProgress=null;data.partitionContinue=null;

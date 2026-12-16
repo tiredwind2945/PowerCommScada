@@ -108,7 +108,7 @@ struct Harness {
     ControlDispatchOutcome sendOutcome=ControlDispatchOutcome::Sent;
     QDateTime clockTime=now;
     std::unique_ptr<ControlService> service;
-    explicit Harness(bool enabled=true,ProtocolExecutionPolicy policy=ProtocolExecutionPolicy::Disabled){
+    explicit Harness(bool enabled=true,ProtocolExecutionPolicy policy=ProtocolExecutionPolicy::Disabled,bool managedDirect=false){
         service=std::make_unique<ControlService>(repository,
             [this](const ControlActor&actor,QStringView permission,const ControlTarget&target,QStringView,const QDateTime&){
                 if(onAuthorize)onAuthorize();
@@ -119,7 +119,7 @@ struct Harness {
                 if(permission==u"control.approve")return reviewerAllowed&&actor.actorId==reviewer().actorId&&actor.authzVersion==4;
                 return false;
             },[this](QStringView,const ControlTarget&t){return t.pointId=="feedback-point"?feedbackRuntime:t.pointId=="permit-point"?permissive:std::optional<ControlRuntimeState>{runtime};},
-            [this](const ControlCommand&c){++dispatches;return onDispatch?onDispatch(c):sendOutcome;},enabled,[this]{return clockTime;},policy);
+            [this](const ControlCommand&c){++dispatches;return onDispatch?onDispatch(c):sendOutcome;},enabled,[this]{return clockTime;},policy,managedDirect);
     }
     ControlResult create(){return service->request(request(),requester(),now);}
     ControlResult approve(){return service->approve(QStringLiteral("project-1"),QStringLiteral("command-1"),repository.commands["command-1"].rowVersion,reviewer(),now.addSecs(1));}
@@ -156,6 +156,8 @@ private slots:
     void localRepositoryRequiresCurrentAuthorization();
     void forwardRoutePublicationAndRollback();
     void forwardSetpointRequiresExplicitCapabilityAndUnit();
+    void managedFloatSetpointRequiresOptInPeerCapabilityAndIndependentApproval();
+    void managedDirectSinglePointRequiresLocalOptInPeerCapabilityAndApproval();
     void forwardAdmissionRejectsUnsafeRoutes();
     void protocolServiceDurablePhaseAuthorization();
     void protocolServiceAdmissionAndIntentFailures();
@@ -305,6 +307,77 @@ void TestControl::forwardSetpointRequiresExplicitCapabilityAndUnit(){
     QCOMPARE(h.dispatches,0);
     op.parameter.value="23.0";
     QCOMPARE(submit(route).reasonCode,QStringLiteral("CONTROL_IDEMPOTENCY_CONFLICT"));
+}
+
+void TestControl::managedFloatSetpointRequiresOptInPeerCapabilityAndIndependentApproval(){
+    const auto setup=[](Harness &h){
+        prepareProtocolFeedback(h);h.repository.published.schemaVersion=2;
+        auto &t=h.repository.published.targets[0];
+        t.action=ControlAction::Setpoint;t.parameterType=ControlParameterType::Decimal;
+        t.minimum="16";t.maximum="30";t.operation=ControlOperation{"Temperature","degC","0.5",{},0};
+        t.protocolControl->close=false;t.protocolControl->encoding=ControlEncoding{50,"parameter","","1","0"};
+        t.feedback->predicate=ControlPredicate{"range","","0.1","0.1"};t.feedback->parameterRelative=true;
+        h.feedbackRuntime->observation->value=18.0;
+    };
+    auto q=request();q.parameter={ControlParameterType::Decimal,"22.5"};q.expectedEngineeringUnit=QStringLiteral("degC");
+    Harness ordinary(true,ProtocolExecutionPolicy::HumanDiscreteAndScenes);setup(ordinary);
+    ordinary.runtime.supportsManagedFloatSetpoint=true;
+    QCOMPARE(ordinary.service->request(q,requester(),now).reasonCode,QStringLiteral("CONTROL_DEVICE_OPERATIONS_UNAVAILABLE"));
+    Harness h(true,ProtocolExecutionPolicy::HumanDiscreteScenesAndFloatSetpoint);setup(h);
+    QCOMPARE(h.service->request(q,requester(),now).reasonCode,QStringLiteral("CONTROL_PROTOCOL_UNSUPPORTED"));
+    h.runtime.supportsManagedFloatSetpoint=true;
+    auto missing=q;missing.expectedEngineeringUnit.reset();
+    QCOMPARE(h.service->request(missing,requester(),now).reasonCode,QStringLiteral("CONTROL_SETPOINT_UNIT_REQUIRED"));
+    auto wrong=q;wrong.expectedEngineeringUnit=QStringLiteral("degF");
+    QCOMPARE(h.service->request(wrong,requester(),now).reasonCode,QStringLiteral("CONTROL_TARGET_UNIT_CONFLICT"));
+    wrong=q;wrong.parameter.value="22.25";
+    QCOMPARE(h.service->request(wrong,requester(),now).outcome,ControlOutcome::InvalidRequest);
+    wrong=q;wrong.parameter.value="31";
+    QCOMPARE(h.service->request(wrong,requester(),now).outcome,ControlOutcome::InvalidRequest);
+    auto &target=h.repository.published.targets[0];
+    target.protocolControl->selectBeforeExecute=false;
+    QCOMPARE(h.service->request(q,requester(),now).reasonCode,QStringLiteral("CONTROL_DEVICE_OPERATIONS_UNAVAILABLE"));
+    target.protocolControl->selectBeforeExecute=true;target.approvalRequired=false;
+    QVERIFY(!h.service->request(q,requester(),now).succeeded());
+    target.approvalRequired=true;
+    QVERIFY(h.repository.commands.isEmpty());
+    const auto admitted=h.service->request(q,requester(),now);
+    QVERIFY2(admitted.succeeded(),qPrintable(admitted.reasonCode));
+    QCOMPARE(admitted.command->status,ControlStatus::AwaitingApproval);QCOMPARE(h.dispatches,0);
+    QVERIFY(!h.dispatch().succeeded());QCOMPARE(h.dispatches,0);
+    const auto approved=h.approve();QVERIFY2(approved.succeeded(),qPrintable(approved.reasonCode));
+    const auto sent=h.dispatch();QVERIFY2(sent.succeeded(),qPrintable(sent.reasonCode));
+    const auto ack=h.service->receipt(u"project-1",u"command-1",9,ControlStatus::ProtocolCompleted,
+        "CONTROL_PROTOCOL_COMPLETED",now.addSecs(3));
+    QVERIFY2(ack.succeeded(),qPrintable(ack.reasonCode));QCOMPARE(ack.command->status,ControlStatus::Sent);
+    auto evidence=protocolFeedbackBatch(h);evidence.updates[0].point.value=22.5;
+    h.clockTime=now.addSecs(4);
+    const auto confirmed=h.service->observeFeedback(u"project-1",u"command-1",&evidence,now.addSecs(4));
+    QVERIFY2(confirmed.succeeded(),qPrintable(confirmed.reasonCode));
+    QCOMPARE(confirmed.command->status,ControlStatus::ProtocolCompleted);
+    QCOMPARE(h.dispatches,1);
+}
+
+void TestControl::managedDirectSinglePointRequiresLocalOptInPeerCapabilityAndApproval(){
+    const auto setup=[](Harness &h){prepareProtocolFeedback(h);
+        auto &t=h.repository.published.targets[0];t.protocolControl->close=false;
+        t.protocolControl->selectBeforeExecute=false;
+    };
+    Harness disabled(true,ProtocolExecutionPolicy::HumanDiscreteAndScenes);setup(disabled);
+    disabled.runtime.supportsManagedDirect=true;
+    QCOMPARE(disabled.create().reasonCode,QStringLiteral("CONTROL_PROTOCOL_UNSUPPORTED"));
+    Harness h(true,ProtocolExecutionPolicy::HumanDiscreteAndScenes,true);setup(h);
+    QCOMPARE(h.create().reasonCode,QStringLiteral("CONTROL_PROTOCOL_UNSUPPORTED"));
+    h.runtime.supportsManagedDirect=true;
+    auto &target=h.repository.published.targets[0];target.approvalRequired=false;
+    QCOMPARE(h.create().reasonCode,QStringLiteral("CONTROL_PROTOCOL_UNSUPPORTED"));
+    target.approvalRequired=true;
+    const auto admitted=h.create();QVERIFY2(admitted.succeeded(),qPrintable(admitted.reasonCode));
+    QCOMPARE(admitted.command->status,ControlStatus::AwaitingApproval);
+    QVERIFY(!h.dispatch().succeeded());QCOMPARE(h.dispatches,0);
+    const auto approved=h.approve();QVERIFY2(approved.succeeded(),qPrintable(approved.reasonCode));
+    const auto sent=h.dispatch();QVERIFY2(sent.succeeded(),qPrintable(sent.reasonCode));
+    QCOMPARE(h.dispatches,1);
 }
 
 void TestControl::forwardRoutePublicationAndRollback(){

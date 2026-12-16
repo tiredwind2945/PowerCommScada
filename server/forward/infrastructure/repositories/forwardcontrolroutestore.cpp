@@ -98,6 +98,37 @@ std::optional<Entries> decode(const QByteArray &bytes){
     if(encode(entries)!=bytes)return {}; // Exactly the expected fields and types.
     return entries;
 }
+QJsonArray rowsOf(const QByteArray &bytes){
+    const auto doc=QJsonDocument::fromJson(bytes);
+    return doc.isObject()?doc.object()["routes"].toArray():doc.array();
+}
+QJsonObject modesOf(const QByteArray &bytes){
+    return QJsonDocument::fromJson(bytes).object()["channelModes"].toObject();
+}
+QByteArray payload(const Entries &rows,const QJsonObject &modes){
+    if(modes.isEmpty())return encode(rows);
+    return QJsonDocument(QJsonObject{{"routes",QJsonDocument::fromJson(encode(rows)).array()},
+                                    {"channelModes",modes}}).toJson(QJsonDocument::Compact);
+}
+bool validModes(const QJsonObject &modes,const Entries &rows){
+    if(modes.size()>MaxRoutes)return false;
+    for(auto it=modes.begin();it!=modes.end();++it){
+        bool ok=false;const auto ca=it.key().toUInt(&ok);
+        if(!ok||!ca||ca>65535||QString::number(ca)!=it.key()
+            ||(*it!="direct"&&*it!="selectBeforeExecute"))return false;
+    }
+    return std::all_of(rows.cbegin(),rows.cend(),[&](const auto &row){
+        const auto mode=modes.value(QString::number(row.commonAddress));
+        return mode.isUndefined()||row.directExecute==(mode=="direct");
+    });
+}
+std::optional<Entries> decodePayload(const QByteArray &bytes){
+    if(bytes.size()>MaxPayload)return {};
+    const auto rows=decode(QJsonDocument(rowsOf(bytes)).toJson(QJsonDocument::Compact));
+    const auto modes=modesOf(bytes);
+    if(!rows||!validModes(modes,*rows)||payload(*rows,modes)!=bytes)return {};
+    return rows;
+}
 bool authorized(const ForwardControlRouteStore::Authorize &check,QStringView project,const Entries &old,const Entries &next){
     try {return check&&check(project,old,next);} catch(...){return false;}
 }
@@ -126,8 +157,8 @@ struct ForwardControlRouteStore::Impl{
         if(!q.exec("SELECT generation,live,previous,draft,sha FROM control_route_state WHERE id=1")||!q.next())return {};
         State s{q.value(0).toLongLong(),q.value(1).toByteArray(),q.value(2).toByteArray(),
             q.value(3).toByteArray(),q.value(4).toByteArray()};
-        if(s.generation<0||!decode(s.live)||!decode(s.previous)
-            ||(!s.draft.isEmpty()&&(!decode(s.draft)||sha(s.draft)!=s.digest))
+        if(s.generation<0||!decodePayload(s.live)||!decodePayload(s.previous)
+            ||(!s.draft.isEmpty()&&(!decodePayload(s.draft)||sha(s.draft)!=s.digest))
             ||(s.draft.isEmpty()&&!s.digest.isEmpty()))return {};
         q.finish();
         if(s.generation>0){
@@ -244,7 +275,7 @@ std::optional<bool> ForwardControlRouteStore::targetReferenced(QStringView id){
     if(!s||!isControlIdentifier(id))return {};
     for(const auto &bytes:{s->live,s->previous,s->draft}){
         if(bytes.isEmpty())continue;
-        const auto rows=decode(bytes);
+        const auto rows=decodePayload(bytes);
         if(!rows)return {};
         if(std::any_of(rows->cbegin(),rows->cend(),[&](const auto &row){return row.route.targetId==id;}))return true;
     }
@@ -253,20 +284,21 @@ std::optional<bool> ForwardControlRouteStore::targetReferenced(QStringView id){
 ForwardControlRouteStore::Result ForwardControlRouteStore::read(const Targets &targets){
     const auto s=d->state();
     if(!s)return {};
-    const auto live=decode(s->live);
+    const auto live=decodePayload(s->live);
     if(targets.projectId!=d->project||!live||!valid(*live,targets))return {Status::Conflict,s->generation};
-    const auto draft=s->draft.isEmpty()?std::nullopt:decode(s->draft);
-    return {Status::Ok,s->generation,s->digest,*live,draft,s->local104OnActivation};
+    const auto draft=s->draft.isEmpty()?std::nullopt:decodePayload(s->draft);
+    return {Status::Ok,s->generation,s->digest,*live,draft,s->local104OnActivation,modesOf(s->live),modesOf(s->draft)};
 }
 ForwardControlRouteStore::Result ForwardControlRouteStore::saveDraft(const Entries &entries,const Targets &targets,
-    qint64 generation,QByteArray expected,const Authorize &authorize){
+    qint64 generation,QByteArray expected,const Authorize &authorize,std::optional<QJsonObject> channelModes){
     const auto s=d->state();
     if(!s)return {};
     if(s->generation!=generation||s->digest!=expected)return {Status::Conflict,s->generation};
-    if(targets.projectId!=d->project||!valid(entries,targets)||encode(entries).size()>MaxPayload)return {Status::Invalid,generation};
-    const auto live=decode(s->live);
+    const auto modes=channelModes.value_or(modesOf(s->draft.isEmpty()?s->live:s->draft));
+    if(targets.projectId!=d->project||!valid(entries,targets)||!validModes(modes,entries)||payload(entries,modes).size()>MaxPayload)return {Status::Invalid,generation};
+    const auto live=decodePayload(s->live);
     if(!live||!authorized(authorize,d->project,*live,entries))return {Status::Forbidden,generation};
-    auto next=*s;next.draft=encode(entries);next.digest=sha(next.draft);
+    auto next=*s;next.draft=payload(entries,modes);next.digest=sha(next.draft);
     if(!d->replace(next,*s))return {};
     return {Status::Ok,generation,next.digest,*live};
 }
@@ -276,10 +308,12 @@ ForwardControlRouteStore::Result ForwardControlRouteStore::publish(const Targets
     if(!s)return {};
     if(s->generation!=generation||s->digest!=expected||expected.isEmpty()||generation==std::numeric_limits<qint64>::max())
         return {Status::Conflict,s->generation};
-    const auto previous=decode(s->live),proposed=decode(s->draft);
+    const auto previous=decodePayload(s->live),proposed=decodePayload(s->draft);
     if(!previous||!proposed||targets.projectId!=d->project||!valid(*proposed,targets))return {Status::Invalid,generation};
+    const auto configuredModes=modesOf(s->draft);
     if(policy!=PublicationPolicy::Local104OnActivation&&
-        std::any_of(proposed->cbegin(),proposed->cend(),[](const auto &row){return row.directExecute;}))
+        (std::any_of(configuredModes.begin(),configuredModes.end(),[](const auto &mode){return mode=="direct";})
+            ||std::any_of(proposed->cbegin(),proposed->cend(),[](const auto &row){return row.directExecute;})))
         return {Status::Invalid,generation};
     const auto check=[&](QStringView project,const Entries &old,const Entries &next){
         return isControlIdentifier(actor)&&authorize&&authorize(actor,project,old,next);
@@ -293,34 +327,35 @@ ForwardControlRouteStore::Result ForwardControlRouteStore::publish(const Targets
 std::optional<QByteArray> ForwardControlRouteStore::exportPublished(const Targets &targets){
     const auto current=read(targets);
     if(current.status!=Status::Ok)return {};
-    const auto bytes=encode(current.published);
-    return QJsonDocument(QJsonObject{{"schemaVersion",1},{"project",d->project},
+    const auto bytes=payload(current.published,current.publishedModes);
+    QJsonObject backup{{"schemaVersion",1},{"project",d->project},
         {"generation",QString::number(current.generation)},{"sha256",QString::fromLatin1(sha(bytes))},
-        {"routes",QJsonDocument::fromJson(bytes).array()}}).toJson(QJsonDocument::Compact);
+        {"routes",rowsOf(bytes)}};
+    if(!current.publishedModes.isEmpty())backup["channelModes"]=current.publishedModes;
+    return QJsonDocument(backup).toJson(QJsonDocument::Compact);
 }
 ForwardControlRouteStore::Result ForwardControlRouteStore::stageImport(QByteArrayView bytes,const Targets &targets,
     qint64 generation,QByteArray expected,const Authorize &authorize){
     if(bytes.size()>MaxPayload+1024)return {Status::Invalid};
     const auto package=QJsonDocument::fromJson(bytes.toByteArray()).object();
-    if(package.size()!=5||package["schemaVersion"]!=1||package["project"]!=d->project
+    if(package.size()!=(package.contains("channelModes")?6:5)||(package.contains("channelModes")&&!package["channelModes"].isObject())||package["schemaVersion"]!=1||package["project"]!=d->project
         ||!package["routes"].isArray()||!package["generation"].isString()||!package["sha256"].isString())
         return {Status::Invalid};
     const auto version=package["generation"].toString();
     bool flag=false;const auto exportedGeneration=version.toLongLong(&flag);
     if(!flag||exportedGeneration<0||QString::number(exportedGeneration)!=version)return {Status::Invalid};
-    const auto payload=QJsonDocument(package["routes"].toArray()).toJson(QJsonDocument::Compact);
-    if(package["sha256"].toString().toLatin1()!=sha(payload))return {Status::Invalid};
-    const auto parsed=decode(payload);
-    if(!parsed)return {Status::Invalid};
-    return saveDraft(*parsed,targets,generation,std::move(expected),authorize);
+    const auto modes=package["channelModes"].toObject();
+    const auto parsed=decodeRows(package["routes"].toArray());
+    if(!parsed||package["sha256"].toString().toLatin1()!=sha(payload(*parsed,modes)))return {Status::Invalid};
+    return saveDraft(*parsed,targets,generation,std::move(expected),authorize,modes);
 }
 ForwardControlRouteStore::Result ForwardControlRouteStore::stageRollback(const Targets &targets,qint64 generation,
     QByteArray expected,const Authorize &authorize){
     const auto s=d->state();
     if(!s)return {};
     if(s->generation==0||s->generation!=generation||s->digest!=expected)return {Status::Conflict,s->generation};
-    const auto previous=decode(s->previous);
+    const auto previous=decodePayload(s->previous);
     if(!previous)return {};
-    return saveDraft(*previous,targets,generation,std::move(expected),authorize);
+    return saveDraft(*previous,targets,generation,std::move(expected),authorize,modesOf(s->previous));
 }
 }

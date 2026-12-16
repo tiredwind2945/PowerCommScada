@@ -256,7 +256,7 @@ bool prepareForwardConfigurationImport(const ForwardBackupInventory &source,
     if(result.forwarding){ForwardingConfiguration config;
         if(!decodeForwardingConfiguration(result.forwarding->configurationJson,&config))return fail(error,"FORWARD_IMPORT_FORWARDING_INVALID");
         config.projectId=targetProject.projectId;
-        config.controlPoints.clear();config.controlMappings.clear();
+        config.controlPoints.clear();config.controlMappings.clear();config.acquisitionControlModes={};
         for(auto &destination:config.destinations)if(!mapNode(&destination.nodeId,nodeMap))return fail(error,"FORWARD_IMPORT_NODE_MAPPING_MISSING");
         result.forwarding->projectId=targetProject.projectId;result.forwarding->revisionId=targetRevision.revisionId;result.forwarding->rowVersion=1;
         result.forwarding->configurationJson=encodeForwardingConfiguration(config);

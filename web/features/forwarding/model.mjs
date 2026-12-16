@@ -67,16 +67,23 @@ export function mappingCanRun(mapping, destination) {
   if (destination.protocol === 'udpSender' && destination.udpSender?.payloadProfileId === 'ev8000.point.v1') return ['single_point','analog'].includes(mapping.expectedPointType) && mapping.operation === 'direct';
   return destination.protocol !== 'iec104Server' || [1, 13, 30, 36].includes(mapping.iec104Address?.typeId);
 }
-export function configurationRuntimeIssues(value) {
-  const issues = [];
+function configurationControlIssues(value) {
   const points=value.controlPoints??[];
   if(Object.hasOwn(value,'controlPoints')&&!Array.isArray(value.controlPoints)||points.length>256) return ['采集控制点格式或数量无效。'];
+  const modes=Object.hasOwn(value,'acquisitionControlModes')?value.acquisitionControlModes:undefined;
+  if(modes!==undefined&&(!modes||typeof modes!=='object'||Array.isArray(modes)
+    ||!Object.keys(modes).length||Object.keys(modes).length>256
+    ||Object.entries(modes).some(([key,mode])=>!validId(key)||!['direct','selectBeforeExecute'].includes(mode))))
+    return ['采集通道或控制方式无效。'];
   const targets=new Map();
   for(const t of points){
     if(!validId(t?.targetId)||targets.has(t.targetId)||!validId(t.nodeId)||!validId(t.pointId)
       ||t.enabled!==false||t.approvalRequired!==true||t.configRevision!=='forwarding-config-only'||t.executionMode!=='protocol'
       ||!['open','close','setpoint'].includes(t.action)||!validId(t.protocolControl?.channelId)
       ||t.protocolControl.typeId!==(t.action==='setpoint'?50:45))return ['采集控制点身份、类型或状态无效。'];
+    if(modes&&Object.hasOwn(modes,t.protocolControl.channelId)
+      &&t.protocolControl.selectBeforeExecute!==(modes[t.protocolControl.channelId]==='selectBeforeExecute'))
+      return ['控制点执行方式与采集通道设置不一致。'];
     targets.set(t.targetId,t);
   }
   const controls=value.controlMappings??[];
@@ -90,6 +97,12 @@ export function configurationRuntimeIssues(value) {
       return ['遥控遥调映射的转发目标、动作或地址无效或重复。'];
     commandAddresses.add(key);
   }
+  return [];
+}
+
+export function configurationRuntimeIssues(value) {
+  const issues=configurationControlIssues(value);
+  if(issues.length)return issues;
   for (const destination of value.destinations) {
     if (!destination.enabled) continue;
     if (destination.protocol === 'modbusTcpServer' && destination.qualityLossPolicy !== 'allowWithDiagnostic') issues.push(`${destination.name}：Modbus 无质量与源时标字段。启用前请显式选择允许并诊断质量损失，或保持目标停用。`);
@@ -114,9 +127,10 @@ export function sourceEligibility(point, nodeId = '') {
 
 export function validateConfiguration(value) {
   const errors = [];
-  if (!exact(value, ['schemaVersion', 'projectId', 'destinations', 'mappings', 'iec104Ranges', ...['controlPoints','controlMappings'].filter(key=>Object.hasOwn(value||{},key))]) || value.schemaVersion !== 2 || !Array.isArray(value.iec104Ranges) || !validId(value.projectId) || !Array.isArray(value.destinations) || !Array.isArray(value.mappings)) return ['转发配置的结构或工程范围无效。'];
+  if (!exact(value, ['schemaVersion', 'projectId', 'destinations', 'mappings', 'iec104Ranges', ...['controlPoints','controlMappings','acquisitionControlModes'].filter(key=>Object.hasOwn(value||{},key))]) || value.schemaVersion !== 2 || !Array.isArray(value.iec104Ranges) || !validId(value.projectId) || !Array.isArray(value.destinations) || !Array.isArray(value.mappings)) return ['转发配置的结构或工程范围无效。'];
   if (value.destinations.length > 100 || value.mappings.length > 200000) errors.push('转发目标或映射数量超过当前限制。');
   errors.push(...rangeIssues(value, validId));
+  errors.push(...configurationControlIssues(value));
   const destinations = new Map(), mappings = new Set(), addresses = new Map(), endpointKeys = new Set();
   for (const destination of value.destinations) {
     const prefix = destination?.name || '转发目标';

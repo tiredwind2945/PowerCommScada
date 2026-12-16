@@ -2358,7 +2358,8 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftArtifactVersions(
                          QString::number(versions.artifactRowVersion)},
                         {QStringLiteral("artifactCurrent"), versions.artifactCurrent},
                         {QStringLiteral("artifactFormat"), versions.artifactFormat},
-                        {QStringLiteral("bundlePreparationEnabled"), versions.bundlePreparationEnabled}});
+                        {QStringLiteral("bundlePreparationEnabled"), versions.bundlePreparationEnabled},
+                        {QStringLiteral("iec104ControlInventoryRequired"), versions.iec104ControlInventoryRequired}});
                     disableCaching(&response);
                     return response;
                 });

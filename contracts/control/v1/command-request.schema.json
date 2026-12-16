@@ -42,6 +42,12 @@
       "format": "date-time",
       "maxLength": 40
     },
+    "engineeringUnit": {
+      "description": "Unit for the center-authorized TI50 setpoint. Required by the TI50 policy and checked against the authorized published target.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
     "parameter": {
       "type": "object",
       "additionalProperties": false,

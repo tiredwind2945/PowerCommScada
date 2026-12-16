@@ -106,6 +106,7 @@ bool ForwardingConfigurationPackageCodec::decode(QByteArrayView payload, Project
         // Import cannot carry command addressing into a different node binding.
         configuration.controlMappings.clear();
         configuration.controlPoints.clear();
+        configuration.acquisitionControlModes={};
         for (auto &destination : configuration.destinations) {
             destination.enabled = false;
             // Clone also requires an explicit assignment after the rewritten

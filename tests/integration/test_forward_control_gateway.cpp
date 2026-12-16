@@ -501,13 +501,16 @@ void TestForwardControlGateway::throughProductProcess(){
             points.append(QJsonObject{{"id","analog-1"},{"channelId","channel-1"},{"name","setpoint reference"},
                 {"type","analog"},{"address",32},{"typeId",13},{"unit","degC"},{"enabled",true}});
         }
+        QJsonArray dataMappings{QJsonObject{{"id","mapping-1"},{"pointId","point-1"},{"destinationId","upstream-1"},
+            {"enabled",true},{"address",101},{"typeId",1}}};
+        if(analog)dataMappings.append(QJsonObject{{"id","mapping-feedback"},{"pointId","feedback-1"},
+            {"destinationId","upstream-1"},{"enabled",true},{"address",102},{"typeId",13}});
         const QJsonObject configuration{{"schemaVersion",1},{"points",points},
             {"channels",QJsonArray{QJsonObject{{"id","channel-1"},{"name","loopback"},{"enabled",true},{"protocol","iec104"},
                 {"address","127.0.0.1"},{"port",devicePort},{"commonAddress",1},{"timeZone","UTC"}}}},
             {"destinations",QJsonArray{QJsonObject{{"id","upstream-1"},{"name","upstream"},{"enabled",true},{"protocol","iec104Server"},
                 {"address","127.0.0.1"},{"port",gatewayPort},{"commonAddress",1},{"timeZone","UTC"}}}},
-            {"mappings",QJsonArray{QJsonObject{{"id","mapping-1"},{"pointId","point-1"},{"destinationId","upstream-1"},
-                {"enabled",true},{"address",101},{"typeId",1}}}}};
+            {"mappings",dataMappings}};
         PowerCommForwarder::LocalForwardConfigStore config(dir.path());
         QString error;QVERIFY2(config.open(&error),qPrintable(error));
         const auto saved=config.replace(configuration,0);
@@ -539,13 +542,15 @@ void TestForwardControlGateway::throughProductProcess(){
         QCOMPARE(before.status,200);
         QJsonObject row{{"targetId",""},{"channelId","channel-1"},{"pointId",analog?"analog-1":"point-1"},
             {"equipmentId","breaker"},{"action",analog?"setpoint":"close"},{"ioa",21}};
-        if(downstreamDirect)row["downstreamMode"]="direct";
         if(analog){
             row["minimum"]="16";row["maximum"]="30";row["step"]="0.5";row["feedbackPointId"]="feedback-1";
             row["tolerance"]="0.1";
         }
-        const auto saved=configure(Action::TargetSave,{{"target",row},{"acquisitionSha256",before.body["acquisitionSha256"]},
-            {"expectedCatalogSha256",before.body["catalogSha256"]}});
+        const auto saved=configure(Action::TargetBatch,{{"operations",QJsonArray{
+            QJsonObject{{"action","channelMode"},{"channelMode",QJsonObject{{"channelId","channel-1"},
+                {"mode",downstreamDirect?"direct":"selectBeforeExecute"}}}},
+            QJsonObject{{"action","save"},{"target",row}}}},
+            {"acquisitionSha256",before.body["acquisitionSha256"]},{"expectedCatalogSha256",before.body["catalogSha256"]}});
         QCOMPARE(saved.status,200);
         const auto option=configure(Action::Read).body["targets"].toArray().first().toObject();
         targetId=option["targetId"].toString();QVERIFY(!targetId.isEmpty());
@@ -569,7 +574,9 @@ void TestForwardControlGateway::throughProductProcess(){
         rows[0].directExecute=upstreamDirect&&activationIntent;
         if(standard){
             const auto expected=QString::number(generation);
-            const auto draft=configure(Action::Stage,{{"routes",Store::encodeRows(rows)},{"expectedGeneration",expected},{"draftSha256",""}});
+            QJsonObject stage{{"routes",Store::encodeRows(rows)},{"expectedGeneration",expected},{"draftSha256",""}};
+            if(activationIntent)stage["channelModes"]=QJsonObject{{"1",upstreamDirect?"direct":"selectBeforeExecute"}};
+            const auto draft=configure(Action::Stage,stage);
             if(draft.status!=200)return Store::Status::Invalid;
             QJsonObject input{{"expectedGeneration",expected},{"draftSha256",draft.body["draftSha256"]}};
             if(activationIntent)input["activationPolicy"]="local104OnActivation";
@@ -581,6 +588,16 @@ void TestForwardControlGateway::throughProductProcess(){
     // The ordinary upgrade path already has an enabled, matching legacy publication.
     // It must remain configuration-only until explicitly re-published under the new policy.
     QCOMPARE(publish(0,!plain||standard),Store::Status::Ok);
+    if(standard){
+        const auto before=configure(Action::TargetRead).body;
+        const QJsonObject operation{{"action","channelMode"},{"channelMode",QJsonObject{
+            {"channelId","channel-1"},{"mode",downstreamDirect?"selectBeforeExecute":"direct"}}}};
+        const auto blocked=configure(Action::TargetBatch,{{"acquisitionSha256",before["acquisitionSha256"]},
+            {"expectedCatalogSha256",before["catalogSha256"]},{"operations",QJsonArray{operation}}});
+        QCOMPARE(blocked.status,409);
+        QCOMPARE(blocked.code,QString("CONTROL_TARGETS_REFERENCED"));
+        QCOMPARE(configure(Action::TargetRead).body,before);
+    }
     const int enabledGeneration=plain?2:1;
     QJsonObject enrollment{{"schemaVersion",1},{"mode","isolated-loopback"},{"port",int(gatewayPort)},
         {"forwardGeneration",generation},{"forwardSha256",shaText},{"routeGeneration",QString::number(enabledGeneration)},{"peer","gateway-a"},
@@ -641,6 +658,8 @@ void TestForwardControlGateway::throughProductProcess(){
         QVERIFY(activate());
         QTRY_COMPARE(runtime->status().state,QStringLiteral("running"));
         QTRY_VERIFY(runtime->readControlPreflight(7,sha,u"channel-1",u"point-1",u"binding-1",1).ok);
+        // The discrete anchor may arrive before the independent float readback.
+        if(analog)QTRY_VERIFY(runtime->readControlPreflight(7,sha,u"channel-1",u"feedback-1",u"feedback-binding",1).ok);
     }
 
     if(plain){
@@ -649,6 +668,14 @@ void TestForwardControlGateway::throughProductProcess(){
         client.setAutoReconnect(false);
         QSignalSpy replies(&client,&Iec104Client::commandFinished);
         QSignalSpy telemetry(&client,&Iec104Client::yxDataReceived);
+        QSignalSpy analogTelemetry(&client,&Iec104Client::ycDataReceived);
+        const auto observed=[](const QSignalSpy &samples,qsizetype from,quint32 ioa,const QVariant &value) {
+            for(qsizetype index=from;index<samples.size();++index){
+                const auto &sample=samples.at(index);
+                if(sample.at(0).toUInt()==ioa&&sample.at(1)==value&&sample.at(2).toUInt()==0)return true;
+            }
+            return false;
+        };
         client.connectTo("127.0.0.1",gatewayPort);
         QTRY_COMPARE(client.state(),Iec104Client::Connected);
         device.setPointValue(30,PointType::YX,true,0,0,true);
@@ -701,8 +728,36 @@ void TestForwardControlGateway::throughProductProcess(){
         QVERIFY(commands&&commands.value().size()==1);
         const auto command=commands.value().first();
         QVERIFY(command.approver.actorId.isEmpty());
-        if(analog)device.setPointValue(31,PointType::YC,false,22.5f,0,true);
         const auto read=[&]{return reader.findCommand(u"local-project",command.commandId);};
+        if(standard&&downstreamDirect){
+            // The simulated device acknowledged without emitting any actuator/readback event.
+            // Publish samples independently from the IEC104 Execute path and observe on the very
+            // same master session. Distinct telemetry IOAs must not be confused with command IOA 11.
+            const auto repliesAfterAck=replies.size();
+            if(analog){
+                QCOMPARE(command.status,ControlStatus::Sent);
+                QCOMPARE(command.reasonCode,QStringLiteral("CONTROL_FEEDBACK_PENDING"));
+                QVERIFY(command.feedbackEvidence&&command.feedbackEvidence->sample.isEmpty());
+                const auto beforeMismatch=analogTelemetry.size();
+                device.setPointValue(31,PointType::YC,false,20.0f,0,true);
+                QTRY_VERIFY(observed(analogTelemetry,beforeMismatch,102,QVariant(20.0f)));
+                QVERIFY(read()&&read().value());
+                QCOMPARE(read().value()->status,ControlStatus::Sent);
+                const auto beforeMatch=analogTelemetry.size();
+                device.setPointValue(31,PointType::YC,false,22.5f,0,true);
+                QTRY_VERIFY(observed(analogTelemetry,beforeMatch,102,QVariant(22.5f)));
+            }else{
+                const auto beforeMismatch=telemetry.size();
+                device.setPointValue(30,PointType::YX,false,0,0,true);
+                QTRY_VERIFY(observed(telemetry,beforeMismatch,101,QVariant(false)));
+                const auto beforeMatch=telemetry.size();
+                device.setPointValue(30,PointType::YX,true,0,0,true);
+                QTRY_VERIFY(observed(telemetry,beforeMatch,101,QVariant(true)));
+            }
+            QCOMPARE(client.state(),Iec104Client::Connected);
+            QCOMPARE(replies.size(),repliesAfterAck); // Data updates are not extra command confirmations.
+            QCOMPARE(directAccepted,1);
+        }else if(analog)device.setPointValue(31,PointType::YC,false,22.5f,0,true);
         QTRY_VERIFY(read()&&read().value()&&read().value()->status==ControlStatus::ProtocolCompleted);
         if(analog)QCOMPARE(read().value()->reasonCode,QStringLiteral("CONTROL_PROTOCOL_FEEDBACK_MATCHED"));
         QString unknownId;

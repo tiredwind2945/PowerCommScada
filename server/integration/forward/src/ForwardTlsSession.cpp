@@ -228,6 +228,9 @@ bool ForwardTlsSession::sendPrepareBundle(const PrepareForwardConfig &request,
         if (!m_hello.capabilities.contains(cap)
             || (knownOptionalForwardCapabilities().contains(cap)
                 && !w->negotiatedCapabilities.contains(cap))) return false;
+    if(!bundle.manifest.iec104ControlInventory.isEmpty()
+        && (!request.requiredCapabilities.contains("iec104ControlInventoryV1")
+            || !w->negotiatedCapabilities.contains("iec104ControlInventoryV1"))) return false;
     if(runtimeBundleHasMms(bundle))
         for(const auto cap:{"iec61850BundleV1","iec61850ResourcesV1","iec61850DataV1"})
             if(!request.requiredCapabilities.contains(cap)||!w->negotiatedCapabilities.contains(cap))return false;
@@ -409,9 +412,10 @@ bool ForwardTlsSession::queryProtocolControlContext(const QJsonObject &query){
 bool ForwardTlsSession::sendProtocolControl(const QJsonObject &request){
     if(QThread::currentThread()!=thread()||!welcome()||!welcome()->negotiatedCapabilities.contains("controlProtocolV1")
         ||!m_protocolPending.isEmpty()||!m_controlPending.isEmpty()||!m_protocolContextElapsed.isValid()||m_protocolContextElapsed.elapsed()>=1500)return false;
-    const auto execution=PowerComm::ControlWire::requestExecution(request);if(!execution)return false;
-    // The v2 capability is not currently advertised by either host. It is
-    // independently required and cannot be inferred from the v1 control path.
+    const auto execution=PowerComm::ControlWire::requestExecution(request,false,
+        welcome()->negotiatedCapabilities.contains("controlManagedDirectV1"));if(!execution)return false;
+    // Both hosts must explicitly negotiate the narrow v2 capability; it
+    // cannot be inferred from the v1 control path.
     if(execution->command["schemaVersion"]==QJsonValue(2)
         &&!welcome()->negotiatedCapabilities.contains("controlTypedDeviceV2"))return false;
     auto query=m_protocolContext;query.remove("available");query.remove("channelGeneration");query["messageType"]="ProtocolControlContextQuery";
@@ -426,7 +430,7 @@ bool ForwardTlsSession::sendProtocolControl(const QJsonObject &request){
     const auto now=QDateTime::currentDateTimeUtc();if(e.deadline<=now||e.deadline>now.addSecs(300))return false;
     m_protocolContext={};m_protocolContextElapsed.invalidate();
     if(!sendTrusted(QJsonDocument(request).toJson(QJsonDocument::Compact)))return false;
-    m_protocolPending=request;m_protocolQuery=query;m_protocolCheck={};m_protocolPhase="select";m_protocolDenied=false;m_protocolSelectNonce.clear();
+    m_protocolPending=request;m_protocolQuery=query;m_protocolCheck={};m_protocolPhase=e.managedDirect()?"execute":"select";m_protocolDenied=false;m_protocolSelectNonce.clear();
     const auto serial=++m_protocolSerial;
     QTimer::singleShot(int(now.msecsTo(e.deadline)),this,[this,serial]{if(!m_protocolPending.isEmpty()&&m_protocolSerial==serial)closeWithReason(ForwardSessionCloseReason::SessionTimeout);});
     return true;

@@ -217,6 +217,7 @@ void MySqlForwardingTest::managedControlEngineeringDoesNotProjectCommands()
         t.operation=control::ControlOperation{analog?"调整":"合闸",analog?"kV":"",analog?"0.5":"",{},0};
         const auto ca=m_channel.iec104Client->commonAddress;
         t.protocolControl=control::ControlProtocol{m_channel.channelId,ca,analog?742:741,!analog};
+        t.protocolControl->selectBeforeExecute=false;
         t.protocolControl->encoding=control::ControlEncoding{analog?50:45,analog?"parameter":"fixed",analog?"":"1","1","0"};
         if(analog){
             t.parameterType=control::ControlParameterType::Decimal;t.minimum="16";t.maximum="30";
@@ -228,6 +229,7 @@ void MySqlForwardingTest::managedControlEngineeringDoesNotProjectCommands()
     const auto rc=make(false),sp=make(true);
     auto body=configuration();
     body["mappings"]=QJsonArray{mapping("status-map",m_points[0].pointId,1000)};
+    body["acquisitionControlModes"]=QJsonObject{{m_channel.channelId,"direct"}};
     body["controlPoints"]=QJsonArray{control::controlTargetToJson(rc),control::controlTargetToJson(sp)};
     project::ForwardingConfiguration staged;QString configError;
     QVERIFY2(project::decodeForwardingConfiguration(record(body).configurationJson,&staged,&configError),qPrintable(configError));
@@ -242,6 +244,9 @@ void MySqlForwardingTest::managedControlEngineeringDoesNotProjectCommands()
     QVERIFY(!m_repository->saveDraft(record(invalid),1,m_revisionVersion,u"managed-invalid",u"engineer",[]{return true;}));
     const auto saved=m_repository->saveDraft(record(body),1,m_revisionVersion,u"managed-mappings",u"engineer",[]{return true;});
     QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));m_revisionVersion=saved.value().revisionRowVersion;
+    const auto versions=m_revisions->runtimeBundleVersions(m_project,m_revision,m_node,false);
+    QVERIFY(versions);QVERIFY(versions.value().iec104ControlInventoryRequired);
+    QCOMPARE(versions.value().artifactFormat,QString("bundle_v1"));
     auto point=m_points[2];point.unit="V";
     QVERIFY(!m_pointRepository->updateInDraft(point,m_revisionVersion,point.rowVersion));
     QVERIFY(!m_pointRepository->deleteInDraft(m_project,m_revision,point.pointId,m_revisionVersion,point.rowVersion));
@@ -251,8 +256,30 @@ void MySqlForwardingTest::managedControlEngineeringDoesNotProjectCommands()
     QVERIFY2(model,model?"":qPrintable(model.error().diagnosticCode));
     QVERIFY(!model.value().modelJson.contains("controlPoints"));
     QVERIFY(!model.value().modelJson.contains("controlMappings"));
+    QCOMPARE(staged.acquisitionControlModes.value(m_channel.channelId),QJsonValue("direct"));
+    QVERIFY(!model.value().modelJson.contains("acquisitionControlModes"));
+    QVERIFY(!model.value().modelJson.contains("selectBeforeExecute"));
     QVERIFY(!model.value().modelJson.contains(rc.targetId.toUtf8()));
     QVERIFY(!model.value().modelJson.contains(sp.targetId.toUtf8()));
+    const auto bundle=models.buildRealtimeBundleForNode(m_revision,m_revisionVersion,m_node);
+    QVERIFY2(bundle,bundle?"":qPrintable(bundle.error().diagnosticCode));
+    const auto &inventory=bundle.value().manifest.iec104ControlInventory;
+    QCOMPARE(inventory["schemaVersion"],QJsonValue(1));
+    const auto inventoryRows=inventory["rows"].toArray();
+    QCOMPARE(inventoryRows.size(),2);
+    QCOMPARE(inventoryRows[0].toObject()["upstreamIoa"],QJsonValue(951));
+    QCOMPARE(inventoryRows[0].toObject()["targetId"],QJsonValue(rc.targetId));
+    QCOMPARE(inventoryRows[1].toObject()["upstreamIoa"],QJsonValue(952));
+    QCOMPARE(inventoryRows[1].toObject()["action"],QJsonValue("setpoint"));
+    for(const auto &row:inventoryRows){
+        QCOMPARE(row.toObject()["channelId"],QJsonValue(m_channel.channelId));
+        QCOMPARE(row.toObject()["downstreamMode"],QJsonValue("direct"));
+        QVERIFY(!row.toObject().contains("enabled"));
+    }
+    for(const auto &block:bundle.value().blocks){
+        QVERIFY(!block.contains("iec104ControlInventory"));
+        QVERIFY(!block.contains(rc.targetId.toUtf8()));
+    }
     QVERIFY(q.exec("SELECT COUNT(*) FROM project_control_targets"));QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),0);
 }
 void MySqlForwardingTest::rangedOutputReferencesAndPagedSources()

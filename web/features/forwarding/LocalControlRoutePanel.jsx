@@ -1,3 +1,4 @@
+import {ForwardControlTable,ForwardControlToolbar} from './ForwardControlMaintenance.jsx';
 import {CommandPointAddressField} from '../points/CommandPointAddressField.jsx';
 import {numberedOption,optionNumbers} from '../points/numbered-options.mjs';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
@@ -5,18 +6,18 @@ import {PointPasteDialog} from '../points/PointPasteDialog.jsx';
 import {readPointPaste} from '../points/point-paste.mjs';
 import {PointEditorContainer} from '../points/PointMaintenanceLayout.jsx';
 import {createPortal} from 'react-dom';
-import {Badge,Dialog,EmptyState,Field} from '../../shared/ui/engineering-ui.jsx';
+import {Dialog,EmptyState,Field} from '../../shared/ui/engineering-ui.jsx';
 import {checkedControlRoutePackage,controlRouteDraftIssue,createLocalControlRouteClient,makeControlRoute,
-  maxControlRoutePackageBytes,maxControlRoutes,routeLabels,sameControlRoutes} from './local-control-routes-client.mjs';
+  maxControlRoutePackageBytes,maxControlRoutes,routeLabels,sameControlRoutes,sameChannelModes,inheritChannelMode,applyChannelMode} from './local-control-routes-client.mjs';
+import {Iec104ModeDialog,Iec104ModeImpact,iec104ModeLabels} from '../points/Iec104ChannelMode.jsx';
 import {LocalControlJournalPanel} from './LocalControlJournalPanel.jsx';
 import {downloadLocalControlJson} from './local-control-journal-client.mjs';
 import './local-control-routes.css';
 
 const emptyRoute={peer:'',point:'',ca:'',ioa:'',target:'',enabled:false};
 const confirmations={
-  publish:['确认保存并生效','本次会保存所有遥控遥调映射的修改，不仅限于当前页签或转发目标。保存不会下发命令。','保存并生效'],
+  publish:['确认保存并生效','保存本次所有遥控、遥调映射修改，不下发命令。','保存并生效'],
   rollback:['将上次发布版本转为草稿','当前草稿会被替换。已发布路由和现场状态不变。','生成回退草稿'],
-  reload:['放弃未保存的修改','重新读取将覆盖当前页面中未保存的编辑。','放弃并读取'],
   import:['从备份创建草稿','导入只替换当前草稿，需要单独核对并发布；不会投运。','确认生成草稿']
 };
 const applyReasons={
@@ -33,34 +34,25 @@ function Button({primary,children,...props}){
   return <button type="button" className={`pc-control${primary?' pc-control--primary':''}`} {...props}>{children}</button>;
 }
 export function LocalControlRouteTable({rows,targets=[],pointNames,kindLabel='控制',editable,onEdit,onInsert,onPasteInsert,onRemove}){
-  if(!rows.length)return <EmptyState title={'暂无'+kindLabel+'点'}/>;
   const pointByTarget=new Map(targets.map(item=>[item.targetId,item.pointId]));
-  return <div className="fcr-table-wrap"><table className="fcr-table">
-    <thead><tr><th scope="col">主站标识</th><th scope="col">上级点位</th><th scope="col">CA / IOA</th>
-      <th scope="col">动作</th><th scope="col">下游控制点</th><th scope="col">单位</th><th scope="col">配置状态</th>
-      {editable&&<th scope="col">操作</th>}</tr></thead>
-    <tbody>{rows.map((route,index)=><tr key={`${routeKey(route)}:${index}`}>
-      <td>{route.peer}</td><td>{route.point}</td><td className="fcr-numeric">{route.ca} / {route.ioa}</td>
-      <td>{routeLabels[route.action]}</td><td title={route.target}>{pointNames?.get(pointByTarget.get(route.target))||pointByTarget.get(route.target)||route.target}</td><td>{route.unit||'—'}</td>
-      <td><Badge tone={route.enabled?'review':'neutral'}>{route.enabled?'纳入候选':'不纳入候选'}</Badge></td>
-      {editable&&<td className="fcr-row-actions">
-        <Button aria-label={`编辑第 ${index+1} 个${kindLabel}点`} onClick={()=>onEdit(index)}>编辑</Button>
-        <Button disabled={!onInsert} onClick={()=>onInsert?.(index)}>插入</Button>
-        <Button disabled={!onPasteInsert} onClick={()=>onPasteInsert?.(index)}>批量插入</Button>
-        <Button aria-label={`移除第 ${index+1} 个${kindLabel}点`} onClick={()=>onRemove(index)}>移除</Button>
-      </td>}
-    </tr>)}</tbody>
-  </table></div>;
+  return <ForwardControlTable rows={rows.map((route,index)=>{
+    const point=pointByTarget.get(route.target);
+    return {key:`${routeKey(route)}:${index}`,name:pointNames?.get(point)||point||route.target,identifier:route.target,
+      unit:route.unit,action:routeLabels[route.action],address:`${route.ca} / ${route.ioa}`,
+      status:route.enabled?'纳入候选':'不纳入候选',tone:route.enabled?'review':'neutral',
+      mode:route.upstreamMode==='direct'?'直接执行':'预置后执行',detail:`主站 ${route.peer} · 上级点位 ${route.point}`};
+  })} empty={'暂无'+kindLabel+'点'} editable={editable} onEdit={onEdit} onInsert={onInsert} onBatchInsert={onPasteInsert} onRemove={onRemove}/>;
 }
 export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable=false,ambiguous=false,onPendingChange,saveSlot,pointNames,
   makeClient=createLocalControlRouteClient}){
   const client=useMemo(()=>makeClient({csrfToken:context.csrfToken}),[context.csrfToken,makeClient]);
   const formId=useId(), importFile=useRef(null), task=useRef(null);
   const [snapshot,setSnapshot]=useState(null),[draftRows,setDraftRows]=useState([]),[edit,setEdit]=useState(null);
+  const [draftModes,setDraftModes]=useState({});
   const [section,setSection]=useState('published'),[confirm,setConfirm]=useState(null),[journalOpen,setJournalOpen]=useState(false);
   const [working,setWorking]=useState(false),[blocked,setBlocked]=useState(false);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
-  const [query,setQuery]=useState(''),[targetQuery,setTargetQuery]=useState('');
+  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[modeEdit,setModeEdit]=useState(null),[targetQuery,setTargetQuery]=useState('');
   const [applyIssue,setApplyIssue]=useState(null);
   const [pasting,setPasting]=useState(null),[pastePeer,setPastePeer]=useState('');
   const typed=kind==='setpoint';
@@ -78,8 +70,20 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
   const matchesSearch=row=>[row.point,row.ioa,row.peer,matchingTargets.find(t=>t.targetId===row.target)?.pointId,pointNames?.get(matchingTargets.find(t=>t.targetId===row.target)?.pointId)].some(v=>String(v??'').toLowerCase().includes(query.trim().toLowerCase()));
   const visiblePublished=(snapshot?.published??[]).filter(row=>matchesScope(row)&&matchesSearch(row));
   const visibleDraftIndices=draftRows.flatMap((row,index)=>matchesScope(row)&&matchesSearch(row)?[index]:[]);
-  const dirty=!!snapshot&&!equal(draftRows,snapshot.draft??snapshot.published);
-  const localPending=dirty||!!edit||!!pasting;
+  const modeBaseline=snapshot?.draft==null?snapshot?.publishedModes:snapshot?.draftModes;
+  const dirty=!!snapshot&&(!equal(draftRows,snapshot.draft??snapshot.published)||!sameChannelModes(draftModes,modeBaseline));
+  const viewedRows=section==='published'?(snapshot?.published??[]):draftRows;
+  const modeForView=(section==='published'?snapshot?.publishedModes:draftModes)?.[commonAddress];
+  const rowModes=new Set(viewedRows.filter(row=>row.ca===commonAddress).map(row=>row.upstreamMode??'selectBeforeExecute'));
+  const displayedMode=modeForView??(rowModes.size>1?'mixed':rowModes.values().next().value??'selectBeforeExecute');
+  const namedChanges=()=>{
+    const before=new Map((snapshot?.published??[]).map(row=>[routeKey(row),row]));
+    return draftRows.filter(row=>{const old=before.get(routeKey(row));return old&&old.upstreamMode!==row.upstreamMode;})
+      .map(row=>{const item=snapshot.targets.find(t=>t.targetId===row.target);
+        return {key:routeKey(row),name:item&&targetName(item)||row.point,ca:row.ca,ioa:row.ioa,
+          action:routeLabels[row.action],mode:row.upstreamMode==='direct'?'直接执行':'预置后执行'};});
+  };
+  const localPending=dirty||!!edit||!!pasting||!!modeEdit;
   const rights=snapshot?.permissions??{};
   const operable=!!snapshot?.available&&!working&&!blocked;
   const writable=operable&&rights.edit===true&&!!context.csrfToken;
@@ -87,7 +91,7 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
   const activeEdit=writable&&canEditScope;
   const pending=localPending||working||!!confirm||journalOpen;
   useEffect(()=>{onPendingChange?.(pending);return()=>onPendingChange?.(false);},[pending,onPendingChange]);
-  const install=value=>{setSnapshot(value);setDraftRows(value.draft??value.published);setEdit(null);setBlocked(false);};
+  const install=value=>{setSnapshot(value);setDraftRows(value.draft??value.published);setDraftModes((value.draft==null?value.publishedModes:value.draftModes)??{});setEdit(null);setModeEdit(null);setBlocked(false);};
   async function run(fn,{write=false}={}){
     if(task.current)return;
     const controller=new AbortController();
@@ -118,11 +122,10 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
   }
   useEffect(()=>{
     setSnapshot(null);setDraftRows([]);setEdit(null);setSection('published');setBlocked(false);setJournalOpen(false);
-    setApplyIssue(null);setPasting(null);void read();
+    setApplyIssue(null);setPasting(null);setModeEdit(null);void read();
     return ()=>{task.current?.abort();task.current=null;};
   },[client,context.actorUserId,context.epoch]);
   useEffect(()=>{setSection(canEditScope?'draft':'published');},[canEditScope]);
-  const refresh=()=>{if(localPending&&!blocked)setConfirm({kind:'reload'});else void read();};
   const patch=patchValue=>setEdit(previous=>previous?{...previous,form:{...previous.form,...patchValue}}:null);
   const target=matchingTargets.find(item=>item.targetId===edit?.form.target);
   const actionError=message=>{setNotice('');setError(message);};
@@ -130,7 +133,7 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
     event.preventDefault();
     if(!edit||!activeEdit)return;
     try{
-      const route=makeControlRoute({...edit.form,ca:commonAddress},target,snapshot.project), next=edit.index===null?edit.after===undefined?[...draftRows,route]:[...draftRows.slice(0,edit.after+1),route,...draftRows.slice(edit.after+1)]:
+      const route=inheritChannelMode(makeControlRoute({...edit.form,ca:commonAddress},target,snapshot.project),draftModes), next=edit.index===null?edit.after===undefined?[...draftRows,route]:[...draftRows.slice(0,edit.after+1),route,...draftRows.slice(edit.after+1)]:
         draftRows.map((row,index)=>index===edit.index?route:row);
       const issue=controlRouteDraftIssue(next,snapshot.targets);
       if(issue){actionError(issue);return;}
@@ -149,7 +152,7 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
       const [,upstreamId,ioa,action]=fields;
       const targetMatches=matchingTargets.filter(item=>targetName(item)?.trim()===name&&item.action===aliases.get(action));
       if(targetMatches.length!==1)throw Error(`第 ${line} 行「${name}」及动作找不到唯一匹配，请核对采集点名称。`);
-      return {name,route:makeControlRoute({...emptyRoute,peer:pastePeer,point:upstreamId,ioa,ca:commonAddress},targetMatches[0],snapshot.project),
+      return {name,route:inheritChannelMode(makeControlRoute({...emptyRoute,peer:pastePeer,point:upstreamId,ioa,ca:commonAddress},targetMatches[0],snapshot.project),draftModes),
         detail:`${action} · 上级命令点号 ${ioa} · 未启用`,baseline:draftRows};
     });
     const issue=controlRouteDraftIssue([...draftRows,...rows.map(row=>row.route)],snapshot.targets);
@@ -174,16 +177,15 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
   const perform=async()=>{
     if(!confirm||working||pasting)return;
     const {kind,content}=confirm;setConfirm(null);
-    if(kind==='reload'){await read();return;}
     if(!operable||!rights[kind]||!canEditScope||!context.csrfToken||edit||(kind!=='publish'&&localPending)||(kind==='publish'&&dirty&&!activeEdit))return;
     const value=await run(async signal=>{
       let prepared=snapshot;
       if(kind==='publish'&&dirty){
         const issue=controlRouteDraftIssue(draftRows,snapshot.targets);
         if(issue)throw Error(issue);
-        prepared=await client.saveDraft(snapshot,draftRows,signal);
+        prepared=await client.saveDraft(snapshot,draftRows,signal,draftModes);
         if(prepared.generation!==snapshot.generation||!sameControlRoutes(prepared.published,snapshot.published)
-          ||!sameControlRoutes(prepared.draft,draftRows))
+          ||!sameControlRoutes(prepared.draft,draftRows)||!sameChannelModes(prepared.draftModes,draftModes))
           throw Object.assign(Error('草稿保存结果无法核验。'),{unknown:true});
         install(prepared);
       }
@@ -191,9 +193,9 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
         kind==='rollback'?await client.rollback(snapshot,signal):await client.importDraft(snapshot,content,signal);
       const expected=kind==='publish'?String(BigInt(snapshot.generation)+1n):snapshot.generation;
       if(result.generation!==expected||
-        (kind==='publish'?result.draft!==null||!sameControlRoutes(result.published,prepared.draft):
+        (kind==='publish'?result.draft!==null||!sameControlRoutes(result.published,prepared.draft)||!sameChannelModes(result.publishedModes,prepared.draftModes):
           !result.draft||!sameControlRoutes(result.published,snapshot.published)||
-          kind==='import'&&!sameControlRoutes(result.draft,content.routes)))
+          kind==='import'&&(!sameControlRoutes(result.draft,content.routes)||!sameChannelModes(result.draftModes,content.channelModes))))
         throw Object.assign(Error('修改结果无法核验。'),{unknown:true});
       return result;
     },{write:true});
@@ -232,10 +234,10 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
   };
   return <>
     <section className="fcr-page" aria-label={'转发'+kindLabel+'点'}>
-      <p className="fcr-safety"><strong>公共地址 CA {commonAddress}</strong> · 本页只配置点的转发关系，不下发命令。保存作用于整份遥控遥调配置。请逐点核对上级命令点号，不支持只粘贴名称添加。</p>
       {ambiguous?<p className="fcr-muted" role="status">多个转发目标使用相同的公共地址，这些点只能查看。请先区分公共地址。</p>:
-        !scopeEditable&&<p className="fcr-muted">当前转发配置不可编辑。若有未保存的转发修改，请先保存。</p>}
-      {error&&<p role="alert" className="fcr-error">{error}</p>}
+        !context.browseForwarding&&!scopeEditable&&<p className="fcr-muted">当前转发配置不可编辑。若有未保存的转发修改，请先保存。</p>}
+      {error&&<div className="fcr-tools fcr-error"><p role="alert">{error}</p>
+        {blocked&&<Button disabled={working} onClick={()=>void read()}>重试</Button>}</div>}
       {notice&&<p role="status" className="fcr-status">{notice}</p>}
       {currentApplyIssue&&<div className="fcr-tools fcr-error">
         <p role="alert">{currentApplyIssue.state==='notApplied'?'配置已保存，运行中尚未生效。':'配置已保存，尚未确认生效。'}{applyReasons[currentApplyIssue.reason]||applyReasons.unconfirmed}</p>
@@ -244,24 +246,37 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
       {saveSlot&&createPortal(saveButton,saveSlot)}
       {blocked&&snapshot&&<p className="fcr-muted">下面是上次读取的状态。请重新读取后再修改。</p>}
       {working&&!snapshot&&<p role="status">正在读取遥控遥调点…</p>}
-      {!working&&!snapshot&&<Button onClick={refresh}>重新读取</Button>}
       {snapshot&&!snapshot.available&&<EmptyState title="尚未登记控制点">登记与当前采集配置一致的控制目标后，可在这里配置路由。</EmptyState>}
       {snapshot?.available&&<>
-        <div className="fcr-tools">
-          <div className="fcr-segments" aria-label="查看配置版本">
-            <Button disabled={working||!!edit} aria-pressed={section==='published'} onClick={()=>setSection('published')}>已发布（{visiblePublished.length}）</Button>
-            {!context.browseForwarding&&<Button disabled={working||!!edit} aria-pressed={section==='draft'} onClick={()=>setSection('draft')}>编辑（{visibleDraftIndices.length}）</Button>}
-          </div>
-          <input type="search" aria-label="搜索转发控制点" placeholder="搜索点名、标识或点号" value={query} onChange={event=>setQuery(event.target.value)}/>
-          <span className="fcr-generation">{dirty&&'有未保存修改'}</span>
-          <Button disabled={working} onClick={refresh}>重新读取</Button>
-          <Button disabled={!operable||!rights.export} onClick={()=>void exportPublished()}>导出已发布备份</Button>
-          {(rights.journalExport===true||rights.journalRecover===true)&&<Button disabled={!operable||localPending}
-            onClick={()=>setJournalOpen(true)}>控制日志备份与恢复</Button>}
-          {canEditScope&&<Button disabled={!operable||!rights.import||!context.csrfToken||localPending} onClick={()=>importFile.current?.click()}>导入为草稿</Button>}
+        <ForwardControlToolbar search={search} onSearchChange={setSearch} onSearch={()=>setQuery(search)}
+          locked={working||!!edit||!!pasting}
+          leading={<>
+            {!context.browseForwarding&&<div className="fcr-segments" aria-label="查看配置版本">
+              <Button disabled={working||!!edit} aria-pressed={section==='published'} onClick={()=>setSection('published')}>已发布</Button>
+              <Button disabled={working||!!edit} aria-pressed={section==='draft'} onClick={()=>setSection('draft')}>编辑</Button>
+            </div>}
+          </>}
+          modeStatus={{label:'主站下令',value:iec104ModeLabels[displayedMode]||'沿用原点位设置',
+            pending:dirty&&draftModes[commonAddress]!==modeBaseline?.[commonAddress],
+            onEdit:section==='draft'&&activeEdit&&!ambiguous?()=>setModeEdit({value:displayedMode==='mixed'?'selectBeforeExecute':displayedMode,ca:commonAddress}):undefined,
+            disabled:!!edit||!!pasting}}>
+            {(rights.export||rights.journalExport||rights.journalRecover||canEditScope&&(rights.import||rights.rollback))&&
+            <details className="icm-more"><summary className="eg-button">更多</summary>
+              <div className="icm-more-actions" onClick={e=>{if(e.target.closest('button:enabled'))e.currentTarget.closest('details').open=false;}}>
+                {rights.export&&<Button disabled={!operable} onClick={()=>void exportPublished()}>导出已发布备份</Button>}
+                {(rights.journalExport===true||rights.journalRecover===true)&&<Button disabled={!operable||localPending}
+                  onClick={()=>setJournalOpen(true)}>控制日志备份与恢复</Button>}
+                {canEditScope&&rights.import&&<Button disabled={!operable||!context.csrfToken||localPending} onClick={()=>importFile.current?.click()}>导入为草稿</Button>}
+                {canEditScope&&rights.rollback&&<Button disabled={!operable||!context.csrfToken||localPending||snapshot.generation==='0'} onClick={()=>setConfirm({kind:'rollback'})}>生成回退草稿</Button>}
+              </div>
+            </details>}
+            {section==='draft'&&canEditScope&&<>
+              <Button disabled={!activeEdit||!!edit||!!pasting||draftRows.length>=maxControlRoutes||!matchingTargets.length} onClick={()=>openPaste()}>批量添加</Button>
+              <Button primary disabled={!activeEdit||!!edit||!!pasting||draftRows.length>=maxControlRoutes||!matchingTargets.length} onClick={()=>setEdit({index:null,form:{...emptyRoute,ca:commonAddress,peer:peers.length===1?peers[0]:''}})}>添加点</Button>
+            </>}
           <input ref={importFile} type="file" accept=".json,application/json" aria-label="选择控制路由备份包" hidden
             onChange={event=>{const file=event.target.files?.[0];event.target.value='';void importDraft(file);}}/>
-        </div>
+        </ForwardControlToolbar>
         {!rights.edit&&!rights.publish&&!rights.rollback&&!rights.import&&<p className="fcr-muted">当前账号只能查看遥控遥调点。</p>}
         {(context.browseForwarding||section==='published')?<LocalControlRouteTable rows={visiblePublished} targets={matchingTargets} pointNames={pointNames} kindLabel={kindLabel}/>:<>
           {snapshot.draft===null&&!dirty&&<p className="fcr-muted">暂无待生效的修改。</p>}
@@ -283,17 +298,25 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
             <LocalControlRouteTable rows={visibleDraftIndices.map(index=>draftRows[index])} targets={matchingTargets} pointNames={pointNames} kindLabel={kindLabel}
               editable={activeEdit&&!edit&&!pasting} onPasteInsert={draftRows.length<maxControlRoutes&&matchingTargets.length?index=>openPaste(visibleDraftIndices[index]):undefined} onInsert={draftRows.length<maxControlRoutes&&matchingTargets.length?index=>{const after=visibleDraftIndices[index];setEdit({index:null,after,form:{...emptyRoute,ca:commonAddress,peer:draftRows[after].peer}});}:undefined} onEdit={index=>{const rowIndex=visibleDraftIndices[index];setEdit({index:rowIndex,form:draftRows[rowIndex]});}}
               onRemove={index=>{const rowIndex=visibleDraftIndices[index];setDraftRows(previous=>previous.filter((_,i)=>i!==rowIndex));}}/>
-            {canEditScope&&<div className="fcr-footer">
-              <Button disabled={!activeEdit||!!edit||draftRows.length>=maxControlRoutes||!matchingTargets.length} onClick={()=>setEdit({index:null,form:{...emptyRoute,ca:commonAddress,peer:peers.length===1?peers[0]:''}})}>添加{kindLabel}点</Button>
-              <Button disabled={!activeEdit||!!edit||!!pasting||draftRows.length>=maxControlRoutes||!matchingTargets.length} onClick={()=>openPaste()}>批量添加</Button>
-              {!saveSlot&&saveButton}
-              <Button disabled={!operable||!rights.rollback||!context.csrfToken||localPending||snapshot.generation==='0'} onClick={()=>setConfirm({kind:'rollback'})}>生成回退草稿</Button>
-            </div>}
+            {canEditScope&&!saveSlot&&<div className="fcr-footer">{saveButton}</div>}
             {activeEdit&&!matchingTargets.length&&<p className="fcr-muted">没有可选的下游{kindLabel}点，请先登记。</p>}
-          </>}
+          </>
         </>}
       </>}
     </section>
+    {modeEdit&&<Iec104ModeDialog title="设置主站下令方式" label="主站下令方式" mode={modeEdit.value}
+      onChange={value=>setModeEdit({...modeEdit,value})} onClose={()=>setModeEdit(null)}
+      disabled={!activeEdit||ambiguous||commonAddress!==modeEdit.ca||displayedMode===modeEdit.value}
+      onApply={()=>{
+        if(!activeEdit||ambiguous||commonAddress!==modeEdit.ca||displayedMode===modeEdit.value)return;
+        setDraftModes(previous=>({...previous,[commonAddress]:modeEdit.value}));
+        setDraftRows(previous=>applyChannelMode(previous,commonAddress,modeEdit.value));setModeEdit(null);
+      }}
+      rows={draftRows.filter(row=>row.ca===commonAddress&&(row.upstreamMode||'selectBeforeExecute')!==modeEdit.value).map(row=>{
+        const item=snapshot.targets.find(t=>t.targetId===row.target);
+        return {key:routeKey(row),name:item&&targetName(item)||row.point,action:routeLabels[row.action],address:row.ioa};
+      })}
+      warning="遥控、遥调共用所选方式。应用只修改当前编辑内容，保存时才发布。"/>}
     {pasting&&<PointPasteDialog title={Number.isInteger(pasting.after)?'批量插入转发控制点':'批量添加转发控制点'}
       prompt="从 Excel 粘贴四列：下游点名称、上级点位标识、已核对的上级命令点号、动作（分闸、合闸或遥调）。不会改动已有命令点号；新增映射默认不启用。"
       options={(locked,reset)=><label>主站标识<input value={pastePeer} disabled={locked} maxLength={64}
@@ -301,9 +324,14 @@ export function LocalControlRoutePanel({context,kind,commonAddress,scopeEditable
       busy={working} onClose={()=>setPasting(null)} review={preparePaste} onApply={applyPaste}/>}
     {journalOpen&&<LocalControlJournalPanel csrfToken={context.csrfToken} canExport={rights.journalExport===true}
       canRecover={canEditScope&&rights.journalRecover===true} onClose={()=>setJournalOpen(false)}/>}
-    {confirm&&(()=>{const [title,description,action]=confirmations[confirm.kind];return <Dialog title={title} onClose={()=>setConfirm(null)}
+    {confirm&&(()=>{const [title,description,action]=confirmations[confirm.kind];return <Dialog title={title} className="icm-dialog" onClose={()=>setConfirm(null)}
       footer={<><Button onClick={()=>setConfirm(null)}>取消</Button><Button primary onClick={()=>void perform()}>{action}</Button></>}>
-      <p>{description}</p>{confirm.kind==='publish'&&<p>已发布 {snapshot.published.length} 条，本次提交 {draftRows.length} 条。</p>}{confirm.content&&<p>备份来源代次 {confirm.content.generation} · {confirm.content.routes.length} 条路由</p>}
+      <div className="icm-dialog-content">
+        <p>{description}</p>
+        {confirm.kind==='publish'&&namedChanges().length>0&&
+          <Iec104ModeImpact showMode rows={namedChanges().map(row=>({...row,address:row.ioa}))}/>}
+        {confirm.content&&<p>备份来源代次 {confirm.content.generation} · {confirm.content.routes.length} 条路由</p>}
+      </div>
     </Dialog>;})()}
   </>;
 }

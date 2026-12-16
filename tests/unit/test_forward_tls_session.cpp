@@ -1997,10 +1997,15 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement_data(){
     QTest::newRow("bridge-scope-closed-before-select-grant")<<29;
     QTest::newRow("bridge-scope-closed-before-execute-grant")<<30;
     QTest::newRow("display-subset-with-recovery")<<31;
+    QTest::newRow("managed-direct-one-execute")<<32;
+    QTest::newRow("managed-direct-rejects-select")<<33;
+    QTest::newRow("managed-direct-capability-missing")<<34;
+    QTest::newRow("managed-direct-duplicate-execute-denied")<<35;
 }
 void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
 {
     QFETCH(int,contextMode);
+    const bool direct=contextMode>=32;
     const auto clientCert = cert(m_directory.path(), QStringLiteral("client"));
     const QByteArray fingerprint = QCryptographicHash::hash(
         clientCert.toDer(), QCryptographicHash::Sha256).toHex();
@@ -2024,6 +2029,7 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
                 peer.publishedPointBindings.insert(QStringLiteral("project-a"),
                     {{QStringLiteral("point-1"),
                       {QStringLiteral("binding-1"), QStringLiteral("channel-1"),QStringLiteral("iec104"),QStringLiteral("doublePoint")}}});
+                if(contextMode>=32)peer.supportedOptionalCapabilities.unite({"controlManagedDirectV1","controlProtocolFeedbackV1"});
                 if(contextMode==31){
                     peer.supportedOptionalCapabilities.unite({"pointDisplaySubsetV1","alarmRecoveryAnchorV1"});
                     peer.publishedPointBindings["project-a"].insert("point-2",{"binding-2","channel-2","iec104","doublePoint"});
@@ -2045,7 +2051,8 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
     client.connectToHostEncrypted(QStringLiteral("127.0.0.1"), server.serverPort(),
                                   QStringLiteral("localhost"));
     QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
-    auto h=QJsonDocument::fromJson(hello()).object();auto caps=h["capabilities"].toArray();caps.append("capabilityNegotiationV1");if(contextMode!=4)caps.append("controlContextV1");if(contextMode!=16)caps.append("controlProtocolV1");if(contextMode==31){caps.append("pointDisplaySubsetV1");caps.append("alarmRecoveryAnchorV1");}h["capabilities"]=caps;
+    auto h=QJsonDocument::fromJson(hello()).object();auto caps=h["capabilities"].toArray();caps.append("capabilityNegotiationV1");if(contextMode!=4)caps.append("controlContextV1");if(contextMode!=16)caps.append("controlProtocolV1");if(contextMode==31){caps.append("pointDisplaySubsetV1");caps.append("alarmRecoveryAnchorV1");}if(direct){caps.append("controlProtocolFeedbackV1");if(contextMode!=34)caps.append("controlManagedDirectV1");}
+    h["capabilities"]=caps;
     client.write(frame(QJsonDocument(h).toJson(QJsonDocument::Compact)));
     QByteArray received;
     QVERIFY(!takeFrame(&client, &received).isEmpty());
@@ -2155,7 +2162,7 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
         QVERIFY(!partition->readSnapshot());
         return;
     }
-    if(contextMode>=17){
+    if(contextMode>=17&&contextMode<31){
         namespace ctl=powercommscada::control;namespace wire=PowerComm::ControlWire;
         ctl::ControlCommand c;c.projectId="project-a";c.commandId="bridge-command";c.idempotencyKey="bridge-key";
         c.actor={"operator-1","11111111-1111-4111-8111-111111111111",1};
@@ -2245,11 +2252,21 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
         c.actor={"operator-1","11111111-1111-4111-8111-111111111111",1};
         auto &t=c.target;t.targetId="target-1";t.equipmentId="fan-1";t.nodeId="node-1";t.pointId="point-1";t.targetBindingId="binding-1";
         t.configRevision="revision-3";t.sourceGeneration="1";t.enabled=true;t.approvalRequired=false;t.executionMode="protocol";t.protocolControl=ctl::ControlProtocol{"channel-1",1,500,true};
-        c.status=ctl::ControlStatus::Dispatching;c.executionGeneration=7;c.createdAtUtc=c.updatedAtUtc=QDateTime::currentDateTimeUtc();c.deadlineUtc=c.createdAtUtc.addSecs(10);c.rowVersion=1;c.requestSha256=ctl::controlCommandDigest(c);QVERIFY(ctl::validateControlCommand(c));
-        const auto instance=session->welcome()->instanceId;ctl::ProtocolControlAuthorization authority(c,instance,9);
+        c.status=ctl::ControlStatus::Dispatching;c.executionGeneration=7;c.createdAtUtc=c.updatedAtUtc=QDateTime::currentDateTimeUtc();
+        c.deadlineUtc=c.createdAtUtc.addSecs(10);c.rowVersion=1;
+        if(direct){
+            t.action=ctl::ControlAction::Close;t.approvalRequired=true;t.protocolControl->selectBeforeExecute=false;
+            t.feedback=ctl::ControlFeedback{"feedback-1","feedback-binding","1",true,5000};
+            c.approver={"operator-2","22222222-2222-4222-8222-222222222222",2};c.approvedAtUtc=c.createdAtUtc;
+            ctl::ControlFeedbackEvidence feedback;feedback.armedAtUtc=c.createdAtUtc;
+            feedback.deadlineUtc=c.createdAtUtc.addSecs(5);feedback.streamId="stream-1";
+            feedback.baselineReceived={c.createdAtUtc.toSecsSinceEpoch(),0};c.feedbackEvidence=feedback;
+        }
+        c.requestSha256=ctl::controlCommandDigest(c);QVERIFY(ctl::validateControlCommand(c));
+        const auto instance=session->welcome()->instanceId;ctl::ProtocolControlAuthorization authority(c,instance,9,{},direct);
         QJsonObject request{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId",c.projectId},{"commandId",c.commandId},{"nodeId",t.nodeId},
             {"instanceId",instance},{"sessionEpoch","7"},{"channelGeneration","9"},{"executionSha256",QString::fromLatin1(authority.executionDigest().toHex())},{"command",ctl::controlCommandToJson(c)}};
-        if(contextMode==16){QVERIFY(!session->sendProtocolControl(request));client.disconnectFromHost();QTRY_VERIFY(!session);return;}
+        if(contextMode==16||contextMode==34){QVERIFY(!session->sendProtocolControl(request));client.disconnectFromHost();QTRY_VERIFY(!session);return;}
         if(contextMode==11){QTest::qWait(1600);QVERIFY(!session->sendProtocolControl(request));client.disconnectFromHost();QTRY_VERIFY(!session);return;}
         for(const auto field:{"instanceId","channelGeneration","executionSha256"}){auto wrong=request;wrong[field]="other";QVERIFY(!session->sendProtocolControl(wrong));}
         QVERIFY(session->sendProtocolControl(request));QVERIFY(!session->sendProtocolControl(request));QVERIFY(!session->queryProtocolControlContext(query));
@@ -2257,20 +2274,24 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
         QJsonObject completed{{"protocolVersion",1},{"messageType","ProtocolControlResult"},{"projectId",c.projectId},{"commandId",c.commandId},{"nodeId",t.nodeId},
             {"instanceId",instance},{"sessionEpoch","7"},{"executionSha256",request["executionSha256"]},{"requestSha256",QString::fromLatin1(c.requestSha256)},
             {"state","protocol_completed"},{"reasonCode","CONTROL_PROTOCOL_COMPLETED"},{"persisted",true}};
-        auto e=wire::requestExecution(request);QVERIFY(e);int checks=0,results=0;QJsonObject last;
+        auto e=wire::requestExecution(request,false,direct);QVERIFY(e);int checks=0,results=0;QJsonObject last;
         QObject::connect(session,&ForwardTlsSession::protocolControlAuthorizationRequested,&server,[&](const auto &r){++checks;last=r;});
         QObject::connect(session,&ForwardTlsSession::protocolControlResultReceived,&server,[&](const auto &r){++results;QCOMPARE(r["state"],completed["state"]);});
         if(contextMode==12){client.write(frame(encode(completed)));QTRY_VERIFY(!session);QCOMPARE(results,0);return;}
         if(contextMode==8){client.write(frame(encode(wire::challenge(*e,instance,"execute",QString::fromLatin1(c.requestSha256)))));QTRY_VERIFY(!session);QCOMPARE(checks,0);return;}
-        for(int phase=0;phase<2;++phase){
-            const auto challenge=wire::challenge(*e,instance,phase?"execute":"select",QString::fromLatin1(c.requestSha256));
+        if(contextMode==33){
+            auto unexpected=wire::challenge(*e,instance,"execute",QString::fromLatin1(c.requestSha256));unexpected["phase"]="select";
+            client.write(frame(encode(unexpected)));QTRY_VERIFY(!session);QCOMPARE(checks,0);return;
+        }
+        for(int phase=0;phase<(direct?1:2);++phase){
+            const auto challenge=wire::challenge(*e,instance,direct||phase?"execute":"select",QString::fromLatin1(c.requestSha256));
             client.write(frame(encode(challenge)));QTRY_COMPARE(checks,phase+1);QCOMPARE(last,challenge);
             if(contextMode==15){QTRY_VERIFY(!session);QCOMPARE(checks,1);return;}
             auto grant=authority.respond(last,[&](const auto&){return !(phase==1&&contextMode==7);});
             auto wrong=grant;wrong["requestId"]=QUuid::createUuid().toString(QUuid::WithoutBraces);QVERIFY(!session->sendProtocolControlAuthorization(wrong));
             QVERIFY(session->sendProtocolControlAuthorization(grant));QVERIFY(!session->sendProtocolControlAuthorization(grant));
             QCOMPARE(QJsonDocument::fromJson(takeFrame(&client,&received)).object(),grant);
-            if(contextMode==10){client.write(frame(encode(challenge)));QTRY_VERIFY(!session);QCOMPARE(checks,1);return;}
+            if(contextMode==10||contextMode==35){client.write(frame(encode(challenge)));QTRY_VERIFY(!session);QCOMPARE(checks,1);return;}
         }
         if(contextMode==7){completed["state"]="rejected";completed["reasonCode"]="CONTROL_AUTHORIZATION_REJECTED";}
         if(contextMode==14){completed["state"]="result_unknown";completed["persisted"]=false;}
@@ -2305,15 +2326,18 @@ void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames_data()
 {
     QTest::addColumn<bool>("timeout");
     QTest::addColumn<bool>("revokeTrust");
-    QTest::newRow("drain-and-prepare")<<false<<false;
-    QTest::newRow("duplicate-acks-cannot-extend-timeout")<<true<<false;
-    QTest::newRow("node-revoked-before-pending-begin")<<false<<true;
+    QTest::addColumn<bool>("inventory");
+    QTest::newRow("drain-and-prepare")<<false<<false<<false;
+    QTest::newRow("inventory-bound-to-authenticated-prepare")<<false<<false<<true;
+    QTest::newRow("duplicate-acks-cannot-extend-timeout")<<true<<false<<false;
+    QTest::newRow("node-revoked-before-pending-begin")<<false<<true<<false;
 }
 
 void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
 {
     QFETCH(bool,timeout);
     QFETCH(bool,revokeTrust);
+    QFETCH(bool,inventory);
     bool trusted=true;
     using namespace PowerComm::ForwardWire;
     const auto clientCert=cert(m_directory.path(),QStringLiteral("client"));
@@ -2326,7 +2350,7 @@ void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
         connection=accepted;session=new ForwardTlsSession(accepted,[fingerprint,&trusted](QByteArrayView id)->std::optional<TrustedForwardPeer>{
             if(id!=fingerprint)return std::nullopt;auto peer=trustedPeer();
             peer.nodeTrustGuard=[&trusted](const std::function<void()> &next){if(!trusted)return false;next();return true;};
-            peer.supportedOptionalCapabilities={"runtimeBundleV1","partitionedPointStreamV1","pointSnapshotCompactV2"};return peer;
+            peer.supportedOptionalCapabilities={"runtimeBundleV1","partitionedPointStreamV1","pointSnapshotCompactV2","iec104ControlInventoryV1"};return peer;
         },7,&server);
     });
     QSslSocket client;client.setSslConfiguration(configuration(m_directory.path(),QStringLiteral("client"),{cert(m_directory.path(),QStringLiteral("localhost"))}));
@@ -2334,6 +2358,7 @@ void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
     QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(),5000);
     auto helloObject=QJsonDocument::fromJson(hello(false,true)).object();
     helloObject["capabilities"]=QJsonArray{"capabilityNegotiationV1","configFirstApply","partitionedPointStreamV1","pointSnapshotCursor","pointSnapshotCompactV2","pointUpdateBatch","runtimeBundleV1"};
+    if(inventory){auto caps=helloObject["capabilities"].toArray();caps.append("iec104ControlInventoryV1");helloObject["capabilities"]=caps;}
     helloObject["maxBatchBytes"]=1024*1024;
     client.write(frame(QJsonDocument(helloObject).toJson(QJsonDocument::Compact)));
     QTRY_VERIFY_WITH_TIMEOUT(session&&session->welcome()&&connection,5000);
@@ -2345,11 +2370,18 @@ void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
     channel.port=2404;channel.commonAddress=1;channel.stationTimeZone="UTC";model.channels.append(channel);
     RuntimePointSource point;point.pointId="point-1";point.name=point.pointId;point.type=RuntimePointType::SinglePoint;
     point.inputs.append({"binding-1",channel.channelId,1,1,true});model.points.append(point);
-    QString error;const auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(model,u"revision-4",3,u"node-1",nullptr,&error);
+    QString error;auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(model,u"revision-4",3,u"node-1",nullptr,&error);
     QVERIFY2(bundle,qPrintable(error));QCOMPARE(bundle->blocks.size(),qsizetype(1));
+    if(inventory)bundle->manifest.iec104ControlInventory={{"schemaVersion",1},{"rows",QJsonArray{
+        QJsonObject{{"destinationId","dispatch"},{"targetId","breaker"},{"action","close"},{"upstreamCa",1},
+            {"upstreamIoa",101},{"channelId","channel-1"},{"downstreamCa",1},{"downstreamIoa",71},{"downstreamMode","direct"}}}}};
     const auto digest=QCryptographicHash::hash(encodeRuntimeBundleManifest(bundle->manifest),QCryptographicHash::Sha256).toHex();
     PrepareForwardConfig prepare;prepare.context={"project-a","node-1","instance-1",7,"publication-1","revision-4",digest};
     prepare.initiatedBy="user-1";prepare.requiredCapabilities={"configFirstApply","runtimeBundleV1","partitionedPointStreamV1","pointSnapshotCompactV2"};
+    if(inventory){
+        QVERIFY(!session->sendPrepareBundle(prepare,*bundle)); // omission must not leak the catalog
+        prepare.requiredCapabilities.insert("iec104ControlInventoryV1");
+    }
     const QByteArray control(powercommscada::transport::QtTlsFrameConnection::MaximumFrameBytes,'x');
     QVERIFY(connection->send(control));
     QCOMPARE(connection->trySend(QByteArrayView("x",1)),powercommscada::transport::QtTlsFrameConnection::SendResult::Backpressure);
@@ -2365,6 +2397,8 @@ void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
     QCOMPARE(takeFrame(&client,&received),control);
     const auto begin=decodeRuntimeBundleMessage(takeFrame(&client,&received));QVERIFY(begin);
     QCOMPARE(begin->kind,RuntimeBundleMessageKind::Begin);
+    QCOMPARE(begin->manifest.iec104ControlInventory,bundle->manifest.iec104ControlInventory);
+    QCOMPARE(begin->identity.manifestSha256,digest);
     RuntimeBundleMessage ack;ack.kind=RuntimeBundleMessageKind::Ack;ack.identity=begin->identity;
     ack.blockIndex=-1;ack.ackSha256=begin->identity.manifestSha256;
     const auto beginAck=frame(encodeRuntimeBundleMessage(ack));client.write(beginAck);client.write(beginAck);

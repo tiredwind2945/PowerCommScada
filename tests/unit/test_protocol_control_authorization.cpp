@@ -86,6 +86,44 @@ private slots:
     auto bad=q;bad["extra"]=true;QVERIFY(!validContextQuery(bad));bad=q;bad["sourceGeneration"]="05";QVERIFY(!validContextQuery(bad));
     auto result=contextResult(q,9);result["available"]=false;QVERIFY(!matchesContextResult(result,q));result=contextResult(q,0);result["available"]="false";QVERIFY(!matchesContextResult(result,q));
  }
+ void managedDirectConfigurationDoesNotEnableWireAdmission(){
+    auto c=command();
+    const auto makeRequest=[&]{
+        const auto e=execution(c);
+        return QJsonObject{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},
+            {"projectId",c.projectId},{"commandId",c.commandId},{"nodeId",c.target.nodeId},
+            {"instanceId","instance-1"},{"sessionEpoch","9"},{"channelGeneration","7"},
+            {"executionSha256",QString::fromLatin1(e.digest().toHex())},{"command",controlCommandToJson(c)}};
+    };
+    QVERIFY(requestExecution(makeRequest()));
+    c.target.protocolControl->selectBeforeExecute=false;
+    c.requestSha256=controlCommandDigest(c);
+    QVERIFY(validateControlCommand(c));
+    QVERIFY(!requestExecution(makeRequest()));
+    // The explicit loopback exception must never authorize a managed project.
+    QVERIFY(!requestExecution(makeRequest(),true));
+ }
+ void managedDirectGrantsExactlyOneExecute(){
+    auto c=command();auto &t=c.target;t.action=ControlAction::Close;t.approvalRequired=true;
+    t.protocolControl->selectBeforeExecute=false;
+    t.feedback=ControlFeedback{"feedback-1","feedback-binding-1","3",true,5000};
+    c.approver={"operator-2","22222222-2222-4222-8222-222222222222",2};
+    c.approvedAtUtc=start.addMSecs(10);c.updatedAtUtc=start.addMSecs(20);
+    ControlFeedbackEvidence e;e.armedAtUtc=c.updatedAtUtc;e.deadlineUtc=e.armedAtUtc.addSecs(5);
+    e.streamId="stream";e.baselineReceived={start.toSecsSinceEpoch(),0};c.feedbackEvidence=e;
+    c.requestSha256=controlCommandDigest(c);QVERIFY(validateControlCommand(c));
+    auto now=start.addMSecs(25);
+    ProtocolControlAuthorization disabled(c,"instance-1",7,[&]{return now;});QVERIFY(disabled.closed());
+    const auto execute=check(c,"execute");QVERIFY(!execute.isEmpty());QVERIFY(check(c).isEmpty());
+    int calls=0;auto approve=[&](const auto &){++calls;return true;};
+    ProtocolControlAuthorization mustExecute(c,"instance-1",7,[&]{return now;},true);QVERIFY(!mustExecute.closed());
+    auto select=execute;select["phase"]="select";
+    QVERIFY(mustExecute.respond(select,approve).isEmpty());QCOMPARE(calls,0);QVERIFY(mustExecute.closed());
+    ProtocolControlAuthorization active(c,"instance-1",7,[&]{return now;},true);
+    const auto result=active.respond(execute,approve);
+    QVERIFY(granted(result,execute,now,c.deadlineUtc));QCOMPARE(calls,1);QVERIFY(active.closed());
+    QVERIFY(active.respond(execute,approve).isEmpty());QCOMPARE(calls,1);
+ }
  void phasesAndReplay(){
     const auto c=command();QVERIFY(validateControlCommand(c));auto now=start;ProtocolControlAuthorization center(c,"instance-1",7,[&]{return now;});
     ProtocolAuthorizationExchange forward;int checks=0;

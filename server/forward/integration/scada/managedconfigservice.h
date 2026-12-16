@@ -92,6 +92,9 @@ public:
     void setForwardQueue(std::shared_ptr<DurableForwardQueue> queue) { m_forwardQueue=std::move(queue);m_host.setForwardQueue(m_forwardQueue); }
     QJsonObject eventCaptureStatus() const { return m_eventCollector.status(); }
     QString actualRevision() const { return m_actualRevision; }
+    // Diagnostic readback only; never grants or dispatches a command.
+    QJsonObject activeIec104ControlInventory() const;
+    QJsonObject activeIec104ControlInventoryStatus() const;
     bool configStateResponse(QByteArrayView query, const ForwardWelcome &welcome, QByteArray *response);
     QString activeProjectId() const { return m_activeProjectId; }
     ManagedPointSource *pointSource() noexcept { return &m_pointSource; }
@@ -131,6 +134,7 @@ private:
     bool runtimeReadyForActivation();
     void advanceActivation();
     void finishActivation();
+    void logActiveIec104ControlInventory() const;
     void activationFailed();
     bool attachCapture(const QString &projectId, const QString &nodeId,
                        const QString &revision);

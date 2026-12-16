@@ -728,17 +728,23 @@ AppConfigLoadResult loadAppConfig(const QString &path)
     const auto control = root.value(QStringLiteral("control"));
     if (!control.isUndefined()) {
         const auto fields=control.toObject();
-        const QSet<QString> allowed{"enabled","protocolEnabled","automaticProtocolEnabled","protocolReleaseEnabled"};
+        const QSet<QString> allowed{"enabled","protocolEnabled","automaticProtocolEnabled","protocolReleaseEnabled","typedProtocolEnabled","managedDirectEnabled"};
         bool valid=control.isObject()&&fields.value("enabled").isBool();
         for(auto it=fields.begin();it!=fields.end();++it)valid=valid&&allowed.contains(it.key())&&it.value().isBool();
-        if(!valid)result.errors.append(QStringLiteral("control仅接受enabled/protocolEnabled/automaticProtocolEnabled/protocolReleaseEnabled布尔字段"));
+        if(!valid)result.errors.append(QStringLiteral("control仅接受enabled/protocolEnabled/automaticProtocolEnabled/protocolReleaseEnabled/typedProtocolEnabled/managedDirectEnabled布尔字段"));
         else {result.config.controlEnabled=fields.value("enabled").toBool();result.config.protocolControlEnabled=fields.value("protocolEnabled").toBool();
-            result.config.automaticProtocolControlEnabled=fields.value("automaticProtocolEnabled").toBool();result.config.protocolControlReleaseEnabled=fields.value("protocolReleaseEnabled").toBool();}
+            result.config.automaticProtocolControlEnabled=fields.value("automaticProtocolEnabled").toBool();result.config.protocolControlReleaseEnabled=fields.value("protocolReleaseEnabled").toBool();
+            result.config.typedProtocolControlEnabled=fields.value("typedProtocolEnabled").toBool();
+            result.config.managedDirectEnabled=fields.value("managedDirectEnabled").toBool();}
     }
     if(result.config.protocolControlEnabled&&!result.config.controlEnabled)
         result.errors.append(QStringLiteral("协议控制要求同时启用 control.enabled"));
     if((result.config.automaticProtocolControlEnabled||result.config.protocolControlReleaseEnabled)&&!result.config.protocolControlEnabled)
         result.errors.append(QStringLiteral("自动协议或解除要求显式启用协议控制"));
+    if(result.config.managedDirectEnabled&&!result.config.protocolControlEnabled)
+        result.errors.append(QStringLiteral("纳管直控要求显式启用协议控制"));
+    if(result.config.typedProtocolControlEnabled&&!result.config.protocolControlEnabled)
+        result.errors.append(QStringLiteral("人工遥调要求显式启用协议控制"));
     if (result.config.controlEnabled && (!result.config.identity.enabled || !result.config.forwardIngress.enabled))
         result.errors.append(QStringLiteral("启用控制需要身份服务和受管 Forward 入口"));
 

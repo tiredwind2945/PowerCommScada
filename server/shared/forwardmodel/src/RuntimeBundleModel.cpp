@@ -12,6 +12,13 @@
 #include <algorithm>
 
 namespace PowerComm::ForwardModel {
+QString runtimeForwardingChannelId(QStringView project, QStringView destination)
+{
+    const auto bytes=QJsonDocument(QJsonArray{QStringLiteral("channel"), project.toString(), destination.toString(), QString{}})
+        .toJson(QJsonDocument::Compact);
+    return QStringLiteral("fw-channel-")+QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().left(40));
+}
+
 std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
     const ForwardWire::RuntimeBundle &bundle, QString *error)
 {
@@ -198,6 +205,26 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
     for (auto &partition : result.plan.partitions)
         std::sort(partition.points.begin(), partition.points.end(), [](const auto &a, const auto &b) { return a.pointId < b.pointId; });
     if (runtimePartitionPlanDigest(result.plan) != manifest.planSha256)return fail("RUNTIME_BUNDLE_PLAN_DIGEST");
+    // Decode only against the verified per-node channel set; the inventory
+    // remains pure data and never configures a protocol listener or endpoint.
+    if (!manifest.iec104ControlInventory.isEmpty()) {
+        QHash<QString,quint16> inputs, outputs;
+        for (const auto &channel : result.model.channels) {
+            if (const auto *settings=std::get_if<Iec104ClientConfig>(&channel.config);settings && channel.enabled && channel.role==ChannelRole::Client)
+                inputs.insert(channel.id.value,settings->commonAddress);
+            if (const auto *settings=std::get_if<Iec104ServerConfig>(&channel.config);settings && channel.enabled && channel.role==ChannelRole::Server)
+                outputs.insert(channel.id.value,settings->commonAddress);
+        }
+        for (const auto &item:manifest.iec104ControlInventory.value("rows").toArray()) {
+            const auto row=item.toObject();
+            const auto source=row.value("channelId").toString();
+            const auto target=runtimeForwardingChannelId(manifest.projectId,row.value("destinationId").toString());
+            if (!inputs.contains(source)||inputs.value(source)!=row.value("downstreamCa").toInt(-1)
+                ||!outputs.contains(target)||outputs.value(target)!=row.value("upstreamCa").toInt(-1))
+                return fail("RUNTIME_BUNDLE_IEC104_CONTROL_CHANNEL_SCOPE");
+        }
+        result.iec104ControlInventory=manifest.iec104ControlInventory;
+    }
     QJsonObject envelope;
     if(!result.mmsResources.isEmpty())envelope["iec61850Resources"]=result.mmsResources;
     const auto resolved=Iec61850Resources::resolve(envelope,true);

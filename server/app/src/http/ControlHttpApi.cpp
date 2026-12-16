@@ -219,8 +219,8 @@ ControlHttpBackendFactory createMySqlControlHttpBackendFactory(AppConfig::Identi
         return backend;
     };
 }
-ControlHttpApi::ControlHttpApi(identity::BoundedAuthenticationWorker&a,AuthenticationHttpPolicy p,ControlHttpBackendFactory b,RuntimeProvider r,Dispatch d,bool enabled,bool protocolEnabled,bool automaticProtocolEnabled,bool releaseEnabled,RecoveryExchange recovery)
-    :m_auth(a),m_policy(std::move(p)),m_backend(std::move(b)),m_runtime(std::move(r)),m_dispatch(std::move(d)),m_recovery(std::move(recovery)),m_automaticProtocolEnabled(enabled&&protocolEnabled&&automaticProtocolEnabled),m_releaseEnabled(enabled&&protocolEnabled&&releaseEnabled),m_enabled(enabled),m_protocolEnabled(enabled&&protocolEnabled){m_pool.setMaxThreadCount(2);m_pool.setExpiryTimeout(-1);}
+ControlHttpApi::ControlHttpApi(identity::BoundedAuthenticationWorker&a,AuthenticationHttpPolicy p,ControlHttpBackendFactory b,RuntimeProvider r,Dispatch d,bool enabled,bool protocolEnabled,bool automaticProtocolEnabled,bool releaseEnabled,RecoveryExchange recovery,bool typedProtocolEnabled,bool managedDirectEnabled)
+    :m_auth(a),m_policy(std::move(p)),m_backend(std::move(b)),m_runtime(std::move(r)),m_dispatch(std::move(d)),m_recovery(std::move(recovery)),m_automaticProtocolEnabled(enabled&&protocolEnabled&&automaticProtocolEnabled),m_releaseEnabled(enabled&&protocolEnabled&&releaseEnabled),m_enabled(enabled),m_protocolEnabled(enabled&&protocolEnabled),m_typedProtocolEnabled(enabled&&protocolEnabled&&typedProtocolEnabled),m_managedDirectEnabled(enabled&&protocolEnabled&&managedDirectEnabled){m_pool.setMaxThreadCount(2);m_pool.setExpiryTimeout(-1);}
 ControlHttpApi::~ControlHttpApi(){stop();}
 void ControlHttpApi::resume(){QMutexLocker l(&m_mutex);m_stopping=false;}
 void ControlHttpApi::stop(){{QMutexLocker l(&m_mutex);m_stopping=true;}m_pool.waitForDone();}
@@ -268,7 +268,7 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
     }
     else{valid=r.body.isEmpty()&&r.query.size()<=512;QSet<QString>keys;for(auto pair:QUrlQuery(r.query).queryItems(QUrl::FullyDecoded)){if(keys.contains(pair.first)||!isControlIdentifier(pair.second))valid=false;keys.insert(pair.first);
         if(mode==Mode::Commands&&pair.first=="includeFeedbackReview"){includeFeedbackReview=true;valid=valid&&pair.second==u"1";continue;}
-        if(pair.first=="schemaVersion"){if(pair.second!=(mode==Mode::PatchOperation?"2":"1"))valid=false;}else if(pair.first=="projectId")project=pair.second;else if(mode==Mode::Targets&&pair.first=="revisionId")revision=pair.second;else if((mode==Mode::Commands||mode==Mode::Investigation)&&pair.first=="commandId")commandId=pair.second;else if((mode==Mode::PatchOperation||mode==Mode::Operation||mode==Mode::ReleaseOperation)&&pair.first=="operationId")operationId=pair.second;else valid=false;}}
+        if(pair.first=="schemaVersion"){if(pair.second!=(mode==Mode::PatchOperation?"2":"1"))valid=false;}else if(pair.first=="projectId")project=pair.second;else if(mode==Mode::Published&&pair.first=="equipmentId")equipmentId=pair.second;else if(mode==Mode::Targets&&pair.first=="revisionId")revision=pair.second;else if((mode==Mode::Commands||mode==Mode::Investigation)&&pair.first=="commandId")commandId=pair.second;else if((mode==Mode::PatchOperation||mode==Mode::Operation||mode==Mode::ReleaseOperation)&&pair.first=="operationId")operationId=pair.second;else valid=false;}}
     if(includeFeedbackReview&&commandId.isEmpty())valid=false;
     valid=valid&&isControlIdentifier(project)&&(mode!=Mode::Targets||isControlIdentifier(revision))&&(mode!=Mode::PatchOperation&&mode!=Mode::Operation&&mode!=Mode::ReleaseOperation||isControlIdentifier(operationId))&&(mode!=Mode::Investigation||isControlIdentifier(commandId));
     if(!valid){wipe(cookieValue.value);return ready(publicError(context,400,"CONTROL_INVALID_REQUEST",QStringLiteral("控制请求字段无效")));}
@@ -342,7 +342,8 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                     return service.dispatchAuthorizationBlockReason(c,QDateTime::currentDateTimeUtc()).isEmpty();
                 };nodeResult=m_dispatch?m_dispatch(c,finalAuthorize):QJsonObject{};
                 if(nodeResult.value("notSent").toBool())return ControlDispatchOutcome::NotSent;
-                return nodeResult.isEmpty()||nodeResult.value("state")==QJsonValue("result_unknown")?ControlDispatchOutcome::ResultUnknown:ControlDispatchOutcome::Sent;},m_enabled,{},m_protocolEnabled?ProtocolExecutionPolicy::HumanDiscreteAndScenes:ProtocolExecutionPolicy::Disabled);
+                return nodeResult.isEmpty()||nodeResult.value("state")==QJsonValue("result_unknown")?ControlDispatchOutcome::ResultUnknown:ControlDispatchOutcome::Sent;},m_enabled,{},m_typedProtocolEnabled?ProtocolExecutionPolicy::HumanDiscreteScenesAndFloatSetpoint:
+                    m_protocolEnabled?ProtocolExecutionPolicy::HumanDiscreteAndScenes:ProtocolExecutionPolicy::Disabled,m_managedDirectEnabled);
             if(mode==Mode::Targets||mode==Mode::Published||mode==Mode::Operation){
                 auto result=mode==Mode::Targets?repo.findTargets(project,revision):mode==Mode::Operation?repo.findTargetOperation(project,operationId,actor.actorId):repo.findPublishedTargets(project);
                 if(!result)return storage(context,result.error());if(!result.value()) {
@@ -352,20 +353,92 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                     // Repository exposes draft revision version even for an empty set.
                     return transport::HttpResponse::json({{"schemaVersion",4},{"capabilities",QJsonObject{{"protocolScenes",m_protocolEnabled},{"automaticProtocolScenes",m_automaticProtocolEnabled},{"investigation",bool(m_recovery)},{"release",m_releaseEnabled}}},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(set)}});
                 }
-                auto set=*result.value();if(set.schemaVersion!=1)return publicError(context,422,"CONTROL_V2_REQUIRED",QStringLiteral("此配置需要设备操作 v2 接口"));QJsonArray states;
-                if(mode==Mode::Published){QVector<ControlTarget>allowed;
-                    for(const auto&t:set.targets){if(!authorize(actor,QStringLiteral("control.read"),t,project,QDateTime::currentDateTimeUtc()))continue;allowed.append(t);auto current=m_runtime?m_runtime(project,t):std::nullopt;const auto blocked=service.requestBlockReason(t,project,actor,QDateTime::currentDateTimeUtc());
-                        QJsonArray actions;for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel"),QStringLiteral("control.release"),QStringLiteral("control.release.approve")})if(authorize(actor,permission,t,project,QDateTime::currentDateTimeUtc()))actions.append(permission);
-                        states.append(QJsonObject{{"targetId",t.targetId},{"availableActions",actions},{"current",blocked.isEmpty()},{"configRevision",current?current->configRevision:QString{}},{"sourceGeneration",current?current->sourceGeneration:QString{}},{"executionGeneration",current?QString::number(current->sessionEpoch):QStringLiteral("0")},{"reasonCode",blocked}});}
+                auto set=*result.value();
+                if(set.schemaVersion!=1&&(set.schemaVersion!=2||mode!=Mode::Published))
+                    return publicError(context,422,"CONTROL_V2_REQUIRED",QStringLiteral("此配置需要设备操作 v2 接口"));
+                QJsonArray states;
+                QJsonObject capabilities{{"protocolScenes",m_protocolEnabled},{"automaticProtocolScenes",m_automaticProtocolEnabled},
+                    {"investigation",bool(m_recovery)},{"release",m_releaseEnabled}};
+                if(mode==Mode::Published){
+                    QVector<ControlTarget>allowed;
+                    bool advanced=set.schemaVersion==2,typedReady=false,directReady=false;
+                    if(set.projectId!=project)return unavailableResponse(context,false);
+                    if(!backend->beginAuthorizationSnapshot(actor,project,QDateTime::currentDateTimeUtc()))return denied();
+                    for(const auto&t:set.targets){
+                        if(deadline.hasExpired())return unavailableResponse(context,false);
+                        if((!equipmentId.isEmpty()&&t.equipmentId!=equipmentId)
+                            ||!authorize(actor,u"control.read",t,project,QDateTime::currentDateTimeUtc()))continue;
+                        allowed.append(t);
+                        advanced=advanced||(t.protocolControl&&!t.protocolControl->selectBeforeExecute);
+                    }
+                    // Existing legacy lists keep their shape. Advanced probes
+                    // inspect a bounded number of live targets; never truncate.
+                    constexpr qsizetype MaximumAdvancedPublishedTargets=32;
+                    if(advanced&&allowed.size()>MaximumAdvancedPublishedTargets)
+                        return publicError(context,422,"CONTROL_PUBLISHED_RUNTIME_PAGE_REQUIRED",
+                            QStringLiteral("可见设备操作目标超过单次运行核对上限"));
+                    for(const auto&t:allowed){
+                        if(deadline.hasExpired())return unavailableResponse(context,false);
+                        const auto current=m_runtime?m_runtime(project,t):std::nullopt;
+                        auto blocked=service.requestBlockReason(t,project,actor,QDateTime::currentDateTimeUtc());
+                        // Don't combine a successful policy probe with stale or
+                        // mismatched observation metadata from a different cut.
+                        if(blocked.isEmpty()&&(!current||!current->current||!current->goodQuality||!current->nodeOnline
+                            ||!current->sessionEpoch||current->configRevision!=t.configRevision||current->sourceGeneration!=t.sourceGeneration))
+                            blocked="CONTROL_STATE_UNAVAILABLE";
+                        const bool typed=t.operation&&t.action==ControlAction::Setpoint&&t.protocolControl
+                            &&t.protocolControl->encoding&&t.protocolControl->encoding->typeId==50;
+                        const bool direct=t.protocolControl&&!t.protocolControl->selectBeforeExecute;
+                        if(blocked.isEmpty()&&typed&&(!m_typedProtocolEnabled||!current->supportsManagedFloatSetpoint))
+                            blocked="CONTROL_PROTOCOL_UNSUPPORTED";
+                        if(blocked.isEmpty()&&direct&&(!m_managedDirectEnabled||!current->supportsManagedDirect))
+                            blocked="CONTROL_PROTOCOL_UNSUPPORTED";
+                        QJsonArray actions;
+                        for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),
+                            QStringLiteral("control.approve"),QStringLiteral("control.cancel"),QStringLiteral("control.release"),
+                            QStringLiteral("control.release.approve")})
+                            if(authorize(actor,permission,t,project,QDateTime::currentDateTimeUtc()))actions.append(permission);
+                        if(blocked.isEmpty()&&!actions.contains(QJsonValue("control.request")))blocked="CONTROL_FORBIDDEN";
+                        // Capability reflects a visible target on a current
+                        // compatible node, independent of the viewer's request
+                        // privilege. Only per-target current/actions authorize
+                        // showing request controls; approval-only users retain
+                        // their command action without gaining request access.
+                        const bool live=t.enabled&&current&&current->current&&current->goodQuality&&current->nodeOnline
+                            &&current->sessionEpoch&&current->configRevision==t.configRevision
+                            &&current->sourceGeneration==t.sourceGeneration&&current->supportsProtocol&&current->supportsProtocolFeedback;
+                        ControlCommand shape;shape.projectId=project;shape.target=t;shape.actor=actor;
+                        const bool typedAvailable=typed&&live&&m_typedProtocolEnabled&&current->supportsManagedFloatSetpoint;
+                        const bool directAvailable=direct&&live&&m_managedDirectEnabled&&current->supportsManagedDirect
+                            &&isManagedHumanDirect(shape)&&(!typed||typedAvailable);
+                        typedReady=typedReady||(typedAvailable&&(isManagedHumanFloatSetpoint(shape)||directAvailable));
+                        directReady=directReady||directAvailable;
+                        states.append(QJsonObject{{"targetId",t.targetId},{"availableActions",actions},{"current",blocked.isEmpty()},
+                            {"configRevision",current?current->configRevision:QString{}},{"sourceGeneration",current?current->sourceGeneration:QString{}},
+                            {"executionGeneration",current?QString::number(current->sessionEpoch):QStringLiteral("0")},{"reasonCode",blocked}});
+                    }
                     set.targets=allowed;
                     set.scenes.erase(std::remove_if(set.scenes.begin(),set.scenes.end(),[&](const auto &scene){
                         for(const auto &step:scene.steps)if(std::none_of(allowed.cbegin(),allowed.cend(),[&](const auto &t){return t.targetId==step.targetId;}))return true;
                         if(scene.trigger){ControlTarget source;source.pointId=scene.trigger->pointId;source.nodeId=scene.trigger->nodeId;if(!authorize(actor,u"point.read",source,project,QDateTime::currentDateTimeUtc()))return true;}
                         return false;
                     }),set.scenes.end());
-                    if(!authorize(actor,QStringLiteral("control.read"),empty,project,QDateTime::currentDateTimeUtc())&&allowed.isEmpty())return denied();
-                }else if(!authorize(actor,QStringLiteral("control.edit"),empty,project,QDateTime::currentDateTimeUtc()))return denied();
-                return transport::HttpResponse::json({{"schemaVersion",4},{"capabilities",QJsonObject{{"protocolScenes",m_protocolEnabled},{"automaticProtocolScenes",m_automaticProtocolEnabled},{"investigation",bool(m_recovery)},{"release",m_releaseEnabled}}},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(set)},{"runtime",states}});
+                    if(deadline.hasExpired())return unavailableResponse(context,false);
+                    if(advanced){
+                        if(!backend->beginAuthorizationSnapshot(actor,project,QDateTime::currentDateTimeUtc()))return denied();
+                        for(const auto &t:allowed){
+                            if(!authorize(actor,u"control.read",t,project,QDateTime::currentDateTimeUtc()))return denied();
+                            const auto row=std::find_if(states.constBegin(),states.constEnd(),[&](const auto &v){return v.toObject()["targetId"]==t.targetId;});
+                            if(row!=states.constEnd()&&(*row).toObject()["current"].toBool()
+                                &&!authorize(actor,u"control.request",t,project,QDateTime::currentDateTimeUtc()))return denied();
+                        }
+                        capabilities["typedProtocol"]=typedReady;
+                        capabilities["managedDirect"]=directReady;
+                    }
+                    if(!authorize(actor,u"control.read",empty,project,QDateTime::currentDateTimeUtc())&&allowed.isEmpty())return denied();
+                }else if(!authorize(actor,u"control.edit",empty,project,QDateTime::currentDateTimeUtc()))return denied();
+                return transport::HttpResponse::json({{"schemaVersion",4},{"capabilities",capabilities},{"enabled",m_enabled},
+                    {"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(set)},{"runtime",states}});
             }
             if(mode==Mode::Save){
                 const QSet<QString>keys{"schemaVersion","projectId","revisionId","expectedRowVersion","expectedRevisionRowVersion","operationId","targetSet"};quint64 setVersion=0,revisionVersion=0;ControlTargetSet set;
@@ -414,7 +487,13 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                     return publicError(context,400,"CONTROL_SCENE_INVALID",QStringLiteral("场景步骤请求无效"));
                 result=service.requestSceneStep(project,body["configRevision"].toString(),body["sceneId"].toString(),body["runId"].toString(),step.toInt(),QDateTime::fromString(body["deadline"].toString(),Qt::ISODateWithMs),actor,QDateTime::currentDateTimeUtc());
             }else if(mode==Mode::Request){
-                const QSet<QString>keys{"schemaVersion","projectId","commandId","idempotencyKey","targetId","parameter","configRevision","sourceGeneration","deadline"};ControlRequest q;
+                QSet<QString>keys{"schemaVersion","projectId","commandId","idempotencyKey","targetId","parameter","configRevision","sourceGeneration","deadline"};ControlRequest q;
+                if(body.contains("engineeringUnit")){
+                    const auto unit=body.value("engineeringUnit");
+                    if(!m_typedProtocolEnabled||!unit.isString()||unit.toString().trimmed().isEmpty()||unit.toString().size()>32)
+                        return publicError(context,400,"CONTROL_SETPOINT_UNIT_INVALID",QStringLiteral("遥调单位无效"));
+                    q.expectedEngineeringUnit=unit.toString();keys.insert("engineeringUnit");
+                }
                 auto p=body.value("parameter").toObject();q.projectId=project;q.commandId=body.value("commandId").toString();q.idempotencyKey=body.value("idempotencyKey").toString();q.targetId=body.value("targetId").toString();q.configRevision=body.value("configRevision").toString();q.sourceGeneration=body.value("sourceGeneration").toString();q.deadlineUtc=QDateTime::fromString(body.value("deadline").toString(),Qt::ISODateWithMs);
                 if(!exact(body,keys)||body.value("schemaVersion")!=QJsonValue(1)||!exact(p,{"type","value"})||!p.value("value").isString()||!parseControlParameterType(p.value("type").toString(),&q.parameter.type))return publicError(context,400,"CONTROL_INVALID_REQUEST",QStringLiteral("控制命令字段无效"));q.parameter.value=p.value("value").toString();result=service.request(q,actor,QDateTime::currentDateTimeUtc());
             }else{

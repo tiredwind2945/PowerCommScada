@@ -77,6 +77,16 @@ inline QString validateDeviceControlReferences(QSqlDatabase &db,
         if(forwardingMetadataOnly&&(!target.protocolControl||anchor->channelId!=target.protocolControl->channelId
             ||(target.action==control::ControlAction::Setpoint?(anchor->type!="analog"||anchor->unit!=target.operation->unit):
                 anchor->type!="single_point")))return "FORWARDING_CONTROL_ANCHOR_MISMATCH";
+        // The opt-in human TI50 path requires engineering values and their
+        // independent analog feedback to use the same published unit. Retain
+        // existing simulation and discrete-control validation unchanged.
+        const bool managedFloat=!forwardingMetadataOnly&&target.enabled&&target.approvalRequired
+            &&target.executionMode=="protocol"&&target.action==control::ControlAction::Setpoint
+            &&target.protocolControl&&target.protocolControl->encoding
+            &&target.protocolControl->encoding->typeId==50;
+        if(managedFloat&&(anchor->type!="analog"||anchor->unit!=target.operation->unit
+            ||target.operation->unit.trimmed().isEmpty()||anchor->channelId!=target.protocolControl->channelId))
+            return "CONTROL_SETPOINT_ANCHOR_UNIT_OR_CHANNEL_MISMATCH";
         for (const auto &permit : target.permissives) {
             const auto input = source(permit.pointId,permit.bindingId,permit.nodeId);
             if (!input) return reason;
@@ -88,6 +98,9 @@ inline QString validateDeviceControlReferences(QSqlDatabase &db,
             if (!input) return reason;
             if(forwardingMetadataOnly&&(input->channelId!=anchor->channelId||input->type!="analog"
                 ||input->unit!=anchor->unit))return "FORWARDING_CONTROL_FEEDBACK_MISMATCH";
+            if(managedFloat&&(input->type!="analog"||input->unit!=target.operation->unit||input->channelId!=anchor->channelId||input->channelId!=anchor->channelId
+                ||feedback.pointId==target.pointId||feedback.bindingId==target.targetBindingId||!feedback.parameterRelative))
+                return "CONTROL_SETPOINT_FEEDBACK_UNIT_OR_BINDING_MISMATCH";
             if (!devicePoints.value(target.equipmentId).contains(feedback.pointId)) return "CONTROL_FEEDBACK_EQUIPMENT_MISMATCH";
             if (!feedback.predicate || !controlPredicateAcceptsPointType(*feedback.predicate,input->type)) return "CONTROL_FEEDBACK_POINT_TYPE_INVALID";
         }

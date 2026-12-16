@@ -11,6 +11,7 @@
 #include "../infrastructure/durableeventqueue.h"
 #include "../../shared/maintenance/ProcessMaintenance.h"
 #include <powercomm/forwardwire/LocalMemoryLog.h>
+#include <powercomm/app/runtime/channelmanager.h>
 #include "../infrastructure/durableobservationqueue.h"
 #include "../infrastructure/configauthority.h"
 #include <QJsonDocument>
@@ -99,6 +100,8 @@ int main(int argc, char *argv[])
         QStringLiteral("Managed raw observation encoded retention bytes (65536..2147483648; default 67108864; excludes SQLite overhead)"),QStringLiteral("bytes")});
     parser.addOption({QStringLiteral("control-protocol-journal"), QStringLiteral("Explicit IEC104 protocol control SQLite journal for an authorized isolated environment"), QStringLiteral("path")});
     parser.addOption({QStringLiteral("control-protocol-automatic"),QStringLiteral("Explicit finite automatic protocol scenes; requires protocol journal")});
+    parser.addOption({QStringLiteral("control-protocol-typed"),QStringLiteral("Explicit managed TI50 preset/execute for independently approved human commands; requires protocol journal")});
+    parser.addOption({QStringLiteral("control-protocol-managed-direct"),QStringLiteral("Explicit managed IEC104 direct execution for independently approved humans; requires protocol journal")});
     parser.addOption({QStringLiteral("control-protocol-release"),QStringLiteral("Explicit audited protocol interlock release; requires protocol journal")});
     parser.addOption({QStringLiteral("control-simulation-journal"), QStringLiteral("Explicit isolated control simulator SQLite journal; never sends device commands"), QStringLiteral("path")});
     const QStringList scadaOptions{
@@ -164,7 +167,7 @@ int main(int argc, char *argv[])
             qCritical()<<"Observation retention budget is invalid";return 2;
         }
     }
-    if((parser.isSet("control-protocol-automatic")||parser.isSet("control-protocol-release"))&&!parser.isSet("control-protocol-journal")){qCritical()<<"Automatic protocol and release require explicit protocol journal";return 2;}
+    if((parser.isSet("control-protocol-automatic")||parser.isSet("control-protocol-release")||parser.isSet("control-protocol-typed")||parser.isSet("control-protocol-managed-direct"))&&!parser.isSet("control-protocol-journal")){qCritical()<<"Automatic, typed and managed direct protocol and release require explicit protocol journal";return 2;}
     if(parser.isSet("control-protocol-journal")){
         const QFileInfo protocol(parser.value("control-protocol-journal"));
         const QFileInfo simulation(parser.value("control-simulation-journal"));
@@ -508,7 +511,7 @@ int main(int argc, char *argv[])
             hello.capabilities = {QStringLiteral("configFirstApply"), QStringLiteral("configReplace"), QStringLiteral("configStateQuery"), QStringLiteral("capabilityNegotiationV1"),
                 QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850BundleV1"),QStringLiteral("iec61850EngineeringV1"),QStringLiteral("iec61850DataV1"), QStringLiteral("recoveryObservationTransportV2")};
             if(managedService->derivedInputsAvailable())hello.capabilities.insert(QStringLiteral("derivedPointInputV1"));
-            hello.capabilities.unite({QStringLiteral("largeSingleModelV1"),QStringLiteral("pointSnapshotSubsetV1"),QStringLiteral("pointDisplaySubsetV1"),QStringLiteral("publicationQuiesceV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("pointSnapshotCompactV2")});
+            hello.capabilities.unite({QStringLiteral("largeSingleModelV1"),QStringLiteral("pointSnapshotSubsetV1"),QStringLiteral("pointDisplaySubsetV1"),QStringLiteral("publicationQuiesceV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("pointSnapshotCompactV2"),QStringLiteral("iec104ControlInventoryV1")});
             hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             if (!hello.appliedConfigRevision.isEmpty()) {
                 hello.capabilities.insert(QStringLiteral("eventBatch"));
@@ -540,6 +543,14 @@ int main(int argc, char *argv[])
             if (parser.isSet("control-simulation-journal")) { hello.capabilities.insert(QStringLiteral("controlSimulationV1")); hello.capabilities.insert(QStringLiteral("controlAutomaticSimulationV1")); }
             if(parser.isSet("control-protocol-journal")&&hello.capabilities.contains("controlContextV1"))
                 hello.capabilities.unite({QStringLiteral("controlProtocolV1"),QStringLiteral("controlProtocolFeedbackV1"),QStringLiteral("controlProtocolSceneV1")});
+#if defined(POWERCOMM_APP_IEC104_CHECKED_SERVER_SETUP_V1)
+            if(parser.isSet("control-protocol-typed")&&hello.capabilities.contains("controlProtocolFeedbackV1"))
+                hello.capabilities.insert("controlTypedDeviceV2");
+#endif
+#if defined(POWERCOMM_APP_IEC104_CHECKED_SERVER_SETUP_V1) && defined(POWERCOMM_APP_IEC104_DIRECT_EXECUTE_V1)
+            if(parser.isSet("control-protocol-managed-direct")&&hello.capabilities.contains("controlProtocolFeedbackV1"))
+                hello.capabilities.insert("controlManagedDirectV1");
+#endif
             if(parser.isSet("control-protocol-journal"))hello.capabilities.insert("controlProtocolJournalQueryV1");
             if(parser.isSet("control-protocol-automatic")&&hello.capabilities.contains("controlProtocolSceneV1"))hello.capabilities.insert("controlAutomaticProtocolV1");
             if(parser.isSet("control-protocol-release")&&hello.capabilities.contains("controlProtocolJournalQueryV1"))hello.capabilities.insert("controlProtocolReleaseV1");
@@ -547,7 +558,11 @@ int main(int argc, char *argv[])
             PowerCommForwarder::Scada::ForwardHandshakeCodec::fitManagedCapabilityBudget(hello);
             scadaClient = std::make_unique<PowerCommForwarder::Scada::ManagedScadaTlsClient>();
             if(parser.isSet("control-protocol-journal"))scadaClient->setProtocolControlJournal(parser.value("control-protocol-journal"));
-            scadaClient->setProtocolControlOptions(parser.isSet("control-protocol-automatic"),parser.isSet("control-protocol-release"));
+            if(!scadaClient->setProtocolControlOptions(parser.isSet("control-protocol-automatic"),parser.isSet("control-protocol-release"),
+                    parser.isSet("control-protocol-typed"),parser.isSet("control-protocol-managed-direct"))){
+                qCritical()<<"Managed typed/direct protocol requires the matching checked Framework transport SDK";
+                QCoreApplication::exit(2);return;
+            }
             scadaClient->setControlSimulationJournal(parser.value("control-simulation-journal"));
             QObject::connect(scadaClient.get(),
                 &PowerCommForwarder::Scada::ManagedScadaTlsClient::admitted,

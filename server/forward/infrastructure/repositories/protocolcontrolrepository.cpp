@@ -24,6 +24,12 @@ bool valid(const ProtocolControlIntent &i) {
     return id(i.projectId)&&id(i.commandId)&&!i.targetKey.isEmpty()&&i.targetKey.size()<=256
         &&!i.targetKey.contains(QChar::Null)&&i.deadline.isValid()&&!i.command.isEmpty()&&encode(i).size()<=32768;
 }
+bool validManagedDirectIntent(const ProtocolControlIntent &i){
+    const auto e=PowerComm::ControlWire::journalRecordExecution({
+        {"projectId",i.projectId},{"commandId",i.commandId},{"targetKey",i.targetKey},
+        {"deadline",i.deadline.toUTC().toString(Qt::ISODateWithMs)},{"command",i.command}});
+    return e&&e->managedDirect();
+}
 QByteArray digest(const QByteArray &bytes) {return QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);}
 ProtocolJournalResult result(ProtocolJournalOutcome outcome) {return {outcome,{},false};}
 }
@@ -141,7 +147,11 @@ ProtocolJournalResult ProtocolControlRepository::find(QStringView project,QStrin
     r.journalId=d->journalId;r.originalPayload=bytes;r.originalPayloadSha256=q.value(1).toByteArray().toHex();
     r.endpointKey=q.value(8).toString();r.equipmentKey=q.value(9).toString();r.legacyUnmapped=q.value(10).toBool();
     r.intent.endpointKey=r.endpointKey;r.intent.equipmentKey=r.equipmentKey;
-    const bool direct=PowerComm::ControlWire::localDirectCommand(r.intent.command.value("command").toObject());
+    const auto commandJson=r.intent.command.value("command").toObject();
+    const auto mode=commandJson.value("target").toObject().value("protocolControl").toObject().value("selectBeforeExecute");
+    const bool direct=mode==QJsonValue(false);
+    if(direct&&!PowerComm::ControlWire::localDirectCommand(commandJson)&&!validManagedDirectIntent(r.intent))
+        return result(ProtocolJournalOutcome::Unavailable);
     r.releaseId=q.value(11).toString();r.releaseSha256=q.value(12).toString();bool reviewOkay=false;
     r.releaseReviewVersion=q.value(13).toString().toULongLong(&reviewOkay);r.releasedAt=q.value(14).toString();r.released=!r.releaseId.isEmpty();
     if(!valid(r.intent)||r.intent.projectId!=project||r.intent.commandId!=command||encode(r.intent)!=bytes||digest(bytes)!=q.value(1).toByteArray()
@@ -175,7 +185,7 @@ ProtocolJournalResult ProtocolControlRepository::begin(const ProtocolControlInte
     const auto command=intent.command["command"].toObject();
     const QJsonValue mode=command.value("target").toObject().value("protocolControl").toObject().value("selectBeforeExecute");
     const bool direct=initial==ProtocolControlState::ExecuteIntent;
-    if(direct!=(mode.isBool()&&!mode.toBool())||(direct&&(!PowerComm::ControlWire::localDirectCommand(command)
+    if(direct!=(mode.isBool()&&!mode.toBool())||(direct&&((!PowerComm::ControlWire::localDirectCommand(command)&&!validManagedDirectIntent(intent))
         ||intent.endpointKey.isEmpty()||intent.equipmentKey.isEmpty())))return result(ProtocolJournalOutcome::Invalid);
     auto old=find(intent.projectId,intent.commandId);
     if(old.outcome==ProtocolJournalOutcome::Unavailable)return old;

@@ -18,6 +18,7 @@ struct ProtocolExecutionRequest {
     quint8 typeId=45;
     QByteArray encodedValue;
     bool directExecute=false;
+    bool managedDirect=false; // Only the eligible, authenticated managed adapter sets this.
 };
 struct ProtocolExecutionGrant {
     QByteArray digest;

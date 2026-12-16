@@ -43,7 +43,8 @@ inline std::optional<Execution> journalRecordExecution(const QJsonObject &record
     QJsonObject request{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId",e.projectId},{"commandId",e.commandId},
         {"nodeId",e.nodeId},{"instanceId","journal-evidence"},{"sessionEpoch",QString::number(e.sessionEpoch)},{"channelGeneration",QString::number(e.channelGeneration)},
         {"executionSha256",QString::fromLatin1(e.digest().toHex())},{"command",command}};
-    return requestExecution(request,true);
+    // Parsing persisted evidence cannot grant a fresh execution.
+    return requestExecution(request,true,true);
 }
 inline bool validJournalRecord(const QJsonObject &record){
     if(!recoveryFields(record,{"schemaVersion","projectId","commandId","targetKey","deadline","command","payloadBase64","payloadSha256","state","version","selectionRequestId","reasonCode",
@@ -64,7 +65,7 @@ inline bool validJournalRecord(const QJsonObject &record){
     if(!okay||QString::number(selection)!=record["selectionRequestId"].toString())return false;
     const auto execution=journalRecordExecution(record);if(!execution)return false;
     const auto state=record["state"].toString();
-    if(localDirectCommand(execution->command)){
+    if(localDirectCommand(execution->command)||execution->managedDirect()){
         if(selection||state=="select_intent"||state=="selected"||record["legacyUnmapped"].toBool())return false;
     }else if((state=="selected"||state=="execute_intent"||state=="protocol_completed")&&!selection)return false;
     if(!record["legacyUnmapped"].toBool()&&(record["endpointKey"].toString().isEmpty()||record["equipmentKey"].toString().isEmpty()))return false;

@@ -8,7 +8,7 @@ export function AcquisitionHeader({page,blocked,pointsDisabled,onAcquisition,onP
     <button className="pc-tab" type="button" aria-pressed={page==='acquisition'} disabled={blocked} onClick={onAcquisition}><Plugs aria-hidden="true"/>采集配置</button>
     <button className="pc-tab" type="button" aria-pressed={page==='points'} disabled={pointsDisabled} onClick={onPoints}><ListChecks aria-hidden="true"/>采集点维护</button>
   </nav><div hidden={page!=='acquisition'}>{actions}</div>
-    {page==='points'&&pointActions&&<div className="ps-channel-toolbar-actions">{pointActions}</div>}
+    {page==='points'&&pointActions&&<div className="ps-channel-toolbar-actions ps-point-header-actions">{pointActions}</div>}
   </div>;
 }
 

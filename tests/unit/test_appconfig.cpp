@@ -692,11 +692,16 @@ void TestAppConfig::protocolControlExtensionsFailClosed(){
     auto load=[&](const QJsonObject &control){auto root=base;root["control"]=control;return loadAppConfig(writeConfigFile(dir,QJsonDocument(root).toJson()));};
     const auto old=load({{"enabled",true},{"protocolEnabled",true}});QVERIFY2(old.ok(),qPrintable(old.errors.join(u'\n')));
     QVERIFY(!old.config.automaticProtocolControlEnabled);QVERIFY(!old.config.protocolControlReleaseEnabled);
+    QVERIFY(!old.config.typedProtocolControlEnabled);QVERIFY(!old.config.managedDirectEnabled);
+    const auto typed=load({{"enabled",true},{"protocolEnabled",true},{"typedProtocolEnabled",true}});
+    QVERIFY2(typed.ok(),qPrintable(typed.errors.join(u'\n')));QVERIFY(typed.config.typedProtocolControlEnabled);
+    const auto direct=load({{"enabled",true},{"protocolEnabled",true},{"managedDirectEnabled",true}});
+    QVERIFY(direct.ok());QVERIFY(direct.config.managedDirectEnabled);QVERIFY(!direct.config.typedProtocolControlEnabled);
     for(bool automatic:{false,true})for(bool release:{false,true}){
         const auto result=load({{"enabled",true},{"protocolEnabled",true},{"automaticProtocolEnabled",automatic},{"protocolReleaseEnabled",release}});
         QVERIFY2(result.ok(),qPrintable(result.errors.join(u'\n')));QCOMPARE(result.config.automaticProtocolControlEnabled,automatic);QCOMPARE(result.config.protocolControlReleaseEnabled,release);
     }
-    for(const auto &key:{QStringLiteral("automaticProtocolEnabled"),QStringLiteral("protocolReleaseEnabled")}){
+    for(const auto &key:{QStringLiteral("automaticProtocolEnabled"),QStringLiteral("protocolReleaseEnabled"),QStringLiteral("typedProtocolEnabled"),QStringLiteral("managedDirectEnabled")}){
         for(const auto &parents:{QJsonObject{{"enabled",false},{"protocolEnabled",false}},QJsonObject{{"enabled",true},{"protocolEnabled",false}},QJsonObject{{"enabled",false},{"protocolEnabled",true}}}){
             auto invalid=parents;invalid[key]=true;const auto result=load(invalid);QVERIFY(!result.ok());
             QVERIFY(!result.config.controlEnabled);QVERIFY(!result.config.protocolControlEnabled);QVERIFY(!result.config.automaticProtocolControlEnabled);QVERIFY(!result.config.protocolControlReleaseEnabled);

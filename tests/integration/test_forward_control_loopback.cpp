@@ -26,6 +26,7 @@ ControlTargetSet targetSet(bool analog){
     t.targetBindingId="binding-1";t.action=ControlAction::Close;t.configRevision="revision-1";t.sourceGeneration="7";
     t.enabled=true;t.approvalRequired=true;t.executionMode="protocol";
     t.protocolControl=ControlProtocol{"channel-1",1,21,true};
+    t.feedback=ControlFeedback{"feedback-1","feedback-binding","7",true,5000};
     ControlTargetSet set;set.projectId="local-1";set.revisionId="revision-1";
     set.rowVersion=1;set.revisionRowVersion=1;
     if(analog){
@@ -130,11 +131,12 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
     ControlRuntimeState runtime{"revision-1","7",19,true,true,true,false};
     runtime.supportsProtocol=true;
     runtime.supportsForwardFloatSetpoint=analog;
-    runtime.supportsProtocolFeedback=analog;
+    runtime.supportsProtocolFeedback=true;
     runtime.streamId="test-stream";
     powercommscada::realtime::PointState feedback;
     feedback.pointId="feedback-1";feedback.bindingId="feedback-binding";feedback.sourceGeneration=7;
-    feedback.value=18.0;feedback.quality.validity=powercommscada::realtime::Validity::Good;
+    if(analog)feedback.value=18.0;else feedback.value=false;
+    feedback.quality.validity=powercommscada::realtime::Validity::Good;
     feedback.quality.freshness=powercommscada::realtime::Freshness::Fresh;
     const auto stamp=[](const QDateTime &time){
         return powercommscada::realtime::UtcInstant{time.toSecsSinceEpoch(),quint32(time.time().msec())*1000000U};
@@ -213,7 +215,9 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
         if(command.ioa==21)deviceStages.append(command.stage);
     });
     QSignalSpy gatewayApplied(&gateway,&Iec104Server::commandAppliedDetailed);
-    QSignalSpy telemetry(&downstream,&Iec104Client::ycDataReceived);
+    QSignalSpy analogTelemetry(&downstream,&Iec104Client::ycDataReceived);
+    QSignalSpy discreteTelemetry(&downstream,&Iec104Client::yxDataReceived);
+    auto &telemetry=analog?analogTelemetry:discreteTelemetry;
     const auto select=[&]{return analog?master.sendSetpointCommand(11,22.5f,true):master.sendRemoteSelect(11,true);};
     const auto execute=[&]{return analog?master.sendSetpointCommand(11,22.5f,false):master.sendRemoteExecute(11,true);};
     master.connectTo("127.0.0.1",gatewayPort);
@@ -280,36 +284,53 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
     QCOMPARE(gatewayApplied.size(),0);
     const auto final=repository.findCommand(command.projectId,command.commandId);
     QVERIFY(final&&final.value());
-    if(!analog)QCOMPARE(final.value()->status,ControlStatus::ProtocolCompleted);
-    else{
-        QCOMPARE(final.value()->reasonCode,QStringLiteral("CONTROL_FEEDBACK_PENDING"));
-        QCOMPARE(final.value()->status,ControlStatus::Sent); // Protocol ACK is not readback.
-        QTRY_VERIFY(!telemetry.isEmpty());
-        const auto observe=[&](float value,quint64 sequence) {
-            const auto now=QDateTime::currentDateTimeUtc();
-            feedback.value=double(value);feedback.receivedTime=stamp(now);
-            runtime.observation=feedback;
-            powercommscada::realtime::PointPartitionBatch batch;
-            batch.identity={"local-1","node-1","fixture","revision-1","test-stream"};
-            batch.sessionEpoch=19;batch.updates={{sequence,feedback}};
-            return service.observeFeedback(command.projectId,command.commandId,&batch,now);
-        };
-        auto count=telemetry.size();
-        device.setPointValue(31,PointType::YC,false,20.0f,0,true); // Actual readback disagrees.
-        QTRY_VERIFY(telemetry.size()>count);
-        QCOMPARE(telemetry.last().at(1).toFloat(),20.0f);
-        const auto mismatched=observe(telemetry.last().at(1).toFloat(),5);
-        QVERIFY(mismatched.succeeded());
-        QCOMPARE(mismatched.command->status,ControlStatus::Sent);
-        count=telemetry.size();
-        device.setPointValue(31,PointType::YC,false,22.5f,0,true);
-        QTRY_VERIFY(telemetry.size()>count);
-        const auto verified=observe(telemetry.last().at(1).toFloat(),6);
-        QVERIFY2(verified.succeeded(),qPrintable(verified.reasonCode));
-        QCOMPARE(verified.command->reasonCode,QStringLiteral("CONTROL_PROTOCOL_FEEDBACK_MATCHED"));
-        QCOMPARE(verified.command->status,ControlStatus::ProtocolCompleted);
-        QVERIFY(verified.command->feedbackEvidence&&!verified.command->feedbackEvidence->sample.isEmpty());
-    }
+    QCOMPARE(final.value()->reasonCode,QStringLiteral("CONTROL_FEEDBACK_PENDING"));
+    QCOMPARE(final.value()->status,ControlStatus::Sent); // Protocol ACK is not readback.
+    QVERIFY(final.value()->feedbackEvidence&&final.value()->feedbackEvidence->sample.isEmpty());
+    const auto observe=[&](const auto &value,quint64 sequence,bool fresh) {
+        const auto now=QDateTime::currentDateTimeUtc();
+        feedback.value=value;
+        feedback.receivedTime=fresh?stamp(now):final.value()->feedbackEvidence->baselineReceived;
+        runtime.observation=feedback;
+        powercommscada::realtime::PointPartitionBatch batch;
+        batch.identity={"local-1","node-1","fixture","revision-1","test-stream"};
+        batch.sessionEpoch=19;batch.updates={{sequence,feedback}};
+        return service.observeFeedback(command.projectId,command.commandId,&batch,now);
+    };
+    const auto publishReadback=[&](bool matches){
+        if(analog)device.setPointValue(31,PointType::YC,false,matches?22.5f:20.0f,0,true);
+        else device.setPointValue(31,PointType::YX,matches,0,0,true);
+    };
+    const auto submitReadback=[&](quint64 seq,bool fresh) {
+        const auto value=telemetry.last().at(1);
+        return analog?observe(double(value.toFloat()),seq,fresh):observe(value.toBool(),seq,fresh);
+    };
+    QTRY_VERIFY(!telemetry.isEmpty());
+    auto count=telemetry.size();
+    publishReadback(false);
+    QTRY_VERIFY(telemetry.size()>count);
+    if(analog)QCOMPARE(telemetry.last().at(1).toFloat(),20.0f);
+    else QVERIFY(!telemetry.last().at(1).toBool());
+    const auto mismatched=submitReadback(5,true);
+    QVERIFY(mismatched.succeeded());
+    QCOMPARE(mismatched.command->status,ControlStatus::Sent);
+
+    count=telemetry.size();
+    publishReadback(true);
+    QTRY_VERIFY(telemetry.size()>count);
+    if(analog)QCOMPARE(telemetry.last().at(1).toFloat(),22.5f);
+    else QVERIFY(telemetry.last().at(1).toBool());
+    const auto stale=submitReadback(6,false);
+    QVERIFY(stale.succeeded());
+    QCOMPARE(stale.command->status,ControlStatus::Sent); // Matching value with old baseline is not evidence.
+    count=telemetry.size();
+    publishReadback(true);
+    QTRY_VERIFY(telemetry.size()>count);
+    const auto verified=submitReadback(7,true);
+    QVERIFY2(verified.succeeded(),qPrintable(verified.reasonCode));
+    QCOMPARE(verified.command->reasonCode,QStringLiteral("CONTROL_PROTOCOL_FEEDBACK_MATCHED"));
+    QCOMPARE(verified.command->status,ControlStatus::ProtocolCompleted);
+    QVERIFY(verified.command->feedbackEvidence&&!verified.command->feedbackEvidence->sample.isEmpty());
 
     // The simulated device can act even when its result is lost. The upstream
     // must not receive success, and the durable interlock must hold after reconnect.

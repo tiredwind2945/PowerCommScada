@@ -26,6 +26,7 @@ struct DraftArtifactVersions
     bool artifactCurrent = false;
     QString artifactFormat = QStringLiteral("legacy");
     bool bundlePreparationEnabled = false;
+    bool iec104ControlInventoryRequired = false;
 };
 
 struct DraftArtifactSaveRequest

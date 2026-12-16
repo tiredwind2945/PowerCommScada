@@ -22,6 +22,8 @@
 #include <powercomm/controlwire/ProtocolContext.h>
 #include <powercomm/controlwire/ProtocolRecovery.h>
 #include <powercomm/iec104/iec104server.h>
+#include <powercomm/iec104/iec104client.h>
+#include <powercomm/common/pointtype.h>
 #include "managedpointsource.h"
 #include "application/runtimemetrics.h"
 #include "application/iec104configuration.h"
@@ -409,6 +411,8 @@ private slots:
     void processRestoresAppliedManagedSnapshot();
     void managedTlsClientAppliesOnlyThroughAuthenticatedSession();
     void managedTlsClientStagesBundleBeforeActivation();
+    void managedIec104ControlInventoryLoadsOnlyAfterCommit_data();
+    void managedIec104ControlInventoryLoadsOnlyAfterCommit();
     void managedTlsClientRejectsUntrustedWelcome();
     void managedProcessFirstActivationThroughTls();
     void emptyManagedProcessIsReadyBeforeCenterBusinessSelection();
@@ -821,35 +825,109 @@ void RuntimeTests::managedProtocolControl_data(){
     QTest::newRow("journal-wrong-request-digest")<<21;
     QTest::newRow("journal-absent-is-not-unsent")<<22;
     QTest::newRow("release-authorization-timeout")<<23;
+    QTest::newRow("managed-ti50-approved-and-independent-feedback")<<24;
+    QTest::newRow("managed-ti50-default-disabled")<<25;
+    QTest::newRow("managed-ti50-capability-absent")<<26;
+    QTest::newRow("managed-ti50-execute-revoked")<<27;
+    QTest::newRow("managed-ti50-ignores-self-approval")<<28;
+    QTest::newRow("managed-ti50-off-step-rejected")<<29;
+    QTest::newRow("managed-direct-ti45-approved-and-feedback")<<30;
+    QTest::newRow("managed-direct-default-disabled")<<31;
+    QTest::newRow("managed-direct-capability-absent")<<32;
+    QTest::newRow("managed-direct-grant-denied")<<33;
+    QTest::newRow("managed-direct-ti50-approved-and-feedback")<<34;
+    QTest::newRow("managed-direct-ti50-typed-capability-absent")<<35;
+    QTest::newRow("managed-direct-peer-lost-before-grant")<<36;
 }
 void RuntimeTests::managedProtocolControl(){
     QFETCH(int,mode);
+    const bool direct=mode>=30, typed=(mode>=24&&mode<=29)||mode==34||mode==35;
+    const bool releaseMode=mode>=17&&mode<=23, checkFeedback=mode==8||typed||direct;
+    const bool allowedDirect=direct&&mode!=31&&mode!=32&&mode!=35;
+    const bool expectsFeedback=mode==8||mode==24||mode==30||mode==34;
+    const int expectedPhases=direct?1:2;
+    const int feedbackType=typed?13:1;
+    const int simulatorPointType=typed?PointType::YC:PointType::YX;
     if(!QSslSocket::supportsSsl()||QStandardPaths::findExecutable("openssl").isEmpty())QSKIP("TLS/OpenSSL unavailable");
     QTemporaryDir directory;QVERIFY(directory.isValid());QVERIFY(makeTestCertificate(directory.path(),"localhost"));QVERIFY(makeTestCertificate(directory.path(),"client"));
     QTcpServer probe;QVERIFY(probe.listen(QHostAddress::LocalHost,0));const auto port=probe.serverPort();probe.close();
-    PowerComm::Iec104::Iec104Server device;device.setPointValue(200,1,false,0);device.setTypedCommandMapping(100,45,200,1,true);device.start("127.0.0.1",port);
+    PowerComm::Iec104::Iec104Server device;device.setPointValue(200,simulatorPointType,false,18.0f);device.setTypedCommandMapping(100,typed?50:45,200,feedbackType,!direct);device.start("127.0.0.1",port);
     QSignalSpy wire(&device,&PowerComm::Iec104::Iec104Server::commandReceived);
     auto model=project();auto &config=std::get<Iec104ClientConfig>(model.channels[0].config);config.port=port;config.automaticGeneralInterrogation=false;
     auto binding=streamBinding(1);binding.channelId={"input"};PointDefinition point;point.id=binding.pointId;point.name="position";point.kind=PointKind::Status;point.valueType=ValueType::Boolean;model.points={point};model.bindings={binding};
+    if(typed||direct){
+        binding.address=Iec104Address{202,quint8(feedbackType)};
+        if(typed){point.kind=PointKind::Measurement;point.valueType=ValueType::Real;point.unit="degC";}
+        model.bindings={binding};model.points={point};
+    }
+    // The executor's simulated mapping updates IOA 200. Model IOA 201
+    // separately so protocol completion cannot masquerade as device feedback.
+    auto feedbackBinding=streamBinding(2);feedbackBinding.channelId={"input"};feedbackBinding.address=Iec104Address{201,quint8(feedbackType)};
+    PowerComm::Iec104::Iec104Client master;
+    QSignalSpy forwarded(&master,&PowerComm::Iec104::Iec104Client::yxDataReceived);
+    QSignalSpy forwardedAnalog(&master,&PowerComm::Iec104::Iec104Client::ycDataReceived);
+    const auto &samples=typed?forwardedAnalog:forwarded;
+    quint16 outputPort=0;
+    if(checkFeedback){
+        auto feedbackPoint=point;feedbackPoint.id=feedbackBinding.pointId;feedbackPoint.name="independent position";
+        if(typed){feedbackPoint.kind=PointKind::Measurement;feedbackPoint.valueType=ValueType::Real;}
+        model.points.append(feedbackPoint);model.bindings.append(feedbackBinding);
+        auto derived=feedbackPoint;derived.id={"forwarded-position"};model.points.append(derived);
+        QTcpServer outputProbe;QVERIFY(outputProbe.listen(QHostAddress::LocalHost,0));
+        outputPort=outputProbe.serverPort();
+        Iec104ServerConfig listener;listener.listenAddress="127.0.0.1";listener.port=outputPort;listener.commonAddress=11;
+        listener.clockSynchronizationEnabled=false;
+        ChannelDefinition output;output.id={"output"};output.name="upstream monitoring";
+        output.role=ChannelRole::Server;output.protocol=ProtocolKind::Iec104;output.config=listener;
+        model.channels.append(output);
+        PointBinding outgoing;outgoing.id={"output-binding"};outgoing.pointId=derived.id;outgoing.channelId=output.id;
+        outgoing.mode=BindingMode::DataOutput;outgoing.address=Iec104Address{301,quint8(feedbackType)};model.bindings.append(outgoing);
+        MappingGroupDefinition group;group.id={"feedback-group"};group.name="position feedback";model.mappingGroups={group};
+        MappingRule map;map.id={"feedback-map"};map.groupId=group.id;map.sourcePointId=feedbackPoint.id;
+        map.targetPointId=derived.id;map.operation=MappingOperation::Direct;model.mappings={map};
+        ForwardRule route;route.id={"feedback-route"};route.sourceChannelId=feedbackBinding.channelId;
+        route.targetChannelId=output.id;route.mappingGroupId=group.id;model.forwardRules={route};
+    }
     const auto bytes=ProjectModelJsonCodec::encode(model);QVERIFY(bytes);Scada::PrepareConfig prepared;QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(bytes.value()),&prepared));
     const auto snapshot=directory.filePath("applied.json");QVERIFY(Scada::ManagedConfigSnapshotStore(snapshot).save(prepared));Scada::ManagedConfigService service(5000,snapshot);
-    QSignalSpy restored(&service,&Scada::ManagedConfigService::restored);QVERIFY(service.restore(u"node-1"));QTRY_COMPARE(restored.size(),1);QVERIFY(restored[0][0].toBool());
+    QSignalSpy restored(&service,&Scada::ManagedConfigService::restored);
+    QString restoreError;QVERIFY2(service.restore(u"node-1",{},&restoreError),qPrintable(restoreError));QTRY_COMPARE(restored.size(),1);QVERIFY(restored[0][0].toBool());
     QTRY_COMPARE(service.runtime().channelManager()->state({"input"}),ChannelState::Running);
-    const auto event=streamEvent(binding,1,5,false);QVERIFY(service.runtime().pointStore()->update(event.current,event.propagation));QTRY_COMPARE(service.pointSource()->latest().size(),1);
+    if(typed||direct)device.setPointValue(202,simulatorPointType,false,18.0f,0,true);
+    else {
+        const auto event=streamEvent(binding,1,5,false);
+        QVERIFY(service.runtime().pointStore()->update(event.current,event.propagation));
+    }
+    QTRY_COMPARE(service.pointSource()->latest().size(),1);
+    if(checkFeedback){
+        master.setAutoReconnect(false);master.setAsduAddr(11);master.connectTo("127.0.0.1",outputPort);
+        QTRY_COMPARE(master.state(),PowerComm::Iec104::Iec104Client::Connected);
+        device.setPointValue(201,simulatorPointType,false,18.0f,0,true);
+        QTRY_COMPARE(service.pointSource()->latest().size(),2);
+        QTRY_COMPARE(samples.size(),1);
+        QCOMPARE(samples.first().at(0).toUInt(),quint32(301));
+        if(typed)QCOMPARE(samples.first().at(1).toFloat(),18.0f);
+        else QVERIFY(!samples.first().at(1).toBool());
+    }
     QSslServer server;server.setSslConfiguration(testTlsConfiguration(directory.path(),"localhost","client"));QVERIFY(server.listen(QHostAddress::LocalHost,0));QPointer<QSslSocket> socket;
     connect(&server,&QTcpServer::pendingConnectionAvailable,&server,[&]{socket=qobject_cast<QSslSocket*>(server.nextPendingConnection());});
     Scada::ManagedScadaTlsClient client;const auto journal=directory.filePath("protocol.sqlite");if(mode!=7)QVERIFY(client.setProtocolControlJournal(journal));
-    QVERIFY(client.setProtocolControlOptions(mode==15,mode>=17&&mode!=20));
+    QVERIFY(client.setProtocolControlOptions(mode==15,releaseMode&&mode!=20,typed&&mode!=25,direct&&mode!=31));
     auto hello=handshakeHello();hello.appliedConfigRevision="revision-4";hello.capabilities.unite({"capabilityNegotiationV1","controlContextV1","controlProtocolV1"});hello.supportedValueKinds.insert("singlePoint");
     if(mode>=8)hello.capabilities.insert("controlProtocolFeedbackV1");
     if(mode>=14&&mode<=16)hello.capabilities.insert("controlProtocolSceneV1");
     if(mode==15||mode==16)hello.capabilities.insert("controlAutomaticProtocolV1");
-    if(mode>=17)hello.capabilities.unite({"controlProtocolJournalQueryV1","controlProtocolReleaseV1"});
+    if(typed&&mode!=25)hello.capabilities.insert("controlTypedDeviceV2");
+    if(direct&&mode!=31)hello.capabilities.insert("controlManagedDirectV1");
+    if(typed)hello.supportedValueKinds.insert("float64");
+    if(releaseMode)hello.capabilities.unite({"controlProtocolJournalQueryV1","controlProtocolReleaseV1"});
     QVERIFY(client.connectToScada("127.0.0.1",server.serverPort(),"localhost",testTlsConfiguration(directory.path(),"client","localhost"),hello,&service));
     QTRY_VERIFY(socket);QByteArray buffer;QVERIFY(!takeTlsFrame(socket,&buffer).isEmpty());auto welcome=QJsonDocument::fromJson(encodedWelcome()).object();
     welcome["projects"]=QJsonArray{QJsonObject{{"projectId","project-a"},{"expectedConfigRevision","revision-4"}}};welcome["negotiatedCapabilities"]=QJsonArray{"capabilityNegotiationV1","controlContextV1","controlProtocolV1"};
     if(mode>=8)welcome["negotiatedCapabilities"]=QJsonArray{"capabilityNegotiationV1","controlContextV1","controlProtocolFeedbackV1","controlProtocolV1"};
-    if(mode>=14){auto list=welcome["negotiatedCapabilities"].toArray();if(mode<=16)list.append("controlProtocolSceneV1");if(mode==15||mode==16)list.append("controlAutomaticProtocolV1");if(mode>=17){list.append("controlProtocolJournalQueryV1");list.append("controlProtocolReleaseV1");}
+    if(mode>=14){auto list=welcome["negotiatedCapabilities"].toArray();if(mode<=16)list.append("controlProtocolSceneV1");if(mode==15||mode==16)list.append("controlAutomaticProtocolV1");if(releaseMode){list.append("controlProtocolJournalQueryV1");list.append("controlProtocolReleaseV1");}
+        if(typed&&mode!=25&&mode!=26&&mode!=35)list.append("controlTypedDeviceV2");
+        if(direct&&mode!=31&&mode!=32)list.append("controlManagedDirectV1");
         QStringList sorted;for(const auto &v:list)sorted.append(v.toString());sorted.sort();welcome["negotiatedCapabilities"]=QJsonArray::fromStringList(sorted);}
     socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));
     if(mode==7){QTRY_VERIFY(socket->state()==QAbstractSocket::UnconnectedState);QVERIFY(!client.protocolControlReady());QCOMPARE(wire.size(),0);return;}
@@ -858,10 +936,22 @@ void RuntimeTests::managedProtocolControl(){
     QJsonObject ack{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","DataAck"},{"projectId","project-a"},{"nodeId","node-1"},{"instanceId",hello.instanceId},{"configRevision","revision-4"},
         {"streamId",begin["streamId"]},{"streamKind","point"},{"sessionEpoch","7"},{"nextSequence",begin["nextSequence"]},{"level","received"},{"checkpointId",QJsonValue::Null},{"committedConsumers",QJsonArray{}}};
     socket->write(tlsFrame(QJsonDocument(ack).toJson(QJsonDocument::Compact)));
-    const auto now=QDateTime::currentDateTimeUtc();const auto commandDeadline=now.addSecs(mode>=17?2:20);QJsonObject target{{"targetId","target-1"},{"equipmentId","fan-1"},{"nodeId","node-1"},{"pointId","point-1"},{"targetBindingId","binding-1"},
-        {"action","close"},{"parameterType","none"},{"minimum",""},{"maximum",""},{"approvalRequired",false},{"configRevision","revision-4"},{"sourceGeneration","5"},{"enabled",true},{"executionMode","protocol"},
-        {"protocolControl",QJsonObject{{"schemaVersion",1},{"kind","iec104Single"},{"channelId","input"},{"commonAddress",1},{"ioa",100},{"close",true},{"selectBeforeExecute",true}}}};
+    const QString sourceGeneration=(typed||direct)
+        ?QString::number(service.pointSource()->latest().value(binding.pointId.value).propagation.originGeneration)
+        :QStringLiteral("5");
+    const auto now=QDateTime::currentDateTimeUtc();
+    // Release cases wait for expiry after a completed command. Journal-only
+    // cases must not race a synthetic two-second timeout under parallel load.
+    const auto commandDeadline=now.addSecs(releaseMode&&mode!=21&&mode!=22?5:20);QJsonObject target{{"targetId","target-1"},{"equipmentId","fan-1"},{"nodeId","node-1"},{"pointId","point-1"},{"targetBindingId","binding-1"},
+        {"action","close"},{"parameterType","none"},{"minimum",""},{"maximum",""},{"approvalRequired",false},{"configRevision","revision-4"},{"sourceGeneration",sourceGeneration},{"enabled",true},{"executionMode","protocol"},
+        {"protocolControl",QJsonObject{{"schemaVersion",1},{"kind","iec104Single"},{"channelId","input"},{"commonAddress",1},{"ioa",100},{"close",true},{"selectBeforeExecute",!direct}}}};
     if(mode==6||mode>=8)target["feedback"]=QJsonObject{{"pointId","feedback"},{"bindingId","feedback-binding"},{"sourceGeneration","5"},{"expectedValue",true},{"timeoutMillis",mode==13?1000:5000}};
+    if(checkFeedback){
+        auto feedback=target["feedback"].toObject();
+        feedback["pointId"]=feedbackBinding.pointId.value;feedback["bindingId"]=feedbackBinding.id.value;
+        feedback["sourceGeneration"]=QString::number(service.pointSource()->latest().value(feedbackBinding.pointId.value).propagation.originGeneration);
+        target["feedback"]=feedback;
+    }
     QJsonObject command{{"schemaVersion",1},{"projectId","project-a"},{"commandId","command-1"},{"idempotencyKey","key-1"},{"target",target},{"parameter",QJsonObject{{"type","none"},{"value",""}}},
         {"actor",QJsonObject{{"actorId","operator-1"},{"sessionId","11111111-1111-4111-8111-111111111111"},{"authzVersion","1"}}},{"approver",QJsonObject{{"actorId",""},{"sessionId",""},{"authzVersion","0"}}},
         {"deadline",commandDeadline.toString(Qt::ISODateWithMs)},{"createdAt",now.toString(Qt::ISODateWithMs)},{"updatedAt",now.toString(Qt::ISODateWithMs)},{"approvedAt",QJsonValue::Null},
@@ -874,16 +964,59 @@ void RuntimeTests::managedProtocolControl(){
     if(mode==12)command["idempotencyKey"]="s.fan.11111111111111111111111111111111.0";
     if(mode>=14&&mode<=16){command["commandId"]=command["idempotencyKey"]="s.fan.11111111111111111111111111111111.0";
         if(mode==15||mode==16){auto actor=command["actor"].toObject();actor["subjectType"]="system";actor["sessionId"]="";command["actor"]=actor;}}
+    if(typed){
+        auto feedback=target["feedback"].toObject();feedback.remove("expectedValue");
+        feedback["predicate"]=QJsonObject{{"kind","range"},{"value",""},{"minimum","0.1"},{"maximum","0.1"}};
+        feedback["expectedSource"]="parameter";target["feedback"]=feedback;
+        target["action"]="setpoint";target["approvalRequired"]=true;target["parameterType"]="decimal";target["minimum"]="16";target["maximum"]="30";
+        target["operation"]=QJsonObject{{"name","temperature setting"},{"unit","degC"},{"step","0.5"},{"choices",QJsonArray{}},{"maximumAgeMillis",0}};
+        target["protocolControl"]=QJsonObject{{"schemaVersion",2},{"kind","iec104Typed"},{"channelId","input"},{"commonAddress",1},
+            {"ioa",100},{"selectBeforeExecute",!direct},{"typeId",50},{"valueSource","parameter"},{"value",""},{"scale","1"},{"offset","0"}};
+        const QString value=mode==29?QStringLiteral("22.25"):QStringLiteral("22.5");
+        command["target"]=target;command["schemaVersion"]=2;command["parameter"]=QJsonObject{{"type","decimal"},{"value",value}};
+        command["approver"]=mode==28?command["actor"]:QJsonValue(QJsonObject{{"actorId","reviewer-1"},
+            {"sessionId","22222222-2222-4222-8222-222222222222"},{"authzVersion","2"}});
+        command["approvedAt"]=now.toString(Qt::ISODateWithMs);
+        command["wireValue"]=PowerComm::ControlWire::typedControlValue(target["protocolControl"].toObject(),target["operation"].toObject(),value);
+        QVERIFY(!command["wireValue"].toObject().isEmpty());
+    }
+    if(direct&&!typed){
+        target["approvalRequired"]=true;command["target"]=target;
+        command["approver"]=QJsonObject{{"actorId","reviewer-1"},
+            {"sessionId","22222222-2222-4222-8222-222222222222"},{"authzVersion","2"}};
+        command["approvedAt"]=now.toString(Qt::ISODateWithMs);
+    }
     QJsonObject identity;for(const auto key:{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","deadline"})identity[key]=command[key];
+    if(typed)identity["wireValue"]=command["wireValue"];
     command["requestSha256"]=QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
     const auto generation=service.runtime().channelManager()->statistics({"input"}).value().generation;
-    PowerComm::ControlWire::Execution execution{"project-a",command["commandId"].toString(),"node-1","input","revision-4","binding-1","5",7,generation,1,100,true,commandDeadline,command};
+    PowerComm::ControlWire::Execution execution{"project-a",command["commandId"].toString(),"node-1","input","revision-4","binding-1",sourceGeneration,7,generation,1,100,!typed,commandDeadline,command};
     QJsonObject request{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId","project-a"},{"commandId",command["commandId"]},{"nodeId","node-1"},{"instanceId",hello.instanceId},{"sessionEpoch","7"},
         {"channelGeneration",QString::number(generation)},{"executionSha256",QString::fromLatin1(execution.digest().toHex())},{"command",command}};
-    QCOMPARE(bool(PowerComm::ControlWire::requestExecution(request)),mode!=9&&mode!=10);socket->write(tlsFrame(QJsonDocument(request).toJson(QJsonDocument::Compact)));
-    if(mode==6||mode==16||(mode>=9&&mode<=12)){QTRY_VERIFY(!client.isReady());QCOMPARE(wire.size(),0);return;}
-    for(int phase=0;phase<2;++phase){const auto check=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
-        QVERIFY(PowerComm::ControlWire::checkMatchesRequest(check,request));QCOMPARE(check["phase"].toString(),phase?QStringLiteral("execute"):QStringLiteral("select"));
+    QCOMPARE(bool(PowerComm::ControlWire::requestExecution(request)),!direct&&mode!=9&&mode!=10);
+    if(direct){
+        const auto e=PowerComm::ControlWire::requestExecution(request,false,true);
+        QVERIFY(e&&e->managedDirect());QVERIFY(!PowerComm::ControlWire::requestExecution(request,true));
+        QVERIFY(PowerComm::ControlWire::challenge(*e,hello.instanceId,"select",command["requestSha256"].toString()).isEmpty());
+    }
+    socket->write(tlsFrame(QJsonDocument(request).toJson(QJsonDocument::Compact)));
+    if(mode==6||mode==16||(mode>=9&&mode<=12)||mode==25||mode==26||mode==28||mode==29||(direct&&!allowedDirect)){
+        QTRY_VERIFY(!client.isReady());QCOMPARE(wire.size(),0);return;
+    }
+    for(int phase=0;phase<expectedPhases;++phase){const auto check=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
+        QVERIFY(PowerComm::ControlWire::checkMatchesRequest(check,request));QCOMPARE(check["phase"].toString(),direct||phase?QStringLiteral("execute"):QStringLiteral("select"));
+        if(mode==36){
+            socket->disconnectFromHost();
+            QTRY_VERIFY(!client.protocolControlReady());QCOMPARE(wire.size(),0);
+            using namespace PowerCommForwarder::Infrastructure;
+            ProtocolControlRepository afterDisconnect(journal);
+            QVERIFY(afterDisconnect.initializeAndRecover());
+            const auto locked=afterDisconnect.find(u"project-a",u"command-1");
+            QVERIFY(locked.record);QCOMPARE(locked.record->state,ProtocolControlState::ResultUnknown);
+            QCOMPARE(locked.record->selectionRequestId,quint64(0));
+            QVERIFY(PowerComm::ControlWire::validJournalRecord(protocolControlRecordToJson(*locked.record)));
+            return;
+        }
         if(mode==4)break;
         if(phase==1&&(mode==2||mode==5)){
             if(mode==2)socket->disconnectFromHost();else socket->write(tlsFrame(preparePayload(bytes.value())));
@@ -892,17 +1025,57 @@ void RuntimeTests::managedProtocolControl(){
             QCOMPARE(recovered.find(u"project-a",u"command-1").record->state,PowerCommForwarder::Infrastructure::ProtocolControlState::ResultUnknown);return;
         }
         if(mode==13&&phase==1)QTest::qWait(1100);
-        auto grant=check;grant["messageType"]="ProtocolControlAuthorizationResult";grant["authorized"]=!(mode==1&&phase==1);
+        auto grant=check;grant["messageType"]="ProtocolControlAuthorizationResult";grant["authorized"]=!(((mode==1||mode==27)&&phase==1)||mode==33);
         grant["grantUntil"]=grant["authorized"].toBool()?QDateTime::currentDateTimeUtc().addMSecs(1000).toString(Qt::ISODateWithMs):QString{};
         if(mode==3&&phase==1)grant["executionSha256"]=QString(64,'0');socket->write(tlsFrame(QJsonDocument(grant).toJson(QJsonDocument::Compact)));
     }
     const auto result=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();QVERIFY(PowerComm::ControlWire::resultMatchesRequest(result,request));
-    const bool success=mode==0||mode==8||mode>=14;
-    QCOMPARE(result["state"].toString(),success?QStringLiteral("protocol_completed"):mode==4?QStringLiteral("rejected"):QStringLiteral("result_unknown"));
-    QVERIFY(result["persisted"].toBool());QCOMPARE(wire.size(),success?2:mode==4?0:1);
+    const bool success=mode==0||mode==8||(mode>=14&&mode<=23)||mode==24||mode==30||mode==34;
+    const bool rejectedBeforeSend=mode==4;
+    QCOMPARE(result["state"].toString(),success?QStringLiteral("protocol_completed"):rejectedBeforeSend?QStringLiteral("rejected"):QStringLiteral("result_unknown"));
+    QVERIFY(result["persisted"].toBool());QCOMPARE(wire.size(),success?expectedPhases:(rejectedBeforeSend||mode==33)?0:1);
+    if(expectsFeedback){
+        QTest::qWait(50);
+        QVERIFY(buffer.isEmpty());QCOMPARE(socket->bytesAvailable(),qint64(0));
+        QCOMPARE(samples.size(),1); // Protocol confirmation must not create a telemetry sample.
+        device.setPointValue(201,simulatorPointType,true,22.5f,0,true);
+        const auto frame=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
+        QCOMPARE(frame["messageType"],QJsonValue("PointUpdateBatch"));
+        QCOMPARE(frame["streamId"],begin["streamId"]);
+        const auto updates=frame["updates"].toArray();
+        QCOMPARE(updates.size(),1);
+        const auto updated=updates.first().toObject();
+        QCOMPARE(updated["pointId"],QJsonValue(feedbackBinding.pointId.value));
+        QCOMPARE(updated["bindingId"],QJsonValue(feedbackBinding.id.value));
+        QCOMPARE(updated["sourceGeneration"],target["feedback"].toObject()["sourceGeneration"]);
+        const auto sample=service.pointSource()->latest().value(feedbackBinding.pointId.value);
+        if(typed)QCOMPARE(std::get<double>(sample.current.value),22.5);
+        else QVERIFY(std::get<bool>(sample.current.value));
+        QTRY_COMPARE(samples.size(),2);
+        QCOMPARE(samples.last().at(0).toUInt(),quint32(301));
+        if(typed)QCOMPARE(samples.last().at(1).toFloat(),22.5f);
+        else QVERIFY(samples.last().at(1).toBool());
+        QCOMPARE(wire.size(),expectedPhases); // Feedback must not produce another command.
+        if(direct){
+            // Fresh duplicate delivery cannot replay the device operation.
+            socket->write(tlsFrame(QJsonDocument(request).toJson(QJsonDocument::Compact)));
+            const auto replay=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
+            QVERIFY(PowerComm::ControlWire::resultMatchesRequest(replay,request));
+            QCOMPARE(replay["state"],QJsonValue("result_unknown"));
+            QCOMPARE(wire.size(),1);
+            client.disconnectFromScada();
+            PowerCommForwarder::Infrastructure::ProtocolControlRepository restoredJournal(journal);
+            QVERIFY(restoredJournal.initializeAndRecover());
+            const auto original=restoredJournal.find(u"project-a",u"command-1");
+            QVERIFY(original.record);QCOMPARE(original.record->selectionRequestId,quint64(0));
+            QCOMPARE(original.record->state,PowerCommForwarder::Infrastructure::ProtocolControlState::ProtocolCompleted);
+            QVERIFY(PowerComm::ControlWire::validJournalRecord(PowerCommForwarder::Infrastructure::protocolControlRecordToJson(*original.record)));
+            return;
+        }
+    }
     if(mode==0){socket->write(tlsFrame(QJsonDocument(request).toJson(QJsonDocument::Compact)));const auto replay=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
         QVERIFY(PowerComm::ControlWire::resultMatchesRequest(replay,request));QCOMPARE(replay["state"].toString(),QStringLiteral("result_unknown"));QCOMPARE(replay["reasonCode"].toString(),QStringLiteral("CONTROL_PRIOR_COMPLETION_REQUIRES_QUERY"));QCOMPARE(wire.size(),2);}
-    if(mode>=17){
+    if(releaseMode){
         using namespace PowerComm::ControlWire;
         QJsonObject query{{"protocolVersion",1},{"messageType","ProtocolControlJournalQuery"},{"requestId",QUuid::createUuid().toString(QUuid::WithoutBraces)},
             {"projectId","project-a"},{"commandId","command-1"},{"nodeId","node-1"},{"instanceId",hello.instanceId},{"sessionEpoch","7"},{"requestSha256",command["requestSha256"]}};
@@ -4146,6 +4319,165 @@ void RuntimeTests::processRestoresAppliedManagedSnapshot()
     QVERIFY(process.waitForFinished(5000));
     QCOMPARE(process.exitCode(), 0);
 #endif
+}
+
+void RuntimeTests::managedIec104ControlInventoryLoadsOnlyAfterCommit_data()
+{
+    QTest::addColumn<bool>("realListener");
+    QTest::newRow("activation-rollback-and-restore") << false;
+    QTest::newRow("native-iec104-listener-does-not-grant-commands") << true;
+}
+
+void RuntimeTests::managedIec104ControlInventoryLoadsOnlyAfterCommit()
+{
+    QFETCH(bool,realListener);
+    using namespace PowerComm::ForwardWire;
+    using namespace powercommscada::integration::forward_;
+    QTemporaryDir directory; QVERIFY(directory.isValid());
+    const auto path=directory.filePath("managed.json");
+    quint16 devicePort=2404,upstreamPort=12404;
+    PowerComm::Iec104::Iec104Server device;
+    QSignalSpy downstream(&device,&PowerComm::Iec104::Iec104Server::commandReceived);
+    if(realListener){
+        QTcpServer devicePortReservation,upstreamPortReservation;
+        QVERIFY(devicePortReservation.listen(QHostAddress::LocalHost,0));
+        QVERIFY(upstreamPortReservation.listen(QHostAddress::LocalHost,0));
+        devicePort=devicePortReservation.serverPort();upstreamPort=upstreamPortReservation.serverPort();
+        devicePortReservation.close();
+        device.setPointValue(1,1,false,0);
+        device.setPointValue(2,PointType::YC,false,0);
+        device.setTypedCommandMapping(200,45,1,1,false);
+        device.setTypedCommandMapping(201,50,2,13,false);
+        device.start("127.0.0.1",devicePort);
+        QTRY_VERIFY(device.isRunning());
+    }
+    RuntimeModelSource source; source.projectId="project-a";
+    RuntimeIec104ChannelSource input;
+    input.channelId="input";input.name="input";input.nodeId="node-1";input.protocolId="iec104";
+    input.enabled=true;input.configured=true;input.acquisitionRole=true;
+    input.remoteAddress="127.0.0.1";input.port=devicePort;input.commonAddress=1;input.stationTimeZone="UTC";
+    source.channels.append(input);
+    RuntimePointSource point;point.pointId="point-1";point.name="Input";point.type=RuntimePointType::SinglePoint;
+    point.inputs.append({"binding-1","input",1,1,true});source.points.append(point);
+    const QJsonObject destination{{"destinationId","upstream"},{"name","Output"},{"nodeId","node-1"},
+        {"enabled",true},{"protocol","iec104Server"},{"qualityLossPolicy","allowWithDiagnostic"},
+        {"sendPolicy",QJsonObject{{"mode","onChange"},{"deadband",0},{"intervalMs",1000},{"durable",false}}},
+        {"iec104Server",QJsonObject{{"listenAddress","127.0.0.1"},{"port",upstreamPort},{"commonAddress",11},
+            {"maximumConnections",4},{"independentSessions",false},{"interrogationEnabled",true},
+            {"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}}}};
+    const QJsonObject mapping{{"mappingId","data-map"},{"destinationId","upstream"},{"sourcePointId",point.pointId},
+        {"sourceKind","acquired"},{"enabled",true},{"operation","direct"},{"scale",1},{"offset",0},
+        {"iec104Address",QJsonObject{{"ioa",1},{"typeId",1}}}};
+    source.forwardingConfigurationJson=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project-a"},
+        {"destinations",QJsonArray{destination}},{"mappings",QJsonArray{mapping}}}).toJson(QJsonDocument::Compact);
+    QString error;
+    auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(source,u"revision-4",1,u"node-1",nullptr,&error);
+    QVERIFY2(bundle,qPrintable(error));
+    QJsonObject row{{"destinationId","upstream"},{"targetId","control-1"},{"action","close"},
+        {"upstreamCa",11},{"upstreamIoa",100},{"channelId","input"},{"downstreamCa",1},{"downstreamIoa",200},
+        {"downstreamMode","direct"}};
+    auto analog=row;
+    analog["targetId"]="control-2";analog["action"]="setpoint";
+    analog["upstreamIoa"]=101;analog["downstreamIoa"]=201;
+    bundle->manifest.iec104ControlInventory={{"schemaVersion",1},{"rows",realListener?QJsonArray{row,analog}:QJsonArray{row}}};
+    const QSet<QString> caps{"runtimeBundleV1","partitionedPointStreamV1","pointSnapshotCompactV2","iec104ControlInventoryV1"};
+    Scada::PrepareConfig metadata;
+    const auto context=[&](const RuntimeBundle &artifact){
+        return Scada::ConfigContext{"project-a","node-1","instance-1",7,"publication-1","revision-4",
+            QCryptographicHash::hash(encodeRuntimeBundleManifest(artifact.manifest),QCryptographicHash::Sha256).toHex()};
+    };
+    metadata.context=context(*bundle);metadata.initiatedBy="tester";metadata.requiredCapabilities=caps;
+    auto welcome=configWelcome();welcome.negotiatedCapabilities.unite(caps);
+    const auto factory=realListener?std::shared_ptr<SimulatedFactory>{}:std::make_shared<SimulatedFactory>();
+    const auto encodeActivation=[](const Scada::ConfigContext &c,QByteArray *out){
+        const ForwardConfigContext wire{c.projectId,c.nodeId,c.instanceId,c.sessionEpoch,c.publicationId,c.configRevision,c.modelSha256};
+        return ForwardConfigCodec::encodeActivate(wire,out);
+    };
+    {
+        Scada::ManagedConfigService service(5000,path);
+        QByteArray result;
+        auto unsupported=welcome;unsupported.negotiatedCapabilities.remove("iec104ControlInventoryV1");
+        QVERIFY(service.prepareBundle(metadata,*bundle,unsupported,&result,factory,caps,&error));
+        QCOMPARE(QJsonDocument::fromJson(result).object()["errorCode"].toString(),QString("UNSUPPORTED_OPERATION"));
+        auto wrong=*bundle; row["downstreamCa"]=2;
+        wrong.manifest.iec104ControlInventory["rows"]=QJsonArray{row};
+        auto wrongMetadata=metadata;wrongMetadata.context=context(wrong);
+        QVERIFY(service.prepareBundle(wrongMetadata,wrong,welcome,&result,factory,caps,&error));
+        QCOMPARE(QJsonDocument::fromJson(result).object()["phase"].toString(),QString("rejected"));
+        QVERIFY(service.activeIec104ControlInventory().isEmpty());
+        QVERIFY(service.prepareBundle(metadata,*bundle,welcome,&result,factory,caps,&error));
+        QCOMPARE(QJsonDocument::fromJson(result).object()["phase"].toString(),QString("prepared"));
+        QVERIFY(service.activeIec104ControlInventoryStatus().isEmpty());
+        QByteArray activation;
+        QSignalSpy results(&service,&Scada::ManagedConfigService::resultReady);
+        auto stale=metadata.context;stale.configRevision="revision-other";
+        QVERIFY(encodeActivation(stale,&activation));
+        QVERIFY(service.activate(activation,welcome));
+        QTRY_COMPARE(results.size(),1);
+        QCOMPARE(QJsonDocument::fromJson(results.takeFirst().at(0).toByteArray()).object()["phase"].toString(),QString("rejected"));
+        QVERIFY(service.activeIec104ControlInventoryStatus().isEmpty());
+        QVERIFY(encodeActivation(metadata.context,&activation));
+        QVERIFY(service.activate(activation,welcome));
+        QTRY_COMPARE_WITH_TIMEOUT(results.size(),1,5000);
+        QCOMPARE(QJsonDocument::fromJson(results.takeFirst().at(0).toByteArray()).object()["phase"].toString(),QString("applied"));
+        QCOMPARE(service.activeIec104ControlInventory(),bundle->manifest.iec104ControlInventory);
+        const auto status=service.activeIec104ControlInventoryStatus();
+        QCOMPARE(status["rows"],QJsonValue(realListener?2:1));QCOMPARE(status["executionEnabled"],QJsonValue(false));
+        QCOMPARE(status["revisionId"],QJsonValue("revision-4"));
+        QCOMPARE(status["inventorySha256"].toString().toLatin1(),runtimeBundleIec104ControlInventorySha256(bundle->manifest));
+        const auto serverId=PowerComm::ForwardModel::runtimeForwardingChannelId(u"project-a",u"upstream");
+        if(realListener){
+            using PowerComm::Iec104::Iec104Client;
+            Iec104Client master;master.setAutoReconnect(false);master.setAsduAddr(11);
+            QSignalSpy receipts(&master,&Iec104Client::commandFinished);
+            QSignalSpy telemetry(&master,&Iec104Client::yxDataReceived);
+            master.connectTo("127.0.0.1",upstreamPort);
+            QTRY_COMPARE(master.state(),Iec104Client::Connected);
+            QTRY_COMPARE(service.runtime().channelManager()->state({"input"}),ChannelState::Running);
+            device.setPointValue(1,1,true,0,0,true);
+            QTRY_VERIFY(!telemetry.isEmpty());
+            QCOMPARE(downstream.size(),0);
+            const auto verifyDenied=[&](int type,int ioa,double value,bool select){
+                const int before=receipts.size();
+                QVERIFY(master.sendTypedCommand(ioa,type,value,select));
+                QTRY_COMPARE(receipts.size(),before+1);
+                QVERIFY(!receipts.last().at(2).toBool());
+                QCOMPARE(downstream.size(),0);
+            };
+            verifyDenied(45,100,1,true);verifyDenied(45,100,1,false);
+            verifyDenied(50,101,22.5,true);verifyDenied(50,101,22.5,false);
+            master.disconnect();QVERIFY(service.runtime().stop());return;
+        }
+        QVERIFY(factory->endpoints.contains(serverId)); // Simulated telemetry listener, no protocol control setup.
+        QVERIFY(service.runtime().project().forwardRules.size()==1);
+
+        auto next=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(source,u"revision-5",2,u"node-1",nullptr,&error);
+        QVERIFY2(next,qPrintable(error));
+        row["downstreamCa"]=1;row["downstreamMode"]="selectBeforeExecute";
+        next->manifest.iec104ControlInventory={{"schemaVersion",1},{"rows",QJsonArray{row}}};
+        auto candidate=metadata;candidate.expectedActualRevision="revision-4";
+        candidate.context=context(*next);candidate.context.configRevision="revision-5";candidate.context.publicationId="publication-2";
+        auto replacementWelcome=welcome;replacementWelcome.expectedConfigRevisions["project-a"]="revision-4";
+        auto failing=std::make_shared<SimulatedFactory>();failing->initialStates[serverId]=ChannelState::Error;
+        QVERIFY(service.prepareBundle(candidate,*next,replacementWelcome,&result,failing,caps,&error));
+        QCOMPARE(QJsonDocument::fromJson(result).object()["phase"].toString(),QString("prepared"));
+        QCOMPARE(service.activeIec104ControlInventory(),bundle->manifest.iec104ControlInventory);
+        QVERIFY(encodeActivation(candidate.context,&activation));
+        QVERIFY(service.activate(activation,replacementWelcome));
+        QVERIFY(service.activeIec104ControlInventory().isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(results.size(),1,5000);
+        QCOMPARE(QJsonDocument::fromJson(results.takeFirst().at(0).toByteArray()).object()["phase"].toString(),QString("failed"));
+        QCOMPARE(service.activeIec104ControlInventory(),bundle->manifest.iec104ControlInventory);
+        QVERIFY(service.runtime().stop());
+        QTRY_VERIFY(service.activeIec104ControlInventoryStatus().isEmpty());
+    }
+    Scada::ManagedConfigService restored(5000,path);
+    QSignalSpy restoration(&restored,&Scada::ManagedConfigService::restored);
+    QVERIFY(restored.restore(u"node-1",factory));
+    QTRY_COMPARE_WITH_TIMEOUT(restoration.size(),1,5000);
+    QVERIFY(restoration.first().at(0).toBool());
+    QCOMPARE(restored.activeIec104ControlInventory(),bundle->manifest.iec104ControlInventory);
+    QVERIFY(restored.runtime().stop());
 }
 
 void RuntimeTests::managedTlsClientStagesBundleBeforeActivation()

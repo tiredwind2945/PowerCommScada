@@ -36,7 +36,7 @@ bool correlateJournal(const ControlCommand &c,const QVector<ControlRecoveryRecor
         if(r.kind=="execution"){
             if(r.payload["legacyCorrelated"].toBool()){
                 if(r.payload["executionSha256"]!=QString::fromLatin1(old->digest().toHex()))return reject("CONTROL_JOURNAL_EXECUTION_MISMATCH");
-            }else{auto exact=requestExecution(r.payload["request"].toObject());if(!exact||exact->routedCommand()!=old->routedCommand()||r.payload["executionSha256"]!=QString::fromLatin1(old->digest().toHex()))return reject("CONTROL_JOURNAL_EXECUTION_MISMATCH");}
+            }else{auto exact=requestExecution(r.payload["request"].toObject(),false,old->managedDirect());if(!exact||exact->routedCommand()!=old->routedCommand()||r.payload["executionSha256"]!=QString::fromLatin1(old->digest().toHex()))return reject("CONTROL_JOURNAL_EXECUTION_MISMATCH");}
             legacy=false;
         }
         if(r.kind=="occupancy"&&r.payload["resource"].toArray().first().toString()=="iec104"){

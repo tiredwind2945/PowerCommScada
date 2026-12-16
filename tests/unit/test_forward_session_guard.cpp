@@ -295,6 +295,22 @@ void TestForwardSessionGuard::optionalCapabilitiesUseTheHostAndPeerIntersection_
     QTest::addColumn<QStringList>("supported");
     QTest::addColumn<QStringList>("expected");
     QTest::addColumn<bool>("admitted");
+    QTest::newRow("managed-direct-without-feedback")
+        << QStringList{"capabilityNegotiationV1","controlContextV1","controlProtocolV1","controlManagedDirectV1"}
+        << QStringList{"controlContextV1","controlProtocolV1","controlProtocolFeedbackV1","controlManagedDirectV1"}
+        << QStringList{"capabilityNegotiationV1","controlContextV1","controlProtocolV1"} << true;
+    QTest::newRow("managed-direct-ti45-without-typed-capability")
+        << QStringList{"capabilityNegotiationV1","controlContextV1","controlProtocolV1","controlProtocolFeedbackV1","controlManagedDirectV1"}
+        << QStringList{"controlContextV1","controlProtocolV1","controlProtocolFeedbackV1","controlManagedDirectV1"}
+        << QStringList{"capabilityNegotiationV1","controlContextV1","controlProtocolV1","controlProtocolFeedbackV1","controlManagedDirectV1"} << true;
+    QTest::newRow("typed-control-without-feedback")
+        << QStringList{"capabilityNegotiationV1","controlContextV1","controlProtocolV1","controlTypedDeviceV2"}
+        << QStringList{"controlContextV1","controlProtocolV1","controlProtocolFeedbackV1","controlTypedDeviceV2"}
+        << QStringList{"capabilityNegotiationV1","controlContextV1","controlProtocolV1"} << true;
+    QTest::newRow("typed-control-with-all-dependencies")
+        << QStringList{"capabilityNegotiationV1","controlContextV1","controlProtocolV1","controlProtocolFeedbackV1","controlTypedDeviceV2"}
+        << QStringList{"controlContextV1","controlProtocolV1","controlProtocolFeedbackV1","controlTypedDeviceV2"}
+        << QStringList{"capabilityNegotiationV1","controlContextV1","controlProtocolV1","controlProtocolFeedbackV1","controlTypedDeviceV2"} << true;
     QTest::newRow("ev8000-point-output")
         << QStringList{"capabilityNegotiationV1", "ev8000PointOutputV1"}
         << QStringList{"ev8000PointOutputV1"}

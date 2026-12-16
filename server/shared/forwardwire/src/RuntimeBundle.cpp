@@ -8,6 +8,7 @@
 #include <QSet>
 #include <cmath>
 #include <algorithm>
+#include <tuple>
 
 namespace PowerComm::ForwardWire {
 namespace {
@@ -41,6 +42,46 @@ QByteArray digest(QByteArrayView bytes)
 {
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
 }
+bool validateIec104ControlInventory(const QJsonObject &inventory,const QSet<QString> &channels)
+{
+    if(inventory.isEmpty())return true;
+    const auto rows=inventory.value("rows").toArray();
+    if(!keys(inventory,{"schemaVersion","rows"})||inventory.value("schemaVersion")!=1
+        ||!inventory.value("rows").isArray()||rows.isEmpty()||rows.size()>256)return false;
+    using RowOrder=std::tuple<QString,int,int,QString,QString>;
+    std::optional<RowOrder> previous;
+    QSet<QString> commandKeys;
+    QHash<QString,QString> bindings;
+    for(const auto &value:rows){
+        const auto row=value.toObject();
+        const auto destination=row.value("destinationId").toString(),target=row.value("targetId").toString();
+        const auto channel=row.value("channelId").toString(),action=row.value("action").toString(),mode=row.value("downstreamMode").toString();
+        if(!value.isObject()||!keys(row,{"destinationId","targetId","action","upstreamCa","upstreamIoa","channelId",
+            "downstreamCa","downstreamIoa","downstreamMode"})
+            ||!id(destination)||!id(target)||!id(channel)||!channels.contains(channel)
+            ||(action!="open"&&action!="close"&&action!="setpoint")||(mode!="direct"&&mode!="selectBeforeExecute"))return false;
+        for(const auto &key:{"upstreamCa","downstreamCa"})if(!number(row.value(key),65535)||!row.value(key).toInt())return false;
+        for(const auto &key:{"upstreamIoa","downstreamIoa"})if(!number(row.value(key),0xffffff)||!row.value(key).toInt())return false;
+        const int upstreamCa=row.value("upstreamCa").toInt(),upstreamIoa=row.value("upstreamIoa").toInt();
+        const RowOrder order{destination,upstreamCa,upstreamIoa,action,target};
+        if(previous&&order<=*previous)return false;
+        previous=order;
+        const auto upstream=destination+"/"+QString::number(upstreamCa)+"/"+QString::number(upstreamIoa)
+            +(action=="setpoint"?"/50":"/45");
+        const auto key=upstream+"/"+action;
+        const auto binding=channel+"/"+QString::number(row.value("downstreamCa").toInt())+"/"
+            +QString::number(row.value("downstreamIoa").toInt())+"/"+mode;
+        if(commandKeys.contains(key)||(bindings.contains(upstream)&&bindings.value(upstream)!=binding))return false;
+        commandKeys.insert(key);bindings.insert(upstream,binding);
+    }
+    return true;
+}
+}
+
+QByteArray runtimeBundleIec104ControlInventorySha256(const RuntimeBundleManifest &manifest)
+{
+    if(manifest.iec104ControlInventory.isEmpty()||!validateRuntimeBundleManifest(manifest))return {};
+    return digest(QJsonDocument(manifest.iec104ControlInventory).toJson(QJsonDocument::Compact));
 }
 
 bool validateRuntimeBundleManifest(const RuntimeBundleManifest &manifest, QString *error)
@@ -66,6 +107,8 @@ bool validateRuntimeBundleManifest(const RuntimeBundleManifest &manifest, QStrin
     }
     if (!points || points > RuntimePartitionLimits::Points || channels.size() > RuntimePartitionLimits::Channels)
         return fail(u"RUNTIME_BUNDLE_CAPACITY", error);
+    if(!validateIec104ControlInventory(manifest.iec104ControlInventory,channels))
+        return fail(u"RUNTIME_BUNDLE_IEC104_CONTROL_INVENTORY_INVALID",error);
     qsizetype bytes = 0;
     QString previousPartition;
     for (const auto &block : manifest.blocks) {
@@ -111,11 +154,13 @@ QByteArray encodeRuntimeBundleManifest(const RuntimeBundleManifest &manifest)
     for (const auto &block : manifest.blocks)
         blocks.append(QJsonObject{{"partitionId", block.partitionId}, {"sha256", QString::fromLatin1(block.sha256)},
                                  {"byteCount", int(block.byteCount)}, {"pointCount", int(block.pointCount)}});
-    auto bytes = QJsonDocument(QJsonObject{{"schemaVersion", manifest.schemaVersion}, {"mode", "realtimeOnly"},
+    QJsonObject object{{"schemaVersion", manifest.schemaVersion}, {"mode", "realtimeOnly"},
         {"projectId", manifest.projectId}, {"revisionId", manifest.revisionId}, {"nodeId", manifest.nodeId},
         {"sourceRowVersion", QString::number(manifest.sourceRowVersion)},
         {"planSha256", QString::fromLatin1(manifest.planSha256)},
-        {"partitions", partitions}, {"blocks", blocks}}).toJson(QJsonDocument::Compact);
+        {"partitions", partitions}, {"blocks", blocks}};
+    if(!manifest.iec104ControlInventory.isEmpty())object.insert("iec104ControlInventory",manifest.iec104ControlInventory);
+    const auto bytes=QJsonDocument(object).toJson(QJsonDocument::Compact);
     return bytes.size() <= RuntimeBundleLimits::ManifestBytes ? bytes : QByteArray{};
 }
 
@@ -128,11 +173,16 @@ std::optional<RuntimeBundleManifest> decodeRuntimeBundleManifest(QByteArrayView 
     if (bytes.empty() || bytes.size() > RuntimeBundleLimits::ManifestBytes) return invalid();
     const auto document = QJsonDocument::fromJson(bytes.toByteArray());
     const auto object = document.object();
-    if (!document.isObject() || !keys(object, {"schemaVersion", "mode", "projectId", "revisionId", "nodeId",
-        "sourceRowVersion", "planSha256", "partitions", "blocks"}) || (object["schemaVersion"] != QJsonValue(1) && object["schemaVersion"] != QJsonValue(2))
+    QSet<QString> expected{"schemaVersion","mode","projectId","revisionId","nodeId","sourceRowVersion","planSha256","partitions","blocks"};
+    if(object.contains("iec104ControlInventory"))expected.insert("iec104ControlInventory");
+    if (!document.isObject() || !keys(object,expected)
+        || (object["schemaVersion"] != QJsonValue(1) && object["schemaVersion"] != QJsonValue(2))
         || object["mode"] != QJsonValue("realtimeOnly") || !object["partitions"].isArray() || !object["blocks"].isArray())
         return invalid();
     RuntimeBundleManifest manifest;
+    const auto inventory=object.value("iec104ControlInventory");
+    if(!inventory.isUndefined()&&(!inventory.isObject()||inventory.toObject().isEmpty()))return invalid();
+    manifest.iec104ControlInventory=inventory.toObject();
     manifest.schemaVersion = object["schemaVersion"].toInt();
     manifest.projectId = object["projectId"].toString();
     manifest.revisionId = object["revisionId"].toString();

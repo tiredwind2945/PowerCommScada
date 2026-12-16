@@ -84,6 +84,9 @@ bool ForwardPublicationWorkflow::begin(
                 || source.runtimeBundle->bundle.manifest.sourceRowVersion != source.revisionRowVersion
                 || !source.requiredCapabilities.contains(QStringLiteral("runtimeBundleV1"))
                 || !source.requiredCapabilities.contains(QStringLiteral("partitionedPointStreamV1"))
+                || (!source.runtimeBundle->bundle.manifest.iec104ControlInventory.isEmpty()
+                    && (!source.requiredCapabilities.contains(QStringLiteral("iec104ControlInventoryV1"))
+                        || !session.negotiatedCapabilities.contains(QStringLiteral("iec104ControlInventoryV1"))))
                 || (source.runtimeBundle->bundle.manifest.schemaVersion == 2
                     && (!source.requiredCapabilities.contains(QStringLiteral("pointSnapshotCompactV2"))
                         || !session.negotiatedCapabilities.contains(QStringLiteral("pointSnapshotCompactV2"))))

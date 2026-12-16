@@ -42,6 +42,39 @@ auto build(const RuntimeModelSource &value, QString *error)
 class RuntimeBundleTest : public QObject {
     Q_OBJECT
 private slots:
+    void iec104ControlInventoryIsBoundedCanonicalAndSeparate()
+    {
+        auto bundle=build(source(3,1),nullptr);QVERIFY(bundle);
+        auto &manifest=bundle->manifest;
+        const auto legacy=encodeRuntimeBundleManifest(manifest);
+        QVERIFY(!legacy.contains("iec104ControlInventory"));
+        QJsonObject row{{"destinationId","dispatch"},{"targetId","breaker-close"},{"action","close"},
+            {"upstreamCa",1},{"upstreamIoa",951},{"channelId","c-0"},{"downstreamCa",1},
+            {"downstreamIoa",71},{"downstreamMode","direct"}};
+        manifest.iec104ControlInventory={{"schemaVersion",1},{"rows",QJsonArray{row}}};
+        const auto encoded=encodeRuntimeBundleManifest(manifest);
+        QVERIFY(!encoded.isEmpty()&&encoded!=legacy);
+        const auto decoded=decodeRuntimeBundleManifest(encoded);
+        QVERIFY(decoded);QCOMPARE(decoded->iec104ControlInventory,manifest.iec104ControlInventory);
+        QVERIFY(validateRuntimeBundle(*bundle));
+        const auto digest=runtimeBundleIec104ControlInventorySha256(manifest);
+        QCOMPARE(digest.size(),qsizetype(64));
+        auto variant=row;variant["downstreamMode"]="selectBeforeExecute";
+        manifest.iec104ControlInventory["rows"]=QJsonArray{variant};
+        QVERIFY(runtimeBundleIec104ControlInventorySha256(manifest)!=digest);
+        const auto rejects=[&](const QJsonArray &bad){
+            manifest.iec104ControlInventory["rows"]=bad;
+            return encodeRuntimeBundleManifest(manifest).isEmpty();
+        };
+        variant=row;variant["execute"]=true;QVERIFY(rejects({variant}));
+        variant=row;variant["channelId"]="other-node-channel";QVERIFY(rejects({variant}));
+        variant=row;variant["upstreamCa"]=0;QVERIFY(rejects({variant}));
+        variant=row;variant["targetId"]="breaker-duplicate";QVERIFY(rejects({row,variant}));
+        variant=row;variant["upstreamIoa"]=952;QVERIFY(rejects({variant,row}));
+        variant=row;variant["action"]="open";variant["downstreamIoa"]=72;QVERIFY(rejects({row,variant}));
+        QJsonArray huge;for(int i=0;i<257;++i){variant=row;variant["upstreamIoa"]=i+1;huge.append(variant);}
+        QVERIFY(rejects(huge));
+    }
     void mixedMmsAnd104RetainResourcesAndSourceProtocol() {
         auto input=source(3,1);
         QFile file(QFINDTESTDATA("../forward/data/iec61850_minimal.scd"));

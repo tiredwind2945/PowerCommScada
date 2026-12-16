@@ -5,6 +5,17 @@
 .ps-acquisition-header .ps-channel-toolbar-actions{align-items:center;justify-content:flex-end}
 .ps-acquisition-header .ps-channel-toolbar-actions>.ps-tag{box-sizing:border-box;align-self:center;align-items:center;height:var(--pc-compact-size,34px);padding:0 10px}
 .ps-acquisition-header>.ps-channel-toolbar-actions{margin-inline-start:auto}
+/* One compact height for refresh, status and text actions in the point header. */
+.ps-acquisition-header>.ps-point-header-actions{--pc-field-size:var(--pc-compact-size,34px)}
+.ps-acquisition-header .ps-point-header-actions :is(button,.ps-tag){
+  box-sizing:border-box;display:inline-flex;align-items:center;
+  height:var(--pc-field-size);min-height:var(--pc-field-size);margin-block:0
+}
+.ps-acquisition-header .ps-point-header-actions button.pc-control--icon{
+  width:var(--pc-field-size);min-width:var(--pc-field-size);padding:0
+}
+.ps-acquisition-header .ps-point-header-actions button.ps-primary{padding:0 12px}
+
 #engineering-setup-root{height:100%;overflow:auto}
 .project-setup:has(.aux-prototype-host){max-width:1800px;width:100%}
 .ps-quick-sheet{margin:12px 0;padding:14px;background:var(--pc-theme-surface-subtle,#f7f9fc);border:1px solid var(--pc-theme-line,#dce4ef);border-radius:5px}.ps-quick-sheet>strong{display:block;font-size:13px;overflow-wrap:anywhere;margin-bottom:12px}.ps-quick-sheet>.ps-grid{grid-template-columns:minmax(0,2fr) minmax(100px,1fr)}.ps-quick-sheet>small{display:block;margin-top:10px;color:var(--pc-theme-muted,#68798f);line-height:1.6}@media(max-width:480px){.ps-quick-sheet>.ps-grid{grid-template-columns:1fr}}

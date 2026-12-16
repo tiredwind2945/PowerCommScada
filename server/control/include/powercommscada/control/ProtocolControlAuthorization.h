@@ -9,7 +9,7 @@ class ProtocolControlAuthorization final {
 public:
     using Clock=std::function<QDateTime()>;
     using Authorize=std::function<bool(const ControlCommand &)>;
-    ProtocolControlAuthorization(ControlCommand command,QString instanceId,quint64 channelGeneration,Clock clock={});
+    ProtocolControlAuthorization(ControlCommand command,QString instanceId,quint64 channelGeneration,Clock clock={},bool allowManagedDirect=false);
     QJsonObject respond(const QJsonObject &check,const Authorize &authorize);
     void revoke(){m_closed=true;}
     bool closed()const{return m_closed;}
@@ -19,6 +19,6 @@ private:
     QString m_instance,m_selectRequest;
     PowerComm::ControlWire::Execution m_execution;
     Clock m_clock;
-    bool m_selected=false,m_closed=false,m_responding=false;
+    bool m_direct=false,m_selected=false,m_closed=false,m_responding=false;
 };
 }

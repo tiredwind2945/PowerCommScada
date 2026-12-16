@@ -3,6 +3,7 @@
 #include "powercommscada/integration/forward/ForwardControlAdmission.h"
 #include <memory>
 #include <QJsonArray>
+#include <QJsonObject>
 
 namespace PowerCommForwarder::Infrastructure {
 
@@ -31,6 +32,7 @@ public:
         Entries published;
         std::optional<Entries> draft;
         bool local104OnActivation=false;
+        QJsonObject publishedModes,draftModes;
     };
 
     ForwardControlRouteStore(QString absolutePath,QString project);
@@ -42,7 +44,7 @@ public:
     static QJsonArray encodeRows(const Entries &);
     Result read(const Targets &currentTargets);
     Result saveDraft(const Entries &,const Targets &,qint64 expectedGeneration,
-                     QByteArray expectedDraftSha256,const Authorize &);
+                     QByteArray expectedDraftSha256,const Authorize &,std::optional<QJsonObject> channelModes={});
     Result publish(const Targets &,qint64 expectedGeneration,QByteArray draftSha256,
                    QStringView authenticatedActor,const PublishAuthorize &,
                    PublicationPolicy policy=PublicationPolicy::ConfigurationOnly);

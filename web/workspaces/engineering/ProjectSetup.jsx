@@ -169,6 +169,7 @@ export function ProjectSetup({context}) {
   const [pointPage,setPointPage]=useState(false),[pointEditing,setPointEditing]=useState(false),[pointChannel,setPointChannel]=useState('');
   const [pointKind,setPointKind]=useState('signal');
   const [pointStageDirty,setPointStageDirty]=useState(false),[pointStageVersion,refreshPointStage]=useState(0);
+  const [pointReadEpoch,refreshPointRead]=useState(0);
   const [discardLocal,setDiscardLocal]=useState(false);
   const preservePointPageOnExit=useRef(false);
   const pointStage=useRef({candidate:null,original:null,onChange:setPointStageDirty});
@@ -466,10 +467,11 @@ export function ProjectSetup({context}) {
     const release=beginLocalForwardOperation();
     busyRef.current=true;setBusy(true);setFailure(false);setMessage('');
     try{
+      const modeChanged=controlPointStage.current.operations.some(op=>op.action==='channelMode');
       await applyLocalControlPointStage(context.csrfToken,controlPointStage.current);
       if(!current.current)return;
       clearControlPointStage();
-      setMessage('采集侧遥控遥调点已保存，可在转发点维护中选择。未下发命令。');
+      setMessage(modeChanged?'采集通道执行方式已保存，未下发命令。现有控制运行实例需要经授权重新加载。':'采集侧遥控遥调点已保存，可在转发点维护中选择。未下发命令。');
     }catch(error){
       if(!current.current)return;
       if(error.unknown)clearControlPointStage();
@@ -920,11 +922,13 @@ export function ProjectSetup({context}) {
     {sharedAcquisition&&ready&&!importingBuildPoints&&<AcquisitionHeader page={pointPage?'points':statePage||auxiliaryPage?'advanced':'acquisition'} blocked={pageNavigationBlocked} pointsDisabled={(!context.revisionId&&!needsDraft)||pageNavigationBlocked||dirty}
       onAcquisition={()=>{if(pointStageDirty||controlPointDirty){setDiscardLocal('stay');return;}resumeSetupSection.current='';setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       onPoints={()=>{if(!pointPage){setPointChannel(pointSources[0]?.channelId||'');setPointKind('signal');}setPointPage(true);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
-      pointActions={context.localReadOnly?startLocal:localEditing?maintenanceActions:context.revisionId
+      pointActions={<><IconButton label="刷新" icon={<ArrowClockwise size={18}/>} help="刷新点表"
+        disabled={pageNavigationBlocked||dirty||pointStageDirty||controlPointDirty||!selectedPointChannel}
+        onClick={()=>refreshPointRead(value=>value+1)}/>{context.localReadOnly?startLocal:localEditing?maintenanceActions:context.revisionId
         ? (maintenanceActions||<span className="ps-tag" role="status">{context.pointContext?.editable?'编辑中':'当前只读'}</span>)
         : <><span className="ps-tag" role="status">已发布 · 只读</span><button type="button" className="eg-button primary"
           disabled={!canPrepareSettings||pageNavigationBlocked||dirty||context.creatingDraft}
-          onClick={()=>editSetupSection('points')}>{context.creatingDraft?'正在准备编辑…':'开始编辑'}</button></>}
+          onClick={()=>editSetupSection('points')}>{context.creatingDraft?'正在准备编辑…':'开始编辑'}</button></>}</>}
       actions={context.localReadOnly?startLocal:waitingForDraft?<div className="ps-channel-toolbar-actions">
         <button type="button" className="eg-button primary" disabled={pageNavigationBlocked||!context.onStartEditing} onClick={context.onStartEditing}>{context.creatingDraft?'正在准备配置…':'开始配置'}</button>
       </div>:needsDraft?<div className="ps-channel-toolbar-actions">
@@ -962,7 +966,7 @@ export function ProjectSetup({context}) {
         </nav>
       </aside>
       {selectedPointChannel||publishedDirectory?.sources?<ScadaPoints key={context.localForward?pointStageVersion:undefined}
-        context={{...context.pointContext,actorUserId:context.actorUserId,revisionId:context.revisionId||publishedPointRevision,business,
+        context={{...context.pointContext,refreshVersion:JSON.stringify([context.pointContext?.refreshVersion,pointReadEpoch]),actorUserId:context.actorUserId,revisionId:context.revisionId||publishedPointRevision,business,
           published:!!publishedPointRevision,localReadOnly:context.localReadOnly,pointStage:localEditing?pointStage:undefined,controlPointStage:localEditing?controlPointStage:undefined,
           editable:!!context.revisionId&&!!context.pointContext?.editable&&!disabled&&!(pointStageDirty&&['control','setpoint'].includes(pointKind))&&!(controlPointDirty&&!['control','setpoint'].includes(pointKind))}}
         embedded drawer fixedChannelId={selectedPointChannel} selectedPointKind={pointKind} onPointKindChange={setPointKind}

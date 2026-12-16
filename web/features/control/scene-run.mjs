@@ -9,7 +9,7 @@ export function createSceneRun(sceneId,configRevision){
 export function sceneExecutable(page,scene){
  if(!scene?.enabled||scene.trigger||!page?.enabled)return false;
  const targets=scene.steps.map(step=>page.targetSet.targets.find(target=>target.targetId===step.targetId));
- if(targets.some(target=>!target?.equipmentId||!canRequestControl(page,target,page.runtime.find(state=>state.targetId===target.targetId))))return false;
+ if(targets.some(target=>!target?.equipmentId||target.operation||target.protocolControl?.selectBeforeExecute===false||!canRequestControl(page,target,page.runtime.find(state=>state.targetId===target.targetId))))return false;
  if(targets.every(target=>target.executionMode==='simulation'))return true;
  return page.schemaVersion===4&&page.capabilities?.protocolScenes===true&&scene.steps.length<=2
    &&targets.every(target=>target.executionMode==='protocol'&&target.feedback&&target.protocolControl&&target.nodeId===targets[0].nodeId);

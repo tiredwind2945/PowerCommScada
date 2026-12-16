@@ -47,18 +47,25 @@ QByteArray readPrivateCatalog(const QString &path){
     const auto bytes=file.read(MaxManifest+1);
     return bytes.size()>MaxManifest?QByteArray{}:bytes;
 }
+bool validMode(QJsonValue mode){return mode=="direct"||mode=="selectBeforeExecute";}
 std::optional<ControlTargetSet> decodeTargets(QByteArrayView bytes,qint64 generation,QByteArrayView sha,
-    const QJsonObject &acquisition){
+    const QJsonObject &acquisition,QJsonObject *channelModes=nullptr){
     const auto envelope=QJsonDocument::fromJson(bytes.toByteArray()).object();
     ControlTargetSet targets;
-    if(envelope.size()!=4||envelope["schemaVersion"]!=1||envelope["forwardGeneration"]!=QString::number(generation)
+    const auto modes=envelope["channelModes"].toObject();
+    if((envelope.size()!=4&&!(envelope.size()==5&&envelope["channelModes"].isObject()))
+        ||(envelope.contains("channelModes")&&!envelope["channelModes"].isObject())||modes.size()>256||envelope["schemaVersion"]!=1||envelope["forwardGeneration"]!=QString::number(generation)
         ||envelope["forwardSha256"].toString().toLatin1()!=sha||!envelope["targets"].isObject()
         ||!decodeControlTargetSet(QJsonDocument(envelope["targets"].toObject()).toJson(QJsonDocument::Compact),&targets)
         ||targets.projectId!=Project||!targets.scenes.isEmpty()||targets.targets.size()>256)return {};
     QHash<QString,QJsonObject> points,channels;
     for(const auto &v:acquisition["points"].toArray()){const auto p=v.toObject();points.insert(p["id"].toString(),p);}
     for(const auto &v:acquisition["channels"].toArray()){const auto c=v.toObject();channels.insert(c["id"].toString(),c);}
-    QHash<QString,bool> deviceModes;
+    for(auto it=modes.begin();it!=modes.end();++it){
+        const auto channel=channels.value(it.key());
+        if(!validMode(it.value())||channel["protocol"]!="iec104"||!channel["enabled"].toBool(true))return {};
+    }
+    QHash<QString,bool> addressModes;
     for(const auto &t:targets.targets){
         if(!t.enabled||t.nodeId!="local-node"||t.executionMode!="protocol"||!t.protocolControl
             ||t.sourceGeneration!=QString::number(generation)||t.targetBindingId!=bindingId(t.pointId))
@@ -70,8 +77,10 @@ std::optional<ControlTargetSet> decodeTargets(QByteArrayView bytes,qint64 genera
         const auto &protocol=*t.protocolControl;
         const auto key=protocol.channelId+"/"+QString::number(protocol.commonAddress)+"/"+QString::number(protocol.ioa)
             +(t.action==ControlAction::Setpoint?"/50":"/45");
-        if(deviceModes.contains(key)&&deviceModes.value(key)!=protocol.selectBeforeExecute)return {};
-        deviceModes.insert(key,protocol.selectBeforeExecute);
+        if(addressModes.contains(key)&&addressModes.value(key)!=protocol.selectBeforeExecute)return {};
+        addressModes.insert(key,protocol.selectBeforeExecute);
+        if(modes.contains(protocol.channelId)
+            &&(modes[protocol.channelId]=="selectBeforeExecute")!=protocol.selectBeforeExecute)return {};
         if(t.action==ControlAction::Setpoint){
             if(!t.operation||!t.feedback||!t.protocolControl->encoding||t.protocolControl->encoding->typeId!=50)return {};
         }else if((t.action!=ControlAction::Open&&t.action!=ControlAction::Close)||t.operation)return {};
@@ -87,6 +96,7 @@ std::optional<ControlTargetSet> decodeTargets(QByteArrayView bytes,qint64 genera
                 ||permit.sourceGeneration!=QString::number(generation))return {};
         }
     }
+    if(channelModes)*channelModes=modes;
     return targets;
 }
 bool existsOrLink(const QString &path){
@@ -177,7 +187,8 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
     }
     auto bytes=readPrivateCatalog(path);
     const bool absent=!existsOrLink(path);
-    auto targets=decodeTargets(bytes,generation,sha,acquisition);
+    QJsonObject channelModes;
+    auto targets=decodeTargets(bytes,generation,sha,acquisition,&channelModes);
     const bool available=generation>0&&(absent||bool(targets));
     const auto stale=QStringLiteral("CONTROL_TARGET_CATALOG_STALE");
     if(writable){
@@ -194,8 +205,35 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
             a==Action::TargetRemove?QJsonObject{{"action","remove"},{"targetId",input["targetId"]}}:
                 QJsonObject{{"action","save"},{"target",input["target"]}}};
         if(operations.isEmpty()||operations.size()>256)return {422,"CONTROL_TARGETS_INVALID",{}};
+        const auto unreferenced=[&](const QString &targetId){
+            if(!existsOrLink(routePath))return true;
+            Store routes(routePath,Project);
+            const auto referenced=routes.openReadOnly()?routes.targetReferenced(targetId):std::nullopt;
+            return referenced&&!*referenced;
+        };
         for(const auto &operation:operations){
             const auto op=operation.toObject();
+            if(op["action"]=="channelMode"){
+                const auto setting=op["channelMode"].toObject();
+                const auto channelId=setting["channelId"].toString();
+                const auto mode=setting["mode"];
+                bool found=false;
+                for(const auto &v:acquisition["channels"].toArray()){
+                    const auto ch=v.toObject();
+                    if(ch["id"]==channelId&&ch["protocol"]=="iec104"&&ch["enabled"].toBool(true)){found=true;break;}
+                }
+                if(setting.size()!=2||!isControlIdentifier(channelId)||!found||!validMode(mode))
+                    return {422,"CONTROL_TARGETS_INVALID",{}};
+                const bool sbo=mode=="selectBeforeExecute";
+                for(auto &t:set.targets){
+                    if(!t.protocolControl||t.protocolControl->channelId!=channelId||t.protocolControl->selectBeforeExecute==sbo)continue;
+                    if(!simpleTarget(t))return {409,"CONTROL_TARGETS_LEGACY_READ_ONLY",{}};
+                    if(!unreferenced(t.targetId))return {409,"CONTROL_TARGETS_REFERENCED",{}};
+                    t.protocolControl->selectBeforeExecute=sbo;
+                }
+                channelModes.insert(channelId,mode);
+                continue;
+            }
             const auto removing=op["action"]=="remove";
             auto row=op["target"].toObject();
             const auto afterId=row.take("afterTargetId").toString();
@@ -206,14 +244,15 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
             if(!id.isEmpty()&&!existing)return {409,"CONTROL_TARGETS_CHANGED",{}};
             if(existing){
                 if(!simpleTarget(*it))return {409,"CONTROL_TARGETS_LEGACY_READ_ONLY",{}};
-                if(existsOrLink(routePath)){
-                    Store routes(routePath,Project);
-                    const auto referenced=routes.openReadOnly()?routes.targetReferenced(id):std::nullopt;
-                    if(!referenced||*referenced)return {409,"CONTROL_TARGETS_REFERENCED",{}};
-                }
+                if(!unreferenced(id))return {409,"CONTROL_TARGETS_REFERENCED",{}};
             }
             if(removing)set.targets.erase(it);
             else{
+                const auto inherited=channelModes.value(row["channelId"].toString());
+                if(!inherited.isUndefined()){
+                    if(row.contains("downstreamMode")&&row["downstreamMode"]!=inherited)return {422,"CONTROL_TARGETS_INVALID",{}};
+                    row["downstreamMode"]=inherited;
+                }
                 const auto target=makeTarget(row,acquisition,set.revisionId,generation,existing?&*it:nullptr);
                 if(!target)return {422,"CONTROL_TARGETS_INVALID",{}};
                 const auto &p=*target->protocolControl;
@@ -239,8 +278,10 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
         }
         if(set.rowVersion==std::numeric_limits<quint64>::max()||set.targets.size()>256)return {422,"CONTROL_TARGETS_INVALID",{}};
         ++set.rowVersion;
-        const auto json=QJsonDocument(QJsonObject{{"schemaVersion",1},{"forwardGeneration",QString::number(generation)},
-            {"forwardSha256",QString::fromLatin1(sha)},{"targets",controlTargetSetToJson(set)}}).toJson(QJsonDocument::Compact);
+        QJsonObject manifest{{"schemaVersion",1},{"forwardGeneration",QString::number(generation)},
+            {"forwardSha256",QString::fromLatin1(sha)},{"targets",controlTargetSetToJson(set)}};
+        if(!channelModes.isEmpty())manifest.insert("channelModes",channelModes);
+        const auto json=QJsonDocument(manifest).toJson(QJsonDocument::Compact);
         if(!decodeTargets(json,generation,sha,acquisition))return {422,"CONTROL_TARGETS_INVALID",{}};
         if(!commit()||existsOrLink(path)==absent||readPrivateCatalog(path)!=bytes)return {409,stale,{}};
         QSaveFile file(path);
@@ -287,7 +328,7 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
     }
     return {200,"OK",{{"schemaVersion",1},{"available",available},{"stale",!absent&&!available},
         {"acquisitionGeneration",QString::number(generation)},{"acquisitionSha256",QString::fromLatin1(sha)},
-        {"catalogSha256",digestString(bytes)},{"targets",rows},{"reviewReferences",review}}};
+        {"catalogSha256",digestString(bytes)},{"channelModes",channelModes},{"targets",rows},{"reviewReferences",review}}};
 }
 QJsonObject base(){
     return {{"schemaVersion",1},{"project",Project},{"active",false},{"available",false},
@@ -390,17 +431,42 @@ Result LocalForwardControlConfig::run(Action a,const QJsonObject &input,qint64 a
         const auto allowedPublish=[&](QStringView who,QStringView project,const auto &before,const auto &after){
             return who==actor&&authorized(project,before,after);
         };
+        const auto uniqueChannel=[&](const QString &key){
+            int count=0;
+            for(const auto &value:acquisition["destinations"].toArray()){
+                const auto row=value.toObject();
+                if(row["protocol"]=="iec104Server"&&QString::number(row["commonAddress"].toInt())==key)++count;
+            }
+            return count==1;
+        };
+        const auto knownModes=[&](const QJsonObject &modes){
+            const auto keys=modes.keys();
+            return std::all_of(keys.cbegin(),keys.cend(),uniqueChannel);
+        };
         Store::Result result;
         if(a==Action::Stage){
             const auto rows=Store::decodeRows(input["routes"].toArray());
             if(!rows)return error(Store::Status::Invalid);
-            result=d->store->saveDraft(*rows,*targets,generation,digest,authorized);
-        }else if(a==Action::Publish)result=d->store->publish(*targets,generation,digest,actor,allowedPublish,
-            input["activationPolicy"]=="local104OnActivation"?Store::PublicationPolicy::Local104OnActivation
-                :Store::PublicationPolicy::ConfigurationOnly);
-        else if(a==Action::Rollback)result=d->store->stageRollback(*targets,generation,digest,authorized);
-        else if(a==Action::Import)result=d->store->stageImport(QJsonDocument(input["package"].toObject()).toJson(QJsonDocument::Compact),
-            *targets,generation,digest,authorized);
+            std::optional<QJsonObject> modes;
+            if(input.contains("channelModes")){
+                modes=input["channelModes"].toObject();
+                if(!knownModes(*modes))return error(Store::Status::Invalid);
+            }
+            result=d->store->saveDraft(*rows,*targets,generation,digest,authorized,modes);
+        }else if(a==Action::Publish){
+            const auto current=d->store->read(*targets);
+            if(current.status!=Store::Status::Ok)return error(current.status);
+            if(current.generation!=generation||current.draftSha256!=digest)return error(Store::Status::Conflict);
+            if(!knownModes(current.draftModes))return error(Store::Status::Invalid);
+            result=d->store->publish(*targets,generation,digest,actor,allowedPublish,
+                input["activationPolicy"]=="local104OnActivation"?Store::PublicationPolicy::Local104OnActivation
+                    :Store::PublicationPolicy::ConfigurationOnly);
+        }else if(a==Action::Rollback)result=d->store->stageRollback(*targets,generation,digest,authorized);
+        else if(a==Action::Import){
+            const auto package=input["package"].toObject();
+            if(!knownModes(package["channelModes"].toObject()))return error(Store::Status::Invalid);
+            result=d->store->stageImport(QJsonDocument(package).toJson(QJsonDocument::Compact),*targets,generation,digest,authorized);
+        }
         if(result.status!=Store::Status::Ok)return error(result.status);
     }
     const auto current=d->store->read(*targets);
@@ -412,6 +478,8 @@ Result LocalForwardControlConfig::run(Action a,const QJsonObject &input,qint64 a
     body["targetRevision"]=targets->revisionId;body["draftSha256"]=QString::fromLatin1(current.draftSha256);
     body["published"]=Store::encodeRows(current.published);
     if(current.draft)body["draft"]=Store::encodeRows(*current.draft);
+    if(!current.publishedModes.isEmpty())body["publishedModes"]=current.publishedModes;
+    if(!current.draftModes.isEmpty())body["draftModes"]=current.draftModes;
     QHash<QString,QString> pointNames;
     for(const auto &value:acquisition["points"].toArray()){
         const auto point=value.toObject();pointNames.insert(point["id"].toString(),point["name"].toString());

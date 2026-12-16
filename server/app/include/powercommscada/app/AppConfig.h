@@ -132,6 +132,8 @@ struct AppConfig
     bool controlEnabled = false;
     bool protocolControlEnabled = false;
     bool automaticProtocolControlEnabled = false;
+    bool typedProtocolControlEnabled = false;
+    bool managedDirectEnabled = false;
     bool protocolControlReleaseEnabled = false;
 
     /// 默认配置路径：可执行文件同目录下的 server.json。

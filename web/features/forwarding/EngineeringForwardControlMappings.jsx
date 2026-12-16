@@ -1,3 +1,4 @@
+import {ForwardControlTable,ForwardControlToolbar} from './ForwardControlMaintenance.jsx';
 import {CommandPointAddressField} from '../points/CommandPointAddressField.jsx';
 import {numberedOption,optionNumbers} from '../points/numbered-options.mjs';
 import {PointPasteDialog} from '../points/PointPasteDialog.jsx';
@@ -17,7 +18,7 @@ export function EngineeringForwardControlMappings({destination,kind,mappings,poi
   const writable=editable;
   const [afterKey,setAfterKey]=useState('');
   const formId=useId();
-  const [mode,setMode]=useState(''),[editing,setEditing]=useState(null),[query,setQuery]=useState(''),[find,setFind]=useState('');
+  const [mode,setMode]=useState(''),[editing,setEditing]=useState(null),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[find,setFind]=useState('');
   const [pasting,setPasting]=useState(null),read=useRef(null);
   const pending=!!mode||!!pasting;
   useEffect(()=>{onPendingChange?.(pending);return()=>onPendingChange?.(false);},[pending,onPendingChange]);
@@ -102,21 +103,23 @@ export function EngineeringForwardControlMappings({destination,kind,mappings,poi
     onChange(editing?mappings.map(row=>row===editing?next:row):insertAfter(mappings,next,reference?row=>rowKey(row)===afterKey:undefined));
     clearForm();
   }
-  return <section className="fcr-panel" aria-label="工程转发遥控遥调映射">
-    <p>按转发目标配置上级命令点号与工程控制点的对应关系。仅保存工程映射，不启用上级命令转发。粘贴时需同时提供已核对的上级命令点号及动作。</p>
-    <div className="fcr-tools"><input aria-label="搜索转发控制点" placeholder="搜索点位或命令点号" type="search" value={query} onChange={e=>setQuery(e.target.value)}/>{writable&&<><button className="eg-button primary" type="button" disabled={pending||!options.length||mappings.length>=256} onClick={()=>setMode("添加")}>添加点</button><button className="eg-button" type="button" disabled={pending||!page||!options.length||mappings.length>=256} onClick={()=>setPasting({})}>粘贴添加</button></>}</div>
-    <table className="eg-config-table"><thead><tr><th>上级公共地址 / 命令点号</th><th>动作</th><th>下游控制点</th>{writable&&<th>操作</th>}</tr></thead><tbody>
-      {rows.filter(r=>[r.ioa,nameOf(options.find(t=>t.targetId===r.targetId))].some(v=>String(v??'').toLowerCase().includes(query.trim().toLowerCase()))).map(row=><tr key={rowKey(row)} className={reference===row?'selected':undefined}><td>{destination.iec104Server.commonAddress} / {row.ioa}</td>
-        <td>{labels[row.action]}</td><td>{nameOf(options.find(t=>t.targetId===row.targetId))||row.targetId}</td>
-        {writable&&<td><div className="ps-point-row-actions">
-          <button type="button" className="ps-point-action" disabled={pending} onClick={()=>{clearForm();setEditing(row);setTargetId(row.targetId);setIoa(String(row.ioa));setMode('编辑');}}>编辑</button>
-          <button type="button" className="ps-point-action" disabled={pending||mappings.length>=256||!options.length}
-            aria-label={`在上级点号 ${row.ioa} 后插入映射`} onClick={()=>beginInsert(row)}>插入</button>
-          <button type="button" className="ps-point-action" disabled={pending||!page||!options.length||mappings.length>=256} onClick={()=>setPasting({after:rowKey(row)})}>粘贴插入</button>
-          <button type="button" className="ps-point-action" disabled={pending} onClick={()=>onChange(mappings.filter(m=>m!==row))}>移除映射</button>
-        </div></td>}</tr>)}
-    </tbody></table>
-    {!rows.length&&<p>此转发目标暂无{kind==='setpoint'?'遥调':'遥控'}映射。</p>}
+  const visible=rows.filter(r=>[r.ioa,nameOf(options.find(t=>t.targetId===r.targetId))].some(v=>String(v??'').toLowerCase().includes(search.trim().toLowerCase())));
+  const addDisabled=pending||!options.length||mappings.length>=256;
+  return <section className="fcr-page" aria-label="工程转发遥控遥调映射">
+    <ForwardControlToolbar search={query} onSearchChange={setQuery} onSearch={()=>setSearch(query)} locked={pending}
+      modeStatus={{label:'主站下令',value:'仅配置工程映射'}}>
+      {writable&&<><button className="eg-button" type="button" disabled={addDisabled||!page} onClick={()=>setPasting({})}>批量添加</button>
+        <button className="eg-button primary" type="button" disabled={addDisabled} onClick={()=>setMode('添加')}>添加点</button></>}
+    </ForwardControlToolbar>
+    <p className="fcr-muted">映射可随工程发布装载；此页不会开通主站下令。批量添加时需提供已核对的上级命令点号及动作。</p>
+    <ForwardControlTable rows={visible.map(row=>({
+      key:rowKey(row),selected:reference===row,name:nameOf(options.find(t=>t.targetId===row.targetId))||row.targetId,
+      identifier:row.targetId,action:labels[row.action],address:`${destination.iec104Server.commonAddress} / ${row.ioa}`,status:'工程映射'
+    }))} empty={search?'没有匹配的控制点':'暂无转发控制点'} editable={writable}
+      onEdit={pending?undefined:index=>{const row=visible[index];clearForm();setEditing(row);setTargetId(row.targetId);setIoa(String(row.ioa));setMode('编辑');}}
+      onInsert={addDisabled?undefined:index=>beginInsert(visible[index])}
+      onBatchInsert={addDisabled||!page?undefined:index=>setPasting({after:rowKey(visible[index])})}
+      onRemove={pending?undefined:index=>onChange(mappings.filter(m=>m!==visible[index]))}/>
     {pasting&&<PointPasteDialog title={pasting.after?'粘贴插入命令映射':'粘贴添加命令映射'}
       prompt={`按顺序粘贴 Excel 三列：采集点名称、上级命令点号、动作（${kind==='setpoint'?'遥调':'分闸或合闸'}）。请按上级点表核对号码；不会顺延已有命令点号。`}
       busy={!editable} onClose={closePaste} review={reviewPaste} onApply={applyPaste}/>}

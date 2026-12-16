@@ -239,3 +239,22 @@ test('原点表索引查询绑定通道并拒绝重复或伪造序号',async()=>
  }
  await assert.rejects(client.sourcePage({...options,pageNumber:2}),{status:400});
 });
+
+test('engineering-only acquisition channel mode cannot contradict its target settings or grant authority', () => {
+  const value=fixture('iec104Server');
+  const target={targetId:'t1',nodeId:'node-1',pointId:'point-1',action:'close',enabled:false,approvalRequired:true,
+    configRevision:'forwarding-config-only',executionMode:'protocol',
+    protocolControl:{channelId:'channel-1',typeId:45,selectBeforeExecute:true}};
+  value.controlPoints=[target];
+  value.acquisitionControlModes={'channel-1':'direct'};
+  assert.match(validateConfiguration(value).join(),/不一致/);
+  target.protocolControl.selectBeforeExecute=false;
+  assert.deepEqual(validateConfiguration(value),[]);
+  target.enabled=true;
+  assert.match(validateConfiguration(value).join(),/状态无效/);
+  target.enabled=false;
+  for(const bad of [{},{'channel-1':true},{'bad/channel':'direct'},[]]){
+    value.acquisitionControlModes=bad;
+    assert.match(validateConfiguration(value).join(),/控制方式无效/);
+  }
+});

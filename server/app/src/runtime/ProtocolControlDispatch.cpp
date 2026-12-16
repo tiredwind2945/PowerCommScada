@@ -30,7 +30,9 @@ QJsonObject dispatchProtocolControl(QObject *host,
         ||(command.actor.system&&!command.idempotencyKey.startsWith("s.")))return notSent;
     const bool typed=command.target.operation.has_value();
     const bool scene=command.idempotencyKey.startsWith("s.");
-    if(typed?(scene||command.actor.system||!command.target.protocolControl->encoding)
+    const bool direct=!command.target.protocolControl->selectBeforeExecute;
+    if(direct&&(!control::isManagedHumanDirect(command)||!managedDirectCommand(control::controlCommandToJson(command))))return notSent;
+    if(typed?(!direct&&!control::isManagedHumanFloatSetpoint(command))
         :(command.target.action==control::ControlAction::Setpoint||command.target.parameterType!=control::ControlParameterType::None))return notSent;
     if(scene){const auto parts=command.idempotencyKey.split('.');
         if(parts.size()!=4||command.commandId!=command.idempotencyKey
@@ -49,6 +51,7 @@ QJsonObject dispatchProtocolControl(QObject *host,
             ||session->welcome()->sessionEpoch!=command.executionGeneration
             ||!session->welcome()->negotiatedCapabilities.contains("controlProtocolV1")
             ||(typed&&!session->welcome()->negotiatedCapabilities.contains("controlTypedDeviceV2"))
+            ||(direct&&!session->welcome()->negotiatedCapabilities.contains("controlManagedDirectV1"))
             ||(command.target.feedback&&!session->welcome()->negotiatedCapabilities.contains("controlProtocolFeedbackV1"))
             ||(scene&&!session->welcome()->negotiatedCapabilities.contains("controlProtocolSceneV1"))
             ||(command.actor.system&&!session->welcome()->negotiatedCapabilities.contains("controlAutomaticProtocolV1"))){
@@ -85,7 +88,7 @@ QJsonObject dispatchProtocolControl(QObject *host,
     if(future.isFinished())return future.result();
     if(!contextFuture.isFinished()){abort();return {};}
     const auto runtime=contextFuture.result();
-    control::ProtocolControlAuthorization phases(command,runtime["instanceId"].toString(),runtime["channelGeneration"].toString().toULongLong());
+    control::ProtocolControlAuthorization phases(command,runtime["instanceId"].toString(),runtime["channelGeneration"].toString().toULongLong(),{},direct);
     if(phases.closed()||!checkedAuthorize()||*cancelled){abort();return notSent;}
     QJsonObject request{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId",command.projectId},{"commandId",command.commandId},
         {"nodeId",command.target.nodeId},{"instanceId",runtime["instanceId"]},{"sessionEpoch",runtime["sessionEpoch"]},{"channelGeneration",runtime["channelGeneration"]},

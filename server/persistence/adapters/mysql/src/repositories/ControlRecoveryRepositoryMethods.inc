@@ -59,7 +59,7 @@ DbResult<ControlRecoveryRecord> MySqlControlRepository::saveRecoveryRecord(const
             bool exactExecution=false,exactEndpoint=false;
             if(execution)for(const auto &r:records.value())if(!r.archived){
                 if(r.kind=="execution"){
-                    const auto saved=r.payload["legacyCorrelated"].toBool()?PowerComm::ControlWire::journalRecordExecution(r.payload["journal"].toObject()):PowerComm::ControlWire::requestExecution(r.payload["request"].toObject());
+                    const auto saved=r.payload["legacyCorrelated"].toBool()?PowerComm::ControlWire::journalRecordExecution(r.payload["journal"].toObject()):PowerComm::ControlWire::requestExecution(r.payload["request"].toObject(),false,execution&&execution->managedDirect());
                     exactExecution=saved&&saved->routedCommand()==execution->routedCommand()
                         &&r.payload["executionSha256"]==QString::fromLatin1(execution->digest().toHex());
                 }

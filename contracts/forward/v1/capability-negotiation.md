@@ -1,11 +1,13 @@
 # 可选能力按实际宿主协商
 
-设备操作续作预留 `controlTypedDeviceV2`，只用于人工单命令，必须同时协商 `controlContextV1`、`controlProtocolV1`、`controlProtocolFeedbackV1`，不能由旧能力推断或降级。本轮它尚未登记为可协商能力，也未在中心或 Forward 广告；正式装配、权限、反馈及联合验收前不得开放。详见[单设备执行增量](../../control/v2/single-device-execution.md)。
+中心与纳管 Forward 的 `controlTypedDeviceV2` 仅覆盖已认证的人工单命令 TI50 预置执行。必须同时协商 `controlContextV1`、`controlProtocolV1` 和 `controlProtocolFeedbackV1`，中心 `control.typedProtocolEnabled` 与 Forward `--control-protocol-typed` 分别显式启用，默认关闭，不得从旧能力推断、降级或重发。它不授予上级主站下令权限，也不含直控、系统命令或场景。详见[单设备执行增量](../../control/v2/single-device-execution.md)。
 
 2026-11-14：登记可选 `networkDiagnosticsV1`，依赖已协商的 `channelStateV1` 与 `forwardingStateV1`，用于闭合网络统计字段。中心和节点均核验依赖，单独宣告不启用；PrepareConfig 不能以仅宣告但未协商的此能力通过。Hello 仍至多 32 项；同时启用全部既有控制扩展导致超限时优先省略新的网络诊断能力，保留原控制能力。该能力不代表完整协议事件或可靠源端补传，见[网络日志契约](../../audit/v1/network-observations.md)。
 
 `publicationQuiesceV1` 支持旧采集首值未齐时的单节点受控换版。
 中心授权核验后发送 [PublicationQuiesce](publication-quiesce.schema.json)，绑定工程、当前修订、节点会话及原发布任务。节点核对当前会话与配置，停止旧点流、事件和原始观测发送，阻断控制与派生输入后，按相同身份回传 `PublicationQuiesceAck`。同一 TLS 流中确认之后不得再发送旧数据帧；已排队的旧回执不得推进节点持久队列。中心等待旧锚和边界持久回调收口后，重新核验用户授权及草稿来源，再按原任务执行准备、激活和提交。暂停或再次核验失败时关闭会话，重连后按真实状态恢复，不补造首值或边界。激活仍关闭旧捕获并持久记录数据缺口，新修订重新握手和建立真实快照。旧节点未协商此能力时保留原门禁；多节点批次尚不使用此路径。
+
+`controlManagedDirectV1` 是独立的中心授权直控能力。同样依赖上下文、协议、独立反馈三项能力；遥调另需类型化能力。中心 `control.managedDirectEnabled` 和节点 `--control-protocol-managed-direct` 均默认关闭。只允许人工、独立审批、已发布明确配置的 TI45 分合或 TI50 设置，且每条命令只签发一次 `execute` 授权。上级明文监听器不从该能力获得任何命令权限。
 
 沿 v1 的 `ForwardHello.capabilities` 与 `ForwardWelcome.negotiatedCapabilities`，
 没有新增线字段或提升确认等级。Hello 是节点声明，不能证明 SCADA 已装配对应宿主。
@@ -38,7 +40,7 @@ Forward 不发送 anchor，原始 SOE 持久交接仍继续。模拟控制须显
 
 2026-10-23 第二批后续：`controlProtocolSceneV1`允许中心已发布的有限协议场景步骤，仍须原协议/上下文/独立反馈能力，逐选择/执行阶段重新授权。`controlAutomaticProtocolV1`另要求Forward宿主显式automaticProtocolEnabled，默认关闭，只接受带规范场景命令ID的已登记系统主体，不接受普通单命令或设定值。`controlProtocolJournalQueryV1`只读取原日志，`controlProtocolReleaseV1`另要求宿主releaseEnabled并执行双人核查短期挑战，二者互不替代。详见[原日志查证与解除](protocol-control-recovery.md)。
 
-中心部署字段为`control.enabled`、`protocolEnabled`、`automaticProtocolEnabled`、`protocolReleaseEnabled`，全部默认false。后两项要求protocolEnabled=true，协议开关要求enabled=true，控制基础还要求身份服务和受管Forward入口；字段必须为bool，未知字段或依赖缺失拒绝启动，不返回部分启用配置。Forward协议日志路径必须显式给定，`--control-protocol-automatic`和`--control-protocol-release`为额外默认关闭的布尔选项，均要求受管模式及独立绝对路径协议日志，不能由中心Welcome、工程导入或浏览器请求开启。只读JournalQuery和HTTP查证GET不改日志或中心占用；每次双人解除审批120秒有效，节点短grant至多2秒，证据变化、超时或撤权须重查重批。节点先解除而中心未提交时中心继续封锁；同releaseId新review只查原节点回执后再经最新双人授权收口。
+中心部署字段为`control.enabled`、`protocolEnabled`、`automaticProtocolEnabled`、`protocolReleaseEnabled`、`typedProtocolEnabled`，全部默认false。后三项要求protocolEnabled=true，协议开关要求enabled=true，控制基础还要求身份服务和受管Forward入口；字段必须为bool，未知字段或依赖缺失拒绝启动，不返回部分启用配置。Forward协议日志路径必须显式给定，`--control-protocol-automatic`、`--control-protocol-release`和`--control-protocol-typed`为额外默认关闭的布尔选项，均要求受管模式及独立绝对路径协议日志，不能由中心Welcome、工程导入或浏览器请求开启。只读JournalQuery和HTTP查证GET不改日志或中心占用；每次双人解除审批120秒有效，节点短grant至多2秒，证据变化、超时或撤权须重查重批。节点先解除而中心未提交时中心继续封锁；同releaseId新review只查原节点回执后再经最新双人授权收口。
 
 2026-10-21：新增可选channelStateV1。实际宿主使用中心限时只读探测，原Framework/app通道统计经认证会话返回；按已发布工程/修订/输入通道集合校验，迟到旧响应不刷新缓存。单节点总通道超过1024不协商，旧端保持原链路。[契约](channel-state.md)、[接口](../../../docs/interfaces/采集通道当前状态观测.md)。不提供通信事件持久化或通道离线告警。
 

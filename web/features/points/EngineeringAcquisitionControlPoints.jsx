@@ -1,4 +1,3 @@
-import {usePointSequenceColumn} from '../../shared/ui/PointNameResizeHandle.jsx';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import {createForwardingClient} from '../forwarding/client.mjs';
 import {createDataClient} from '../data/client.mjs';
@@ -7,9 +6,10 @@ import {createEquipmentClient} from '../equipment/client.mjs';
 import {createScadaChannelClient} from '../channels/scada-client.mjs';
 import {clearPendingForwardingOperation,persistPendingForwardingOperation,readPendingForwardingOperation} from '../forwarding/pending.mjs';
 import {validId,uncertainError} from '../control/model.mjs';
-import {Badge,Dialog,Icon} from '../../shared/ui/engineering-ui.jsx';
-import {TablePagination} from '../../shared/ui/TablePagination.jsx';
-import {PointEditorContainer,PointMaintenanceToolbar} from './PointMaintenanceLayout.jsx';
+import {Dialog} from '../../shared/ui/engineering-ui.jsx';
+import {Iec104ModeDialog,iec104ModeLabels} from './Iec104ChannelMode.jsx';
+import {AcquisitionControlPointList} from './AcquisitionControlPointList.jsx';
+import {PointEditorContainer} from './PointMaintenanceLayout.jsx';
 import {CommandPointAddressField} from './CommandPointAddressField.jsx';
 import {numberedOption,optionNumbers} from './numbered-options.mjs';
 import {PointPasteDialog} from './PointPasteDialog.jsx';
@@ -58,7 +58,7 @@ function makeTarget(form,channel,anchor,feedback){
     parameterType:setpoint?'decimal':'none',minimum:setpoint?form.minimum:'',maximum:setpoint?form.maximum:'',
     approvalRequired:true,configRevision:'forwarding-config-only',enabled:false,executionMode:'protocol',
     operation:{name:title[form.action],unit:setpoint?anchor.unit:'',step:setpoint?form.step:'',choices:[],maximumAgeMillis:0},
-    protocolControl:{schemaVersion:2,kind:'iec104Typed',channelId,commonAddress:ca,ioa,selectBeforeExecute:true,
+    protocolControl:{schemaVersion:2,kind:'iec104Typed',channelId,commonAddress:ca,ioa,selectBeforeExecute:form.selectBeforeExecute!==false,
       typeId:setpoint?50:45,valueSource:setpoint?'parameter':'fixed',value:setpoint?'':(form.action==='close'?'1':'0'),scale:'1',offset:'0'},
     ...(setpoint?{feedback:{pointId:feedback.id,bindingId:feedbackInput.bindingId,sourceGeneration:form.feedbackGeneration,
       timeoutMillis:5000,predicate:{kind:'range',value:'',minimum:form.tolerance,maximum:form.tolerance},expectedSource:'parameter'}}:{})};
@@ -89,6 +89,8 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
   const [search,setSearch]=useState(''),[appliedSearch,setAppliedSearch]=useState('');
   const [pageIndex,setPageIndex]=useState(1),[pageSize,setPageSize]=useState(50);
   const [paste,setPaste]=useState(null);
+  const [modeEdit,setModeEdit]=useState(null),[modeChannel,setModeChannel]=useState(null);
+  const [modeReview,setModeReview]=useState(null);
   const [pending,setPending]=useState(()=>readPendingForwardingOperation(context));
   const blocker=useRef(onPendingChange),callbacks=useRef(context);blocker.current=onPendingChange;callbacks.current=context;
   const abortRef=useRef(null),formId=useId();
@@ -96,6 +98,13 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
   const [nameCatalog,setNameCatalog]=useState(null),[deviceSearch,setDeviceSearch]=useState('');
   const revisionVersion=page?.revisionRowVersion,formOpen=!!form,deviceId=form?.equipmentId||'';
   const points=page?.configuration.controlPoints||noPoints,mappings=page?.configuration.controlMappings||noPoints;
+  const allChannelTargets=useMemo(()=>points.filter(t=>t.protocolControl.channelId===channelId),[points,channelId]);
+  const savedModes=page?.configuration.acquisitionControlModes||{};
+  const explicitMode=Object.hasOwn(savedModes,channelId)?savedModes[channelId]:undefined;
+  const currentMode=explicitMode?iec104ModeLabels[explicitMode]:
+    allChannelTargets.some(t=>t.protocolControl.selectBeforeExecute===false)?'未统一，沿用各点原设置':'未统一，新点默认预置后执行';
+  const defaultSbo=explicitMode!=='direct';
+  const modeOpen=!!modeEdit;
   const channelTargets=useMemo(()=>points.filter(t=>t.protocolControl.channelId===channelId&&
     (t.action==='setpoint')===(kind==='setpoint')),[points,channelId,kind]);
   const needsCandidates=formOpen||!!paste;
@@ -188,7 +197,41 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
   const reference=form?.afterTargetId&&points.find(t=>t.targetId===form.afterTargetId&&
     t.protocolControl.channelId===channelId&&(t.action==='setpoint')===(kind==='setpoint'));
   const label=kind==='setpoint'?'遥调点':'遥控点';
-  const locked=busy||!!form||!!remove||!!paste;
+  const locked=busy||!!form||!!remove||!!paste||modeOpen;
+  const modeEligible=modeChannel?.baseline===page&&!!modeChannel?.channel;
+  const canEditMode=editable&&modeEligible;
+  const modeAffected=modeEdit?allChannelTargets.filter(t=>(t.protocolControl.selectBeforeExecute!==false)!==(modeEdit.mode==='selectBeforeExecute')):noPoints;
+  const modeNames=modeReview?.baseline===page?modeReview.names:null;
+
+  useEffect(()=>{
+    if(!page||!channelId||!context.editable||context.published||!context.actorUserId)return;
+    const abort=new AbortController(),signal=abort.signal;
+    void loadControlChannel(context,channelId,page.revisionRowVersion,signal).then(channel=>{
+      if(!signal.aborted)setModeChannel({baseline:page,channel});
+    }).catch(reason=>{
+      if(signal.aborted)return;
+      if(reason.status===401)callbacks.current.onSessionExpired?.();
+      setModeChannel({baseline:page,error:reason.message});
+    });
+    return()=>abort.abort();
+  },[client,page,channelId,context.editable,context.published,context.actorUserId]);
+
+  useEffect(()=>{
+    if(!modeOpen||!page||modeEdit.baseline!==page)return;
+    const abort=new AbortController(),signal=abort.signal;
+    // Load both kinds from the same version, independent of current search/filter.
+    const ids=new Set(allChannelTargets.map(t=>t.pointId));
+    void readSelectedPoints(client,[...ids],page.revisionRowVersion,signal,{acquiredOnly:false}).then(entries=>{
+      const names=new Map(entries.map(point=>[point.id,point.name]));
+      if([...ids].some(id=>!names.get(id)?.trim()))throw Error('无法确认全部遥控、遥调点名，请关闭后重新读取。');
+      if(!signal.aborted)setModeReview({baseline:page,names});
+    }).catch(reason=>{
+      if(signal.aborted)return;
+      if(reason.status===401)callbacks.current.onSessionExpired?.();
+      setModeReview({baseline:page,error:reason.message});
+    });
+    return()=>abort.abort();
+  },[modeOpen,client,page,allChannelTargets]);
   const rows=channelTargets.filter(t=>!appliedSearch||[
     equipmentById.get(t.equipmentId)?.name,pointLabel(t),t.feedback&&pointLabel(t,t.feedback.pointId),
     t.pointId,t.targetId,t.equipmentId,t.feedback?.pointId,title[t.action],t.protocolControl.ioa
@@ -202,7 +245,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
   useEffect(()=>()=>{abortRef.current?.abort();blocker.current?.(false);},[]);
   useEffect(()=>{
     const abort=new AbortController();
-    setReading(true);setPage(null);
+    setReading(true);setPage(null);setError('');
     const read=context.published?client.published:client.draft;
     void read(abort.signal).then(result=>{
       if(abort.signal.aborted)return;
@@ -220,7 +263,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
     const p=t.protocolControl,f=t.feedback;
     setError('');
     setDeviceSearch('');setForm({...empty(kind),targetId:t.targetId,action:t.action,equipmentId:t.equipmentId,
-      pointId:t.pointId,sourceGeneration:t.sourceGeneration,ioa:String(p.ioa),
+      pointId:t.pointId,sourceGeneration:t.sourceGeneration,ioa:String(p.ioa),selectBeforeExecute:p.selectBeforeExecute,
       minimum:t.minimum,maximum:t.maximum,step:t.operation?.step||'',
       feedbackPointId:f?.pointId||'',feedbackGeneration:f?.sourceGeneration||'1',tolerance:f?.predicate.minimum||'0.1'});
   }
@@ -231,7 +274,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
       if(remove)next=points.filter(t=>t.targetId!==remove.targetId);
       else {
         if(form.afterTargetId&&!reference)throw Error('参考点已变化，请重新选择后再插入。');
-        const target=makeTarget(form,candidates?.channel,anchor,feedback);
+        const target=makeTarget({...form,selectBeforeExecute:form.targetId?form.selectBeforeExecute:defaultSbo},candidates?.channel,anchor,feedback);
         if(form.targetId)next=points.map(t=>t.targetId===form.targetId?target:t);
         else {
           if(points.length>=256)throw Error('当前工程最多配置 256 个遥控遥调点。');
@@ -257,7 +300,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
       if(row.feedbackName&&(feedback.length!==1||feedback[0].inputs.filter(i=>i.enabled&&i.channelId===channelId&&!i.protocol&&i.nodeId===candidates.channel.nodeId).length!==1))
         throw Error(`第 ${row.line} 行：同一设备内没有唯一可用的反馈点“${row.feedbackName}”。`);
       let target;
-      try{target=makeTarget({...empty(kind),...row,equipmentId:device.equipmentId},candidates.channel,point,feedback[0]);}
+      try{target=makeTarget({...empty(kind),...row,equipmentId:device.equipmentId,selectBeforeExecute:defaultSbo},candidates.channel,point,feedback[0]);}
       catch(reason){throw Error(`第 ${row.line} 行：${reason.message}`);}
       checkPasteConflict(occupied,target,t=>t.protocolControl.ioa,row.line);
       occupied.push(target);
@@ -275,23 +318,32 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
     }
     await saveTargets(next,true);
   }
-  async function saveTargets(next,reportPasteError=false){
+  async function applyMode(){
+    if(!canEditMode||modeEdit?.baseline!==page||!modeEdit?.confirmed||!modeNames||modeEdit.mode===explicitMode)return;
+    const nextMode=modeEdit.mode, sbo=nextMode==='selectBeforeExecute';
+    if(!Object.hasOwn(iec104ModeLabels,nextMode))return;
+    const affectedIds=new Set(modeAffected.map(t=>t.targetId));
+    const next=points.map(t=>affectedIds.has(t.targetId)?{...t,protocolControl:{...t.protocolControl,selectBeforeExecute:sbo}}:t);
+    await saveTargets(next,false,{...page.configuration.acquisitionControlModes,[channelId]:nextMode});
+  }
+  async function saveTargets(next,reportPasteError=false,channelModes){
     const op=crypto.randomUUID();
     if(!persistPendingForwardingOperation(context,op)){setError('无法保留操作 ID，请核查原操作。');setPending(readPendingForwardingOperation(context));if(reportPasteError)throw Error('无法保留操作 ID，请核查原操作。');return;}
     const abort=new AbortController();abortRef.current=abort;setBusy(true);setError('');
     const configuration={...page.configuration};
     if(next.length)configuration.controlPoints=next;else delete configuration.controlPoints;
+    if(channelModes)configuration.acquisitionControlModes=channelModes;
     try{
       await client.save(configuration,page.configurationRowVersion,page.revisionRowVersion,op,abort.signal);
       clearPendingForwardingOperation(context,op);
       if(!abort.signal.aborted){
-        setForm(null);setRemove(null);refresh(v=>v+1);context.onChanged?.(context.revisionId);
+        setForm(null);setRemove(null);setModeEdit(null);refresh(v=>v+1);context.onChanged?.(context.revisionId);
       }
     }catch(e){
       if(!uncertainError(e))clearPendingForwardingOperation(context,op);
       if(!abort.signal.aborted){
         failure(e);
-        if(uncertainError(e)){setPending({operationId:op});setError('保存结果未知，核验原操作前不会重发。');}
+        if(uncertainError(e)){setModeEdit(null);setPending({operationId:op});setError('保存结果未知，核验原操作前不会重发。');}
         else if(e.status===409)refresh(v=>v+1);
         if(reportPasteError)throw Error(uncertainError(e)?'保存结果未知。请关闭窗口并核验原操作，不会自动重发。':e.message);
       }
@@ -306,66 +358,58 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
     }catch(e){if(!abort.signal.aborted)failure(e);}
     finally{if(!abort.signal.aborted)setBusy(false);}
   }
-  const sequenceColumn=usePointSequenceColumn();
   const field=(key,label,attrs={})=><label key={key}>{label}<input {...attrs} value={form[key]} disabled={!editable}
     onChange={e=>setForm({...form,[key]:e.target.value})}/></label>;
   const verifyButton=pending&&<button className="eg-button" type="button" disabled={busy||context.published} onClick={verify}>核验原保存操作</button>;
-  return <div className="eg-device-points eg-config-data">
-    <section className="eg-list-pane ps-point-list" aria-label="采集点列表">
-      <div className="eg-pane-heading">{tabs}
-        <PointMaintenanceToolbar search={search} onSearchChange={setSearch} locked={locked}
-          searchLabel="按设备名、点名或命令点号搜索" placeholder="搜索设备名、点名或命令点号" onSearch={()=>{setAppliedSearch(search.trim().toLowerCase());setPageIndex(1);}}>
-          {!context.published&&<button className="eg-button primary" type="button" disabled={!editable||locked||!channelId} onClick={()=>{setDeviceSearch('');setForm(empty(kind));setError('');}}>
-              <Icon name="plus"/>添加{label}</button>}
-          {!context.published&&<button className="eg-button" type="button" disabled={!editable||locked||!channelId||points.length>=256}
-            onClick={()=>setPaste({})}>粘贴新增</button>}
-        </PointMaintenanceToolbar>
-      </div>
-      {rows.length?<div {...typePanel} className="eg-table-wrap ps-point-table-wrap">
-        <table className="eg-data-table ps-point-table">
-          <colgroup>{sequenceColumn.col}<col/><col className="ps-col-type"/><col className="ps-col-address"/><col/><col className="ps-col-value"/>{!context.published&&<col className="ps-col-actions"/>}</colgroup>
-          <thead><tr>{sequenceColumn.heading}{['设备 / 点位','动作','命令地址','反馈','状态',...(!context.published?['操作']:[])].map(heading=><th key={heading} scope="col">{heading}</th>)}</tr></thead>
-          <tbody>{rows.slice(pageOffset,pageOffset+pageSize).map((t,index)=>{
-            const linked=mapped.has(t.targetId),address=`${t.protocolControl.commonAddress} / ${t.protocolControl.ioa}`;
-            return <tr key={t.targetId} className={(form?.targetId||form?.afterTargetId)===t.targetId?'selected':undefined}>
-              <td className="ps-point-row-index">{pageOffset+index+1}</td>
-              <td title={`设备 ID：${t.equipmentId} · 点位 ID：${t.pointId}`}>
-                {context.published||linked?<span className="ps-point-text">{pointLabel(t)}</span>:
-                  <button className="ps-point-name" type="button" disabled={!editable||locked} onClick={()=>edit(t)}>{pointLabel(t)}</button>}
-                <small>{equipmentById.get(t.equipmentId)?.name||'设备名称不可用'}</small>
-              </td>
-              <td>{title[t.action]}</td><td className="ps-point-address" title={`公共地址 / IOA：${address}`}>{address}</td>
-              <td title={t.feedback?.pointId}>{t.feedback?pointLabel(t,t.feedback.pointId):'—'}</td>
-              <td><Badge tone={t.enabled?'blue':'neutral'}>{t.enabled?'配置启用':'停用'}</Badge></td>
-              {!context.published&&<td><div className="ps-point-row-actions">
-                {linked?<span title="已关联转发映射，请先解除映射">已关联转发</span>:
-                  <button className="ps-point-action" type="button" disabled={!editable||locked} onClick={()=>edit(t)}>编辑</button>}
-                <button className="ps-point-action" type="button" disabled={!editable||locked||points.length>=256}
-                  aria-label={`参考 ${pointLabel(t)} 插入${label}`} title="在此行后插入" onClick={()=>beginInsert(t,pageOffset+index+1)}>插入</button>
-                <button className="ps-point-action" type="button" disabled={!editable||locked||points.length>=256}
-                  aria-label={`参考 ${pointLabel(t)} 粘贴插入${label}`} onClick={()=>setPaste({afterTargetId:t.targetId})}>粘贴插入</button>
-                {!linked&&<button className="ps-point-action" type="button" disabled={!editable||locked} onClick={()=>setRemove(t)}>删除</button>}
-              </div></td>}
-            </tr>;
-          })}</tbody>
-        </table>
-      </div>:<div {...typePanel} className="eg-empty">
-        <strong>{reading?'正在读取点表':!page?'点表尚未读取':appliedSearch?'未找到匹配点':`暂无${label}`}</strong>
-        {!reading&&!page?<button className="eg-button" type="button" onClick={()=>refresh(v=>v+1)}>重新读取</button>:
-          page&&<p>{appliedSearch?'调整搜索条件后重试。':context.published?'当前通道没有已发布的点位。':'可以添加点。'}</p>}
-      </div>}
-      {paste&&<PointPasteDialog title={paste.afterTargetId?'粘贴插入'+label:'粘贴新增'+label}
-        prompt={controlPastePrompt(kind==='setpoint')} busy={busy} onClose={()=>setPaste(null)} review={reviewPaste} onApply={applyPaste}/>}
-      <TablePagination pageNumber={currentPage} pageSize={pageSize} loading={reading} totalCount={page?rows.length:null}
-        totalPages={totalPages} disabled={!page||reading||locked} onPage={index=>setPageIndex(index==='last'?totalPages:index)}
-        onPageSize={size=>{setPageSize(size);setPageIndex(1);}}/>
-      {!form&&!remove&&(error||pending||metadata?.error||nameCatalog?.error)&&<div className="eg-pane-footnote">
-        {error&&<p className="eg-inline-alert" role="status">{error}</p>}
-        {(metadata?.error||nameCatalog?.error)&&<><p role="status">部分名称未能读取。</p>
-          <button className="eg-button" type="button" onClick={()=>setRetry(r=>r+1)}>重新读取名称</button></>}
-        {verifyButton}
-      </div>}
-    </section>
+  const showActions=!context.published;
+  const tableRows=rows.slice(pageOffset,pageOffset+pageSize).map((t,index)=>{
+    const linked=mapped.has(t.targetId),p=t.protocolControl,address=`${p.commonAddress} / ${p.ioa}`;
+    const canChange=showActions&&!linked;
+    return {id:t.targetId,sequence:pageOffset+index+1,selected:(form?.targetId||form?.afterTargetId)===t.targetId,
+      name:pointLabel(t),device:equipmentById.get(t.equipmentId)?.name||'设备名称不可用',
+      identity:`设备 ID：${t.equipmentId} · 点位 ID：${t.pointId}`,action:title[t.action],
+      address,addressTitle:`公共地址 / IOA：${address}`,mode:p.selectBeforeExecute===false?'直接执行':'预置后执行',
+      range:t.action==='setpoint'?`${t.minimum} ～ ${t.maximum} ${displayPointUnit(t.operation?.unit||'')}`:undefined,
+      feedback:t.feedback?pointLabel(t,t.feedback.pointId):undefined,feedbackId:t.feedback?.pointId,
+      status:t.enabled?'配置启用':'停用',statusTone:t.enabled?'blue':'neutral',
+      actionNote:linked?'已关联转发':undefined,actionNoteTitle:linked?'已关联转发映射，请先解除映射':undefined,
+      editDisabled:!editable||locked,insertDisabled:!editable||locked||points.length>=256,
+      onEdit:canChange?()=>edit(t):undefined,onRemove:canChange?()=>setRemove(t):undefined,
+      onInsert:showActions?()=>beginInsert(t,pageOffset+index+1):undefined,
+      onPasteInsert:showActions?()=>setPaste({afterTargetId:t.targetId}):undefined};
+  });
+  return <AcquisitionControlPointList tabs={tabs} typePanel={typePanel} kind={kind}
+    search={search} onSearchChange={setSearch} onSearch={()=>{setAppliedSearch(search.trim().toLowerCase());setPageIndex(1);}}
+    modeStatus={page&&channelId&&(modeEligible||explicitMode||allChannelTargets.length>0)?{
+      label:'设备执行（配置）',value:currentMode,disabled:!canEditMode||locked,
+      onEdit:modeEligible&&!context.published?()=>{setError('');setModeReview(null);setModeEdit({baseline:page,mode:explicitMode||'selectBeforeExecute',confirmed:false});}:undefined
+    }:undefined}
+    locked={locked||reading} rows={tableRows} showActions={showActions}
+    onAdd={showActions?()=>{setDeviceSearch('');setForm(empty(kind));setError('');}:undefined}
+    onPaste={showActions?()=>setPaste({}):undefined}
+    addDisabled={!editable||!channelId} pasteDisabled={!editable||!channelId||points.length>=256}
+    empty={{title:reading?'正在读取点表':!page?'点表尚未读取':appliedSearch?'未找到匹配点':`暂无${label}`,
+      detail:page?(appliedSearch?'调整搜索条件后重试。':context.published?'当前通道没有已发布的点位。':'可以添加点。'):undefined,
+      onRetry:!reading&&!page?()=>refresh(v=>v+1):undefined}}
+    pagination={{pageNumber:currentPage,pageSize,loading:reading,totalCount:page?rows.length:null,totalPages,
+      disabled:!page||reading||locked,onPage:index=>setPageIndex(index==='last'?totalPages:index),
+      onPageSize:size=>{setPageSize(size);setPageIndex(1);}}}
+    footnote={!form&&!remove&&(error||pending||metadata?.error||nameCatalog?.error)&&<>
+      {error&&<p className="eg-inline-alert" role="status">{error}</p>}
+      {(metadata?.error||nameCatalog?.error)&&<><p role="status">部分名称未能读取。</p>
+        <button className="eg-button" type="button" onClick={()=>setRetry(r=>r+1)} aria-label="重试读取名称">重试</button></>}
+      {verifyButton}
+    </>}>
+    {modeEdit&&<Iec104ModeDialog title="设置设备执行方式" label="设备执行方式" mode={modeEdit.mode}
+      onChange={mode=>setModeEdit({...modeEdit,mode,confirmed:false})} onClose={()=>{if(!busy)setModeEdit(null);}}
+      onApply={applyMode} busy={busy} checking={modeEdit.baseline===page&&!modeReview}
+      disabled={!canEditMode||modeEdit.baseline!==page||!modeEdit.confirmed||!modeNames||modeEdit.mode===explicitMode}
+      rows={modeNames?modeAffected.map(t=>({key:t.targetId,name:modeNames.get(t.pointId),action:title[t.action],address:t.protocolControl.ioa})):[]}
+      warning="只保存采集侧工程配置，不改变上级下令方式、不投运，也不会下发命令。" applyLabel="保存配置草稿"
+      error={modeEdit.baseline!==page?'工程草稿已变化，请关闭后重新预览。':modeReview?.error||error}
+      confirmed={modeEdit.confirmed} onConfirm={confirmed=>setModeEdit({...modeEdit,confirmed})}/>}
+    {paste&&<PointPasteDialog title={paste.afterTargetId?'粘贴插入'+label:'粘贴新增'+label}
+      prompt={controlPastePrompt(kind==='setpoint')} busy={busy} onClose={()=>setPaste(null)} review={reviewPaste} onApply={applyPaste}/>}
     {remove&&<Dialog title={`删除点 · ${pointLabel(remove)}`} busy={busy} onClose={()=>{if(!busy)setRemove(null);}}>
       <p>删除只修改配置草稿，不会下发。已有转发引用需要先解除。</p>
       {error&&<p className="eg-inline-alert" role="alert">{error}</p>}
@@ -413,9 +457,9 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
           {field('step',`最小调节步长（${displayPointUnit(anchor.unit)}）`,{required:true,inputMode:'decimal',placeholder:'按装置允许的步长填写'})}
         </>}
         {(metadata?.error||candidates?.error)&&<div><p className="eg-inline-alert" role="alert">{metadata?.error||candidates?.error}</p>
-          <button className="eg-button" type="button" disabled={!editable} onClick={()=>setRetry(r=>r+1)}>重新读取</button></div>}
+          <button className="eg-button" type="button" disabled={!editable} onClick={()=>setRetry(r=>r+1)}>重试</button></div>}
         {error&&<p className="eg-inline-alert" role="alert">{error}</p>}
       </form>
     </PointEditorContainer>}
-  </div>;
+  </AcquisitionControlPointList>;
 }

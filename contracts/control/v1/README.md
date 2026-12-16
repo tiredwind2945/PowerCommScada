@@ -77,3 +77,5 @@ Forward 任务在执行前与提交前各通过 [ControlAuthorizationCheck/Resul
 新版本显式协议宿主返回目标能力 envelope v3，兼容原v1/v2读取。`controlProtocolFeedbackV1` 与原协议/上下文能力共同协商后，人工协议命令可等待独立反馈；协议回执和反馈满足仍分开持久化，完成原因按执行模式严格区分。见[协议反馈首范围](protocol-feedback.md)。旧版本范围描述保留当时语境，自动主体/设定值/协议场景仍未开放。
 
 2026-10-23 第二批续增量：有限手动协议场景与内部主体协议场景分别协商 `controlProtocolSceneV1`、`controlAutomaticProtocolV1`；v1场景/命令格式保留，执行限制、完整前缀与连续性见[有限协议场景](protocol-scenes.md)。默认开关及实测范围以本轮实施记录为准。
+
+`GET /api/v1/control/published-targets` 保持外层 schema 4；已发布目标集可为 schema 2，草稿保存仍走原有各版本接口。可传 `equipmentId` 只核对指定设备经授权的发布目标。高级控制目标一页最多核对 32 个；超限明确报 `CONTROL_PUBLISHED_RUNTIME_PAGE_REQUIRED`，不截断。高级页的 `typedProtocol`、`managedDirect` 能力取自可见目标的当前运行配置、实际节点及协商结果，而不是部署开关；不等同于操作者的申请权限。每个目标仍采用独立的 `runtime.current` 与 `availableActions`。仅有审批权限的人可核对并审批原命令，但不能发起。工程单位来自已发布目标，沿用现有申请接口；服务端重新核对单位、范围、步长、权限及代次。

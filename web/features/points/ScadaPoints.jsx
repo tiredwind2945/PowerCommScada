@@ -482,20 +482,14 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   const displayedKinds=unified?selectableKinds:availableKinds;
   const typePanel=drawer&&displayedKinds.some(([kind])=>kind===pointKind)
     ?{role:'tabpanel',id:`${typeTabsId}-panel`,'aria-labelledby':`${typeTabsId}-${pointKind}`,tabIndex:0}:undefined;
-  if(embedded&&controlKind&&engineeringControl)return <EngineeringAcquisitionControlPoints
-    key={JSON.stringify([context.projectId,effectiveRevisionId,effectiveChannelId,pointKind,context.actorUserId])}
-    context={{...context,revisionId:effectiveRevisionId}} channelId={effectiveChannelId} kind={pointKind}
-    onPendingChange={setTargetEditing} typePanel={typePanel}
-    tabs={<PointTypeTabs types={displayedKinds} value={pointKind} id={typeTabsId}
-      label="采集点类型" disabled={filtersLocked} onChange={changePointKind}/>}/>;
-  if(embedded&&controlKind)return <div className="eg-device-points eg-config-data">
-    <section className="eg-list-pane ps-point-list" aria-label="采集点列表">
-      <div className="eg-pane-heading"><PointTypeTabs types={displayedKinds} value={pointKind} id={typeTabsId}
-        label="采集点类型" disabled={filtersLocked} onChange={changePointKind}/></div>
-      <div {...typePanel} className="lac-pane"><LocalAcquisitionControlPoints context={context} channelId={effectiveChannelId}
-        kind={pointKind} onPendingChange={setTargetEditing}/></div>
-    </section>
-  </div>;
+  if(embedded&&controlKind){
+    const AcquisitionControl=engineeringControl?EngineeringAcquisitionControlPoints:LocalAcquisitionControlPoints;
+    return <AcquisitionControl key={JSON.stringify([context.projectId,effectiveRevisionId,effectiveChannelId,pointKind,context.actorUserId])}
+      context={engineeringControl?{...context,revisionId:effectiveRevisionId}:context} channelId={effectiveChannelId} kind={pointKind}
+      onPendingChange={setTargetEditing} typePanel={typePanel}
+      tabs={<PointTypeTabs types={displayedKinds} value={pointKind} id={typeTabsId}
+        label="采集点类型" disabled={filtersLocked} onChange={changePointKind}/>}/>;
+  }
   if (embedded) return <div className="eg-device-points eg-config-data">
     <section className={`eg-list-pane${drawer?' ps-point-list':''}`} aria-label={drawer?'采集点列表':undefined}>
       <input id="draft-point-version" type="hidden" readOnly value={page?.revisionRowVersion || ''}/>

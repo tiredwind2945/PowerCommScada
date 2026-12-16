@@ -6,6 +6,8 @@
 #include <QRegularExpression>
 
 #include <utility>
+#include <algorithm>
+#include <tuple>
 
 namespace powercommscada::project {
 namespace {
@@ -28,6 +30,41 @@ integration::forward_::RuntimePointType runtimeType(LogicalPointType type)
     }
 }
 
+// Inventory belongs to the authoritative revision/node envelope; it never
+// configures a listener or conveys a grant. Framework telemetry stays intact.
+std::optional<QJsonObject> controlInventory(const DraftRuntimeModelSource &snapshot,QStringView node){
+    if(!snapshot.forwarding)return QJsonObject{};
+    const auto &config=*snapshot.forwarding;
+    if(config.controlMappings.size()>256)return std::nullopt;
+    QHash<QString,const ForwardingDestination*> destinations;
+    QHash<QString,const control::ControlTarget*> targets;
+    for(const auto &d:config.destinations)if(d.enabled&&d.nodeId==node)
+        destinations.insert(d.destinationId,&d);
+    for(const auto &t:config.controlPoints)targets.insert(t.targetId,&t);
+    QVector<QJsonObject> rows;
+    for(const auto &m:config.controlMappings){
+        const auto *d=destinations.value(m.destinationId);
+        if(!d)continue;
+        const auto *t=targets.value(m.targetId);
+        if(d->protocol!=ForwardingProtocol::Iec104Server||!d->iec104Server
+            ||!t||t->nodeId!=node||t->enabled||!t->approvalRequired||!t->protocolControl
+            ||m.action!=control::controlActionName(t->action))return std::nullopt;
+        const auto &p=*t->protocolControl;
+        rows.append(QJsonObject{{"destinationId",d->destinationId},{"targetId",t->targetId},{"action",m.action},
+            {"upstreamCa",int(d->iec104Server->commonAddress)},{"upstreamIoa",int(m.ioa)},
+            {"channelId",p.channelId},{"downstreamCa",p.commonAddress},{"downstreamIoa",p.ioa},
+            {"downstreamMode",p.selectBeforeExecute?"selectBeforeExecute":"direct"}});
+    }
+    const auto key=[](const QJsonObject &r){
+        return std::make_tuple(r["destinationId"].toString(),r["upstreamCa"].toInt(),r["upstreamIoa"].toInt(),
+            r["action"].toString(),r["targetId"].toString());
+    };
+    std::sort(rows.begin(),rows.end(),[&](const auto &a,const auto &b){return key(a)<key(b);});
+    QJsonArray sorted;
+    for(const auto &r:rows)sorted.append(r);
+    return sorted.isEmpty()?QJsonObject{}:QJsonObject{{"schemaVersion",1},{"rows",sorted}};
+}
+
 integration::forward_::RuntimeModelSource toRuntimeSource(
     const DraftRuntimeModelSource &snapshot)
 {
@@ -40,6 +77,7 @@ integration::forward_::RuntimeModelSource toRuntimeSource(
         // schema, and never convey command addressing in a node artifact.
         config.controlPoints.clear();
         config.controlMappings.clear();
+        config.acquisitionControlModes={};
         source.forwardingConfigurationJson = encodeForwardingConfiguration(config);
     }
     if(snapshot.calculations)source.calculationJson=encodeCalculationConfiguration(*snapshot.calculations);
@@ -231,6 +269,11 @@ DraftRuntimeModelService::buildRealtimeBundleForNode(QStringView revisionId,
     auto bundle = m_builder.buildRealtimeBundle(toRuntimeSource(snapshot), revisionId,
         expectedRevisionRowVersion, nodeId, previous, &error, pointsPerPartition, validatedPlan);
     if (!bundle) return Result::failure(modelFailure(error));
+    const auto inventory=controlInventory(snapshot,nodeId);
+    if(!inventory)return Result::failure(modelFailure(QStringLiteral("IEC104_CONTROL_INVENTORY_INVALID")));
+    bundle->manifest.iec104ControlInventory=*inventory;
+    if(!PowerComm::ForwardWire::validateRuntimeBundleManifest(bundle->manifest,&error))
+        return Result::failure(modelFailure(error));
     return Result::success(std::move(*bundle));
 }
 

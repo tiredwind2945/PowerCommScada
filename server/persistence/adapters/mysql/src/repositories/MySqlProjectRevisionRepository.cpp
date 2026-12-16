@@ -1103,7 +1103,9 @@ DbResult<project::DraftArtifactVersions> MySqlProjectRevisionRepository::runtime
         "JOIN JSON_TABLE(CONVERT(e.setup_json USING utf8mb4), '$.sources[*]' COLUMNS("
         "channel_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PATH '$.channelId', "
         "mms_present INT EXISTS PATH '$.mms')) AS s ON s.channel_key=c.channel_id AND s.mms_present=1 "
-        "WHERE c.revision_id=r.revision_id AND c.node_id=? AND c.enabled=1 AND c.protocol_id='iec61850'),0) "
+        "WHERE c.revision_id=r.revision_id AND c.node_id=? AND c.enabled=1 AND c.protocol_id='iec61850'),0), "
+        "EXISTS(SELECT 1 FROM project_forwarding_configs f WHERE f.revision_id=r.revision_id "
+        "AND JSON_LENGTH(JSON_EXTRACT(CONVERT(f.configuration_json USING utf8mb4),'$.controlMappings'))>0) "
         "FROM project_revisions r LEFT JOIN project_runtime_bundles b ON b.revision_id=r.revision_id AND b.node_id=? "
         "WHERE r.project_id=? AND r.revision_id=? AND r.revision_status='draft'"));
     q.addBindValue(bundleAvailable); q.addBindValue(node.toString()); q.addBindValue(node.toString()); q.addBindValue(node.toString());
@@ -1113,7 +1115,10 @@ DbResult<project::DraftArtifactVersions> MySqlProjectRevisionRepository::runtime
     project::DraftArtifactVersions v{project.toString(),revision.toString(),node.toString(),
         q.value(0).toULongLong(),q.value(1).toULongLong(),
         !q.value(1).isNull() && q.value(0).toULongLong()==q.value(2).toULongLong()};
-    v.artifactFormat=(!q.value(1).isNull() || q.value(3).toBool()) ? "bundle_v1" : "legacy"; return R::success(v);
+    v.iec104ControlInventoryRequired=q.value(4).toBool();
+    v.artifactFormat=(!q.value(1).isNull() || q.value(3).toBool() || v.iec104ControlInventoryRequired)
+        ? "bundle_v1" : "legacy";
+    return R::success(v);
 }
 
 DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepareRuntimeBundle(

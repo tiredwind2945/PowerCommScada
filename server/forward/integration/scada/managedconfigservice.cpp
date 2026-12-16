@@ -134,6 +134,7 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
                 m_activationDeadline.stop();
                 m_actualRevision = std::move(m_restoreRevision);
                 m_activeProjectId = std::move(m_restoreProjectId);
+                logActiveIec104ControlInventory();
                 emit restored(true);
             } else if (state == ProjectRuntimeState::Error) {
                 m_restoring = false;
@@ -168,6 +169,7 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
                     m_activating = false;
                     m_transition = Transition::None;
                     m_activationDeadline.stop();
+                    logActiveIec104ControlInventory();
                     finish(ConfigPhase::Failed, QStringLiteral("ACTIVATION_FAILED"));
                     return;
                 }
@@ -457,7 +459,8 @@ std::optional<QString> ManagedConfigService::bundleStagingPath(const ConfigConte
         ||!ConfigPublicationCodec::matchesWelcome(c,welcome)||c.projectId!=manifest.projectId||c.nodeId!=manifest.nodeId
         ||c.configRevision!=manifest.revisionId||c.modelSha256!=QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(manifest),QCryptographicHash::Sha256).toHex()
         ||!welcome.negotiatedCapabilities.contains("runtimeBundleV1")||!welcome.negotiatedCapabilities.contains("partitionedPointStreamV1")
-        ||(manifest.schemaVersion==2&&!welcome.negotiatedCapabilities.contains("pointSnapshotCompactV2")))return std::nullopt;
+        ||(manifest.schemaVersion==2&&!welcome.negotiatedCapabilities.contains("pointSnapshotCompactV2"))
+        ||(!manifest.iec104ControlInventory.isEmpty()&&!welcome.negotiatedCapabilities.contains("iec104ControlInventoryV1")))return std::nullopt;
     return m_snapshotStore.bundleDirectory();
 }
 
@@ -498,6 +501,9 @@ bool ManagedConfigService::prepareBundleChecked(PrepareConfig metadata,PowerComm
                 return writeResult(c,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",result,error);
     if(m.schemaVersion==2&&(!metadata.requiredCapabilities.contains("pointSnapshotCompactV2")
         ||!capabilities.contains("pointSnapshotCompactV2")||!welcome.negotiatedCapabilities.contains("pointSnapshotCompactV2")))
+        return writeResult(c,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",result,error);
+    if(!m.iec104ControlInventory.isEmpty()&&(!metadata.requiredCapabilities.contains("iec104ControlInventoryV1")
+        ||!capabilities.contains("iec104ControlInventoryV1")||!welcome.negotiatedCapabilities.contains("iec104ControlInventoryV1")))
         return writeResult(c,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",result,error);
     return prepareRequest(std::move(metadata),std::move(bundle),welcome,result,std::move(factory),capabilities,error,alreadyValidatedAndStaged,std::move(decoded));
 }
@@ -547,6 +553,7 @@ bool ManagedConfigService::prepareRequest(PrepareConfig request,std::optional<Po
             || capability == QStringLiteral("pointSnapshotCompactV2")
             || capability == QStringLiteral("derivedPointInputV1") || capability == QStringLiteral("networkDiagnosticsV1") || capability == QStringLiteral("protocolEventsV1")
             || capability == QStringLiteral("ev8000PointOutputV1")
+            || capability == QStringLiteral("iec104ControlInventoryV1")
             || capability == QStringLiteral("controlProtocolV1") || capability == QStringLiteral("controlProtocolFeedbackV1")
             || capability == QStringLiteral("controlProtocolSceneV1") || capability == QStringLiteral("controlAutomaticProtocolV1")
             || capability == QStringLiteral("controlProtocolJournalQueryV1") || capability == QStringLiteral("controlProtocolReleaseV1")
@@ -584,7 +591,11 @@ bool ManagedConfigService::prepareRequest(PrepareConfig request,std::optional<Po
                 ||!RuntimeBundleStore(root).stage(context.publicationId,*bundle,error,&decoded))
                 return writeResult(context,ConfigPhase::Rejected,"INVALID_CONFIG",resultPayload,error);
         }
-        if (!decoded) return writeResult(context,ConfigPhase::Rejected,"INVALID_CONFIG",resultPayload,error);
+        if (!decoded || decoded->iec104ControlInventory!=bundle->manifest.iec104ControlInventory)
+            return writeResult(context,ConfigPhase::Rejected,"INVALID_CONFIG",resultPayload,error);
+        if (!decoded->iec104ControlInventory.isEmpty())
+            qInfo()<<"IEC104_CONTROL_INVENTORY_STAGED"<<context.configRevision
+                <<decoded->iec104ControlInventory.value("rows").toArray().size();
         m_preparedModel=std::move(decoded);
         m_preparedBundle=std::move(bundle->manifest);m_preparedFactory=std::move(factory);m_prepared=std::move(request);
         return writeResult(m_prepared->context,ConfigPhase::Prepared,{},resultPayload,error);
@@ -860,6 +871,7 @@ void ManagedConfigService::finishActivation()
     m_activating=false;
     m_transition=Transition::None;
     m_activationDeadline.stop();
+    logActiveIec104ControlInventory();
     finish(ConfigPhase::Applied);
 }
 
@@ -869,6 +881,33 @@ void ManagedConfigService::finish(ConfigPhase phase, QString errorCode)
     QByteArray result;
     if (writeResult(m_prepared->context, phase, std::move(errorCode), &result))
         emit resultReady(result);
+}
+
+QJsonObject ManagedConfigService::activeIec104ControlInventory() const
+{
+    const auto state=m_host.runtime().state();
+    if(isApplying()||m_actualUnknown||!m_committed||!m_committedBundle||!m_committedModel||!m_activePlan
+        ||!m_bundleGeneration||m_actualRevision!=m_committed->context.configRevision
+        ||m_activeProjectId!=m_committed->context.projectId
+        ||(state!=ProjectRuntimeState::Running&&state!=ProjectRuntimeState::Degraded))return {};
+    return m_committedModel->iec104ControlInventory;
+}
+
+QJsonObject ManagedConfigService::activeIec104ControlInventoryStatus() const
+{
+    const auto loaded=activeIec104ControlInventory();
+    if(loaded.isEmpty())return {};
+    const auto digest=PowerComm::ForwardWire::runtimeBundleIec104ControlInventorySha256(*m_committedBundle);
+    return {{"revisionId",m_actualRevision},{"publicationId",m_committed->context.publicationId},
+        {"bundleGeneration",QString::number(m_bundleGeneration)},{"rows",loaded.value("rows").toArray().size()},
+        {"inventorySha256",QString::fromLatin1(digest)},{"executionEnabled",false}};
+}
+
+void ManagedConfigService::logActiveIec104ControlInventory() const
+{
+    const auto status=activeIec104ControlInventoryStatus();
+    if(!status.isEmpty())qInfo().noquote()<<"IEC104_CONTROL_INVENTORY_LOADED"
+        <<QJsonDocument(status).toJson(QJsonDocument::Compact);
 }
 
 bool ManagedConfigService::configStateResponse(

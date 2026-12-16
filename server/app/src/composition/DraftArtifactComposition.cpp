@@ -117,6 +117,9 @@ public:
                 // A draft with an existing legacy artifact retains that
                 // format; a stored bundle alongside it is still invalid.
                 if (bundle.value().artifactRowVersion) return Result::failure(unavailable("BUNDLE_MIXED_FORMATS"));
+                if (bundle.value().iec104ControlInventoryRequired)
+                    return Result::failure({persistence::DbErrorCode::Conflict,QStringLiteral("该草稿已生成旧式工件。请基于当前生效版本建立新草稿后使用分区发布。"),
+                        QStringLiteral("BUNDLE_IEC104_CONTROL_INVENTORY_LEGACY_CONFLICT"),false});
                 return Result::success({projectId.toString(),revisionId.toString(),nodeId.toString(),revision.value()->rowVersion,
                     artifact.value()->rowVersion,artifact.value()->currentFor(revision.value()->rowVersion),"legacy",bool(m_budget)});
             }
@@ -391,6 +394,11 @@ public:
         const project::DraftArtifactSaveRequest &request) override
     {
         using Result = persistence::DbResult<project::NodeRuntimeArtifact>;
+        const auto current=m_revisions->runtimeBundleVersions(request.projectId,request.revisionId,request.nodeId,false);
+        if(!current)return Result::failure(current.error());
+        if(current.value().iec104ControlInventoryRequired)
+            return Result::failure({persistence::DbErrorCode::Conflict,QStringLiteral("遥控遥调映射需要分区发布，不能生成旧式工件"),
+                QStringLiteral("BUNDLE_IEC104_CONTROL_INVENTORY_REQUIRED"),false});
         if (!request.runtimeModelJson.isEmpty()) {
             const auto loaded=m_revisions->loadDraftRuntimeModelSource(request.revisionId);
             if (!loaded) return Result::failure(loaded.error());

@@ -54,7 +54,7 @@ bool validRecovery(const control::ControlRecoveryRecord &record){
     }
     const auto request=record.payload["request"].toObject();
     control::ControlCommand command;
-    return PowerComm::ControlWire::requestExecution(request).has_value()
+    return PowerComm::ControlWire::requestExecution(request,false,true).has_value()
         &&request["executionSha256"]==record.payload["executionSha256"]
         &&control::decodeControlCommand(canonical(request["command"].toObject()),&command);
 }

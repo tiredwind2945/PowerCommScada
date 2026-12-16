@@ -1003,7 +1003,8 @@ MySqlPublicationTaskRepository::loadCurrentSource(
         "r.row_version, a.source_row_version, a.model_json, a.model_sha256, "
         "a.row_version, a.created_at, a.updated_at, "
         "COALESCE(p.active_revision_id, ''), active.project_id, "
-        "active.revision_status "
+        "active.revision_status, EXISTS(SELECT 1 FROM project_forwarding_configs f WHERE f.revision_id=t.revision_id "
+        "AND JSON_LENGTH(JSON_EXTRACT(CONVERT(f.configuration_json USING utf8mb4),'$.controlMappings'))>0) "
         "FROM project_publication_tasks t "
         "JOIN projects p ON p.project_id=t.project_id "
         "JOIN project_revisions r ON r.revision_id=t.revision_id "
@@ -1020,6 +1021,9 @@ MySqlPublicationTaskRepository::loadCurrentSource(
         return Result::failure(error(DbErrorCode::NotFound,
             QStringLiteral("发布任务或来源不存在"),
             QStringLiteral("PUBLICATION_SOURCE_NOT_FOUND")));
+    if(expectedStatus==project::PublicationTaskStatus::PendingAuthorization&&query.value(28).toBool())
+        return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("遥控遥调映射需要分区工件发布"),
+            QStringLiteral("PUBLICATION_NODE_IEC104_CONTROL_INVENTORY_REQUIRED")));
     project::CurrentPublicationSource source;
     auto &task = source.task;
     task.publicationId = query.value(0).toString();

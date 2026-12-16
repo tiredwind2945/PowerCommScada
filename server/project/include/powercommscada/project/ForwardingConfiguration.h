@@ -133,6 +133,7 @@ struct ForwardingConfiguration {
     QVector<ForwardingIec104Range> iec104Ranges;
     QVector<ForwardingControlMapping> controlMappings;
     QVector<control::ControlTarget> controlPoints;
+    QJsonObject acquisitionControlModes; // Engineering metadata; never projected to a node.
 };
 
 // Larger configurations retain the same bounded pools and authorization checks,

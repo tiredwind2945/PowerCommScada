@@ -18,7 +18,7 @@ struct ControlResult {
 enum class ControlDispatchOutcome { NotSent, Sent, ResultUnknown };
 // Internal host policy, never accepted from an HTTP payload.
 enum class ProtocolExecutionPolicy { Disabled, HumanDiscrete, HumanDiscreteAndScenes, AutomaticScenes,
-    ForwardDiscreteAndFloatSetpoint, ForwardLoopbackWithoutApproval };
+    ForwardDiscreteAndFloatSetpoint, ForwardLoopbackWithoutApproval, HumanDiscreteScenesAndFloatSetpoint };
 
 class ControlService final {
 public:
@@ -33,7 +33,7 @@ public:
 
     ControlService(IControlRepository &repository, Authorizer authorize,
         RuntimeProvider runtime, Dispatcher dispatch, bool enabled = false, Clock clock = {},
-        ProtocolExecutionPolicy protocolPolicy = ProtocolExecutionPolicy::Disabled);
+        ProtocolExecutionPolicy protocolPolicy = ProtocolExecutionPolicy::Disabled, bool managedDirectEnabled=false);
     ControlResult request(const ControlRequest &request, const ControlActor &actor,
                           const QDateTime &nowUtc);
     ControlResult requestSceneStep(QStringView projectId, QStringView revisionId,
@@ -88,6 +88,7 @@ private:
     Clock m_clock;
     bool m_enabled = false;
     ProtocolExecutionPolicy m_protocolPolicy = ProtocolExecutionPolicy::Disabled;
+    bool m_managedDirectEnabled=false;
 };
 
 } // namespace powercommscada::control

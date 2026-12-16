@@ -58,7 +58,7 @@ inline bool validTypedWireValue(const QJsonObject &wire,const QJsonObject &proto
 }
 // Wire correlation only. Business validation and fresh authorization stay with
 // the central control service; Forward must additionally validate the command.
-inline std::optional<Execution> requestExecution(const QJsonObject &r,bool allowLocalDirect=false){
+inline std::optional<Execution> requestExecution(const QJsonObject &r,bool allowLocalDirect=false,bool allowManagedDirect=false){
     if(r.size()!=10||r["protocolVersion"]!=QJsonValue(1)||r["messageType"]!=QJsonValue("ProtocolControlRequest")
         ||!identifier(r["instanceId"].toString())||!generation(r["sessionEpoch"].toString())||!generation(r["channelGeneration"].toString())
         ||!hash(r["executionSha256"].toString())||!r["command"].isObject())return {};
@@ -68,10 +68,13 @@ inline std::optional<Execution> requestExecution(const QJsonObject &r,bool allow
         ||c["projectId"]!=r["projectId"]||c["commandId"]!=r["commandId"]||c["executionGeneration"]!=r["sessionEpoch"]
         ||t["nodeId"]!=r["nodeId"]||t["executionMode"]!=QJsonValue("protocol")||t["enabled"]!=QJsonValue(true)
         ||!identifier(t["equipmentId"].toString())||!identifier(t["pointId"].toString())||!hash(c["requestSha256"].toString())||!pendingProtocolFeedback(c)
-        ||!p["selectBeforeExecute"].isBool()
-        ||(!p["selectBeforeExecute"].toBool()&&(!allowLocalDirect||r["projectId"]!="local-project"
-            ||r["nodeId"]!="local-node"||t["approvalRequired"]!=QJsonValue(false)
-            ||(typed&&p["typeId"]!=QJsonValue(50)))))return {};
+        ||!p["selectBeforeExecute"].isBool())return {};
+    if(!p["selectBeforeExecute"].toBool()){
+        const bool local=allowLocalDirect&&r["projectId"]==QJsonValue("local-project")
+            &&r["nodeId"]==QJsonValue("local-node")&&t["approvalRequired"]==QJsonValue(false)
+            &&(!typed||p["typeId"]==QJsonValue(50));
+        if(!local&&(!allowManagedDirect||!managedDirectCommand(c)))return {};
+    }
     if(typed){
         if(!t["operation"].isObject()||!t["feedback"].isObject()||p.size()!=11||p["schemaVersion"]!=QJsonValue(2)
             ||p["kind"]!=QJsonValue("iec104Typed")||!p["channelId"].isString()||!p["valueSource"].isString()

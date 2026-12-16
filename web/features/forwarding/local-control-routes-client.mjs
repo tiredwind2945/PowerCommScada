@@ -28,6 +28,20 @@ export function validateControlRoute(route) {
 const targetValid=value=>record(value)&&identifier(value.targetId)&&identifier(value.equipmentId)&&identifier(value.pointId)
   &&action(value.action)&&identifier(value.revision)&&sourceVersion(value.sourceGeneration)&&text(value.unit,32)
   &&(value.action==='setpoint'?!!value.unit:!value.unit);
+const validModes=value=>value===undefined||record(value)&&Object.keys(value).length<=maxControlRoutes
+  &&Object.entries(value).every(([ca,mode])=>/^[1-9][0-9]{0,4}$/.test(ca)&&Number(ca)<=65535
+    &&['direct','selectBeforeExecute'].includes(mode));
+export const sameChannelModes=(a={},b={})=>Object.keys(a).length===Object.keys(b).length
+  &&Object.entries(a).every(([ca,mode])=>mode===b[ca]);
+export function inheritChannelMode(route,channelModes) {
+  const mode=channelModes?.[route.ca];
+  if(!mode)return route;
+  const {upstreamMode,...legacy}=route;
+  return mode==='direct'?{...legacy,upstreamMode:'direct'}:legacy;
+}
+export function applyChannelMode(rows,ca,mode) {
+  return rows.map(row=>row.ca===ca?inheritChannelMode(row,{[ca]:mode}):row);
+}
 const routeList=value=>Array.isArray(value)&&value.length<=maxControlRoutes&&value.every(validateControlRoute);
 export const sameControlRoutes=(left,right)=>routeList(left)&&routeList(right)&&left.length===right.length
   &&left.every((item,index)=>directRouteKeys.every(key=>item[key]===right[index][key]));
@@ -35,7 +49,7 @@ const permissions=value=>record(value)&&permissionKeys.every(key=>typeof value[k
 export function checkedControlRouteSnapshot(value) {
   if(!record(value)||value.ok===false||value.schemaVersion!==1||typeof value.available!=='boolean'||value.active!==false
     ||(value.runtimeApplyState!==undefined&&!['active','disabled','unknown','notApplied'].includes(value.runtimeApplyState))
-    ||!version(value.generation)||!draftSha(value.draftSha256)||!routeList(value.published)||!Array.isArray(value.targets)
+    ||!validModes(value.publishedModes)||!validModes(value.draftModes)||!version(value.generation)||!draftSha(value.draftSha256)||!routeList(value.published)||!Array.isArray(value.targets)
     ||!value.targets.every(targetValid)||new Set(value.targets.map(target=>target.targetId)).size!==value.targets.length
     ||(value.draft===null?value.draftSha256!=='':!routeList(value.draft)||!value.draftSha256)
     ||!permissions(value.permissions)
@@ -46,8 +60,9 @@ export function checkedControlRouteSnapshot(value) {
   return value;
 }
 export function checkedControlRoutePackage(value) {
-  if(!keys(value,['schemaVersion','project','generation','sha256','routes'])||value.schemaVersion!==1
-    ||value.project!=='local-project'||!version(value.generation)||typeof value.sha256!=='string'||!sha.test(value.sha256)
+  const names=['schemaVersion','project','generation','sha256','routes'];
+  if((!keys(value,names)&&!keys(value,[...names,'channelModes']))||!validModes(value?.channelModes)||value.schemaVersion!==1
+    ||value.project!=='local-project'||!validModes(value.publishedModes)||!validModes(value.draftModes)||!version(value.generation)||typeof value.sha256!=='string'||!sha.test(value.sha256)
     ||!routeList(value.routes))throw Error('不是可识别的本机控制路由备份包。');
   return value;
 }
@@ -88,7 +103,7 @@ export function createLocalControlRouteClient({csrfToken,fetchImpl}={}) {
   const mutation=(part,state,payload,signal)=>request(part,{schemaVersion:1,expectedGeneration:state.generation,draftSha256:state.draftSha256,...payload},signal);
   return {
     read:signal=>request('',undefined,signal),
-    saveDraft:(state,routes,signal)=>mutation('/draft',state,{routes},signal),
+    saveDraft:(state,routes,signal,channelModes)=>mutation('/draft',state,{routes,...(channelModes===undefined?{}:{channelModes})},signal),
     publish:(state,signal)=>mutation('/publish',state,{activationPolicy:'local104OnActivation'},signal),
     retryApply:(state,signal)=>request('/retry-apply',{schemaVersion:1,expectedGeneration:state.generation},signal),
     rollback:(state,signal)=>mutation('/rollback',state,{},signal),

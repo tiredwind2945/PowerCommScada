@@ -73,8 +73,9 @@ bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request,std::funct
         ||!request.intent.deadline.isValid()||request.intent.deadline<=QDateTime::currentDateTimeUtc()
         ||request.intent.deadline>QDateTime::currentDateTimeUtc().addSecs(300)){++m_rejected;return false;}
     const QJsonValue mode=request.intent.command.value("target").toObject().value("protocolControl").toObject().value("selectBeforeExecute");
-    if(request.directExecute!=(mode.isBool()&&!mode.toBool())
-        ||(request.directExecute&&(!transportFence||!PowerComm::ControlWire::localDirectCommand(request.intent.command)))){
+    const bool classifiedManaged=PowerComm::ControlWire::managedDirectCommand(request.intent.command);
+    if(request.directExecute!=(mode.isBool()&&!mode.toBool())||request.managedDirect!=classifiedManaged
+        ||(request.directExecute&&(!transportFence||(!request.managedDirect&&!PowerComm::ControlWire::localDirectCommand(request.intent.command))))){
         ++m_rejected;return false;
     }
 #if !defined(POWERCOMM_APP_IEC104_DIRECT_EXECUTE_V1)
@@ -96,7 +97,7 @@ bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request,std::funct
         request.configRevision,request.bindingId,request.sourceGeneration,request.sessionEpoch,request.channelGeneration,
         int(ca),int(request.ioa),request.close,request.intent.deadline,request.intent.command};
     const auto digest=execution.digest();if(digest.isEmpty()){++m_rejected;return false;}
-    QHostAddress remote(settings.remoteAddress);if(remote.isNull()||(request.directExecute&&!remote.isLoopback())){++m_rejected;return false;}
+    QHostAddress remote(settings.remoteAddress);if(remote.isNull()||(request.directExecute&&!request.managedDirect&&!remote.isLoopback())){++m_rejected;return false;}
     bool ipv4=false;const auto v4=remote.toIPv4Address(&ipv4);if(ipv4)remote=QHostAddress(v4);
     request.intent.endpointKey=PowerComm::ControlWire::protocolEndpointKey(remote.toString(),settings.port,ca,request.ioa);
     const auto equipment=request.intent.command["target"].toObject()["equipmentId"].toString();

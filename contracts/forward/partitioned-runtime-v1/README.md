@@ -83,3 +83,29 @@ work, round-robin within each class. An empty class yields its turn. This preven
 a recovering snapshot from waiting for a full live-partition lap between chunks
 while retaining live progress. Existing per-frame/in-flight/byte limits and the
 whole-snapshot deadline remain unchanged; exhausted deadlines still resynchronize.
+
+
+## Optional IEC 104 control inventory (negotiated)
+
+When the management center and Forward peer both advertise
+`iec104ControlInventoryV1`, the authenticated managed Runtime Bundle manifest
+may include an optional `iec104ControlInventory` object. It is covered by the
+same canonical manifest SHA-256, project, revision, node, and source row version
+as the telemetry model. Omission is byte-compatible with the legacy format.
+A publication carrying this inventory requires the negotiated capability;
+there is no downgrade to silently dropping it.
+
+The object has only `schemaVersion: 1` and `rows` (1–256 entries). A row has
+`destinationId`, `targetId`, `action` (`open`, `close`, or `setpoint`),
+`upstreamCa`, `upstreamIoa`, `channelId`, `downstreamCa`, `downstreamIoa`,
+and `downstreamMode` (`direct` or `selectBeforeExecute`). CA is 1–65535 and IOA
+is 1–16777215. Rows are sorted by destination ID, upstream CA, upstream IOA,
+action, then target ID. Conflicting or duplicate addresses and references to
+channels outside this bundle are rejected. The node verifies the catalog
+against its actual channel model before commitment and exposes it only for a
+successfully loaded, committed publication.
+
+The inventory is **not** an executable forwarding route or an authorization.
+It cannot open a listener, schedule a command, skip approval or an interlock,
+or replace the authenticated, fenced execution chain. No command, credential,
+runtime grant, or synthetic operation feedback is carried in this object.

@@ -150,10 +150,22 @@ public:
                 :(config.size()!=9||config["mode"]!="isolated-loopback"||port<1||port>65535||config["port"]!=port
                     ||!requestRole||!reviewRole||requestRole->fingerprint==reviewRole->fingerprint
                     ||requestRole->actor.actorId==reviewRole->actor.actorId))))return false;
-        if(current.size()!=4||current["schemaVersion"]!=1||current["forwardGeneration"]!=QString::number(generation)
+        const auto modes=current.value("channelModes");
+        if((current.size()!=4&&current.size()!=5)||(current.size()==5&&!modes.isObject())
+            ||(!modes.isUndefined()&&!modes.isObject())||current["schemaVersion"]!=1||current["forwardGeneration"]!=QString::number(generation)
             ||current["forwardSha256"]!=QString::fromLatin1(digest)||!sha256(QString::fromLatin1(digest))
             ||!decodeControlTargetSet(QJsonDocument(current["targets"].toObject()).toJson(QJsonDocument::Compact),&targets)
             ||targets.projectId!=Project||!targets.scenes.isEmpty()||targets.targets.size()>256)return false;
+        const auto configuredModes=modes.toObject();
+        if(configuredModes.size()>256)return false;
+        for(auto it=configuredModes.begin();it!=configuredModes.end();++it)
+            if(!isControlIdentifier(it.key())||(it.value()!="direct"&&it.value()!="selectBeforeExecute"))return false;
+        for(const auto &target:targets.targets){
+            if(!target.protocolControl)continue;
+            const auto configured=configuredModes.value(target.protocolControl->channelId);
+            if(!configured.isUndefined()&&(configured=="selectBeforeExecute")!=target.protocolControl->selectBeforeExecute)
+                return false;
+        }
         if(!relay){requester=*requestRole;reviewer=*reviewRole;}
         const auto published=readRoutes();
         if(published.status!=ForwardControlRouteStore::Status::Ok||published.generation<=0

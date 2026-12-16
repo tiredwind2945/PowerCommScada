@@ -457,6 +457,9 @@ bool ManagedScadaTlsClient::receiveBundle(QByteArrayView payload)
         if (message->manifest.schemaVersion == 2
             && (!message->requiredCapabilities.contains("pointSnapshotCompactV2")
                 || !m_welcome->negotiatedCapabilities.contains("pointSnapshotCompactV2"))) return false;
+        if (!message->manifest.iec104ControlInventory.isEmpty()
+            && (!message->requiredCapabilities.contains("iec104ControlInventoryV1")
+                || !m_welcome->negotiatedCapabilities.contains("iec104ControlInventoryV1"))) return false;
         for (const auto &cap : message->requiredCapabilities)
             if (!m_hello.capabilities.contains(cap)) return false;
         if (m_bundleMetadata) {
@@ -840,6 +843,7 @@ void ManagedScadaTlsClient::stopDataSession(DataPhase phase)
     // Activation keeps the authenticated configuration reply channel alive.
     m_dataPhase = phase;
     ++m_dataGeneration;
+    if(m_typedProtocolCurrent)m_typedProtocolCurrent->store(false,std::memory_order_release);
     if (m_eventSender) m_eventSender->suspend();
     if (m_observationSender) m_observationSender->suspend();
     m_pointPumpTimer.stop();
