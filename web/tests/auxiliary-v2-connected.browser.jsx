@@ -42,6 +42,8 @@ function App(){
   page.current.update(snapshot(false));
   host.querySelector('[data-view="overview"]').click();
   const stationHeading=host.querySelector('.aux-home-masthead h1');
+  const homeActions=[...host.querySelectorAll('.aux-home-header-end button')].map(button=>button.dataset.action);
+  check('首页右上角依次是后台菜单、外观设置、全屏',homeActions.join(',')==='scenarios,appearance,enter-presentation');
   check('首页使用已保存站名而非设备目录名称',stationHeading.textContent===stationName&&stationHeading.title===stationName);
   page.current.update({...snapshot(false),projectName:'育仁变电站（新站名）'});
   check('站名更新后同步标题并保留标题节点',host.querySelector('.aux-home-masthead h1')===stationHeading&&stationHeading.textContent==='育仁变电站（新站名）');
@@ -74,9 +76,9 @@ function App(){
    host.querySelector(`[data-view="${id}"]`).click();
    const header=host.querySelector('.aux-home-masthead'),title=header?.querySelector('h1'),main=host.querySelector('main');
    check(label+'共用首页标题栏且只有一个页面标题',header===masthead&&title?.textContent===label&&host.querySelectorAll('h1').length===1&&host.dataset.monitorMasthead==='true');
-   const settings=header.querySelector('[data-action="home-menu"]');
-   check(label+'去除工程名并将设置放在刷新左侧',!header.querySelector('[data-action="project-picker"]')&&settings.closest('.aux-home-header-end')&&settings.nextElementSibling?.dataset.action==='refresh'&&settings.getBoundingClientRect().left>host.getBoundingClientRect().width/2);
-   check(label+'菜单刷新全屏入口保持且正文位于标题下方',!!header?.querySelector('[data-action="home-menu"]')&&!!header?.querySelector('[data-action="refresh"]')&&!!header?.querySelector('.presentation-trigger')&&main.getBoundingClientRect().top>=header.getBoundingClientRect().bottom-1);
+   const actions=[...header.querySelectorAll('.aux-home-header-end button')].map(button=>button.dataset.action);
+   check(label+'右上角的按钮和顺序与首页相同',actions.join(',')===homeActions.join(','));
+   check(label+'刷新保留在模块操作栏',!!main.querySelector('.aux-module-toolbar [data-action="refresh"]')&&main.getBoundingClientRect().top>=header.getBoundingClientRect().bottom-1);
    const activeButtons=host.querySelectorAll('.bottom-navigation [aria-current="page"]');
    const underline=activeButtons.length===1?getComputedStyle(activeButtons[0],'::after'):null;
    check(label+'底部按钮组与首页布局一致且只选中当前页',navigationStyle()===baselineNavigation&&activeButtons[0]?.dataset.view===id&&underline?.display==='block'&&underline.backgroundColor==='rgb(54, 220, 255)'&&underline.left==='8px'&&underline.right==='8px');

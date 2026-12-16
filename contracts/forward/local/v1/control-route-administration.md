@@ -46,21 +46,34 @@ returns `executionSupported:false`: the query neither grants control nor dispatc
 
 For the normal Unix loopback runtime, a new publish request may explicitly add
 `activationPolicy: "local104OnActivation"` as described in [control runtime
-ingress](control-runtime-ingress.md). Publication does not send commands or load
-a new runtime. The optional intent applies only to the same version at the next
-activation. Old publications and requests with no policy remain configuration
+ingress](control-runtime-ingress.md). Publication never sends commands. After
+committing the routes, it requests an in-place reload if the normal local runtime
+is already running. The publish receipt can include `runtimeApplyState`:
+`active` (mapping loaded), `disabled` (no enabled mappings),
+`notApplied` (runtime could not apply the published version), or `unknown`
+(no verified runtime response). This status does not prove device readiness or
+execution. Old publications and requests with no policy remain configuration
 only. Backup, import and rollback never carry this intent.
 
 ### Acquisition-side control points
 
 The **采集点维护** workspace uses the separate `GET /api/forward-local/v1/control-targets`
-catalog. The two telemetry tabs do not use it. A target describes a downstream
+catalog. Telemetry and counter maintenance do not write it. A target describes a downstream
 command IOA and its related acquisition observations; the forwarding route
 separately assigns the upper-station IOA. TI45 accepts a single-point
 observation for the device. TI50 requires a distinct readback measurement on
 the same acquisition channel, matching units, range and a readback tolerance.
 
-The catalog's `/save` and `/remove` actions are authenticated HTTPS configuration
+The maintenance form stages each row in memory. The toolbar submits
+`POST /api/forward-local/v1/control-targets/apply` with `schemaVersion:1`,
+`acquisitionSha256`, `expectedCatalogSha256`, and at most 256 operations.
+Each operation is `{action:"save",target:{…}}` or
+`{action:"remove",targetId:"…"}`. A new target can specify
+`afterTargetId` for a same-channel, same-family reference already in the
+catalog. Insertion changes list order, not existing device command addresses.
+A rejected operation leaves the whole catalog unchanged.
+
+The catalog's `/apply`, `/save` and `/remove` actions are authenticated HTTPS configuration
 writes with CSRF, checked acquisition and catalog digests, and the existing
 project point and control configuration permissions. They never open an
 executor or publish a forwarding route. A target used by a forwarding draft,
@@ -68,3 +81,16 @@ published or rollback route cannot be changed from this interface. Older
 approval, interlock or advanced target definitions remain visible and are
 not flattened by the simple editor. If the acquisition generation changes,
 the old bound catalog stays inactive and must be reconciled before editing.
+The read endpoint can include reference-only `reviewReferences` from a
+structurally valid stale catalog so that publication can flag dependencies.
+This readback never authorizes old bindings or restores control eligibility.
+
+`POST /api/forward-local/v1/control-routes/retry-apply` reuses the publication
+permission and session/CSRF checks. It accepts only
+`{schemaVersion:1, expectedGeneration:"…"}`. The generation must be exactly
+the current publication and already have the local IEC 104 activation policy.
+This operation does not save a draft, publish, change the policy, or dispatch a
+command. It returns the normal snapshot with the hot-reload receipt
+(`runtimeApplyState` and, when applicable, `runtimeApplyReason`). Retrying a
+generation that was already hot-loaded in the same acquisition activation
+does not replace or reinitialize its owner.

@@ -54,9 +54,9 @@ or a reusable permit. Protocol completion remains separate from value readback.
 
 The `plain104-loopback` mode reuses the existing IEC 104 forwarding server
 with no review endpoint, TLS credentials or new TCP listener. In a normal
-instance without `control-ingress.json`, it is selected at activation only
-when the current catalog and published routes match the active acquisition
-generation and the publication recorded startup intent. The publish request may
+instance without `control-ingress.json`, it is selected on activation or a verified publication reload when the
+current catalog and published routes match the active acquisition generation
+and the publication recorded activation intent. The publish request may
 include `activationPolicy: "local104OnActivation"`; omitting it (including an
 old client or legacy release) means configuration only. The intent is committed
 with the exact route generation and digest, never retroactively granted by a
@@ -64,8 +64,15 @@ database upgrade or restored from a route backup. Enabled routes must use one up
 must resolve to exactly one enabled existing loopback forwarding destination
 with that common address. Non-loopback or ambiguous endpoints, absent/disabled
 routes and stale bindings cannot send commands. Changes to published routes
-fence the previous control path immediately; the next runtime activation
-rechecks the new routes. Normal telemetry does not require control routes.
+fence the previous control path immediately. The publisher requests one bounded
+reload of the exact route generation from the existing private runtime socket.
+The runtime verifies the active acquisition generation and digest before applying
+the published routing. It does not restart collection or the listener. Previous
+selects and queued external control requests do not carry across the switch.
+Sessions with unresolved control requests may be closed; no command is resent.
+A stopped or incompatible runtime does not claim a live apply; the next activation
+still rechecks the published configuration. Normal telemetry does not require
+control routes.
 
 For explicit channel selection in isolated testing, the optional private
 ingress manifest accepts the fields below.

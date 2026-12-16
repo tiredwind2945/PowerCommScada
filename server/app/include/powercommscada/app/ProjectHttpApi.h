@@ -63,6 +63,8 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> updateDraftPoint(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> pasteDraftPoints(
+        const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> deleteDraftPoint(
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> draftPointList(

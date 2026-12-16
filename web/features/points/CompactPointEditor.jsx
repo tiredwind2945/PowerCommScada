@@ -1,6 +1,5 @@
 import React, {useState} from 'react';
 import {defaultInput, suggestPointUnits, validatePoint} from '@powercomm/point-ui/model';
-import {CommandPointAddressField} from './CommandPointAddressField.jsx';
 import {maintenancePointTypeLabel,suggestedPointAddress} from './point-entry.mjs';
 
 // Preserve the complete point definition; this form changes only the fields it shows.
@@ -36,10 +35,8 @@ export function CompactPointEditor({value,onChange,onSave,formId,busy,canSave,ed
     {!automaticInsert&&!shiftGeneratedAddresses&&(hasAddress&&!addressOverride?<p className="ps-point-channel-context">设备点号：{input.ioa}{suggested?'（自动顺延）':''}
       {' '}<button type="button" className="eg-button" disabled={busy} onClick={()=>setAddressOverride(true)}>修改点号</button></p>:
       <label>设备点号<input type="number" min="0" max="16777215" step="1" required value={input.ioa} disabled={busy}
-        onChange={event=>changeInput('ioa',event.target.value===''?'':Number(event.target.value))} placeholder="按设备点表选择或填写"/></label>)}
-    {conflict&&<p className="eg-inline-alert" role="status">设备点号 {requestedIoa} 已被「{occupiedAddresses.get(requestedIoa)||'其他点位'}」占用。请从设备点表选择未占用的点号。</p>}
-    {!editing&&!localForward&&!automaticInsert&&!shiftGeneratedAddresses&&<CommandPointAddressField pickerOnly source="设备点表"
-      value={input.ioa} disabled={busy} occupiedAddresses={occupiedAddresses} onChange={next=>changeInput('ioa',Number(next))}/>}
+        onChange={event=>changeInput('ioa',event.target.value===''?'':Number(event.target.value))} placeholder="按已核对的设备点表填写"/></label>)}
+    {conflict&&<p className="eg-inline-alert" role="status">设备点号 {requestedIoa} 已被「{occupiedAddresses.get(requestedIoa)||'其他点位'}」占用。请核对设备点表，填写未占用的点号。</p>}
     {(['analog','counter'].includes(value.type)||value.unit)&&<label>单位（选填）<input value={value.unit} maxLength={32} list="ps-point-units" disabled={busy} onChange={event=>change('unit',event.target.value)} placeholder="例如 kV"/><datalist id="ps-point-units">{[unitSuggestions.explicit,...unitSuggestions.candidates].filter(Boolean).map(unit=><option key={unit} value={unit}/>)}</datalist></label>}
     <details className="ps-point-protocol"><summary>协议设置<span>IEC 104 · TI {input.typeId}</span></summary><label>IEC 104 类型标识（TI）<select required value={input.typeId} disabled={busy} onChange={event=>changeInput('typeId',Number(event.target.value))}>{(typeIds[value.type]||[input.typeId]).map(id=><option key={id} value={id}>TI {id}</option>)}</select></label></details>
     {error&&<p className="eg-inline-alert" role="alert">{error}</p>}

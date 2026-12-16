@@ -49,6 +49,8 @@ function serializeMapping(value,protocol) {
   else throw Error('转发映射协议不受支持。');
   return row;
 }
+import {reviewLocalPublication} from '../project/local-publication-review.mjs';
+
 export function createLocalForwardingClient(context,fetchImpl) {
   const local=createLocalForwardClient({csrfToken:context.csrfToken,fetchImpl});let snapshot,projected,snapshotKind;const cachedPoints=new Map();
   const requireSnapshot=()=>{if(!snapshot)throw Error('请先读取当前配置。');};
@@ -115,7 +117,10 @@ export function createLocalForwardingClient(context,fetchImpl) {
     const destinations=value.destinations.map(d=>JSON.stringify(d)===JSON.stringify(oldD.get(d.destinationId))?existingD.get(d.destinationId):serializeDestination(d));
     const protocols=new Map(value.destinations.map(d=>[d.destinationId,d.protocol]));
     const mappings=value.mappings.map(m=>JSON.stringify(m)===JSON.stringify(oldM.get(m.mappingId))?existingM.get(m.mappingId):serializeMapping(m,protocols.get(m.destinationId)));
-    const result=await local.saveAndPublish({...snapshot.configuration,destinations,mappings},expectedGeneration);abortIfNeeded(signal);return result;
+    const candidate={...snapshot.configuration,destinations,mappings};
+    if(context.reviewLocalApply)await reviewLocalPublication(snapshot.configuration,candidate);
+    abortIfNeeded(signal);
+    const result=await local.saveAndPublish(candidate,expectedGeneration);abortIfNeeded(signal);return result;
   }
   return {draft,fullDraft:signal=>draft(signal,true),sources,sourcePage,save,batchPageSize:400};
 }

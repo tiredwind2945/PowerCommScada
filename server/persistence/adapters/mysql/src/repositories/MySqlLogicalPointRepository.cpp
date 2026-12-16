@@ -24,6 +24,7 @@
 #include <QDeadlineTimer>
 #include <QDataStream>
 #include <QIODevice>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -839,7 +840,7 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
 }
 // Caller holds the draft revision lock and owns the transaction.
 DbResult<void> MySqlLogicalPointRepository::shiftGeneratedDraftAddresses(
-    const project::LogicalPoint &point, const project::LogicalPoint &reference)
+    const project::LogicalPoint &point, const project::LogicalPoint &reference, quint32 insertedCount)
 {
     using Result=DbResult<void>;
     using Type=project::LogicalPointType;
@@ -850,6 +851,7 @@ DbResult<void> MySqlLogicalPointRepository::shiftGeneratedDraftAddresses(
     const auto family=[](Type type){return type==Type::DoublePoint?Type::SinglePoint:type;};
     if (!binding.enabled || reference.iec104Inputs.size()!=1 || !reference.iec104Inputs.first().enabled
         || reference.iec104Inputs.first().ioa>=0xffffff || reference.iec104Inputs.first().ioa+1!=binding.ioa
+        || !insertedCount || insertedCount>0x1000000u-binding.ioa
         || (family(point.type)!=Type::SinglePoint&&point.type!=Type::Analog&&point.type!=Type::Counter))
         return unsafe(QStringLiteral("只能在同类、单绑定、已启用的参考点下一号插入。"));
 
@@ -866,15 +868,18 @@ DbResult<void> MySqlLogicalPointRepository::shiftGeneratedDraftAddresses(
     scan.addBindValue(binding.channelId);
     scan.addBindValue(binding.ioa);
     if(!scan.exec())return Result::failure(sqlError("无法读取连续采集点号",scan.lastError(),"POINT_SHIFT_READ"));
-    quint32 next=binding.ioa;
+    // Reserve the full insertion block, then advance only rows it displaces.
+    // Gaps beyond that block absorb the shift; later unrelated rows stay put.
+    quint32 lastAssigned=binding.ioa+insertedCount-1;
+    quint32 previous=0;
     while(scan.next()){
         const auto ioa=scan.value(4).toUInt();
-        if(ioa>next)break; // Stop at the first free address.
+        if(ioa>lastAssigned)break;
         const auto id=scan.value(0).toString();
         const auto version=scan.value(2).toULongLong();
         Type type;
         QVector<project::Iec104InputBinding> existing;
-        if(ioa!=next || next==0xffffff || chain.size()>=10000
+        if(ioa<=previous || lastAssigned==0xffffff || chain.size()>=10000
             || !version || version==std::numeric_limits<quint64>::max()
             || !project::parseLogicalPointType(scan.value(1).toString(),&type) || family(type)!=family(point.type)
             || !project::decodeIec104InputBindings(scan.value(3).toString().toUtf8(),&existing)
@@ -882,7 +887,8 @@ DbResult<void> MySqlLogicalPointRepository::shiftGeneratedDraftAddresses(
             || existing.first().ioa!=ioa)
             return unsafe(QStringLiteral("连续号段里有重复点号、其他点类型、停用或多重绑定，或已超出可顺延范围。未改动任何点号。"));
         auto shifted=existing.first();
-        shifted.ioa=++next;
+        shifted.ioa=++lastAssigned;
+        previous=ioa;
         chain.append({id,version,shifted});
     }
     if(scan.lastError().isValid())return Result::failure(sqlError("读取顺延号段中断",scan.lastError(),"POINT_SHIFT_READ"));
@@ -1027,6 +1033,39 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createPointInDraft(
 DbResult<quint64> MySqlLogicalPointRepository::createBatchInDraft(
     const QVector<project::LogicalPoint> &candidates, quint64 expectedRevisionRowVersion)
 {
+    return insertDraftBatch(candidates, expectedRevisionRowVersion, {}, 0, {});
+}
+
+DbResult<quint64> MySqlLogicalPointRepository::pasteInDraft(
+    const QVector<project::LogicalPoint> &candidates, quint64 expectedRevisionRowVersion,
+    QStringView reference, quint64 referenceVersion, const std::function<bool()> &authorize)
+{
+    using Result=DbResult<quint64>;
+    if(!authorize || !authorize())
+        return Result::failure(error(DbErrorCode::PermissionDenied, "无权编辑该工程点位", "POINT_PASTE_ACCESS_DENIED"));
+    if(candidates.isEmpty() || candidates.size()>100 || reference.isEmpty()!=(referenceVersion==0)
+        || (!reference.isEmpty()&&!project::isForwardingIdentifier(reference)))
+        return Result::failure(error(DbErrorCode::InvalidData, "粘贴点批次参数无效", "POINT_PASTE_INVALID"));
+    using Type=project::LogicalPointType;
+    const auto &first=candidates.first();
+    QSet<quint32> ioas;
+    for(const auto &point:candidates){
+        if(point.type!=first.type || (point.type!=Type::SinglePoint&&point.type!=Type::DoublePoint&&point.type!=Type::Analog&&point.type!=Type::Counter)
+            || point.pointId==reference || point.iec104Inputs.size()!=1 || !point.iec104Inputs.first().enabled)
+            return Result::failure(error(DbErrorCode::InvalidData, "粘贴仅支持单通道、同类型的已启用绑定点", "POINT_PASTE_POINT_INVALID"));
+        const auto &binding=point.iec104Inputs.first();
+        if(binding.channelId!=first.iec104Inputs.first().channelId || !binding.ioa || ioas.contains(binding.ioa)
+            || (!reference.isEmpty() && binding.ioa!=first.iec104Inputs.first().ioa+quint32(ioas.size())))
+            return Result::failure(error(DbErrorCode::InvalidData, "粘贴批次通道或地址无效，插入地址须连续", "POINT_PASTE_ADDRESS_INVALID"));
+        ioas.insert(binding.ioa);
+    }
+    return insertDraftBatch(candidates, expectedRevisionRowVersion, reference, referenceVersion, authorize);
+}
+
+DbResult<quint64> MySqlLogicalPointRepository::insertDraftBatch(
+    const QVector<project::LogicalPoint> &candidates, quint64 expectedRevisionRowVersion,
+    QStringView reference, quint64 referenceVersion, const std::function<bool()> &authorize)
+{
     using Result = DbResult<quint64>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
     if (!thread) return Result::failure(thread.error());
@@ -1068,6 +1107,32 @@ DbResult<quint64> MySqlLogicalPointRepository::createBatchInDraft(
     if (!locked) return fail(locked.error());
     const auto checked = validateInputChannels(channelChecks);
     if (!checked) return fail(checked.error());
+    if (!reference.isEmpty()) {
+        const auto ref=find(points.first().revisionId, reference);
+        if (!ref) return fail(ref.error());
+        if (!ref.value() || ref.value()->rowVersion!=referenceVersion || ref.value()->type!=points.first().type
+            || ref.value()->iec104Inputs.size()!=1
+            || ref.value()->iec104Inputs.first().channelId!=points.first().iec104Inputs.first().channelId)
+            return fail(error(DbErrorCode::Conflict, "参考点已变化，请重新读取", "POINT_REFERENCE_CHANGED"));
+        const auto shifted=shiftGeneratedDraftAddresses(points.first(),*ref.value(),quint32(points.size()));
+        if (!shifted) return fail(shifted.error());
+    } else if (authorize) {
+        QJsonArray ioas;
+        for (const auto &point:points) ioas.append(int(point.iec104Inputs.first().ioa));
+        QSqlQuery occupied(m_impl->database);
+        occupied.prepare(QStringLiteral(
+            "SELECT 1 FROM logical_points p JOIN JSON_TABLE(p.iec104_inputs,'$[*]' COLUMNS("
+            "channel_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PATH '$.channelId',"
+            "ioa INT UNSIGNED PATH '$.ioa')) b "
+            "JOIN JSON_TABLE(?,'$[*]' COLUMNS(requested_ioa INT UNSIGNED PATH '$')) a ON a.requested_ioa=b.ioa "
+            "WHERE p.revision_id=? AND b.channel_id=? LIMIT 1"));
+        occupied.addBindValue(QString::fromUtf8(QJsonDocument(ioas).toJson(QJsonDocument::Compact)));
+        occupied.addBindValue(points.first().revisionId);
+        occupied.addBindValue(points.first().iec104Inputs.first().channelId);
+        if (!occupied.exec()) return fail(sqlError("无法核验粘贴点地址",occupied.lastError(),"POINT_PASTE_ADDRESS_READ"));
+        if (occupied.next()) return fail(error(DbErrorCode::Conflict, "粘贴地址已占用，请重新读取", "POINT_PASTE_ADDRESS_OCCUPIED"));
+        if (occupied.lastError().isValid()) return fail(sqlError("核验粘贴点地址中断",occupied.lastError(),"POINT_PASTE_ADDRESS_READ"));
+    }
     QStringList rows;
     for (qsizetype i = 0; i < points.size(); ++i)
         rows.append("(?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?, ?)");
@@ -1091,6 +1156,8 @@ DbResult<quint64> MySqlLogicalPointRepository::createBatchInDraft(
     if (!forwarding) return fail(forwarding.error());
     const auto bumped = bumpRevision(points.first().revisionId, expectedRevisionRowVersion);
     if (!bumped) return fail(bumped.error());
+    if (authorize && !authorize())
+        return fail(error(DbErrorCode::PermissionDenied, "授权已变化，未保存点位", "POINT_PASTE_ACCESS_DENIED"));
     if (!m_impl->database.commit()) {
         const auto source = m_impl->database.lastError();
         if (source.type() != QSqlError::ConnectionError) return fail(sqlError("无法提交草稿点批次", source, "POINT_BATCH_COMMIT_FAILED"));

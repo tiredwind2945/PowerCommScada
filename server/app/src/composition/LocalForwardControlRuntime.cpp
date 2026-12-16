@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QRandomGenerator>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSslKey>
 #include <QUuid>
@@ -117,14 +118,18 @@ public:
     ~ControlRuntime() override {
 #if defined(LOCAL_NATIVE_RELAY)
         if(relay)runtime.channelManager()->setIec104ServerSetup({});
+#if defined(POWERCOMM_IEC104_CONTROL_HOT_RELOAD_V1)
+        if(relayServer&&relayServer->isRunning())relayServer->reloadExternalControlCommands({}, {}, 5000);
+#endif
         bridge.reset();
 #endif
         if(gateway)gateway->close();
         if(downlink)downlink->stop();
     }
-    bool start(){
+    bool start(quint64 reloadGeneration=0){
         if(!privateOwner(QFileInfo(dir.absolutePath())))return false;
         automatic=!hasEnrollment();
+        if(reloadGeneration&&!automatic)return false;
         enrollment=privateFile(dir,"control-ingress.json",4096);
         manifest=privateFile(dir,"control-target-catalog.json",2*1024*1024);
         const auto config=QJsonDocument::fromJson(enrollment).object();
@@ -151,7 +156,13 @@ public:
             ||targets.projectId!=Project||!targets.scenes.isEmpty()||targets.targets.size()>256)return false;
         if(!relay){requester=*requestRole;reviewer=*reviewRole;}
         const auto published=readRoutes();
-        if(published.status!=ForwardControlRouteStore::Status::Ok||published.generation<=0)return false;
+        if(published.status!=ForwardControlRouteStore::Status::Ok||published.generation<=0
+            ||(reloadGeneration&&quint64(published.generation)!=reloadGeneration))return false;
+        if(reloadGeneration&&published.local104OnActivation&&
+           std::none_of(published.published.cbegin(),published.published.cend(),[](const auto &row){return row.route.enabled;})){
+            disabled=true;
+            return true;
+        }
         if(automatic){
             if(!published.local104OnActivation)return false;
             routeGeneration=quint64(published.generation);
@@ -264,6 +275,17 @@ public:
         if(!downlink->start(u"local-project",targets.revisionId,QString::number(generation),epoch))return false;
         if(!relay)return gateway->listen(tls,quint16(port));
 #if defined(LOCAL_NATIVE_RELAY)
+        if(reloadGeneration){
+#if defined(POWERCOMM_IEC104_CONTROL_HOT_RELOAD_V1)
+            const auto found=std::find_if(runtime.project().channels.cbegin(),runtime.project().channels.cend(),
+                [this](const auto &channel){return channel.id.value==upstreamChannel;});
+            if(found==runtime.project().channels.cend())return false;
+            auto *server=runtime.channelManager()->iec104ServerForReload(found->id);
+            if(!server||!setupRelay(*server,true))return false;
+#else
+            return false;
+#endif
+        }
         runtime.channelManager()->setIec104ServerSetup([this](const ChannelDefinition &channel,auto &server){
             if(channel.id.value==upstreamChannel)setupRelay(server);
         });
@@ -272,12 +294,13 @@ public:
         return false;
 #endif
     }
+    bool disabled=false;
 private:
     static quint32 keyFor(ControlAction action,quint32 ioa){return (quint32(action)<<24)|ioa;}
 #if defined(LOCAL_NATIVE_RELAY)
     using Server=PowerComm::Iec104::Iec104Server;
     using Command=PowerComm::Iec104::ServerCommand;
-    void setupRelay(Server &server){
+    bool setupRelay(Server &server,bool reload=false){
         bridge.reset();
         handles.clear();
         relaySessions.clear();
@@ -287,27 +310,42 @@ private:
             const auto ioa=it.key()&0xffffff;
             if(!list.contains(ioa))list.append(ioa);
         }
-        if(!server.configureExternalControlCommands(discrete,analog,5000))return;
+        if(reload){
+#if defined(POWERCOMM_IEC104_CONTROL_HOT_RELOAD_V1)
+            if(!server.reloadExternalControlCommands(discrete,analog,5000))return false;
+#else
+            return false;
+#endif
+        }else if(!server.configureExternalControlCommands(discrete,analog,5000))return false;
+        relayServer=&server;
         bridge=std::make_unique<ForwardIec104ControlBridge>(server,*coordinator,
             [this](const Command &req)->std::optional<ForwardIec104ControlBridge::Binding>{
-                const auto handle=handles.value(req.sessionId);
+                auto handle=handles.value(req.sessionId);
                 const auto action=req.typeId==50?ControlAction::Setpoint:
                     (req.value.toBool()?ControlAction::Close:ControlAction::Open);
                 const auto point=relayPoints.value(keyFor(action,req.ioa));
-                if(handle.isEmpty()||point.isEmpty()||!stillCurrent())return {};
+                if(point.isEmpty()||!stillCurrent())return {};
+                // Existing active transports have no fresh STARTDT on hot reload.
+                // A new select creates a new correlation handle; execute cannot inherit one.
+                if(handle.isEmpty()&&req.stage==PowerComm::Iec104::CommandStage::Select)
+                    handle=bindSession(req.sessionId);
+                if(handle.isEmpty())return {};
                 return ForwardIec104ControlBridge::Binding{handle,point};
             });
         connect(&server,&Server::sessionActiveChanged,this,[this](quint64 id,bool active){
             const auto old=handles.take(id);
             if(!old.isEmpty())relaySessions.remove(old);
-            if(!active)return;
-            const auto handle=QUuid::createUuid().toString(QUuid::WithoutBraces);
-            handles.insert(id,handle);
-            // A local transport identity for correlation and audit, not a claim
-            // that the plain TCP peer proved a human or system identity.
-            relaySessions.insert(handle,ControlActor{"local-104-relay",handle,epoch,false});
+            if(active)bindSession(id);
         });
         connect(&server,&Server::sessionClosed,this,[this](quint64 id){relaySessions.remove(handles.take(id));});
+        return true;
+    }
+    QString bindSession(quint64 id){
+        const auto handle=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        handles.insert(id,handle);
+        // Plain TCP identity is correlation only, not a credential.
+        relaySessions.insert(handle,ControlActor{"local-104-relay",handle,epoch,false});
+        return handle;
     }
 #endif
     ForwardControlRouteStore::Result readRoutes(){
@@ -356,6 +394,7 @@ private:
     std::unique_ptr<ForwardControlAdmission> admission;
     std::unique_ptr<ForwardControlSession> coordinator;
 #if defined(LOCAL_NATIVE_RELAY)
+    QPointer<Server> relayServer;
     std::unique_ptr<ForwardIec104ControlBridge> bridge;
 #endif
 };
@@ -378,6 +417,21 @@ int runLocalForwardControlRuntime(QCoreApplication &app){
         if(!owner->start()){qWarning("isolated forward control ingress not armed");return {};}
         return owner;
     });
+#if defined(LOCAL_NATIVE_RELAY) && defined(POWERCOMM_IEC104_CONTROL_HOT_RELOAD_V1)
+    runtime.setControlReloadHook([dir](auto &r,qint64 generation,const QByteArray &digest,
+        qint64 routeGeneration,std::unique_ptr<QObject> &existing)->QString {
+        const QFileInfo enrollment(dir.filePath("control-ingress.json"));
+        if(enrollment.exists()||enrollment.isSymLink())return "CONTROL_RELOAD_UNSUPPORTED";
+        // Fence the previous owner, clear selections and release the single-writer journal
+        // before constructing a new owner at the exact published generation.
+        existing.reset();
+        auto next=std::make_unique<ControlRuntime>(dir,r,generation,digest);
+        if(!next->start(quint64(routeGeneration)))return "CONTROL_RELOAD_REJECTED";
+        const auto result=next->disabled?"CONTROL_DISABLED":"OK";
+        if(!next->disabled)existing=std::move(next);
+        return result;
+    });
+#endif
     QString error;
     if(!runtime.listen(socket,&error)){qCritical().noquote()<<error;return 3;}
     stopping=0;

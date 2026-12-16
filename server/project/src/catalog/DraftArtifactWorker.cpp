@@ -78,6 +78,8 @@ public:
         bool channelUpdate = false;
         std::shared_ptr<QPromise<persistence::DbResult<DraftChannelPage>>> channelList;
         DraftPointCreateRequest pointRequest;
+        DraftPointPasteRequest pointPasteRequest;
+        std::shared_ptr<QPromise<persistence::DbResult<quint64>>> pointsPasted;
         DraftPointDeleteRequest pointDeleteRequest;
         std::shared_ptr<QPromise<persistence::DbResult<quint64>>> pointDeleted;
         DraftPointListRequest pointListRequest;
@@ -109,6 +111,7 @@ public:
         finishUnavailable(item.channelCreated);
         finishUnavailable(item.pointFound);
         finishUnavailable(item.pointList);
+        finishUnavailable(item.pointsPasted);
         finishUnavailable(item.pointDeleted);
         finishUnavailable(item.pointCreated);
         finishUnavailable(item.created);
@@ -218,6 +221,11 @@ public:
                         ? operations->listPoints(item.pointListRequest)
                         : denied<DraftPointPage>());
                     item.pointList->finish();
+                } else if (item.pointsPasted) {
+                    const auto authorize=[&item]{return authorized(item.session,item.pointPasteRequest.projectId,u"point.edit");};
+                    item.pointsPasted->addResult(authorize()
+                        ? operations->pastePoints(item.pointPasteRequest,authorize) : denied<quint64>());
+                    item.pointsPasted->finish();
                 } else if (item.pointDeleted) {
                     item.pointDeleted->addResult(authorized(item.session,
                             item.pointDeleteRequest.projectId, u"point.edit")
@@ -618,6 +626,29 @@ DraftArtifactSubmission<LogicalPoint> BoundedDraftArtifactWorker::submitCreatePo
     item.pointUpdate = update;
     item.session = std::move(session);
     item.pointCreated = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    ++m_impl->inFlight;
+    m_impl->work.wakeOne();
+    return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
+}
+
+DraftArtifactSubmission<quint64> BoundedDraftArtifactWorker::submitPastePoints(
+    DraftPointPasteRequest request, identity::CurrentSessionResult session)
+{
+    QMutexLocker lock(&m_impl->mutex);
+    if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
+        if (m_impl->inFlight >= 16) ++m_impl->rejectedCapacity;
+        else if (m_impl->stopping) ++m_impl->rejectedShutdown;
+        return {m_impl->inFlight >= 16 ? DraftArtifactSubmitStatus::CapacityExceeded
+                                      : DraftArtifactSubmitStatus::NotRunning, {}};
+    }
+    auto completion = std::make_shared<QPromise<persistence::DbResult<quint64>>>();
+    completion->start();
+    auto future = completion->future();
+    Impl::Pending item;
+    item.pointPasteRequest = std::move(request);
+    item.session = std::move(session);
+    item.pointsPasted = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     ++m_impl->inFlight;
     m_impl->work.wakeOne();

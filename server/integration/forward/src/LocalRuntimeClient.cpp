@@ -119,6 +119,10 @@ LocalRuntimeClient::Result LocalRuntimeClient::activate(qint64 gen, const QByteA
     // than a status request; expiry still means unknown, never retry activate.
     return request({{"type","activate"},{"generation",QString::number(gen)},{"configSha256",QString::fromLatin1(hash)}},LifecycleTimeoutMs);
 }
+LocalRuntimeClient::Result LocalRuntimeClient::reloadControl(qint64 gen,const QByteArray &hash,qint64 routeGeneration){
+    return request({{"type","reloadControl"},{"generation",QString::number(gen)},
+        {"configSha256",QString::fromLatin1(hash)},{"routeGeneration",QString::number(routeGeneration)}},NormalTimeoutMs);
+}
 LocalRuntimeClient::Result LocalRuntimeClient::readPoints(const QStringList &pointIds) {
     if (pointIds.isEmpty() || pointIds.size()>256 || QSet<QString>(pointIds.begin(),pointIds.end()).size()!=pointIds.size())
         return {false,false,"REQUEST_INVALID"};

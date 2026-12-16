@@ -110,6 +110,35 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
         throw new PointApiError(502, '保存结果不匹配，请重新读取点表核验。');
       return pointView(result);
     },
+    async savePaste(revisionId, revisionRowVersion, points, reference, signal) {
+      const validPoint = point => validId(point?.id) && ['single_point','double_point','analog','counter'].includes(point.type)
+        && Array.isArray(point.inputs) && point.inputs.length === 1;
+      if(!validId(revisionId) || !validVersion(revisionRowVersion) || !Array.isArray(points)
+        || points.length < 1 || points.length > 100 || !points.every(validPoint)
+        || new Set(points.map(point=>point.id)).size !== points.length
+        || reference && (!validId(reference.id) || !validVersion(reference.rowVersion) || reference.shiftGeneratedAddresses !== true))
+        throw new PointApiError(400,'粘贴点位、草稿版本或参考点参数无效。');
+      const expectedIds=points.map(point=>point.id);
+      const body={schemaVersion:'1',projectId,revisionId,expectedRevisionRowVersion:revisionRowVersion,
+        points:points.map(point=>({pointId:point.id,name:point.name,type:point.type,unit:point.unit,
+          iec104Inputs:point.inputs,historyPolicy:point.historyPolicy??null,
+          ...(Object.hasOwn(point,'stateSemantics')?{stateSemantics:point.stateSemantics}:{})})),
+        ...(reference?{referencePointId:reference.id,expectedReferenceRowVersion:reference.rowVersion,shiftGeneratedAddresses:true}:{})};
+      const unknown=()=>Object.assign(new PointApiError(503,'粘贴结果未知，请按原点位 ID 核对，不要重复提交。','DRAFT_POINT_RESULT_UNKNOWN'),{unknown:true,pointIds:expectedIds});
+      let result;
+      try {
+        result=await request('/api/v1/draft-points/paste',{method:'POST',signal,
+          headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify(body)});
+      } catch(error) {
+        if(error.status===0||error.status===502||error.status===504||error.invalidEvidence||error.code==='DRAFT_POINT_RESULT_UNKNOWN')throw unknown();
+        throw error;
+      }
+      if(!result||result.schemaVersion!=='1'||result.projectId!==projectId||result.revisionId!==revisionId
+        ||!validVersion(result.revisionRowVersion)||BigInt(result.revisionRowVersion)!==BigInt(revisionRowVersion)+1n
+        ||!Array.isArray(result.pointIds)||result.pointIds.length!==expectedIds.length
+        ||result.pointIds.some((id,index)=>id!==expectedIds[index]))throw unknown();
+      return result;
+    },
     async remove(revisionId, revisionRowVersion, point, signal) {
       const result=await request('/api/v1/draft-points',{method:'DELETE',signal,
         headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},

@@ -47,6 +47,10 @@ public:
     virtual ~IEngineeringSetupRepository()=default;
     /// One consistent read; a missing setup is represented by rowVersion=0.
     virtual persistence::DbResult<EngineeringSnapshot> snapshot(QStringView projectId,QStringView revisionId)=0;
+    virtual persistence::DbResult<QJsonObject> publicationImpact(QStringView,QStringView) {
+        return persistence::DbResult<QJsonObject>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("发布影响核对不可用"),QStringLiteral("PUBLICATION_IMPACT_UNAVAILABLE"),false});
+    }
     /// Consistent input/provenance and counts; never loads points, channels or scenes.
     virtual persistence::DbResult<EngineeringInputState> inputState(QStringView projectId,QStringView revisionId)=0;
     virtual persistence::DbResult<ForwardBackupInventory> forwardBackupInventory(QStringView,QStringView,

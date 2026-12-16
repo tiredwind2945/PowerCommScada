@@ -177,35 +177,52 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
             targets=initial;
         }
         auto &set=*targets;
-        const auto row=input["target"].toObject();
-        const auto id=a==Action::TargetRemove?input["targetId"].toString():row["targetId"].toString();
-        if((a==Action::TargetRemove||!id.isEmpty())&&!isControlIdentifier(id))return {422,"CONTROL_TARGETS_INVALID",{}};
-        auto it=std::find_if(set.targets.begin(),set.targets.end(),[&](const auto &t){return t.targetId==id;});
-        const bool existing=it!=set.targets.end();
-        if(!id.isEmpty()&&!existing)return {409,"CONTROL_TARGETS_CHANGED",{}};
-        if(existing){
-            if(!simpleTarget(*it))return {409,"CONTROL_TARGETS_LEGACY_READ_ONLY",{}};
-            if(existsOrLink(routePath)){
-                Store routes(routePath,Project);
-                const auto referenced=routes.openReadOnly()?routes.targetReferenced(id):std::nullopt;
-                if(!referenced||*referenced)return {409,"CONTROL_TARGETS_REFERENCED",{}};
+        const auto operations=a==Action::TargetBatch?input["operations"].toArray():QJsonArray{
+            a==Action::TargetRemove?QJsonObject{{"action","remove"},{"targetId",input["targetId"]}}:
+                QJsonObject{{"action","save"},{"target",input["target"]}}};
+        if(operations.isEmpty()||operations.size()>256)return {422,"CONTROL_TARGETS_INVALID",{}};
+        for(const auto &operation:operations){
+            const auto op=operation.toObject();
+            const auto removing=op["action"]=="remove";
+            auto row=op["target"].toObject();
+            const auto afterId=row.take("afterTargetId").toString();
+            const auto id=removing?op["targetId"].toString():row["targetId"].toString();
+            if((removing||!id.isEmpty())&&!isControlIdentifier(id))return {422,"CONTROL_TARGETS_INVALID",{}};
+            auto it=std::find_if(set.targets.begin(),set.targets.end(),[&](const auto &t){return t.targetId==id;});
+            const bool existing=it!=set.targets.end();
+            if(!id.isEmpty()&&!existing)return {409,"CONTROL_TARGETS_CHANGED",{}};
+            if(existing){
+                if(!simpleTarget(*it))return {409,"CONTROL_TARGETS_LEGACY_READ_ONLY",{}};
+                if(existsOrLink(routePath)){
+                    Store routes(routePath,Project);
+                    const auto referenced=routes.openReadOnly()?routes.targetReferenced(id):std::nullopt;
+                    if(!referenced||*referenced)return {409,"CONTROL_TARGETS_REFERENCED",{}};
+                }
             }
-        }
-        if(a==Action::TargetRemove)set.targets.erase(it);
-        else{
-            const auto target=makeTarget(row,acquisition,set.revisionId,generation,existing?&*it:nullptr);
-            if(!target)return {422,"CONTROL_TARGETS_INVALID",{}};
-            const auto &p=*target->protocolControl;
-            for(const auto &other:set.targets){
-                if(other.targetId==id||!other.protocolControl)continue;
-                const auto &op=*other.protocolControl;
-                if(p.channelId==op.channelId&&p.ioa==op.ioa
-                    &&(target->action==ControlAction::Setpoint)==(other.action==ControlAction::Setpoint)
-                    &&(target->action==other.action||target->equipmentId!=other.equipmentId||target->pointId!=other.pointId))
-                    return {422,"CONTROL_TARGETS_DUPLICATE_ADDRESS",{}};
+            if(removing)set.targets.erase(it);
+            else{
+                const auto target=makeTarget(row,acquisition,set.revisionId,generation,existing?&*it:nullptr);
+                if(!target)return {422,"CONTROL_TARGETS_INVALID",{}};
+                const auto &p=*target->protocolControl;
+                for(const auto &other:set.targets){
+                    if(other.targetId==id||!other.protocolControl)continue;
+                    const auto &op=*other.protocolControl;
+                    if(p.channelId==op.channelId&&p.ioa==op.ioa
+                        &&(target->action==ControlAction::Setpoint)==(other.action==ControlAction::Setpoint)
+                        &&(target->action==other.action||target->equipmentId!=other.equipmentId||target->pointId!=other.pointId))
+                        return {422,"CONTROL_TARGETS_DUPLICATE_ADDRESS",{}};
+                }
+                if(!afterId.isEmpty()){
+                    if(existing||!isControlIdentifier(afterId))return {422,"CONTROL_TARGETS_INVALID",{}};
+                    const auto after=std::find_if(set.targets.begin(),set.targets.end(),[&](const auto &t){return t.targetId==afterId;});
+                    if(after==set.targets.end()||!after->protocolControl||after->protocolControl->channelId!=p.channelId
+                        ||(after->action==ControlAction::Setpoint)!=(target->action==ControlAction::Setpoint))
+                        return {409,"CONTROL_TARGETS_CHANGED",{}};
+                    set.targets.insert(after+1,*target);
+                }else if(existing)*it=*target;else set.targets.push_back(*target);
+                if(target->operation)set.schemaVersion=2;
             }
-            if(existing)*it=*target;else set.targets.push_back(*target);
-            if(target->operation)set.schemaVersion=2;
+            if(set.targets.size()>256)return {422,"CONTROL_TARGETS_INVALID",{}};
         }
         if(set.rowVersion==std::numeric_limits<quint64>::max()||set.targets.size()>256)return {422,"CONTROL_TARGETS_INVALID",{}};
         ++set.rowVersion;
@@ -218,16 +235,37 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
             ||file.write(json)!=json.size()||!file.commit())return {503,"CONTROL_TARGETS_UNAVAILABLE",{}};
         bytes=json;
     }
+    // Stale catalogs remain non-operable. Read their point references for impact
+    // review only, never use this fallback to authorize a write or bind a route.
+    QJsonArray review;
+    if(targets||!absent){
+        const auto envelope=QJsonDocument::fromJson(bytes).object();
+        ControlTargetSet historical;
+        if(decodeControlTargetSet(QJsonDocument(envelope["targets"].toObject()).toJson(QJsonDocument::Compact),&historical)
+            &&historical.projectId==Project&&historical.targets.size()<=256){
+            for(const auto &t:historical.targets)if(t.protocolControl){
+                QJsonObject row{{"pointId",t.pointId},{"channelId",t.protocolControl->channelId},{"ioa",t.protocolControl->ioa},
+                    {"action",controlActionName(t.action)}};
+                if(t.feedback)row["feedbackPointId"]=t.feedback->pointId;
+                review.append(row);
+            }
+        }
+    }
+    QHash<QString,QString> names;
+    for(const auto &value:acquisition["points"].toArray()){
+        const auto point=value.toObject();names.insert(point["id"].toString(),point["name"].toString());
+    }
     QJsonArray rows;
     if(targets)for(const auto &t:targets->targets){
         const auto &p=*t.protocolControl;
         QJsonObject row{{"targetId",t.targetId},{"equipmentId",t.equipmentId},{"pointId",t.pointId},
             {"channelId",p.channelId},{"ca",p.commonAddress},{"ioa",p.ioa},{"action",controlActionName(t.action)},
-            {"editable",simpleTarget(t)}};
+            {"editable",simpleTarget(t)},{"pointName",names.value(t.pointId)}};
         if(t.operation){
             row["unit"]=t.operation->unit;row["step"]=t.operation->step;row["minimum"]=t.minimum;row["maximum"]=t.maximum;
             if(t.feedback){
                 row["feedbackPointId"]=t.feedback->pointId;
+                row["feedbackPointName"]=names.value(t.feedback->pointId);
                 row["tolerance"]=t.feedback->predicate?t.feedback->predicate->maximum:QString{};
             }
         }
@@ -235,7 +273,7 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
     }
     return {200,"OK",{{"schemaVersion",1},{"available",available},{"stale",!absent&&!available},
         {"acquisitionGeneration",QString::number(generation)},{"acquisitionSha256",QString::fromLatin1(sha)},
-        {"catalogSha256",digestString(bytes)},{"targets",rows}}};
+        {"catalogSha256",digestString(bytes)},{"targets",rows},{"reviewReferences",review}}};
 }
 QJsonObject base(){
     return {{"schemaVersion",1},{"project",Project},{"active",false},{"available",false},
@@ -261,7 +299,7 @@ LocalForwardControlConfig::LocalForwardControlConfig(QString dir):d(std::make_un
 LocalForwardControlConfig::~LocalForwardControlConfig()=default;
 Result LocalForwardControlConfig::run(Action a,const QJsonObject &input,qint64 acquisitionGeneration,
     QByteArrayView acquisitionDigest,const QJsonObject &acquisition,const QString &actor,const std::function<bool()> &commit){
-    if(a==Action::TargetRead||a==Action::TargetSave||a==Action::TargetRemove)
+    if(a==Action::TargetRead||a==Action::TargetSave||a==Action::TargetRemove||a==Action::TargetBatch)
         return targetConfiguration(a,input,d->dir,acquisitionGeneration,acquisitionDigest,acquisition,commit);
     const auto targets=decodeTargets(readPrivateCatalog(QDir(d->dir).filePath("control-target-catalog.json")),
         acquisitionGeneration,acquisitionDigest,acquisition);
@@ -331,7 +369,7 @@ Result LocalForwardControlConfig::run(Action a,const QJsonObject &input,qint64 a
         const auto exported=d->store->exportPublished(*targets);
         return exported?Result{200,"OK",QJsonDocument::fromJson(*exported).object()}:error(Store::Status::Conflict);
     }
-    if(a!=Action::Read){
+    if(a!=Action::Read&&a!=Action::RetryApply){
         const auto generation=input["expectedGeneration"].toString().toLongLong();
         const auto digest=input["draftSha256"].toString().toLatin1();
         const auto authorized=[&](QStringView,const auto &,const auto &){return commit&&commit();};
@@ -353,13 +391,20 @@ Result LocalForwardControlConfig::run(Action a,const QJsonObject &input,qint64 a
     }
     const auto current=d->store->read(*targets);
     if(current.status!=Store::Status::Ok)return error(current.status);
+    if(a==Action::RetryApply&&(!current.local104OnActivation||
+        input["expectedGeneration"].toString()!=QString::number(current.generation)))
+        return error(Store::Status::Conflict);
     auto body=base();body["available"]=true;body["generation"]=QString::number(current.generation);
     body["targetRevision"]=targets->revisionId;body["draftSha256"]=QString::fromLatin1(current.draftSha256);
     body["published"]=Store::encodeRows(current.published);
     if(current.draft)body["draft"]=Store::encodeRows(*current.draft);
+    QHash<QString,QString> pointNames;
+    for(const auto &value:acquisition["points"].toArray()){
+        const auto point=value.toObject();pointNames.insert(point["id"].toString(),point["name"].toString());
+    }
     QJsonArray options;
     for(const auto &t:targets->targets)options.append(QJsonObject{{"targetId",t.targetId},{"equipmentId",t.equipmentId},
-        {"pointId",t.pointId},{"action",controlActionName(t.action)},{"revision",t.configRevision},
+        {"pointId",t.pointId},{"pointName",pointNames.value(t.pointId)},{"action",controlActionName(t.action)},{"revision",t.configRevision},
         {"sourceGeneration",t.sourceGeneration},{"unit",t.operation?t.operation->unit:QString()}});
     body["targets"]=options;
     return {200,"OK",body};

@@ -91,6 +91,14 @@ struct DraftPointCreateRequest
     bool shiftGeneratedAddresses = false;
 };
 
+struct DraftPointPasteRequest
+{
+    QString projectId, revisionId, referencePointId;
+    quint64 expectedRevisionRowVersion = 0;
+    quint64 expectedReferenceRowVersion = 0;
+    QVector<LogicalPoint> points;
+};
+
 struct DraftPointDeleteRequest
 {
     QString projectId, revisionId, pointId;
@@ -157,6 +165,9 @@ public:
         const DraftPointCreateRequest &request) = 0;
     virtual persistence::DbResult<LogicalPoint> updatePoint(
         const DraftPointCreateRequest &request) = 0;
+    virtual persistence::DbResult<quint64> pastePoints(const DraftPointPasteRequest &, const std::function<bool()> &)
+    { return persistence::DbResult<quint64>::failure({persistence::DbErrorCode::Unavailable,
+        QStringLiteral("粘贴点位不可用"), QStringLiteral("DRAFT_POINT_PASTE_UNAVAILABLE"), false}); }
     virtual persistence::DbResult<quint64> deletePoint(const DraftPointDeleteRequest &, const std::function<bool()> &)
     { return persistence::DbResult<quint64>::failure({persistence::DbErrorCode::Unavailable,
         QStringLiteral("点位删除不可用"), QStringLiteral("DRAFT_POINT_DELETE_UNAVAILABLE"), false}); }
@@ -236,6 +247,8 @@ public:
     DraftArtifactSubmission<LogicalPoint> submitCreatePoint(
         DraftPointCreateRequest request, identity::CurrentSessionResult session,
         bool update = false);
+    DraftArtifactSubmission<quint64> submitPastePoints(
+        DraftPointPasteRequest request, identity::CurrentSessionResult session);
     DraftArtifactSubmission<quint64> submitDeletePoint(
         DraftPointDeleteRequest request, identity::CurrentSessionResult session);
     DraftArtifactSubmission<DraftPointPage> submitListPoints(

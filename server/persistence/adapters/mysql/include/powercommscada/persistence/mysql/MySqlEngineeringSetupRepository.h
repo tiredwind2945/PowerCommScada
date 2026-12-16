@@ -8,6 +8,7 @@ class MySqlEngineeringSetupRepository final:public project::IEngineeringSetupRep
 public:
     static DbResult<std::unique_ptr<MySqlEngineeringSetupRepository>> connect(const MySqlProbeConfig &,QStringView password);
     ~MySqlEngineeringSetupRepository() override;
+    DbResult<QJsonObject> publicationImpact(QStringView,QStringView) override;
     DbResult<project::EngineeringSnapshot> snapshot(QStringView,QStringView) override;
     // Internal candidate only; does not establish full configuration coverage.
     DbResult<project::ForwardBackupInventory> forwardBackupInventory(QStringView,QStringView,

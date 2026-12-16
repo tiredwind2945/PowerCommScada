@@ -220,7 +220,26 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
             if (validated) { m_candidate = std::move(*candidate); ok = true; code = "OK"; }
             else code = "MODEL_INVALID";
         }
+    } else if (type=="reloadControl"&&fields(message,{"generation","configSha256","routeGeneration"})){
+        const auto routeGeneration=generation(message.value("routeGeneration"));
+        if(!m_controlReloadHook)code="CONTROL_RELOAD_UNSUPPORTED";
+        else if(!routeGeneration||!m_runtime||state()!="running"||
+            generation(message.value("generation"))!=m_activeGeneration||
+            message.value("configSha256").toString()!=m_activeHash)code="CONTROL_RELOAD_CONFLICT";
+        else if(routeGeneration==m_appliedControlGeneration){
+            code=m_controlApplyCode;
+            ok=true;
+        }else{
+            m_appliedControlGeneration=0;
+            try{
+                code=m_controlReloadHook(m_runtime->runtime(),m_activeGeneration,m_activeHash.toLatin1(),
+                    routeGeneration,m_activationOwner);
+                ok=code=="OK"||code=="CONTROL_DISABLED";
+                if(ok){m_appliedControlGeneration=routeGeneration;m_controlApplyCode=code;}
+            }catch(...){code="CONTROL_RELOAD_REJECTED";}
+        }
     } else if (type == "stop" && fields(message,{})) {
+        m_appliedControlGeneration=0;
         m_activationOwner.reset();
         if (!m_runtime) ok = true;
         else ok = bool(m_runtime->stop());
@@ -231,6 +250,7 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
         if (m_candidate && gen == m_candidate->generation && message.value("configSha256").toString().toLatin1() == m_candidate->configurationSha256
             && state() == "stopped") {
             m_activationOwner.reset();
+            m_appliedControlGeneration=0;
             // Local channels must not wait for another device's interrogation.
             auto next = std::make_unique<ForwardRuntimeHost>(false); const auto loaded = next->load(m_candidate->model);
             if (loaded) {
@@ -264,6 +284,7 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
                         QTimer::singleShot(0,this,[this,current,gen] {
                             if (m_runtime.get()==current && m_activeGeneration==gen && m_outputFailure) {
                                 m_activationOwner.reset();
+                                m_appliedControlGeneration=0;
                                 (void)current->stop();
                             }
                         });

@@ -199,6 +199,7 @@ void EngineeringHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_
 qsizetype EngineeringHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return m_inFlight;}
 quint64 EngineeringHttpApi::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
 QFuture<transport::HttpResponse> EngineeringHttpApi::setup(const transport::HttpRequest &r){return handle(r,Mode::Setup);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::publicationImpact(const transport::HttpRequest &r){return handle(r,Mode::PublicationImpact);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::publishedPage(const transport::HttpRequest &r){return handle(r,Mode::PublishedPage);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::initialize(const transport::HttpRequest &r){return handle(r,Mode::Initialize);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::save(const transport::HttpRequest &r){return handle(r,Mode::Save);}
@@ -310,7 +311,14 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             const bool backupRead=mode==Mode::ForwardBackup,backupWrite=mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport;
             auto authorization=current();
             if(!validSession(authorization)){if(authorization.outcome==identity::CurrentSessionOutcome::InvalidSession){auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return r;}return unavailableResponse(context,false);}
-            if(!allowed(authorization,projectId,change,download,mode==Mode::PublishedPage,backupRead,backupWrite))return denied(context);
+            const auto impactAllowed=[&](const identity::CurrentSessionResult &session){
+                if(!validSession(session))return false;
+                identity::ResourceContext resource;resource.projectId=projectId;
+                return identity::AuthorizationEvaluator{}.allows(session.success->user.userId,session.success->authorization.bindings,
+                    QStringLiteral("project.publish"),resource,session.evaluatedAtUtc);
+            };
+            if(mode==Mode::PublicationImpact?!impactAllowed(authorization):
+                !allowed(authorization,projectId,change,download,mode==Mode::PublishedPage,backupRead,backupWrite))return denied(context);
             auto invalid=[&](QString message=QStringLiteral("工程请求字段或版本无效")){return publicError(context,400,"ENGINEERING_REQUEST_INVALID",message);};
             if(mode==Mode::ForwardBackup||mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport){
                 if (fixedBusiness != (auxiliaryBackup ? "auxiliary" : "forward"))
@@ -609,6 +617,20 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             }
             auto backend=m_backend?m_backend():nullptr;if(!backend||deadline.hasExpired())return unavailableResponse(context,false);
             auto final=[&](transport::HttpResponse response){disableCaching(&response);return response;};
+            if(mode==Mode::PublicationImpact){
+                auto report=backend->publicationImpact(projectId,query.value("revisionId"));
+                if(!report){
+                    if(report.error().code==persistence::DbErrorCode::Internal||report.error().code==persistence::DbErrorCode::Unavailable){
+                        qCWarning(engineeringLog)<<"publication impact unavailable"<<report.error().diagnosticCode;
+                        return publicError(context,503,"PUBLICATION_IMPACT_UNAVAILABLE",QStringLiteral("发布影响核对暂不可用，本次未发布。"));
+                    }
+                    return storage(context,report.error());
+                }
+                const auto latest=current();
+                if(!impactAllowed(latest)
+                    ||latest.success->user.userId!=authorization.success->user.userId)return denied(context);
+                return final(transport::HttpResponse::json(report.value()));
+            }
             if(mode==Mode::Operation){auto found=backend->operation(projectId,query.value("operationId"));if(!found)return storage(context,found.error());if(!found.value())return publicError(context,404,"ENGINEERING_OPERATION_NOT_FOUND",QStringLiteral("操作尚无已提交凭证"));
                 if(!validateEngineeringOperationRecord(*found.value())||found.value()->projectId!=projectId||found.value()->operationId!=query.value("operationId"))return unavailableResponse(context,false);
                 if((found.value()->action=="forwardImport" || (fixedBusiness=="auxiliary" && found.value()->action=="initialize" && found.value()->revisionId==found.value()->operationId))&&!allowed(authorization,projectId,true,false,false,false,true))return denied(context);

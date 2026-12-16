@@ -202,10 +202,10 @@ function dismissOverviewLocation(){
 function runtimeReviewTools(){return `<details class="cfg-runtime-tools"><summary class="button">${icon('list')}运维作业</summary><div class="cfg-runtime-tools-menu"><button data-review-route="inspectionPlans">${icon('list')}巡检管理</button><button data-review-route="reportPlans">${icon('chart')}报表中心</button><button data-review-route="accessGrants">${icon('door')}通行管理</button></div></details>`;}
 function pendingControlButton(){const count=pendingCount();return `<button class="button v2-pending-trigger ${count?'has-pending':''}" data-pending-open aria-label="待核查操作 ${count} 项">${icon('list')}待核查 <b>${count}</b></button>`;}
 let backendMenuTooltipDismissed=false;
-function backendMenuButton(className='button',disabled=false){
+function backendMenuButton(className='button',disabled=false,{action='scenarios',label='后台菜单'}={}){
  return `<span class="aux-backend-menu-trigger" ${backendMenuTooltipDismissed?'data-tooltip-dismissed':''}>
-  <button type="button" class="${className}" data-action="scenarios" aria-label="后台菜单" aria-haspopup="dialog" aria-describedby="aux-backend-menu-tooltip" ${disabled?'disabled':''}>${icon('list')}</button>
-  <span id="aux-backend-menu-tooltip" role="tooltip" class="aux-backend-menu-tooltip">后台菜单</span>
+  <button type="button" class="${className}" data-action="${action}" aria-label="${label}" aria-haspopup="dialog" aria-describedby="aux-backend-menu-tooltip" ${disabled?'disabled':''}>${icon('list')}</button>
+  <span id="aux-backend-menu-tooltip" role="tooltip" class="aux-backend-menu-tooltip">${label}</span>
  </span>`;
 }
 function enableBackendMenuTooltip(event){
@@ -232,15 +232,14 @@ function homeClock(){return new Intl.DateTimeFormat('sv-SE',{year:'numeric',mont
 function renderHomeHeader(){
  const overview=state.view==='overview';
  const title=overview?(snapshot.projectName||site().name):MODULES[state.view]?.label||'辅控运行监控';
- const combinedMenu=overview&&!snapshot.preview,hasMonitorMenu=homeMenuGroups().length>0;
+ const preview=!!snapshot.preview;
+ const canOpenMenu=!production||homeMenuGroups().length>0||(!preview&&!!options.onOpenOpsView);
  return `<header class="aux-home-masthead">
   <time data-home-clock aria-label="本机时间">${homeClock()}</time>
   <h1 title="${esc(title)}">${esc(title)}</h1>
   <div class="aux-home-header-end">
-   ${combinedMenu&&(options.onOpenOpsView||hasMonitorMenu)?backendMenuButton('button aux-home-icon-button'):''}
-   ${!combinedMenu&&hasMonitorMenu?`<button type="button" class="button aux-home-icon-button" data-action="home-menu" aria-label="监控设置" title="设置">${icon('gear')}</button>`:''}
+   ${backendMenuButton('button aux-home-icon-button',!canOpenMenu,preview?{action:'home-menu',label:'监控设置'}:undefined)}
    <button type="button" class="button aux-home-icon-button appearance-trigger" data-action="appearance" aria-label="外观设置" aria-haspopup="dialog" title="外观设置">${icon('palette')}</button>
-   ${overview?'':`<button type="button" class="button aux-home-icon-button" data-action="refresh" aria-label="刷新监控数据" title="刷新">${icon('refresh')}</button>`}
    <button class="button aux-home-icon-button presentation-trigger" data-action="enter-presentation" aria-label="${state.presentation?'退出全屏':'全屏展示'}" aria-pressed="${state.presentation}" title="${state.presentation?'退出全屏':'全屏展示'}">${icon('expand')}<span class="presentation-trigger-label">${state.presentation?'退出全屏':'全屏'}</span></button>
   </div>
  </header>`;
@@ -249,7 +248,6 @@ function homeMenuGroups(){
  const groups=[
   {id:'operations',label:'运行',items:[
    {action:'project-picker',label:'工程与站点',symbol:'home',available:options.hasProjectPicker||Object.keys(SITES).length>1},
-   {action:'scenarios',label:'后台菜单',symbol:'list',available:!snapshot.preview&&state.view!=='overview'&&options.onOpenOpsView},
   ]},
   {id:'settings',label:'配置与账户',items:[
    {action:'config',label:'工程配置',symbol:'gear',available:options.onOpenEngineering},
@@ -502,7 +500,7 @@ function plan(ds,floor,editable=false){
  }).join('')}</div>`;
 }
 function legend(){return `<div class="map-legend"><span><span class="dot"></span>${production?'数据可用':'正常'}</span><span><span class="dot red"></span>告警</span><span><span class="dot amber"></span>异常</span><span><span class="dot gray"></span>数据未知</span></div>`;}
-function moduleToolbar(){if(production)return productionToolbar();return `<div class="toolbar"><div class="tabs"><button class="${state.mode==='cards'?'active':''}" data-mode="cards">${icon('list')}设备列表</button><button class="${state.mode==='map'?'active':''}" data-mode="map">${icon('pin')}位置视图</button></div>${state.mode==='cards'?`<select class="filter-select" aria-label="筛选区域" data-change="region"><option value="all">全部区域</option>${[...new Set(currentDevices(state.view).map(d=>d.room))].map(r=>`<option value="${esc(r)}" ${state.region===r?'selected':''}>${esc(r)}</option>`).join('')}</select>`:''}<label class="check-label"><input type="checkbox" data-change="abnormal" ${state.abnormal?'checked':''}>只看异常与未知</label><div class="toolbar-right"><span class="small muted">${currentDevices(state.view).length} 台已配置设备</span>${state.mode==='map'?button('调整位置','placement','edit'):''}</div></div>`;}
+function moduleToolbar(){if(production)return productionToolbar();return `<div class="toolbar"><div class="tabs"><button class="${state.mode==='cards'?'active':''}" data-mode="cards">${icon('list')}设备列表</button><button class="${state.mode==='map'?'active':''}" data-mode="map">${icon('pin')}位置视图</button></div>${state.mode==='cards'?`<select class="filter-select" aria-label="筛选区域" data-change="region"><option value="all">全部区域</option>${[...new Set(currentDevices(state.view).map(d=>d.room))].map(r=>`<option value="${esc(r)}" ${state.region===r?'selected':''}>${esc(r)}</option>`).join('')}</select>`:''}<label class="check-label"><input type="checkbox" data-change="abnormal" ${state.abnormal?'checked':''}>只看异常与未知</label><div class="toolbar-right"><span class="small muted">${currentDevices(state.view).length} 台已配置设备</span>${state.mode==='map'?button('调整位置','placement','edit'):''}${button('刷新','refresh','refresh')}</div></div>`;}
 function filteredDevices(){return currentDevices(state.view).filter(d=>(state.region==='all'||d.room===state.region||state.view==='environment'&&d.locationContext?.key===state.region)&&(!state.abnormal||effectiveStatus(d)!=='normal'));}
 function selectedDeviceSummary(d){if(production)return productionSelected(d);if(!d)return `<section class="panel map-selected-panel"><div class="panel-head"><h2>设备摘要</h2></div><div class="selected-device-body empty">本层没有符合筛选条件的设备</div></section>`;const unknown=effectiveStatus(d)==='offline';return `<section class="panel map-selected-panel"><div class="panel-head"><h2>所选设备</h2>${statusBadge(d)}</div><div class="selected-device-body"><strong class="selected-device-title">${esc(deviceDisplayName(d))}</strong><div class="selected-device-location">${production?esc(d.room):`控制楼 / ${production?esc(d.room):`${d.floor}F / ${esc(d.room)}`} `}  · ${deviceCode(d)}${d.placed===false?' · 未放置':''}</div><div class="selected-device-signal">${unknown?`<span class="reading-label">末次读数</span>`:''}<strong>${esc(deviceReadingText(d))}</strong></div><div class="selected-device-quality"><span class="dot ${unknown?'gray':''}"></span>${esc(currentQuality(d).label)}${unknown?'，当前业务状态未知':''}</div><div class="selected-device-time">${unknown?'末次源时间':'源时间'} ${sourceClock(d)}</div><div class="incident-selected-actions"><button class="button" data-device="${d.id}">${icon('eye')}查看设备详情</button>${incidentForDevice(currentAlarms().filter(alarm=>alarm.state==='active'||!alarm.ack),d.id)?`<button class="button primary" data-incident-device="${esc(d.id)}">判断与处理</button>`:''}</div></div></section>`;}
 function mapPanel(){if(production)return productionMap();const ds=filteredDevices().filter(d=>d.floor===state.floor),all=currentDevices(state.view).filter(d=>d.floor===state.floor);if(!ds.some(d=>d.id===state.selected))state.selected=(ds.find(d=>effectiveStatus(d)==='danger')||ds.find(d=>effectiveStatus(d)!=='normal')||ds[0])?.id||null;const selected=ds.find(d=>d.id===state.selected);return `<div class="map-layout"><section class="panel map-canvas-panel"><div class="panel-head"><div class="floor-tabs"><button class="${state.floor===1?'active':''}" data-floor="1">控制楼 · 一层</button><button class="${state.floor===2?'active':''}" data-floor="2">控制楼 · 二层</button></div><div class="map-controls"><span class="badge blue">${state.floor===1?'F1':'F2'}</span>${button('适应画面','fit','expand')}</div></div><div class="map-body"><div class="plan-top-note"><span>同区域温湿度聚合显示 · 点击标记或清单查看单设备</span><span>示意布局</span></div>${plan(ds,state.floor)}${legend()}</div><div class="map-summary"><span><b>${all.filter(d=>d.placed!==false).length} / ${all.length}</b>已放置 / 本层设备</span><span><b>${all.filter(d=>['danger','warning'].includes(effectiveStatus(d))).length}</b>异常</span><span><b>${all.filter(d=>effectiveStatus(d)==='offline').length}</b>数据未知</span></div></section><aside class="map-sidebar"><section class="panel map-device-panel"><div class="panel-head"><h2>本层设备</h2><span class="small muted">${ds.length} 台</span></div><div class="device-side-list">${ds.map(d=>`<button class="device-side-item ${state.selected===d.id?'selected':''}" data-select-device="${d.id}" aria-pressed="${state.selected===d.id}"><span class="device-code">${deviceCode(d)}</span><span><strong>${esc(deviceDisplayName(d))}</strong><small>${d.placed===false?'未放置 · ':''}${esc(d.room)} · ${effectiveStatus(d)==='offline'?'末次值：'+esc(deviceReadingText(d)):esc(deviceReadingText(d))}</small></span>${statusBadge(d)}</button>`).join('')||'<div class="empty">本层没有符合条件的设备</div>'}</div></section>${selectedDeviceSummary(selected)}${['fire','security'].includes(state.view)?moduleEventsPanel():''}</aside></div>`;}
@@ -1483,7 +1481,7 @@ function productionToolbar(){
     ${map?'':productionDeviceFilters(devices)}
     <label class="check-label"><input type="checkbox" data-change="abnormal" ${state.abnormal?'checked':''}>只看异常与未知</label>
     ${map?'':productionDeviceSearch()}
-    ${map?`<div class="toolbar-right"><span class="small muted">${devices.length} 台已配置设备</span>${options.onOpenEngineering?button('调整位置','placement','edit'):''}</div>`:''}
+    <div class="toolbar-right">${map?`<span class="small muted">${devices.length} 台已配置设备</span>${options.onOpenEngineering?button('调整位置','placement','edit'):''}`:''}${button('刷新','refresh','refresh')}</div>
   </div>`;
 }
 function mapDirectoryHeader(focused,overview,count){
@@ -1617,7 +1615,7 @@ function openRuntimeTools(){
   {view:'alarms',label:'告警',symbol:'alarm'},
   {view:'reports',label:'运行报表',symbol:'list'},
  ]:[];
- if(state.view==='overview')actions.push(...homeMenuGroups().flatMap(group=>group.items));
+ actions.push(...homeMenuGroups().flatMap(group=>group.items));
  if(!actions.length)return;
  modal('后台菜单',`<div class="aux-runtime-tools">${actions.map(({view,action,label,symbol})=>`<button type="button" class="aux-runtime-tool" ${view?`data-ops-view="${view}"`:`data-action="${action}"`}>
   <span class="aux-runtime-tool-icon" aria-hidden="true">${icon(symbol)}</span>

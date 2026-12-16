@@ -296,6 +296,13 @@ public:
             request.expectedRevisionRowVersion, request.expectedPointRowVersion);
     }
 
+    persistence::DbResult<quint64> pastePoints(
+        const project::DraftPointPasteRequest &request, const std::function<bool()> &authorize) override
+    {
+        return m_points->pasteInDraft(request.points, request.expectedRevisionRowVersion,
+            request.referencePointId, request.expectedReferenceRowVersion, authorize);
+    }
+
     persistence::DbResult<quint64> deletePoint(
         const project::DraftPointDeleteRequest &request, const std::function<bool()> &authorize) override
     {

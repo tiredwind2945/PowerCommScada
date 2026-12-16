@@ -3,10 +3,11 @@ import {validPointFileCheck} from './point-file-check.mjs';
 import {createLocalForwardClient,LocalForwardError} from './local-forward-client.mjs';
 import {localChannelsForEngineering} from './local-forward-projection.mjs';
 import {emptySetup} from './setup-client.mjs';
+import {reviewLocalPublication} from './local-publication-review.mjs';
 
 // Bridges the existing acquisition editor to the local configuration contract.
 // Server drafts retain source baselines and the common planner owns merging.
-export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=>true,onRecovery=()=>{}}={}) {
+export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=>true,onRecovery=()=>{},reviewApply=false}={}) {
   const local=createLocalForwardClient({csrfToken,fetchImpl,isCurrent,onRecovery});
   let snapshot=null,resumedCandidate=null,resumedDraft=null;
   async function read() {
@@ -60,6 +61,8 @@ export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=
         candidate=parsed.configuration;
       }
     }
+    if(reviewApply)await reviewLocalPublication(full.configuration,candidate);
+    if(!isCurrent())throw new DOMException('已离开编辑页。','AbortError');
     const saved=await local.saveDraft(candidate,snapshot.generation,{replacesDraft:resumedDraft});resumedDraft=null;resumedCandidate=null;return saved;
   }
   // Compatibility callers still get one action, through the same draft model.

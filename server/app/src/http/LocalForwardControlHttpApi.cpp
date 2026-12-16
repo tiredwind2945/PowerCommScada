@@ -13,7 +13,7 @@ constexpr qsizetype MaximumRequest=132*1024;
 QStringView permission(Action action){
     switch(action){
     case Action::TargetRead:case Action::Read:return u"forward.control.routes.read";
-    case Action::Publish:return u"forward.control.routes.publish";
+    case Action::Publish:case Action::RetryApply:return u"forward.control.routes.publish";
     case Action::Backup:return u"forward.control.routes.export";
     case Action::JournalBackup:return u"forward.control.journal.export";
     case Action::JournalPreview:case Action::JournalRecover:return u"forward.control.journal.recover";
@@ -35,7 +35,7 @@ bool authorized(const identity::CurrentSessionResult &result,QStringView action)
     return false;
 }
 bool targetAction(Action action){
-    return action==Action::TargetRead||action==Action::TargetSave||action==Action::TargetRemove;
+    return action==Action::TargetRead||action==Action::TargetSave||action==Action::TargetRemove||action==Action::TargetBatch;
 }
 bool targetAuthorized(const identity::CurrentSessionResult &session,Action action){
     if(!authorized(session,permission(action)))return false;
@@ -43,17 +43,33 @@ bool targetAuthorized(const identity::CurrentSessionResult &session,Action actio
 }
 bool validInput(const QJsonObject &o,Action action){
     static const QRegularExpression recoveryHash(QStringLiteral("\\A[0-9a-f]{64}\\z"));
-    if(action==Action::TargetSave||action==Action::TargetRemove){
+    if(targetAction(action)&&action!=Action::TargetRead){
         const auto digest=o["expectedCatalogSha256"].toString();
         const bool core=o.size()==4&&o["schemaVersion"]==1&&recoveryHash.match(o["acquisitionSha256"].toString()).hasMatch()
             &&o["expectedCatalogSha256"].isString()&&(digest.isEmpty()||recoveryHash.match(digest).hasMatch());
-        return core&&(action==Action::TargetSave?o["target"].isObject():o["targetId"].isString());
+        if(!core)return false;
+        if(action==Action::TargetBatch){
+            const auto ops=o["operations"].toArray();
+            if(ops.isEmpty()||ops.size()>256)return false;
+            for(const auto &value:ops){
+                const auto op=value.toObject();
+                if(op.size()!=2||!((op["action"]=="save"&&op["target"].isObject())
+                    ||(op["action"]=="remove"&&op["targetId"].isString())))return false;
+            }
+            return true;
+        }
+        return action==Action::TargetSave?o["target"].isObject():o["targetId"].isString();
     }
     if(action==Action::JournalPreview||action==Action::JournalRecover){
         const bool merge=action==Action::JournalRecover;
         return o.size()==(merge?4:2)&&o["schemaVersion"]==1&&o["archive"].isObject()
             &&(!merge||(o["confirmation"]==QStringLiteral("仅恢复历史")
                 &&recoveryHash.match(o["expectedSha256"].toString()).hasMatch()));
+    }
+    if(action==Action::RetryApply){
+        const auto text=o["expectedGeneration"].toString();
+        bool ok=false;const auto generation=text.toLongLong(&ok);
+        return o.size()==2&&o["schemaVersion"]==1&&ok&&generation>0&&QString::number(generation)==text;
     }
     const bool stage=action==Action::Stage,import=action==Action::Import;
     const bool policy=action==Action::Publish&&o.contains("activationPolicy");

@@ -19,6 +19,9 @@ public:
     using ActivationHook=std::function<std::unique_ptr<QObject>(
         PowerComm::App::ProjectRuntime &,qint64,const QByteArray &)>;
     void setActivationHook(ActivationHook hook) { m_activationHook=std::move(hook); }
+    using ControlReloadHook=std::function<QString(PowerComm::App::ProjectRuntime &,qint64,
+        const QByteArray &,qint64,std::unique_ptr<QObject> &)>;
+    void setControlReloadHook(ControlReloadHook hook){m_controlReloadHook=std::move(hook);}
     bool listen(const QString &path, QString *error);
     void shutdown();
 private:
@@ -30,10 +33,13 @@ private:
     std::unique_ptr<ForwardRuntimeHost> m_runtime;
     std::unique_ptr<QObject> m_activationOwner;
     ActivationHook m_activationHook;
+    ControlReloadHook m_controlReloadHook;
     QTimer m_transferDeadline;
     QElapsedTimer m_transferElapsed;
     QString m_instanceId, m_activeHash, m_lastError;
     qint64 m_activeGeneration = 0;
+    qint64 m_appliedControlGeneration = 0;
+    QString m_controlApplyCode;
     bool m_outputFailure = false;
     Scada::ManagedPointSource m_pointSource;
     LocalPointJournal m_journal;

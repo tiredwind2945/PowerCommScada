@@ -1,3 +1,4 @@
+import {CancelMaintenanceDialog} from '../../features/points/CancelMaintenanceDialog.jsx';
 import {PointFileReview} from '../../features/project/PointFileReview.jsx';
 import {fileReviewSignature} from '../../features/project/point-file-review.mjs';
 import {StationInformationEditor} from '../../features/project/StationInformation.jsx';
@@ -14,6 +15,8 @@ import {createPortal} from 'react-dom';
 import {FileText,PencilSimple,GearSix,ArrowClockwise} from '@phosphor-icons/react';
 import {IconButton} from '../../shared/ui/Tooltip.jsx';
 import {createSetupClient,emptySetup,newSource,readSetupFile,setupInputLimits,validateSetupFiles} from './../../features/project/setup-client.mjs';
+import {applyLocalControlPointStage} from '../../features/points/local-control-point-stage.mjs';
+import {publishLocalPointStage} from '../../features/points/local-client.mjs';
 import {createLocalForwardSetupClient} from '../../features/project/local-forward-setup-client.mjs';
 import {choosePointTableFile,readLocalPointTable,readDraftAcquisitionPointTable,writePointTable} from '../../features/project/local-point-table-export.mjs';
 import {createScadaPointClient} from '../../features/points/scada-client.mjs';
@@ -165,6 +168,17 @@ export function ProjectSetup({context}) {
   const [auxiliaryPage,setAuxiliaryPage]=useState(false),[auxiliaryPending,setAuxiliaryPending]=useState(false);
   const [pointPage,setPointPage]=useState(false),[pointEditing,setPointEditing]=useState(false),[pointChannel,setPointChannel]=useState('');
   const [pointKind,setPointKind]=useState('signal');
+  const [pointStageDirty,setPointStageDirty]=useState(false),[pointStageVersion,refreshPointStage]=useState(0);
+  const [discardLocal,setDiscardLocal]=useState(false);
+  const preservePointPageOnExit=useRef(false);
+  const pointStage=useRef({candidate:null,original:null,onChange:setPointStageDirty});
+  const [controlPointDirty,setControlPointDirty]=useState(false);
+  const controlPointStage=useRef({catalog:null,operations:[],onChange:()=>setControlPointDirty(!!controlPointStage.current.operations.length)});
+  function clearControlPointStage(){controlPointStage.current.catalog=null;controlPointStage.current.operations=[];setControlPointDirty(false);refreshPointStage(v=>v+1);}
+
+  function clearPointStage(){pointStage.current.candidate=null;pointStage.current.original=null;setPointStageDirty(false);refreshPointStage(v=>v+1);}
+  const localEditing=context.localForward&&!context.localReadOnly;
+
   const [publishedChannels,setPublishedChannels]=useState(null),[publishedChannelRetry,retryPublishedChannels]=useState(0);
   const resumeSetupSection=useRef('');
   const publishedRevision=sharedAcquisition&&context.visible&&!context.backupOnly&&!context.revisionId?context.project?.activeRevisionId:'';
@@ -179,11 +193,12 @@ export function ProjectSetup({context}) {
   const setupRead=useRef(null);
   callbacks.current=context;snapshot.current=loaded;inputRef.current=input;
   useEffect(()=>()=>{current.current=false;serial.current++;setupRead.current?.abort();},[]);
-  const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(current.current)setMessage('正在核对本次保存结果，请稍候…');}}):createSetupClient({actorUserId:context.actorUserId,projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.actorUserId,context.localForward]);
-  useEffect(()=>{callbacks.current.onPendingChange?.(stationPending||working||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen||rebuildPending);},[stationPending,working,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen,rebuildPending]);
+  const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({reviewApply:true,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(current.current)setMessage('正在核对本次保存结果，请稍候…');}}):createSetupClient({actorUserId:context.actorUserId,projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.actorUserId,context.localForward]);
+  useEffect(()=>{callbacks.current.onPendingChange?.(stationPending||working||dirty||pointStageDirty||controlPointDirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen||rebuildPending);},[stationPending,working,dirty,pointStageDirty,controlPointDirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen,rebuildPending]);
   useEffect(()=>{
-    setPointPage(false);
-    setPointEditing(false);if(resumeSetupSection.current!=='points'){setPointChannel('');setPointKind('signal');}setStatePage(false);setStatePageDirty(false);
+    const keepPointPage=preservePointPageOnExit.current;preservePointPageOnExit.current=false;
+    if(!keepPointPage)setPointPage(false);
+    setPointEditing(false);if(!keepPointPage&&resumeSetupSection.current!=='points'){setPointChannel('');setPointKind('signal');}setStatePage(false);setStatePageDirty(false);
     setAuxiliaryPage(false);setChannelEditor(null);setChannelRemoval(null);setBatchImport(false);
   },[context.revisionId,context.project?.projectId,context.epoch]);
   async function load(id=context.revisionId,{preserveMessage=false}={}){
@@ -446,11 +461,47 @@ export function ProjectSetup({context}) {
     if(publish)publicationStage('preparing','采集配置已生成，正在准备发布…');else setMessage('采集草稿已保存，发布后生效。');
     return publish?fields.revisionId:'';
   }
+  async function applyStagedControlPoints(){
+    if(!localEditing||busyRef.current||pointEditing||uncertain||context.publicationDenied||!controlPointDirty)return;
+    const release=beginLocalForwardOperation();
+    busyRef.current=true;setBusy(true);setFailure(false);setMessage('');
+    try{
+      await applyLocalControlPointStage(context.csrfToken,controlPointStage.current);
+      if(!current.current)return;
+      clearControlPointStage();
+      setMessage('采集侧遥控遥调点已保存，可在转发点维护中选择。未下发命令。');
+    }catch(error){
+      if(!current.current)return;
+      if(error.unknown)clearControlPointStage();
+      else if(error.status===409)refreshPointStage(v=>v+1);
+      errorMessage(error);
+    }finally{release();busyRef.current=false;if(current.current)setBusy(false);}
+  }
+  async function applyStagedPoints(){
+    if(!localEditing||busyRef.current||pointEditing||uncertain||context.publicationDenied||!pointStageDirty)return;
+    const release=beginLocalForwardOperation();
+    busyRef.current=true;setBusy(true);setFailure(false);
+    callbacks.current.onPendingChange?.(true);
+    try {
+      const receipt=await publishLocalPointStage({csrfToken:context.csrfToken,pointStage});
+      clearPointStage();
+      const info=await client.read();
+      if(!current.current)return;
+      setLoaded(info);setInput(editable(info.setup));
+      setMessage(receipt.runtimeState==='running'?'采集点配置已保存并生效。':receipt.runtimeState==='starting'?'采集点配置已保存，正在启动。':'采集点配置已保存，请核对运行状态。');
+      callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:true});
+      void refreshLocalRuntime();
+    }catch(error){
+      if(!current.current)return;
+      if(error.name==='AbortError')return;
+      if(error.saved||error.unknown){clearPointStage();setUncertain(true);void refreshConfigurationRecovery();}
+      errorMessage(error);
+    }finally{release();busyRef.current=false;if(current.current)setBusy(false);}
+  }
   async function saveQuickAndContinue({publish=true,continueBuild=false}={}){
-    if(!client||!sharedAcquisition||busyRef.current||uncertain||channelEditor||channelRemoval||batchImport||backupPending||backupOpen||(context.localForward&&!dirty)||(publish&&callbacks.current.publicationDenied))return;
+    if(!client||!sharedAcquisition||busyRef.current||uncertain||channelEditor||channelRemoval||batchImport||backupPending||backupOpen||(context.localForward&&(!dirty||!localEditing))||(publish&&callbacks.current.publicationDenied))return;
     if(context.localForward){
       const releaseOperation=beginLocalForwardOperation();
-      let enterRealtime=false;
       busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在保存并生效…');
       let confirmedReceipt=null;
       try {
@@ -465,11 +516,11 @@ export function ProjectSetup({context}) {
         setMessage(receipt.runtimeState==='running'?'配置已保存并生效。':receipt.runtimeState==='degraded'?'配置已保存并生效，运行状态降级，请查看通道状态。':receipt.runtimeState==='starting'?'配置已保存，正在启动。':'配置已保存，运行状态待核验。');
         void refreshLocalRuntime();
         callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:true});
-        enterRealtime=['running','degraded'].includes(receipt.runtimeState)
-          && receipt.generation===info.revisionRowVersion;
       } catch(error){
         if(confirmedReceipt && error.status!==401 && error.status!==403){
           if(current.current){setFailure(true);setSetupReadFailure(true);setUncertain(true);setMessage('配置已保存，但当前配置读取暂不可用，请读取当前配置和运行状态后再操作。');}
+        }else if(error.name==='AbortError'){
+          if(current.current)setMessage('本次未生效，修改仍保留。');
         }else if(error.reimportReport){
           setPlan({...error.reimportReport,localReimport:true,inputSignature:JSON.stringify({...inputRef.current,resolutions:{}})});setDetails(true);errorMessage(error);
         }else if(error.saved){
@@ -479,10 +530,7 @@ export function ProjectSetup({context}) {
         else errorMessage(error);
       }finally{
         releaseOperation();void refreshConfigurationRecovery();busyRef.current=false;
-        if(current.current){
-          setBusy(false);
-          if(enterRealtime){callbacks.current.onPendingChange?.(false);callbacks.current.onLocalSaveApplied?.();}
-        }
+        if(current.current)setBusy(false);
       }
       return;
     }
@@ -687,7 +735,7 @@ export function ProjectSetup({context}) {
     auxiliary={business==='auxiliary'} localForward={context.localForward} backupOnly={backupOnly} localSettings={localSettings}
     projectId={project.projectId} revisionId={context.revisionId||''} publishedRevisionId={project.activeRevisionId||''} actorId={context.actorUserId}
     csrfToken={context.csrfToken} expectedGeneration={loaded?.revisionRowVersion} disabled={backupControlsBusy||uncertain}
-    rebuildDisabled={backupControlsBusy||(uncertain&&!localDraftsReadyForRebuild)} dirty={dirty}
+    rebuildDisabled={backupControlsBusy||(uncertain&&!localDraftsReadyForRebuild)} dirty={dirty||pointStageDirty}
     onPendingChange={setBackupPending} onOpenChange={setBackupOpen}
     notice={backupNotices} rebuildPending={rebuildPending}
     rebuild={backupOnly&&business==='auxiliary'&&<ProjectRebuildPanel key={`${project.projectId}:${context.actorUserId}`}
@@ -697,7 +745,7 @@ export function ProjectSetup({context}) {
     restoreProgress={context.publicationProgress&&<PublicationProgress progress={context.publicationProgress} onContinue={context.onPublicationRecovery}/>}
     onImported={finishBackupImport} onApplyRestored={context.onApplyRestored} onPrepareLegacyRestore={prepareLegacyForwardRestore}/>;
   const sourceFields=sharedAcquisition?<>
-    <AcquisitionChannels warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} showToolbar={false} onMaintain={pointSources.length?openChannelPoints:undefined} maintainDisabled={dirty} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={exportChannel} exportDisabled={dirty||!loaded?.revisionRowVersion||(!context.localForward&&(!context.revisionId||!(loaded.generationInputCurrent??loaded.generationCurrent)))} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
+    <AcquisitionChannels readOnly={context.localReadOnly} warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} showToolbar={false} onMaintain={pointSources.length?openChannelPoints:undefined} maintainDisabled={dirty} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={exportChannel} exportDisabled={dirty||!loaded?.revisionRowVersion||(!context.localForward&&(!context.revisionId||!(loaded.generationInputCurrent??loaded.generationCurrent)))} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
     {batchImport&&<BatchPointImport setup={data} client={client} isCurrent={()=>current.current&&callbacks.current.visible&&!callbacks.current.locked&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project?.projectId&&callbacks.current.revisionId===context.revisionId} onSessionExpired={()=>callbacks.current.onSessionExpired?.()} onClose={()=>setBatchImport(false)} onApply={(sources,rows)=>{
       const next=structuredClone(inputRef.current||emptySetup(context.project.projectId,scheme));next.sources.push(...sources);validateSetupFiles(next);const cleared=clearSequentialResolutions(next);edit(next);
       setImportEvidence(previous=>[...previous,...rows.flatMap(row=>row.result.files.map(entry=>({...entry,sourceSha256:row.upload.sha256,sourceSettingsSignature:fileReviewSignature(row.upload)})))]);
@@ -801,7 +849,7 @@ export function ProjectSetup({context}) {
     </div>}
   </section>;
   const cadFiles = <div className="ps-field"><label htmlFor="ps-cad">CAD 文件 <span>可选</span></label><input id="ps-cad" type="file" multiple accept=".dxf,.dwg" disabled={disabled} onChange={e=>{void addFiles([...e.target.files],undefined,true);e.target.value='';}}/><small>DXF / DWG · 单份 2 MiB，原始文件合计 8 MiB。DWG 由服务器转换，保留原件；生成后配置图层、底图与设备位置。</small>{data.drawings.map((f,j)=><div className="ps-drawing" key={f.fileId}><span>{f.name}{!f.contentBase64&&<a href={'/api/v1/engineering/file?'+new URLSearchParams({projectId:project.projectId,revisionId:revision.current,fileId:f.fileId})}> 下载原图</a>}</span><label className="ps-file-action">替换原图<input type="file" accept=".dxf,.dwg" disabled={disabled} aria-label={`替换原图 ${f.name}`} onChange={e=>{void replaceFile(e.target.files[0],undefined,j,true);e.target.value='';}}/></label><button type="button" disabled={disabled} onClick={()=>{const next=structuredClone(data);next.drawings.splice(j,1);edit(next);}}>移除</button></div>)}</div>;
-  const applyBlocked=context.localForward?pointPage||statePage||quickActionBlocked||!dirty:(statePage?disabled||stateNavigationBlocked:pointPage?disabled||pointEditing:quickActionBlocked)||context.publicationDenied;
+  const applyBlocked=context.localForward?context.localReadOnly||statePage||(pointPage?disabled||pointEditing||!(pointStageDirty||controlPointDirty):quickActionBlocked||!dirty):(statePage?disabled||stateNavigationBlocked:pointPage?disabled||pointEditing:quickActionBlocked)||context.publicationDenied;
   const showBuildPath=buildAcquisition&&ready&&!context.loading;
   const importingBuildPoints=showBuildPath&&!context.buildPublishing&&!stationEditing;
   const continueBuild=()=>{
@@ -809,19 +857,43 @@ export function ProjectSetup({context}) {
     else if(buildReady)callbacks.current.openBuildEquipment?.(context.revisionId);
     else void saveQuickAndContinue({publish:false,continueBuild:true});
   };
-  const projectActions=sharedAcquisition&&ready&&!context.loading&&!auxiliaryPage
+  const cancelBlocked=pageNavigationBlocked||stationPending||stationEditing;
+  const cancelAction=(context.onCancelMaintenance||dirty||pointStageDirty||controlPointDirty)&&
+    <button type="button" className="eg-button" disabled={cancelBlocked} onClick={()=>setDiscardLocal('exit')}>取消修改</button>;
+  function discardChanges(){
+    if(cancelBlocked)return;
+    const exit=discardLocal==='exit'&&!!context.onCancelMaintenance;
+    const preserve=exit&&pointPage&&!context.localForward;
+    if(preserve)preservePointPageOnExit.current=true;
+    if(exit&&!context.onCancelMaintenance()){
+      preservePointPageOnExit.current=false;return;
+    }
+    setDiscardLocal(false);
+    clearPointStage();clearControlPointStage();
+    if(loaded?.setup)setInput(editable(loaded.setup));
+    setDirty(false);setPlan(null);setImportEvidence([]);setImportWarnings([]);setMessage('');setFailure(false);
+    if(!exit)void load();
+  }
+  const projectActions=sharedAcquisition&&ready&&!context.loading&&!auxiliaryPage&&!!context.revisionId&&!context.localReadOnly
     &&(showBuildPath?(context.buildPublishing?null:<button type="button" disabled={applyBlocked||buildNavigationBlocked} onClick={()=>void saveQuickAndContinue()}>提前发布当前草稿（可选）</button>)
-      :<button type="button" className="ps-primary" disabled={applyBlocked} onClick={()=>pointPage||statePage?requestPublish():void saveQuickAndContinue()}>{busy?'处理中…':'保存并生效'}</button>);
+      :<>{cancelAction}<button type="button" className="ps-primary" disabled={applyBlocked} onClick={()=>context.localForward&&pointPage?(controlPointDirty?void applyStagedControlPoints():void applyStagedPoints()):pointPage||statePage?requestPublish():void saveQuickAndContinue()}>{busy?'处理中…':'保存并生效'}</button></>);
   const fitAcquisition=context.singlePage&&projectActions&&!!context.revisionId&&!showBuildPath&&!pointPage&&!statePage&&!auxiliaryPage;
   const localNotice=context.localForward&&!failure?localForwardSaveNotice(message,localRuntime,loaded?.revisionRowVersion):{message,failure:false};
   const showProjectStatus=!pointPage||context.localForward||!project?.activeRevisionId;
-  const maintenanceActions=!context.localForward&&!!context.revisionId&&(pointPage||statePage)&&projectActions;
+  const maintenanceActions=!!context.revisionId&&(pointPage||statePage)&&projectActions;
   const projectHeader=project&&showProjectStatus&&<div className="ps-heading-meta central-project-meta">
     <div className="ps-heading-chips"><span className="ps-tag">{context.localForward?localForwardRuntimeTitle(localRuntime,loaded?.revisionRowVersion):(project.activeRevisionId?'已有运行配置':'尚未发布')}</span></div>
+  </div>;
+  const startLocal=<div className="ps-channel-toolbar-actions">
+    <span className="ps-tag" role="status">已发布 · 只读</span>
+    <button type="button" className="eg-button primary" disabled={pageNavigationBlocked||!context.onStartEditing}
+      onClick={context.onStartEditing}>开始编辑</button>
   </div>;
   const centralHeaderSlot=sharedAcquisition&&!(context.singlePage&&needsDraft)?globalThis.document?.getElementById('central-project-header-slot'):null;
   return <>
     <PointFileProgress progress={importProgress}/>
+    {discardLocal&&<CancelMaintenanceDialog busy={cancelBlocked} onClose={()=>setDiscardLocal(false)} onConfirm={discardChanges}
+      exitsEdit={discardLocal==='exit'&&!!context.onCancelMaintenance} keepsDraft={!context.localForward}/>}
     {importNotice&&<Dialog title={importNotice.title} onClose={()=>setImportNotice(null)} footer={<button type="button" className="eg-button eg-button-primary" onClick={()=>setImportNotice(null)}>知道了</button>}>
       <p>{importNotice.names.join('、')}</p><ul className="ps-import-issues">{importNotice.issues.map((issue,index)=><li key={index}>{issue.name&&importNotice.names.length>1?`${issue.name}：`:''}{issue.row>0?`第 ${issue.row} 行：`:''}{issueMessage(issue,business)}{adviceForIssue(issue,business)&&<small>{adviceForIssue(issue,business)}</small>}</li>)}</ul>
       {importNotice.issueCount>importNotice.issues.length&&<p>共 {importNotice.issueCount} 项问题，仅显示前 {importNotice.issues.length} 项。</p>}
@@ -846,14 +918,14 @@ export function ProjectSetup({context}) {
     </AuxiliaryBuildPath>}
     {(pointPage||statePage)&&!centralHeaderSlot&&projectHeader}
     {sharedAcquisition&&ready&&!importingBuildPoints&&<AcquisitionHeader page={pointPage?'points':statePage||auxiliaryPage?'advanced':'acquisition'} blocked={pageNavigationBlocked} pointsDisabled={(!context.revisionId&&!needsDraft)||pageNavigationBlocked||dirty}
-      onAcquisition={()=>{resumeSetupSection.current='';setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
+      onAcquisition={()=>{if(pointStageDirty||controlPointDirty){setDiscardLocal('stay');return;}resumeSetupSection.current='';setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       onPoints={()=>{if(!pointPage){setPointChannel(pointSources[0]?.channelId||'');setPointKind('signal');}setPointPage(true);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
-      pointActions={context.revisionId
+      pointActions={context.localReadOnly?startLocal:localEditing?maintenanceActions:context.revisionId
         ? (maintenanceActions||<span className="ps-tag" role="status">{context.pointContext?.editable?'编辑中':'当前只读'}</span>)
         : <><span className="ps-tag" role="status">已发布 · 只读</span><button type="button" className="eg-button primary"
           disabled={!canPrepareSettings||pageNavigationBlocked||dirty||context.creatingDraft}
           onClick={()=>editSetupSection('points')}>{context.creatingDraft?'正在准备编辑…':'开始编辑'}</button></>}
-      actions={waitingForDraft?<div className="ps-channel-toolbar-actions">
+      actions={context.localReadOnly?startLocal:waitingForDraft?<div className="ps-channel-toolbar-actions">
         <button type="button" className="eg-button primary" disabled={pageNavigationBlocked||!context.onStartEditing} onClick={context.onStartEditing}>{context.creatingDraft?'正在准备配置…':'开始配置'}</button>
       </div>:needsDraft?<div className="ps-channel-toolbar-actions">
         {context.onPublicationDetails&&<button type="button" className="eg-button" onClick={context.onPublicationDetails}>{context.publicationDetailsVisible?'收起发布详情':'查看发布详情'}</button>}
@@ -861,7 +933,7 @@ export function ProjectSetup({context}) {
         <IconButton label="高级配置" className="ps-advanced-button" icon={<GearSix size={18}/>} help="站点信息、状态含义和历史设置" disabled={pageNavigationBlocked||!canPrepareSettings} onClick={()=>setAdvancedOpen(true)}/>
       </div>:<AcquisitionChannelActions sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources}
         toolbarActions={<>{context.localForward&&backupControl}{!context.localForward&&<IconButton label="高级配置" className="ps-advanced-button" icon={<GearSix size={18}/>} help="站点信息、状态含义和历史设置" disabled={pageNavigationBlocked||dirty} onClick={()=>setAdvancedOpen(true)}/>}</>}
-        onAdd={addSource} onBatchImport={()=>setBatchImport(true)}/>}/>}
+        onAdd={addSource} onBatchImport={()=>setBatchImport(true)} applyAction={localEditing?projectActions:undefined}/>}/>}
     {advancedOpen&&<AcquisitionAdvancedSettings business={business} blocked={pageNavigationBlocked||dirty}
       localSettings={localSettings}
       stateDisabled={!stateAvailable&&!canPrepareSettings}
@@ -889,9 +961,10 @@ export function ProjectSetup({context}) {
             disabled={pointEditing} onClick={()=>setPointChannel(source.channelId)}>{source.name||source.channelId}</button>)}
         </nav>
       </aside>
-      {selectedPointChannel||publishedDirectory?.sources?<ScadaPoints
+      {selectedPointChannel||publishedDirectory?.sources?<ScadaPoints key={context.localForward?pointStageVersion:undefined}
         context={{...context.pointContext,actorUserId:context.actorUserId,revisionId:context.revisionId||publishedPointRevision,business,
-          published:!!publishedPointRevision,editable:!!context.revisionId&&!!context.pointContext?.editable&&!disabled}}
+          published:!!publishedPointRevision,localReadOnly:context.localReadOnly,pointStage:localEditing?pointStage:undefined,controlPointStage:localEditing?controlPointStage:undefined,
+          editable:!!context.revisionId&&!!context.pointContext?.editable&&!disabled&&!(pointStageDirty&&['control','setpoint'].includes(pointKind))&&!(controlPointDirty&&!['control','setpoint'].includes(pointKind))}}
         embedded drawer fixedChannelId={selectedPointChannel} selectedPointKind={pointKind} onPointKindChange={setPointKind}
         channelOptions={pointSources.map(source=>({id:source.channelId,name:source.name||source.channelId}))}
         onEditorChange={setPointEditing}/>
@@ -943,7 +1016,7 @@ export function ProjectSetup({context}) {
           {!sharedAcquisition&&<div className="ps-field"><label htmlFor="ps-name">工程名称</label><input id="ps-name" maxLength={128} value={name} required disabled={disabled||!initial} onChange={e=>{setName(e.target.value);setDirty(true);}} placeholder={scheme==='central'?'例如：110kV 城南站集控工程':'例如：110kV 城南站辅控系统'}/><small>{modes.find(m=>m[0]===scheme)?.[1]} · 一个当前工程，按来源添加采集通道。</small></div>}
           {forwardOnly&&plan&&<div className="ps-card" role="status"><strong>点表检查结果{dirty?'（上次检查）':''}</strong><p>已识别：遥信 {plan.candidates.filter(point=>point.type==='single_point'||point.type==='double_point').length}，遥测 {plan.candidates.filter(point=>point.type==='analog').length}，其他 {plan.candidates.filter(point=>!['single_point','double_point','analog'].includes(point.type)).length}。{plan.issueCount?`另有 ${plan.issueCount} 条检查记录需要处理，部分行尚未识别。`:''}</p>{plan.candidates.some(point=>point.unitRecognition==='name_explicit')&&<p>已从点名明确标注自动识别 {plan.candidates.filter(point=>point.unitRecognition==='name_explicit').length} 个单位；请核对，人工修改优先保留。</p>}{plan.candidates.some(point=>point.type==='analog'&&!point.unit)&&<p>其中 {plan.candidates.filter(point=>point.type==='analog'&&!point.unit).length} 个遥测点未填写单位；可在本页点位高级设置中手动或批量设置，不会自动换算数值。</p>}</div>}
 
-          {sharedAcquisition?<QuickForwardSetup business={business} actions={!pointPage&&!statePage&&projectActions}>{sourceFields}</QuickForwardSetup>:sourceFields}
+          {sharedAcquisition?<QuickForwardSetup business={business} actions={!context.localForward&&!pointPage&&!statePage&&projectActions}>{sourceFields}</QuickForwardSetup>:sourceFields}
           {!sharedAcquisition&&scheme!=='central'&&cadFiles}
         </div>
         {forwardOnly&&plan&&<SemanticReview candidates={plan.candidates} stale={dirty}/>}

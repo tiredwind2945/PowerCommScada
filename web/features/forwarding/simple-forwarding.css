@@ -11,6 +11,7 @@
 .sf-page .sf-workspace-tabs{margin:0}
 .sf-actions{justify-content:flex-end;margin:0 0 0 auto}
 .sf-actions,.sf-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.sf-actions>.ps-tag{box-sizing:border-box;align-self:center;align-items:center;height:34px;padding:0 10px}
 .sf-page :is(button,input:not([type=checkbox]),select):not(:where(.fps-maintenance *)),.sf-target-form :is(input:not([type=checkbox]),select){box-sizing:border-box;min-width:0;height:34px;min-height:34px;margin:0;border-radius:6px;font-size:13px}
 .sf-page button:not(:where(.fps-maintenance *)){display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 12px;border:1px solid var(--pc-theme-line,#cbd7e5);background:var(--pc-theme-surface,#fff);color:var(--pc-theme-ink,#314b66);cursor:pointer}
 .sf-page button:disabled:not(:where(.fps-maintenance *)){opacity:.5;cursor:default}

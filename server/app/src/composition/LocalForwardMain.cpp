@@ -136,6 +136,9 @@ int runLocalForwardMain(QCoreApplication &application) {
     http.addAsyncRoute("POST","/api/forward-local/v1/control-targets/remove",[&controlConfigApi](const auto &r){
         return controlConfigApi.handle(r,ControlAction::TargetRemove);
     });
+    http.addAsyncRoute("POST","/api/forward-local/v1/control-targets/apply",[&controlConfigApi](const auto &r){
+        return controlConfigApi.handle(r,ControlAction::TargetBatch);
+    });
     const auto controlRoute=[&](const QString &method,const QString &suffix,ControlAction action) {
         http.addAsyncRoute(method,"/api/forward-local/v1/control-routes"+suffix,[&controlConfigApi,action](const auto &r){
             return controlConfigApi.handle(r,action);
@@ -143,6 +146,7 @@ int runLocalForwardMain(QCoreApplication &application) {
     };
     controlRoute("GET","",ControlAction::Read); controlRoute("POST","/draft",ControlAction::Stage);
     controlRoute("POST","/publish",ControlAction::Publish); controlRoute("POST","/rollback",ControlAction::Rollback);
+    controlRoute("POST","/retry-apply",ControlAction::RetryApply);
     controlRoute("POST","/import",ControlAction::Import); controlRoute("GET","/backup",ControlAction::Backup);
     const auto journalRoute=[&](const QString &method,const QString &suffix,ControlAction action) {
         http.addAsyncRoute(method,"/api/forward-local/v1/control-journal"+suffix,[&controlConfigApi,action](const auto &r){

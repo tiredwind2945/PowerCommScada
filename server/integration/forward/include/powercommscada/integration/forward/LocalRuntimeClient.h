@@ -34,6 +34,7 @@ public:
     Result prepare(qint64 generation, const QByteArray &configSha256, const QByteArray &model);
     Result stop();
     Result activate(qint64 generation, const QByteArray &configSha256);
+    Result reloadControl(qint64 generation,const QByteArray &hash,qint64 routeGeneration);
     Result readPoints(const QStringList &pointIds);
     Result readChanges(const QString &streamEpoch,quint64 afterSequence);
     Result readSoe(const QString &streamEpoch,quint64 afterSequence);

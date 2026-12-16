@@ -5,8 +5,8 @@ import {Tooltip} from '../../shared/ui/Tooltip.jsx';
 import './acquisition-channels.css';
 import {PointFileWarnings} from '../../features/project/PointFileWarnings.jsx';
 
-export function AcquisitionChannelActions({sources, disabled, limit, onAdd, onBatchImport, toolbarActions}) {
-  return <div className="ps-channel-toolbar-actions">{toolbarActions}<button type="button" className="eg-button" disabled={disabled||sources.length>=limit} onClick={onBatchImport}>批量导入</button><button type="button" className="eg-button primary" disabled={disabled||sources.length>=limit} onClick={onAdd}><Plus size={16} aria-hidden="true"/>添加采集通道</button></div>;
+export function AcquisitionChannelActions({sources, disabled, limit, onAdd, onBatchImport, toolbarActions, applyAction}) {
+  return <div className="ps-channel-toolbar-actions">{toolbarActions}<button type="button" className="eg-button" disabled={disabled||sources.length>=limit} onClick={onBatchImport}>批量导入</button><button type="button" className="eg-button primary" disabled={disabled||sources.length>=limit} onClick={onAdd}><Plus size={16} aria-hidden="true"/>添加采集通道</button>{applyAction}</div>;
 }
 
 export function AcquisitionChannels({sources,disabled,limit,onAdd,onBatchImport,onEdit,onRemove,onMaintain,maintainDisabled=false,onExport,exportDisabled=false,exportNeedsSave='请先保存并生效',sourceRef,runtimeChannelId,warnings=[],toolbarActions,showToolbar=true,readOnly=false}) {

@@ -1,3 +1,4 @@
+import {forwardCounterTab,forwardMaintenanceKind,supportsCounterForwarding} from './forward-point-tabs.mjs';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import {createDataClient} from '../data/client.mjs';
 import {maintenancePointKind,maintenancePointTypeLabel} from '../points/point-entry.mjs';
@@ -29,7 +30,7 @@ export function PublishedForwardPointSelection({selected,configuration,revisionI
           outputNumber:m.ioa,output:`${selected.iec104Server?.commonAddress??'—'} / ${m.ioa}`,type:actionLabel[m.action]}))
         .sort(compare);
     }
-    return configuration.mappings.filter(m=>m.destinationId===destinationId&&maintenancePointKind(m.expectedPointType)===kind)
+    return configuration.mappings.filter(m=>m.destinationId===destinationId&&forwardMaintenanceKind(m.expectedPointType,maintenancePointKind(m.expectedPointType))===kind)
       .map(m=>({id:m.mappingId,pointId:m.sourcePointId,outputNumber:outputNumber(m),output:address(m),
         enabled:m.enabled,type:maintenancePointTypeLabel(m.expectedPointType)})).sort(compare);
   },[selected,configuration,kind,command]);
@@ -69,7 +70,7 @@ export function PublishedForwardPointSelection({selected,configuration,revisionI
   const changeKind=next=>{onKindChange(next);setQuery('');setSearch('');setNumber(1);};
   return <section className="fps-page" aria-label="已发布转发点维护">
     <div className="eg-list-pane ps-point-list fps-maintenance">
-      <div className="eg-pane-heading"><PointTypeTabs types={fourRemotePointTabs} value={kind} id={id} label="转发点类型" onChange={changeKind}/>
+      <div className="eg-pane-heading"><PointTypeTabs types={[...fourRemotePointTabs,forwardCounterTab]} value={kind} id={id} label="转发点类型" onChange={changeKind}/>
         <PointMaintenanceToolbar search={query} onSearchChange={setQuery} placeholder="搜索输出地址或源点 ID"
           searchLabel="搜索输出地址或源点 ID" onSearch={()=>{setSearch(query.trim().toLowerCase());setNumber(1);}}/>
       </div>
@@ -82,7 +83,7 @@ export function PublishedForwardPointSelection({selected,configuration,revisionI
             <td title={row.pointId}>{currentNames?.names.get(row.pointId)||row.pointId||'—'}</td><td>{row.type}</td><td>{row.output}</td>
             <td><Badge tone={row.enabled?'blue':'neutral'}>{command?'工程映射':row.enabled?'配置启用':'配置停用'}</Badge></td>
           </tr>)}</tbody>
-        </table>:<div className="eg-empty"><strong>{command&&selected.protocol!=='iec104Server'?'此目标不支持该类型':search?'没有匹配的逐点映射':'暂无逐点映射'}</strong>
+        </table>:<div className="eg-empty"><strong>{(command&&selected.protocol!=='iec104Server'||kind==='other'&&!supportsCounterForwarding(selected))?'此目标不支持该类型':search?'没有匹配的逐点映射':'暂无逐点映射'}</strong>
           {ranges.length>0&&<p>此目标另有按地址区间转发的配置，见下方。</p>}</div>}
         {!!rangeRows.length&&<details className="fps-card"><summary>按地址区间转发（{rangeRows.length} 条规则）</summary>
           <table className="eg-data-table ps-point-table"><thead><tr><th scope="col">采集通道</th><th scope="col">采集地址区间</th>

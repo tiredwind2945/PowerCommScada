@@ -2,7 +2,8 @@
 
 .project-setup.project-setup--central,.project-setup.pc-task-host{max-width:none;width:100%;margin:0;padding:0}
 .ps-acquisition-header .ps-point-tabs{margin:0}
-.ps-acquisition-header .ps-channel-toolbar-actions{justify-content:flex-end}
+.ps-acquisition-header .ps-channel-toolbar-actions{align-items:center;justify-content:flex-end}
+.ps-acquisition-header .ps-channel-toolbar-actions>.ps-tag{box-sizing:border-box;align-self:center;align-items:center;height:var(--pc-compact-size,34px);padding:0 10px}
 .ps-acquisition-header>.ps-channel-toolbar-actions{margin-inline-start:auto}
 #engineering-setup-root{height:100%;overflow:auto}
 .project-setup:has(.aux-prototype-host){max-width:1800px;width:100%}

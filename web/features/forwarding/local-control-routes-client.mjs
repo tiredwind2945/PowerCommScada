@@ -33,6 +33,7 @@ export const sameControlRoutes=(left,right)=>routeList(left)&&routeList(right)&&
 const permissions=value=>record(value)&&permissionKeys.every(key=>typeof value[key]==='boolean');
 export function checkedControlRouteSnapshot(value) {
   if(!record(value)||value.ok===false||value.schemaVersion!==1||typeof value.available!=='boolean'||value.active!==false
+    ||(value.runtimeApplyState!==undefined&&!['active','disabled','unknown','notApplied'].includes(value.runtimeApplyState))
     ||!version(value.generation)||!draftSha(value.draftSha256)||!routeList(value.published)||!Array.isArray(value.targets)
     ||!value.targets.every(targetValid)||new Set(value.targets.map(target=>target.targetId)).size!==value.targets.length
     ||(value.draft===null?value.draftSha256!=='':!routeList(value.draft)||!value.draftSha256)
@@ -86,6 +87,7 @@ export function createLocalControlRouteClient({csrfToken,fetchImpl}={}) {
     read:signal=>request('',undefined,signal),
     saveDraft:(state,routes,signal)=>mutation('/draft',state,{routes},signal),
     publish:(state,signal)=>mutation('/publish',state,{activationPolicy:'local104OnActivation'},signal),
+    retryApply:(state,signal)=>request('/retry-apply',{schemaVersion:1,expectedGeneration:state.generation},signal),
     rollback:(state,signal)=>mutation('/rollback',state,{},signal),
     importDraft:(state,content,signal)=>mutation('/import',state,{package:checkedControlRoutePackage(content)},signal),
     exportPublished:signal=>request('/backup',undefined,signal)

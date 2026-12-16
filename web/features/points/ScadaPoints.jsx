@@ -8,6 +8,8 @@ import {savePointUnits} from './bulk-units.mjs';
 import {saveSwitchStates} from './bulk-switch-states.mjs';
 import {savePointHistory} from './bulk-history.mjs';
 import {UnboundPointEditor} from './UnboundPointEditor.jsx';
+import {PointPasteDialog} from './PointPasteDialog.jsx';
+import {readPointPaste} from './point-paste.mjs';
 import {PointEditorContainer,PointMaintenanceToolbar} from './PointMaintenanceLayout.jsx';
 import {CompactPointEditor} from './CompactPointEditor.jsx';
 import {EngineeringAcquisitionControlPoints} from './EngineeringAcquisitionControlPoints.jsx';
@@ -27,7 +29,7 @@ const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const clone = value => structuredClone(value);
 export function ScadaPoints({context, embedded = false, fixedChannelId, onEditorChange, drawer = false, channelOptions = [], selectedPointKind, onPointKindChange}) {
   const published = !!context.published;
-  const hideRowActions=drawer&&published;
+  const hideRowActions=drawer&&(published||context.localReadOnly);
   const engineeringControl=drawer&&!context.localForward&&['auxiliary','central'].includes(context.business);
   const unified=drawer&&(!!context.localForward||engineeringControl);
   const canRead = published || context.editable;
@@ -40,6 +42,8 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   const [selected, setSelected] = useState('');
   const [editor, setEditor] = useState(null);
   const [editing, setEditing] = useState(false);
+  const [paste,setPaste]=useState(null),[pasteType,setPasteType]=useState('single_point');
+  const [pasteUnknown,setPasteUnknown]=useState(null);
   const [editorAdvanced,setEditorAdvanced]=useState(false);
   const [insertReference,setInsertReference]=useState(null);
   const [addressSuggestions,setAddressSuggestions]=useState(null),[occupiedAddresses,setOccupiedAddresses]=useState(null);
@@ -52,7 +56,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [internalPointKind,setInternalPointKind]=useState(unified?'signal':'');
-  const selectableKinds=engineeringControl?engineeringPointTabs:fourRemotePointTabs;
+  const selectableKinds=engineeringControl||context.localForward?engineeringPointTabs:fourRemotePointTabs;
   const managedKind=unified&&selectableKinds.some(([id])=>id===selectedPointKind)?selectedPointKind:undefined;
   const pointKind=managedKind??internalPointKind;
   const setPointKind=managedKind===undefined?setInternalPointKind:onPointKindChange;
@@ -67,7 +71,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   const [message, setMessage] = useState('填写草稿修订 ID，读取点表后可新增或编辑逻辑点。');
   const [failure, setFailure] = useState(false);
   const sequence = useRef(0), controller = useRef(null), lastCursor = useRef('');
-  const client = useMemo(() => context.localForward?createLocalPointClient(context):createScadaPointClient(context), [context.projectId, context.csrfToken,context.localForward]);
+  const client = useMemo(() => context.localForward?createLocalPointClient(context):createScadaPointClient(context), [context.projectId, context.csrfToken,context.localForward,context.pointStage]);
   const publishedClient = useMemo(() => published ? createPublishedPageClient({projectId:context.projectId,revisionId:context.revisionId}) : null,
     [published,context.projectId,context.revisionId]);
   useEffect(()=>{
@@ -94,7 +98,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   editorChange.current = onEditorChange;
   function cancel() {sequence.current++; controller.current?.abort(); setBusy(false);}
   useEffect(() => () => {sequence.current++; controller.current?.abort(); editorChange.current?.(false);}, []);
-  useEffect(() => {editorChange.current?.(!!editor || !!deletion || bulkOpen || bulkHistoryOpen || bulkStateOpen || targetEditing);}, [!!editor, !!deletion, bulkOpen, bulkHistoryOpen, bulkStateOpen,targetEditing]);
+  useEffect(() => {editorChange.current?.(!!editor || !!deletion || !!paste || bulkOpen || bulkHistoryOpen || bulkStateOpen || targetEditing);}, [!!editor, !!deletion, !!paste, bulkOpen, bulkHistoryOpen, bulkStateOpen,targetEditing]);
   useEffect(() => {
     const next = {projectId: context.projectId, csrfToken: context.csrfToken, epoch: context.epoch,
       revisionId: context.revisionId || '', embedded, fixedChannelId, published};
@@ -104,7 +108,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     cancel(); setPage(null);
     if (scopeChanged) {
       restoreScroll.current=null;lastCursor.current = '';pageNumberRef.current=1; setRevisionId(next.revisionId); setChannelId('');
-      setEditor(null);setInsertReference(null); setEditing(false); setSelected(''); setSearch(''); setAppliedSearch(''); setVerificationOpen(false);
+      setEditor(null);setInsertReference(null);setPaste(null);setPasteUnknown(null); setEditing(false); setSelected(''); setSearch(''); setAppliedSearch(''); setVerificationOpen(false);
       if(managedKind===undefined)setInternalPointKind(unified?'signal':'');setAvailableKinds([]);
       setUnknownPoint(null);setReadback(null);setUnitSelection([]);setBulkOpen(false);setBulkHistoryOpen(false);setBulkStateOpen(false);
       setDeletion(null);
@@ -126,7 +130,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   }
   function readPoints(id,{pageNumber=1,afterPointId='',channelId='',text='',size=pageSize,kind=pointKind,expectedRevisionRowVersion}={},signal){
     if (publishedClient) return publishedClient.read({pageNumber,limit:size,channelId,text,kind,expectedRevisionRowVersion},signal);
-    return embedded?client.page(id,{pageNumber,pageSize:size,channelId,text,...(drawer?{kind,measurementFamily:unified}:{}),expectedRevisionRowVersion},signal):client.list(id,{afterPointId,channelId,text},signal);
+    return embedded?client.page(id,{pageNumber,pageSize:size,channelId,text,...(drawer?{kind,measurementFamily:unified&&!context.localForward}:{}),expectedRevisionRowVersion},signal):client.list(id,{afterPointId,channelId,text},signal);
   }
   async function readMaintenancePage(id, options, signal) {
     let version;
@@ -206,7 +210,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       if(tablePosition)restoreScroll.current={...tablePosition,scope:requestScope,pageNumber:page.pageNumber||1};
       setEditor(null);setUnknownPoint(null);setReadback(null);setSelected(stored.id);setInsertReference(null);
       if(!drawer){if(!editing){setSearch('');setAppliedSearch('');}setPage(null);}
-      context.onChanged(effectiveRevisionId);
+      if(!context.pointStage)context.onChanged(effectiveRevisionId);
       const query={afterPointId,pageNumber:drawer||editing?targetPage:1,channelId:effectiveChannelId,
         text:drawer||editing?appliedSearch:'',kind:pointKind};
       const signal=controller.current.signal;
@@ -249,14 +253,14 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       await client.remove(effectiveRevisionId,deletion.revisionRowVersion,target,controller.current.signal);
       if(serial!==sequence.current||requestScope!==activeScope.current)return;
       committed=true;
-      setDeletion(null);setPage(null);setSelected('');lastCursor.current='';context.onChanged(effectiveRevisionId);
+      setDeletion(null);setPage(null);setSelected('');lastCursor.current='';if(!context.pointStage)context.onChanged(effectiveRevisionId);
       const query={pageNumber:page.pageNumber||1,channelId:effectiveChannelId,text:appliedSearch,kind:pointKind};
       const signal=controller.current.signal;
       const maintenance=drawer&&!unified?await readMaintenancePage(effectiveRevisionId,query,signal):null;
       const result=maintenance?.result??await readPoints(effectiveRevisionId,query,signal);
       if(serial!==sequence.current||requestScope!==activeScope.current)return;
       if(maintenance)applyMaintenanceTypes(maintenance);
-      if(embedded)pageNumberRef.current=result.pageNumber;setPage({...result,afterPointId:embedded?result.afterPointId:''});setMessage(context.localForward?`“${target.name||target.id}”已删除并生效。`:`“${target.name||target.id}”已从草稿删除，发布后生效。`);
+      if(embedded)pageNumberRef.current=result.pageNumber;setPage({...result,afterPointId:embedded?result.afterPointId:''});setMessage(context.localForward&&!context.pointStage?`“${target.name||target.id}”已删除并生效。`:`“${target.name||target.id}”已从草稿删除，发布后生效。`);
     } catch(reason) {
       if(serial!==sequence.current||requestScope!==activeScope.current)return;
       if(context.localForward&&reason.saved){setDeletion(null);setPage(null);setFailure(true);setMessage(reason.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${reason.message}`);context.onChanged(effectiveRevisionId);}
@@ -301,7 +305,67 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     lastCursor.current = '';pageNumberRef.current=1; setAppliedSearch(text); setPage(null); setUnitSelection([]); setSelected('');
     void load(false, true, false, effectiveRevisionId, effectiveChannelId, text);
   }
-  const filtersLocked=!canRead||busy||!!editor||!!deletion||bulkOpen||bulkHistoryOpen||bulkStateOpen||targetEditing;
+  const filtersLocked=!canRead||busy||!!editor||!!deletion||!!paste||bulkOpen||bulkHistoryOpen||bulkStateOpen||targetEditing;
+  const pasteAvailable=!pasteUnknown&&drawer&&unified&&!!effectiveChannelId&&(!context.localForward||!!context.pointStage);
+  const openPaste=reference=>{
+    if(!pasteAvailable||!canEdit||filtersLocked)return;
+    setPasteType(reference?.type||(pointKind==='measurement'?'analog':pointKind==='other'?'counter':'single_point'));
+    setPaste({reference});
+  };
+  async function reviewPaste(text){
+    const rows=readPointPaste(text),{reference}=paste;
+    const expected=page.revisionRowVersion,requestScope=scope,run=begin();
+    const signal=controller.current.signal;
+    try{
+      const check=()=>{if(signal.aborted||run!==sequence.current||requestScope!==activeScope.current)
+        throw new DOMException('当前点表已变化。','AbortError');};
+      const type=reference?.type||pasteType;
+      const result=context.localForward?await client.nextAddresses(expected,signal):
+        await client.nextAddresses(effectiveRevisionId,expected,effectiveChannelId,signal);
+      check();
+      if(!result)throw Error('没有读全当前通道的点表，请重新读取后再试。');
+      const occupied=context.localForward?null:result.occupied;
+      const anchor=reference?.inputs.find(input=>input.channelId===effectiveChannelId);
+      if(reference&&(reference.inputs.length!==1||!anchor?.enabled||!Number.isInteger(anchor.ioa)))
+        throw Error('请从已启用且只绑定当前通道的点之后插入。');
+      let next=reference?anchor.ioa+1:suggestedPointAddress(context.localForward?result:result.suggestions,effectiveChannelId,type);
+      const points=rows.map(row=>{
+        while(!reference&&Number.isInteger(next)&&occupied?.has(next))next++;
+        if(!Number.isInteger(next)||next<0||next>0xffffff)throw Error(`第 ${row.line} 行没有可用设备点号。`);
+        const point=createPointEntry({reference,channelId:effectiveChannelId,channelOptions,automaticAddress:context.localForward,type});
+        point.name=row.name;point.inputs[0].ioa=next++;
+        return point;
+      });
+      const ref=reference?{id:reference.id,rowVersion:reference.rowVersion,shiftGeneratedAddresses:true}:undefined;
+      const candidate=context.localForward?await client.planPaste(expected,points,ref,signal):undefined;
+      check();
+      return points.map(point=>({name:point.name,point,detail:`设备点号 ${point.inputs[0].ioa}`,expected,requestScope,ref,candidate}));
+    }finally{if(run===sequence.current&&requestScope===activeScope.current)setBusy(false);}
+  }
+  async function applyPaste(rows){
+    const first=rows[0];
+    if(!first||!canEdit||first.expected!==page.revisionRowVersion||first.requestScope!==scope)throw Error('点表已变化，请重新预览。');
+    const run=begin(),signal=controller.current.signal;let committed=false;
+    try{
+      await client.savePaste(effectiveRevisionId,first.expected,rows.map(row=>row.point),first.ref,signal,first.candidate);
+      committed=true;
+      if(run!==sequence.current||first.requestScope!==activeScope.current)return;
+      if(!context.pointStage)context.onChanged(effectiveRevisionId);
+      const result=await readPoints(effectiveRevisionId,{pageNumber:page.pageNumber||1,channelId:effectiveChannelId,text:appliedSearch,kind:pointKind},signal);
+      if(run!==sequence.current||first.requestScope!==activeScope.current)return;
+      pageNumberRef.current=result.pageNumber;lastCursor.current=result.afterPointId;
+      setPage(result);setUnitSelection([]);setMessage(`已加入 ${rows.length} 个点，点击「保存并生效」后应用。`);
+    }catch(error){
+      if(error.status===401)context.onSessionExpired?.();
+      if(error.unknown||committed){
+        if(error.unknown)setPasteUnknown(rows.map(({point})=>({id:point.id,name:point.name})));
+        setPaste(null);setFailure(true);setPage(null);
+        setMessage(committed?'已加入配置，但列表刷新失败。请重新读取，不要重复添加。':error.message);
+        if(!context.pointStage)context.onChanged(effectiveRevisionId);
+      }
+      throw error;
+    }finally{if(run===sequence.current&&first.requestScope===activeScope.current)setBusy(false);}
+  }
   function changePointKind(kind) {
     if(kind===pointKind||filtersLocked)return;
     setPointKind(kind);lastCursor.current='';pageNumberRef.current=1;setPage(null);setUnitSelection([]);setSelected('');
@@ -440,7 +504,8 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
           label="采集点类型" disabled={filtersLocked} onChange={changePointKind}/>}
         <PointMaintenanceToolbar inputRef={searchInput} search={search} onSearchChange={setSearch} onSearch={searchAllPoints}
           searchLabel={drawer?'按名称或点位 ID 搜索':'搜索完整点表'} locked={filtersLocked}>
-          {!published && <button className="eg-button primary" id="draft-point-new" type="button" disabled={!canEdit || !!editor || bulkOpen || bulkHistoryOpen || bulkStateOpen} onClick={()=>addPoint()}><Icon name="plus"/>添加点</button>}
+          {!published&&!context.localReadOnly && <button className="eg-button primary" id="draft-point-new" type="button" disabled={!canEdit || !!editor || bulkOpen || bulkHistoryOpen || bulkStateOpen} onClick={()=>addPoint()}><Icon name="plus"/>添加点</button>}
+          {pasteAvailable&&!hideRowActions&&<button type="button" className="eg-button" disabled={!canEdit||filtersLocked} onClick={()=>openPaste()}>批量添加</button>}
           {!drawer&&!effectiveChannelId&&<button className="eg-button" id="draft-point-new-unbound" type="button" disabled={!canEdit||!!editor||bulkHistoryOpen||bulkStateOpen} onClick={addUnboundPoint}>新建未绑定点</button>}
         </PointMaintenanceToolbar>
       </div>
@@ -467,7 +532,8 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
             {drawer&&<td title={reading?[reading.value,reading.unit,reading.status,reading.received].filter(Boolean).join(' · '):undefined}>
               {reading?.displayValue??reading?.value??'—'}{reading?.status&&reading.status!=='当前有效'&&<small>{reading.status}</small>}
             </td>}<td title={value.unit||reading?.unit}>{displayPointUnit(value.unit||reading?.unit)||'—'}</td>{['central','auxiliary'].includes(context.business)&&!drawer&&<td>{value.historyPolicy?'已配置':'未配置'}</td>}{!drawer&&<td>{inputs.length ? <Badge tone={enabledInputs ? 'blue' : 'neutral'}>{inputs.length === 1 ? enabledInputs ? '配置启用' : '配置停用' : `${enabledInputs}/${inputs.length} 项启用`}</Badge> : '—'}</td>}
-            {!hideRowActions&&<td><div className={drawer?'ps-point-row-actions':undefined}><button className={drawer?'ps-point-action':'eg-button'} id={defaultEdit ? 'draft-point-edit' : undefined} type="button" aria-label={`编辑${value.name || value.id}`} disabled={!canEdit || !!editor || !!deletion || bulkOpen || bulkHistoryOpen || bulkStateOpen} onClick={()=>editPoint(value)}>{!drawer&&<Icon name="gear" size={16}/>}编辑</button>{drawer&&<button className="ps-point-action" type="button" aria-label={`参考${value.name||value.id}插入点`} disabled={!canEdit||!!editor||!!deletion||!canInsertPoint(value,effectiveChannelId)} title={context.localForward?undefined:'在此行后插入'} onClick={()=>addPoint(value,((page?.pageNumber||1)-1)*(page?.pageSize||pageSize)+index+1)}>插入</button>}{drawer&&<button className="ps-point-action" type="button" aria-label={`删除${value.name||value.id}`} disabled={!canEdit||!!editor||!!deletion} onClick={()=>{setFailure(false);setMessage('');setDeletion({point:clone(value),revisionRowVersion:page.revisionRowVersion});}}>删除</button>}</div></td>}
+            {!hideRowActions&&<td><div className={drawer?'ps-point-row-actions':undefined}><button className={drawer?'ps-point-action':'eg-button'} id={defaultEdit ? 'draft-point-edit' : undefined} type="button" aria-label={`编辑${value.name || value.id}`} disabled={!canEdit || !!editor || !!deletion || bulkOpen || bulkHistoryOpen || bulkStateOpen} onClick={()=>editPoint(value)}>{!drawer&&<Icon name="gear" size={16}/>}编辑</button>{drawer&&<button className="ps-point-action" type="button" aria-label={`参考${value.name||value.id}插入点`} disabled={!canEdit||!!editor||!!deletion||!canInsertPoint(value,effectiveChannelId)} title={context.localForward?undefined:'在此行后插入'} onClick={()=>addPoint(value,((page?.pageNumber||1)-1)*(page?.pageSize||pageSize)+index+1)}>插入</button>}{pasteAvailable&&canInsertPoint(value,effectiveChannelId)&&<button type="button" className="ps-point-action"
+              disabled={!canEdit||filtersLocked} onClick={()=>openPaste(value)}>批量插入</button>}{drawer&&<button className="ps-point-action" type="button" aria-label={`删除${value.name||value.id}`} disabled={!canEdit||!!editor||!!deletion} onClick={()=>{setFailure(false);setMessage('');setDeletion({point:clone(value),revisionRowVersion:page.revisionRowVersion});}}>删除</button>}</div></td>}
           </tr>;
         })}</tbody>
       </table></div> : <div className="eg-empty" {...typePanel}>
@@ -478,13 +544,23 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       </div>}
       <TablePagination pageNumber={page?.pageNumber||1} pageSize={page?.pageSize||pageSize} loading={busy} totalCount={page?.totalCount??null} totalPages={page?.totalPages||1} disabled={!page||!canRead||busy||!!editor||!!deletion||bulkOpen||bulkHistoryOpen||bulkStateOpen} onPage={target=>void load(false,false,false,effectiveRevisionId,effectiveChannelId,appliedSearch,{pageNumber:target,navigation:true})} onPageSize={size=>{setPageSize(size);void load(false,true,false,effectiveRevisionId,effectiveChannelId,appliedSearch,{pageNumber:1,size,navigation:true});}}/>
       <div className="eg-pane-footnote">
+        {pasteUnknown&&<details><summary>核对上一次批量操作</summary>
+          <p>服务器未确认写入结果。请重新读取点表并核对以下点位，不要重复粘贴。</p>
+          <ul>{pasteUnknown.map(({id,name})=><li key={id}>{name} · <code>{id}</code></li>)}</ul>
+          <button type="button" className="eg-button" onClick={()=>setPasteUnknown(null)}>已核对，继续编辑</button>
+        </details>}
         {!context.localForward&&!drawer&&<span>{published?'已发布点表 · 只读':'保存的配置，发布后生效。'}</span>}
         <p id="draft-point-message" hidden={!failure && !busy && (!page || !message || message === '本页点表已刷新。' || message.startsWith('已读取'))} className={failure ? 'eg-inline-alert' : 'eg-note'} role={failure ? 'alert' : 'status'} aria-live="polite">{failure ? message : busy ? '正在读取或保存…' : page ? message : ''}</p>
         {!drawer&&<details><summary>输入绑定与高级协议说明</summary><p>按通道筛选包含禁用的 IEC104 输入引用；{effectiveChannelId ? '表格地址与启用摘要只显示当前通道。' : '工程总点表显示各点的全部 IEC104 输入。'}编辑保留逻辑点的全部输入和完整历史策略。MMS 绑定见高级运行模型。移除输入保留逻辑点与历史策略，保存不代表节点实际生效。</p></details>}
       </div>
     </section>
+    {paste&&<PointPasteDialog title={paste.reference?'批量插入点':'批量添加点'} busy={busy} onClose={()=>setPaste(null)}
+      prompt={paste.reference?`粘贴点名称列，或一行一个名称。新点按顺序插到「${paste.reference.name}」之后，后续设备点号按规则顺延，生效前请核对设备点表。`:undefined}
+      options={!paste.reference&&pointKind==='signal'?(locked,reset)=><label>点类型<select value={pasteType} disabled={locked}
+        onChange={e=>{setPasteType(e.target.value);reset();}}><option value="single_point">单点遥信</option><option value="double_point">双点遥信</option></select></label>:undefined}
+      review={reviewPaste} onApply={applyPaste}/>}
     {deletion&&<Dialog title={`删除点 · ${deletion.point.name||deletion.point.id}`} busy={busy} onClose={()=>{if(!busy){setDeletion(null);if(!page)void load(false,true);}}}>
-      <p>{context.localForward?'删除并生效后，点位将从配置中移除。已有转发引用需要先处理。':'删除只修改草稿，发布后生效。已有引用需要先处理。'}</p>
+      <p>{context.localForward&&!context.pointStage?'删除并生效后，点位将从配置中移除。已有转发引用需要先处理。':'删除只修改草稿，发布后生效。已有引用需要先处理。'}</p>
       {message&&<p className={failure?'eg-inline-alert':'eg-note'} role={failure?'alert':'status'}>{message}</p>}
       <div className="eg-toolbar">{deletion.unknown?<button type="button" className="eg-button" disabled={busy} onClick={checkDeletion}>按原点位 ID 核对</button>:<button type="button" className="eg-button primary" disabled={busy||!page||page.revisionRowVersion!==deletion.revisionRowVersion} onClick={removePoint}>确认删除</button>}<button type="button" className="eg-button" disabled={busy} onClick={()=>{setDeletion(null);if(!page)void load(false,true);}}>关闭</button></div>
     </Dialog>}
@@ -493,7 +569,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
         {compactEditor&&!context.localForward&&!insertReference?.shiftGeneratedAddresses&&<button type="button" className="eg-button ps-point-more" disabled={busy} onClick={()=>setEditorAdvanced(true)}>更多设置</button>}
         <button type="button" className="eg-button" disabled={busy} onClick={closeEditor}>取消</button>
         <button type="submit" className="eg-button primary" form={compactEditor?formId:'draft-point-form'} disabled={!editorCanSave}>
-          {compactEditor&&context.localForward?'保存并生效':'保存'}
+          {compactEditor&&context.localForward&&!context.pointStage?'保存并生效':'保存'}
         </button>
       </>}>
       <div className="eg-point-edit-dialog eg-point-editor-embedded">

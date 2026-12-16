@@ -10,6 +10,9 @@ import {Badge,Dialog,Icon} from '../../shared/ui/engineering-ui.jsx';
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import {PointEditorContainer,PointMaintenanceToolbar} from './PointMaintenanceLayout.jsx';
 import {CommandPointAddressField} from './CommandPointAddressField.jsx';
+import {numberedOption,optionNumbers} from './numbered-options.mjs';
+import {PointPasteDialog} from './PointPasteDialog.jsx';
+import {checkPasteConflict,controlPasteFields,controlPastePrompt} from './acquisition-control-paste.mjs';
 import {insertAfter} from './insert-after.mjs';
 import './engineering-acquisition-control.css';
 
@@ -84,6 +87,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
   const [form,setForm]=useState(null),[remove,setRemove]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [search,setSearch]=useState(''),[appliedSearch,setAppliedSearch]=useState('');
   const [pageIndex,setPageIndex]=useState(1),[pageSize,setPageSize]=useState(50);
+  const [paste,setPaste]=useState(null);
   const [pending,setPending]=useState(()=>readPendingForwardingOperation(context));
   const blocker=useRef(onPendingChange),callbacks=useRef(context);blocker.current=onPendingChange;callbacks.current=context;
   const abortRef=useRef(null),formId=useId();
@@ -93,13 +97,15 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
   const points=page?.configuration.controlPoints||noPoints,mappings=page?.configuration.controlMappings||noPoints;
   const channelTargets=useMemo(()=>points.filter(t=>t.protocolControl.channelId===channelId&&
     (t.action==='setpoint')===(kind==='setpoint')),[points,channelId,kind]);
-  const needsDirectory=formOpen||channelTargets.length>0;
+  const needsCandidates=formOpen||!!paste;
+  const needsDirectory=needsCandidates||channelTargets.length>0;
   const metadata=directory?.version===revisionVersion?directory:null;
   const candidates=catalog?.version===revisionVersion?catalog:null;
   const equipment=candidates?.devices.find(device=>device.equipmentId===deviceId);
   const deviceFilter=deviceSearch.trim().toLowerCase();
-  const deviceOptions=(candidates?.devices||[]).filter(d=>d.equipmentId===deviceId||contains(d.name,deviceFilter)||contains(d.code,deviceFilter));
-  const devicePoints=equipment?.points||noPoints;
+  const deviceNumbers=optionNumbers(candidates?.devices||[],d=>d.equipmentId);
+  const deviceOptions=(candidates?.devices||[]).filter(d=>d.equipmentId===deviceId||contains(d.name,deviceFilter)||String(deviceNumbers.get(d.equipmentId))===deviceFilter);
+  const devicePoints=equipment?.points||noPoints,pointNumbers=optionNumbers(devicePoints);
   const anchor=devicePoints.find(p=>p.id===form?.pointId);
   const feedbackOptions=devicePoints.filter(p=>anchor&&p.id!==anchor.id&&p.unit===anchor.unit);
   const feedback=feedbackOptions.find(p=>p.id===form?.feedbackPointId);
@@ -155,7 +161,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
   },[client,context.published,revisionVersion,channelTargets,retry]);
 
   useEffect(()=>{
-    if(!formOpen||!metadata||metadata.error)return;
+    if(!needsCandidates||!metadata||metadata.error)return;
     const abort=new AbortController(),signal=abort.signal;
     async function loadCandidates(){
       const channel=await loadControlChannel(context,channelId,revisionVersion,signal);
@@ -174,14 +180,14 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
       setCatalog({version:revisionVersion,devices:[],error:reason.message});
     });
     return()=>abort.abort();
-  },[formOpen,metadata,revisionVersion,client,channelId,kind]);
+  },[needsCandidates,metadata,revisionVersion,client,channelId,kind]);
 
   const editable=context.editable&&!context.published&&!busy&&!reading&&!pending&&!!page&&!!context.actorUserId;
   const mapped=new Set(mappings.map(r=>r.targetId));
   const reference=form?.afterTargetId&&points.find(t=>t.targetId===form.afterTargetId&&
     t.protocolControl.channelId===channelId&&(t.action==='setpoint')===(kind==='setpoint'));
   const label=kind==='setpoint'?'遥调点':'遥控点';
-  const locked=busy||!!form||!!remove;
+  const locked=busy||!!form||!!remove||!!paste;
   const rows=channelTargets.filter(t=>!appliedSearch||[
     equipmentById.get(t.equipmentId)?.name,pointLabel(t),t.feedback&&pointLabel(t,t.feedback.pointId),
     t.pointId,t.targetId,t.equipmentId,t.feedback?.pointId,title[t.action],t.protocolControl.ioa
@@ -191,7 +197,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
   const pageOffset=(currentPage-1)*pageSize;
   function closeForm(){if(!busy){setForm(null);if(!pending)setError('');}}
 
-  useEffect(()=>{blocker.current?.(!!form||!!remove||busy);},[!!form,!!remove,busy]);
+  useEffect(()=>{blocker.current?.(locked);},[locked]);
   useEffect(()=>()=>{abortRef.current?.abort();blocker.current?.(false);},[]);
   useEffect(()=>{
     const abort=new AbortController();
@@ -232,8 +238,45 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
         }
       }
     } catch(e){setError(e.message);return;}
+    await saveTargets(next);
+  }
+  function reviewPaste(text){
+    if(!editable||!candidates?.channel)throw Error(candidates?.error||metadata?.error||'正在读取当前通道的点位，请稍后重试。');
+    const fields=controlPasteFields(text,kind==='setpoint');
+    if(points.length+fields.length>256)throw Error('当前工程最多配置 256 个遥控遥调点。');
+    const catalog=candidates.devices.flatMap(device=>device.points.map(point=>({point,device})));
+    const occupied=points.filter(t=>t.protocolControl.channelId===channelId);
+    return fields.map(row=>{
+      const matches=catalog.filter(({point})=>point.name===row.name);
+      if(matches.length!==1)throw Error(`第 ${row.line} 行：当前通道没有唯一匹配的已绑定点“${row.name}”。`);
+      const {device,point}=matches[0];
+      if(point.inputs.filter(i=>i.enabled&&i.channelId===channelId&&!i.protocol&&i.nodeId===candidates.channel.nodeId).length!==1)
+        throw Error(`第 ${row.line} 行：关联点有多个可用输入，无法唯一定位。`);
+      const feedback=device.points.filter(p=>p.name===row.feedbackName);
+      if(row.feedbackName&&(feedback.length!==1||feedback[0].inputs.filter(i=>i.enabled&&i.channelId===channelId&&!i.protocol&&i.nodeId===candidates.channel.nodeId).length!==1))
+        throw Error(`第 ${row.line} 行：同一设备内没有唯一可用的反馈点“${row.feedbackName}”。`);
+      let target;
+      try{target=makeTarget({...empty(kind),...row,equipmentId:device.equipmentId},candidates.channel,point,feedback[0]);}
+      catch(reason){throw Error(`第 ${row.line} 行：${reason.message}`);}
+      checkPasteConflict(occupied,target,t=>t.protocolControl.ioa,row.line);
+      occupied.push(target);
+      return {name:row.name,detail:`${device.name} / ${title[row.action]} / ${row.ioa}${row.feedbackName?` / 反馈：${row.feedbackName} / ${row.minimum}～${row.maximum}（步长 ${row.step}，允许偏差 ${row.tolerance}）`:''}`,target,baseline:page};
+    });
+  }
+  async function applyPaste(rows){
+    if(!editable||!paste||rows.some(row=>row.baseline!==page))throw Error('工程草稿已变化，请重新预览。');
+    let after=paste.afterTargetId;
+    if(after&&!channelTargets.some(t=>t.targetId===after))throw Error('插入参考点已变化，请重新选择。');
+    let next=points;
+    for(const {target} of rows){
+      next=insertAfter(next,target,after?t=>t.targetId===after:undefined);
+      after=target.targetId;
+    }
+    await saveTargets(next,true);
+  }
+  async function saveTargets(next,reportPasteError=false){
     const op=crypto.randomUUID();
-    if(!persistPendingForwardingOperation(context,op)){setError('无法保留操作 ID，请核查原操作。');setPending(readPendingForwardingOperation(context));return;}
+    if(!persistPendingForwardingOperation(context,op)){setError('无法保留操作 ID，请核查原操作。');setPending(readPendingForwardingOperation(context));if(reportPasteError)throw Error('无法保留操作 ID，请核查原操作。');return;}
     const abort=new AbortController();abortRef.current=abort;setBusy(true);setError('');
     const configuration={...page.configuration};
     if(next.length)configuration.controlPoints=next;else delete configuration.controlPoints;
@@ -249,6 +292,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
         failure(e);
         if(uncertainError(e)){setPending({operationId:op});setError('保存结果未知，核验原操作前不会重发。');}
         else if(e.status===409)refresh(v=>v+1);
+        if(reportPasteError)throw Error(uncertainError(e)?'保存结果未知。请关闭窗口并核验原操作，不会自动重发。':e.message);
       }
     }finally{if(!abort.signal.aborted)setBusy(false);}
   }
@@ -271,6 +315,8 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
           searchLabel="按设备名、点名或命令点号搜索" placeholder="搜索设备名、点名或命令点号" onSearch={()=>{setAppliedSearch(search.trim().toLowerCase());setPageIndex(1);}}>
           {!context.published&&<button className="eg-button primary" type="button" disabled={!editable||locked||!channelId} onClick={()=>{setDeviceSearch('');setForm(empty(kind));setError('');}}>
               <Icon name="plus"/>添加{label}</button>}
+          {!context.published&&<button className="eg-button" type="button" disabled={!editable||locked||!channelId||points.length>=256}
+            onClick={()=>setPaste({})}>粘贴新增</button>}
         </PointMaintenanceToolbar>
       </div>
       {rows.length?<div {...typePanel} className="eg-table-wrap ps-point-table-wrap">
@@ -294,6 +340,8 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
                   <button className="ps-point-action" type="button" disabled={!editable||locked} onClick={()=>edit(t)}>编辑</button>}
                 <button className="ps-point-action" type="button" disabled={!editable||locked||points.length>=256}
                   aria-label={`参考 ${pointLabel(t)} 插入${label}`} title="在此行后插入" onClick={()=>beginInsert(t,pageOffset+index+1)}>插入</button>
+                <button className="ps-point-action" type="button" disabled={!editable||locked||points.length>=256}
+                  aria-label={`参考 ${pointLabel(t)} 粘贴插入${label}`} onClick={()=>setPaste({afterTargetId:t.targetId})}>粘贴插入</button>
                 {!linked&&<button className="ps-point-action" type="button" disabled={!editable||locked} onClick={()=>setRemove(t)}>删除</button>}
               </div></td>}
             </tr>;
@@ -304,6 +352,8 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
         {!reading&&!page?<button className="eg-button" type="button" onClick={()=>refresh(v=>v+1)}>重新读取</button>:
           page&&<p>{appliedSearch?'调整搜索条件后重试。':context.published?'当前通道没有已发布的点位。':'可以添加点。'}</p>}
       </div>}
+      {paste&&<PointPasteDialog title={paste.afterTargetId?'粘贴插入'+label:'粘贴新增'+label}
+        prompt={controlPastePrompt(kind==='setpoint')} busy={busy} onClose={()=>setPaste(null)} review={reviewPaste} onApply={applyPaste}/>}
       <TablePagination pageNumber={currentPage} pageSize={pageSize} loading={reading} totalCount={page?rows.length:null}
         totalPages={totalPages} disabled={!page||reading||locked} onPage={index=>setPageIndex(index==='last'?totalPages:index)}
         onPageSize={size=>{setPageSize(size);setPageIndex(1);}}/>
@@ -328,19 +378,19 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
       <form id={formId} className="ps-compact-point-editor ps-control-compact" onSubmit={e=>{e.preventDefault();void mutate();}}>
         {form.afterTargetId&&<p className="ps-point-insert-context">{reference?`插在「${pointLabel(reference)}」后，成为列表第 ${form.afterRow+1} 行。后续行顺延，已有命令点号不变。`:'参考点已变化，请关闭后重新选择。'}</p>}
         <label>筛选设备<input type="search" value={deviceSearch} disabled={!editable||!candidates?.devices.length}
-          onChange={e=>setDeviceSearch(e.target.value)} placeholder="输入设备名称或编号"/></label>
+          onChange={e=>setDeviceSearch(e.target.value)} placeholder="输入设备名称或序号"/></label>
         <label>设备<select value={deviceId} disabled={!editable||!deviceOptions.length}
           onChange={e=>setForm({...form,equipmentId:e.target.value,pointId:'',feedbackPointId:'',ioa:''})}>
           <option value="">{metadata?.error||candidates?.error?'设备不可用':!candidates?'正在筛选本通道设备…':
             !candidates.devices.length?'本通道没有适用设备':!deviceOptions.length?'没有匹配的设备':'请选择设备'}</option>
           {deviceId&&!equipment&&<option value={deviceId}>当前设备不可用，请重新选择</option>}
-          {deviceOptions.map(device=><option key={device.equipmentId} value={device.equipmentId}>{device.name}{device.code?` · ${device.code}`:''}</option>)}
+          {deviceOptions.map(device=><option key={device.equipmentId} value={device.equipmentId}>{numberedOption(deviceNumbers.get(device.equipmentId),device.name,'设备名称不可用')}</option>)}
         </select></label>
         <label>{kind==='setpoint'?'关联遥测':'关联遥信'}<select value={form.pointId} disabled={!editable||!devicePoints.length}
           onChange={e=>setForm({...form,pointId:e.target.value,feedbackPointId:'',ioa:''})}>
           <option value="">{devicePoints.length?'请选择采集点':'请先选择设备'}</option>
           {form.pointId&&!anchor&&<option value={form.pointId}>当前点位不可用，请重新选择</option>}
-          {devicePoints.map(point=><option key={point.id} value={point.id}>{point.name}</option>)}
+          {devicePoints.map(point=><option key={point.id} value={point.id}>{numberedOption(pointNumbers.get(point.id),point.name)}</option>)}
         </select></label>
         {kind==='control'&&<label>动作<select value={form.action} disabled={!editable} onChange={e=>setForm({...form,action:e.target.value,ioa:''})}>
           <option value="open">分闸</option><option value="close">合闸</option>
@@ -352,7 +402,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
             onChange={e=>setForm({...form,feedbackPointId:e.target.value})}>
             <option value="">{!anchor?'请先选择关联遥测':feedbackOptions.length?'请选择反馈点':'没有同单位的独立反馈点'}</option>
             {form.feedbackPointId&&!feedback&&<option value={form.feedbackPointId}>当前反馈点不可用，请重新选择</option>}
-            {feedbackOptions.map(point=><option key={point.id} value={point.id}>{point.name}</option>)}
+            {feedbackOptions.map(point=><option key={point.id} value={point.id}>{numberedOption(pointNumbers.get(point.id),point.name)}</option>)}
           </select></label>
           <div className="ps-control-field-pair">
             {field('minimum',anchor?.unit?`下限（${displayPointUnit(anchor.unit)}）`:'下限',{required:true,inputMode:'decimal'})}

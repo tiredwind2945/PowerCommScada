@@ -554,6 +554,99 @@ DbResult<EngineeringInputState> MySqlEngineeringSetupRepository::inputState(QStr
     }catch(const Failure &e){return Result::failure(e.error);}
 }
 
+DbResult<QJsonObject> MySqlEngineeringSetupRepository::publicationImpact(QStringView projectId,QStringView revisionId)
+{
+    using Result=DbResult<QJsonObject>;
+    try {
+        m_impl->thread();
+        m_impl->query(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
+        Transaction transaction(m_impl->db);
+        const auto project=m_impl->projectRecord(projectId);
+        const auto draft=m_impl->revisionRecord(projectId,revisionId);
+        const auto base=project.activeRevisionId.isNull()?QStringLiteral(""):project.activeRevisionId;
+        if(draft.status!=ProjectRevisionStatus::Draft||draft.basedOnRevisionId!=base)
+            reject(DbErrorCode::Conflict,QStringLiteral("运行版本或草稿已变化，请重新检查发布影响"),
+                QStringLiteral("PUBLICATION_IMPACT_BASE_CHANGED"));
+
+        // All SQL identifiers and expressions below are fixed. Only revision IDs are bound.
+        QJsonArray groups;
+        QHash<QString,QString> channelNames;
+        auto sourceNames=m_impl->query(QStringLiteral(
+            "SELECT j.channel_id,j.channel_name FROM project_engineering_setups s "
+            "JOIN JSON_TABLE(CONVERT(s.setup_json USING utf8mb4),'$.sources[*]' COLUMNS("
+            "channel_id VARCHAR(64) PATH '$.channelId',channel_name VARCHAR(200) PATH '$.name')) j "
+            "WHERE s.revision_id=? LIMIT 256"),{revisionId.toString()});
+        while(sourceNames.next())channelNames.insert(sourceNames.value(0).toString(),sourceNames.value(1).toString());
+        auto compare=[&](const QString &section,const QString &label,const QString &table,const QString &keys,
+            const QString &equal,const QString &risk=QStringLiteral("0"),const QString &details=QString{}){
+            const auto origin=QStringLiteral(" FROM %1 d LEFT JOIN %1 b ON b.revision_id=? AND (%2) WHERE d.revision_id=?").arg(table,keys);
+            const auto removed=QStringLiteral(" FROM %1 b LEFT JOIN %1 d ON d.revision_id=? AND (%2) WHERE b.revision_id=? AND d.revision_id IS NULL").arg(table,keys);
+            const QList<QVariant> versions{base,revisionId.toString()};
+            auto rows=m_impl->query(QStringLiteral(
+                "SELECT COALESCE(SUM(b.revision_id IS NULL),0),COALESCE(SUM(b.revision_id IS NOT NULL),0),"
+                "COALESCE(SUM(CASE WHEN b.revision_id IS NOT NULL AND (%1) THEN 1 ELSE 0 END),0)").arg(risk)
+                +origin+QStringLiteral(" AND (b.revision_id IS NULL OR NOT (%1))").arg(equal),versions);
+            if(!rows.next())reject(DbErrorCode::Unavailable,"无法核对发布影响","PUBLICATION_IMPACT_READ");
+            const int added=rows.value(0).toInt(),changed=rows.value(1).toInt(),sensitive=rows.value(2).toInt();
+            auto deletions=m_impl->query(QStringLiteral("SELECT COUNT(*)")+removed,{revisionId.toString(),base});
+            if(!deletions.next())reject(DbErrorCode::Unavailable,"无法核对移除范围","PUBLICATION_IMPACT_READ");
+            const int deleted=deletions.value(0).toInt();
+            if(!added&&!changed&&!deleted)return;
+
+            QJsonArray examples;
+            if(!details.isEmpty()&&changed){
+                auto samples=m_impl->query(QStringLiteral("SELECT ")+details+origin
+                    +QStringLiteral(" AND b.revision_id IS NOT NULL AND NOT (%1) AND (%2) LIMIT 6").arg(equal,risk),versions);
+                while(samples.next())examples.append(QJsonObject{
+                    {"name",(table=="project_channels"?channelNames.value(samples.value(0).toString(),samples.value(0).toString()):samples.value(0).toString()).left(200)},
+                    {"before",samples.value(1).toString().left(600)},
+                    {"after",samples.value(2).toString().left(600)}});
+            }
+            groups.append(QJsonObject{{"section",section},{"label",label},{"added",added},{"changed",changed},
+                {"removed",deleted},{"sensitive",sensitive},{"examples",examples}});
+        };
+        compare("acquisition","采集通道","project_channels","d.channel_id=b.channel_id",
+            "(d.node_id,d.channel_role,d.protocol_id,d.enabled,d.protocol_config) <=> (b.node_id,b.channel_role,b.protocol_id,b.enabled,b.protocol_config)",
+            "1",
+            "d.channel_id, CONCAT_WS(' · ',b.protocol_id,JSON_UNQUOTE(JSON_EXTRACT(b.protocol_config,'$.remoteAddress')),JSON_UNQUOTE(JSON_EXTRACT(b.protocol_config,'$.port')),CONCAT('公共地址 ',JSON_UNQUOTE(JSON_EXTRACT(b.protocol_config,'$.commonAddress'))),IF(b.enabled,'启用','停用')), CONCAT_WS(' · ',d.protocol_id,JSON_UNQUOTE(JSON_EXTRACT(d.protocol_config,'$.remoteAddress')),JSON_UNQUOTE(JSON_EXTRACT(d.protocol_config,'$.port')),CONCAT('公共地址 ',JSON_UNQUOTE(JSON_EXTRACT(d.protocol_config,'$.commonAddress'))),IF(d.enabled,'启用','停用'))");
+        compare("acquisition","采集点位","logical_points","d.point_id=b.point_id",
+            "(d.point_type,d.point_name,d.unit,d.iec104_inputs,d.history_policy,d.state_semantics) <=> (b.point_type,b.point_name,b.unit,b.iec104_inputs,b.history_policy,b.state_semantics)",
+            "NOT (d.iec104_inputs <=> b.iec104_inputs)",
+            "d.point_name, JSON_EXTRACT(b.iec104_inputs,'$[*].ioa'), JSON_EXTRACT(d.iec104_inputs,'$[*].ioa')");
+        compare("acquisition","采集来源及导入设置","project_engineering_setups","1",
+            "JSON_EXTRACT(CONVERT(d.setup_json USING utf8mb4),'$.sources') <=> JSON_EXTRACT(CONVERT(b.setup_json USING utf8mb4),'$.sources')","1");
+        compare("other","工程设置、留史与图纸","project_engineering_setups","1",
+            "JSON_REMOVE(CONVERT(d.setup_json USING utf8mb4),'$.generated','$.sources') <=> JSON_REMOVE(CONVERT(b.setup_json USING utf8mb4),'$.generated','$.sources')");
+        const auto forwardPart=[&](const QString &label,const QString &path,const QString &risk,const QString &section=QStringLiteral("forwarding")){
+            const auto select=QStringLiteral("SELECT JSON_EXTRACT(CONVERT(configuration_json USING utf8mb4),'$.%1') FROM project_forwarding_configs WHERE revision_id=?").arg(path);
+            auto change=m_impl->query(QStringLiteral("SELECT NOT (COALESCE((%1), JSON_ARRAY()) <=> COALESCE((%1), JSON_ARRAY()))").arg(select),
+                {revisionId.toString(),base});
+            if(!change.next())reject(DbErrorCode::Unavailable,"无法核对转发发布影响","PUBLICATION_IMPACT_READ");
+            if(change.value(0).toBool())groups.append(QJsonObject{{"section",section},{"label",label},
+                {"added",0},{"changed",1},{"removed",0},{"sensitive",risk=="1"?1:0},{"examples",QJsonArray{}},{"configuration",true}});
+        };
+        forwardPart("转发目标及连接","destinations","1");
+        forwardPart("转发逐点映射","mappings","0");
+        forwardPart("转发地址区间","iec104Ranges","1");
+        forwardPart("遥控遥调点位","controlPoints","1","acquisition");
+        forwardPart("遥控遥调转发映射","controlMappings","1");
+        compare("other","设备目录","project_equipment_directories","1","d.directory_json <=> b.directory_json");
+        compare("other","点位归属","project_point_assignments","d.point_id=b.point_id",
+            "(d.owner_type,d.owner_id) <=> (b.owner_type,b.owner_id)");
+        compare("other","监控画面","project_screen_scenes","d.screen_id=b.screen_id","d.scene_json <=> b.scene_json");
+        compare("other","告警规则","project_alarm_rules","d.rule_id=b.rule_id",
+            "(d.node_id,d.rule_version,d.point_id,d.binding_id,d.channel_id,d.enabled,d.conditions_json) <=> (b.node_id,b.rule_version,b.point_id,b.binding_id,b.channel_id,b.enabled,b.conditions_json)");
+        compare("other","计算配置","project_calculation_configs","1",
+            "JSON_REMOVE(CONVERT(d.configuration_json USING utf8mb4),'$.revisionId') <=> JSON_REMOVE(CONVERT(b.configuration_json USING utf8mb4),'$.revisionId')");
+        compare("other","控制策略","project_control_items","d.item_kind=b.item_kind AND d.item_id=b.item_id",
+            "JSON_REMOVE(CONVERT(d.record_json USING utf8mb4),'$.configRevision','$.revisionId') <=> JSON_REMOVE(CONVERT(b.record_json USING utf8mb4),'$.configRevision','$.revisionId')");
+        transaction.commit();
+        return Result::success(QJsonObject{{"schemaVersion",1},{"projectId",projectId.toString()},
+            {"revisionId",revisionId.toString()},{"revisionRowVersion",QString::number(draft.rowVersion)},
+            {"activeRevisionId",base},{"projectRowVersion",QString::number(project.rowVersion)},{"groups",groups}});
+    }catch(const Failure &e){return Result::failure(e.error);}
+}
+
 DbResult<EngineeringSnapshot> MySqlEngineeringSetupRepository::snapshot(QStringView projectId,QStringView revisionId) {
     using Result=DbResult<EngineeringSnapshot>;
     try {

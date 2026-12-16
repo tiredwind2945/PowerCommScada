@@ -1451,6 +1451,7 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("GET","/api/v1/engineering/auxiliary-backup",[this](const auto &r){return m_engineeringHttpApi->forwardBackup(r,true);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/auxiliary-backup/preview",[this](const auto &r){return m_engineeringHttpApi->forwardBackupPreview(r,true);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/auxiliary-backup/import",[this](const auto &r){return m_engineeringHttpApi->forwardBackupImport(r,true);});
+        m_transport->addAsyncRoute("GET","/api/v1/engineering/publication-impact",[this](const auto &r){return m_engineeringHttpApi->publicationImpact(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/published/page",[this](const auto &r){return m_engineeringHttpApi->publishedPage(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/initialize",[this](const auto &r){return m_engineeringHttpApi->initialize(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->save(r);});
@@ -1667,6 +1668,11 @@ void Application::registerRoutes()
             QStringLiteral("POST"), kDraftPointPath,
             [this](const transport::HttpRequest &request) {
                 return m_projectHttpApi->createDraftPoint(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), QStringLiteral("/api/v1/draft-points/paste"),
+            [this](const transport::HttpRequest &request) {
+                return m_projectHttpApi->pasteDraftPoints(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("PUT"), kDraftPointPath,

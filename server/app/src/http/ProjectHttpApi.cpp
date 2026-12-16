@@ -588,17 +588,9 @@ transport::HttpResponse draftChannelResponse(
     return response;
 }
 
-std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
-    const transport::HttpRequest &request, qsizetype maximumBodyBytes, bool update)
+std::optional<project::DraftPointCreateRequest> parseDraftPointDefinition(
+    const QJsonObject &object, bool update, bool paste = false)
 {
-    if (!request.query.isEmpty() || !contentTypeIsJson(request)
-        || request.body.isEmpty() || request.body.size() > maximumBodyBytes)
-        return std::nullopt;
-    QJsonParseError error{};
-    const auto document = QJsonDocument::fromJson(request.body, &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject())
-        return std::nullopt;
-    const QJsonObject object = document.object();
     QSet<QString> allowed{
         QStringLiteral("schemaVersion"), QStringLiteral("projectId"),
         QStringLiteral("revisionId"), QStringLiteral("pointId"),
@@ -674,7 +666,8 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
             object.value(QStringLiteral("type")).toString(), &point.type)
         || (!update && point.type != project::LogicalPointType::SinglePoint
             && point.type != project::LogicalPointType::DoublePoint
-            && point.type != project::LogicalPointType::Analog))
+            && point.type != project::LogicalPointType::Analog
+            && !(paste && point.type == project::LogicalPointType::Counter)))
         return std::nullopt;
     const auto inputs = object.value(QStringLiteral("iec104Inputs")).toArray();
     const bool explicitlyUnbound=object.value("sourceKind")=="unbound";
@@ -706,6 +699,56 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
         } else if (!semantics.isNull()) return std::nullopt;
     }
     if (!project::validateLogicalPoint(point)) return std::nullopt;
+    return result;
+}
+
+std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
+    const transport::HttpRequest &request, qsizetype maximumBodyBytes, bool update)
+{
+    if (!request.query.isEmpty() || !contentTypeIsJson(request)
+        || request.body.isEmpty() || request.body.size() > maximumBodyBytes)
+        return std::nullopt;
+    const auto document = QJsonDocument::fromJson(request.body);
+    return document.isObject() ? parseDraftPointDefinition(document.object(),update) : std::nullopt;
+}
+
+std::optional<project::DraftPointPasteRequest> parseDraftPointPaste(const transport::HttpRequest &request)
+{
+    if (!request.query.isEmpty() || !contentTypeIsJson(request)
+        || request.body.isEmpty() || request.body.size()>128*1024)
+        return std::nullopt;
+    const auto document=QJsonDocument::fromJson(request.body);
+    if(!document.isObject())return std::nullopt;
+    auto envelope=document.object();
+    const auto rows=envelope.take("points").toArray();
+    const bool insert=envelope.contains("referencePointId");
+    if(rows.isEmpty()||rows.size()>100||envelope.size()!=(insert?7:4)
+        ||!envelope.contains("schemaVersion")||!envelope.contains("projectId")||!envelope.contains("revisionId")
+        ||!envelope.contains("expectedRevisionRowVersion")
+        ||(insert&&(!envelope.contains("expectedReferenceRowVersion")||envelope.value("shiftGeneratedAddresses")!=QJsonValue(true))))
+        return std::nullopt;
+    const QSet<QString> fields{"pointId","name","type","unit","iec104Inputs","historyPolicy","stateSemantics"};
+    project::DraftPointPasteRequest result;
+    result.points.reserve(rows.size());
+    for(const auto &value:rows){
+        if(!value.isObject())return std::nullopt;
+        const auto row=value.toObject();
+        auto merged=envelope;
+        for(auto it=row.begin();it!=row.end();++it){
+            if(!fields.contains(it.key()))return std::nullopt;
+            merged.insert(it.key(),it.value());
+        }
+        auto parsed=parseDraftPointDefinition(merged,false,true);
+        if(!parsed||parsed->point.iec104Inputs.size()!=1)return std::nullopt;
+        if(result.points.isEmpty()){
+            result.projectId=parsed->point.projectId;
+            result.revisionId=parsed->point.revisionId;
+            result.referencePointId=parsed->referencePointId;
+            result.expectedRevisionRowVersion=parsed->expectedRevisionRowVersion;
+            result.expectedReferenceRowVersion=parsed->expectedReferenceRowVersion;
+        }
+        result.points.append(std::move(parsed->point));
+    }
     return result;
 }
 
@@ -1997,6 +2040,67 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftPoint(
                         || !project::validateLogicalPoint(point))
                         return unavailableResponse(context, false);
                     return draftPointResponse(point, update ? 200 : 201);
+                });
+        }).unwrap();
+}
+
+QFuture<transport::HttpResponse> ProjectHttpApi::pasteDraftPoints(const transport::HttpRequest &request)
+{
+    const auto context=responseContext(request);
+    CookieResult session;
+    if(auto rejection=readMutationSession(request,m_policy,session))return ready(std::move(*rejection));
+    auto parsed=parseDraftPointPaste(request);
+    if(!parsed){
+        wipe(session.value);
+        return ready(publicError(context,400,"DRAFT_POINT_PASTE_INVALID","粘贴点位参数无效，最多 100 个点"));
+    }
+    auto current=m_worker.submit(identity::CurrentSessionRequest{QString::fromLatin1(session.value),{},false});
+    wipe(session.value);
+    if(!current.accepted())return ready(unavailableResponse(context,
+        current.status==identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *drafts=m_draftArtifacts;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context,requestData=std::move(*parsed),drafts](identity::CurrentSessionResult result) mutable -> QFuture<transport::HttpResponse>{
+            if(result.outcome==identity::CurrentSessionOutcome::InvalidSession){
+                auto response=publicError(context,401,"AUTH_SESSION_INVALID","登录会话无效或已过期");
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if(!result.succeeded()||!drafts)return ready(unavailableResponse(context,false));
+            QJsonArray ids;
+            for(const auto &point:requestData.points)ids.append(point.pointId);
+            auto receipt=QJsonObject{{"schemaVersion","1"},{"projectId",requestData.projectId},
+                {"revisionId",requestData.revisionId},{"pointIds",ids}};
+            const auto expected=requestData.expectedRevisionRowVersion;
+            auto saved=drafts->submitPastePoints(std::move(requestData),std::move(result));
+            if(!saved.accepted())return ready(unavailableResponse(context,
+                saved.status==project::DraftArtifactSubmitStatus::CapacityExceeded));
+            return saved.result.then(QtFuture::Launch::Sync,
+                [context,receipt=std::move(receipt),expected](persistence::DbResult<quint64> stored) mutable {
+                    if(!stored){
+                        switch(stored.error().code){
+                        case persistence::DbErrorCode::PermissionDenied:
+                            return publicError(context,403,"DRAFT_POINT_ACCESS_DENIED","无权编辑该工程点位");
+                        case persistence::DbErrorCode::NotFound:
+                            return publicError(context,404,"DRAFT_REVISION_NOT_FOUND","草稿修订不存在");
+                        case persistence::DbErrorCode::Conflict:
+                            if(stored.error().diagnosticCode==u"POINT_SHIFT_UNSAFE")
+                                return publicError(context,409,"DRAFT_POINT_SHIFT_UNSAFE",stored.error().userMessage);
+                            return publicError(context,409,"DRAFT_POINT_CONFLICT","草稿、参考点或采集地址已变化，请重新预览");
+                        case persistence::DbErrorCode::InvalidData:
+                            return publicError(context,400,"DRAFT_POINT_PASTE_INVALID","粘贴点位参数或通道绑定无效");
+                        case persistence::DbErrorCode::CommitResultUnknown:
+                            return publicError(context,503,"DRAFT_POINT_RESULT_UNKNOWN","写入结果未知，请按原点位 ID 核验",true);
+                        default:
+                            return unavailableResponse(context,false);
+                        }
+                    }
+                    if(stored.value()!=expected+1)
+                        return publicError(context,503,"DRAFT_POINT_RESULT_UNKNOWN","写入版本无法确认，请按原点位 ID 核验",true);
+                    receipt.insert("revisionRowVersion",QString::number(stored.value()));
+                    auto response=transport::HttpResponse::json(receipt,201);
+                    disableCaching(&response);
+                    return response;
                 });
         }).unwrap();
 }

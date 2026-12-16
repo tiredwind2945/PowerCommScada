@@ -1,9 +1,9 @@
+import {PointEditorContainer} from '../points/PointMaintenanceLayout.jsx';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import {sourceEligibility, sourceCanRun} from './model.mjs';
 
-export function ForwardPointInsert({reference,selected,mappings,client,page,busy,editable,localForward,onClose,onInsert,onSourceError}) {
+export function ForwardPointInsert({reference,selected,mappings,client,page,busy,editable,localForward,onClose,onPaste,onInsert,onSourceError}) {
   const [query,setQuery]=useState(''),[search,setSearch]=useState(''),[channel,setChannel]=useState(''),[pageNumber,setPageNumber]=useState(1);
   const [result,setResult]=useState(null),[loading,setLoading]=useState(false),[failure,setFailure]=useState(''),[chosen,setChosen]=useState(null),[submitting,setSubmitting]=useState(false);
   const [retry,setRetry]=useState(0),callbacks=useRef({onSourceError});callbacks.current={onSourceError};
@@ -23,7 +23,7 @@ export function ForwardPointInsert({reference,selected,mappings,client,page,busy
     finally{setSubmitting(false);}
   }
   const locked=busy||submitting||loading;
-  return <Dialog title="插入转发点" wide busy={busy||submitting} onClose={onClose} footer={<><span className="sf-apply-note">{localForward?'确认后保存并生效。':'确认后保存草稿并发布。'}</span><button type="button" disabled={busy||submitting} onClick={onClose}>取消</button><button type="button" className="eg-button primary" disabled={!editable||locked||!chosen} onClick={()=>void submit()}>插入点</button></>}>
+  return <PointEditorContainer title="插入转发点" drawer busy={busy||submitting} onClose={onClose} footer={<><span className="sf-apply-note">确认后加入本页修改，点击「保存并生效」才会应用。</span><button type="button" disabled={!editable||busy||submitting} onClick={onPaste}>粘贴多行</button><button type="button" disabled={busy||submitting} onClick={onClose}>取消</button><button type="button" className="eg-button primary" disabled={!editable||locked||!chosen} onClick={()=>void submit()}>插入点</button></>}>
     <div className="fps-insert">
       <p>在“{reference.point.name||reference.point.id}”之后插入。新点输出 IOA 为 {reference.mapping.iec104Address.ioa+1}，同类型后续输出地址顺延；请同步核对接收端点表。</p>
       <form className="fps-insert-search" onSubmit={event=>{event.preventDefault();setChosen(null);setSearch(query.trim());setPageNumber(1);}}><select aria-label="插入点采集通道" value={channel} disabled={locked} onChange={event=>{setChosen(null);setChannel(event.target.value);setPageNumber(1);}}><option value="">全部采集通道</option>{(result?.channels||[]).map(item=><option key={item.channelId} value={item.channelId}>{item.name||item.channelId}</option>)}</select><input type="search" aria-label="搜索插入采集点" placeholder="搜索名称或点位 ID" maxLength={128} value={query} disabled={busy||submitting} onChange={event=>setQuery(event.target.value)}/><button type="submit" disabled={locked}>搜索</button></form>
@@ -33,5 +33,5 @@ export function ForwardPointInsert({reference,selected,mappings,client,page,busy
       </div>
       <TablePagination label="插入点分页" pageNumber={result?.pageNumber||1} pageSize={50} totalCount={result?.totalCount??null} totalPages={result?.totalPages||1} loading={loading} disabled={locked||!result} onPage={number=>{setChosen(null);setPageNumber(number);}}/>
     </div>
-  </Dialog>;
+  </PointEditorContainer>;
 }

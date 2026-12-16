@@ -1,5 +1,6 @@
 #include "powercommscada/app/LocalForwardWorker.h"
 #include "application/LocalForwardConfigBackup.h"
+#include "powercommscada/integration/forward/LocalRuntimeClient.h"
 
 #include <QDir>
 #include <QFile>
@@ -182,7 +183,29 @@ public:
         const auto &snapshot=acquisition.snapshot;
         const auto result=m_controlConfig->run(a,input,snapshot.generation,snapshot.sha256,snapshot.configuration,actor,
             [&]{return bool(held);});
-        out.controlHttpStatus=result.status;out.code=result.code;out.catalog=result.body;return out;
+        out.controlHttpStatus=result.status;out.code=result.code;out.catalog=result.body;
+        if(result.status==200&&(a==A::RetryApply||
+            (a==A::Publish&&input.value("activationPolicy")=="local104OnActivation"))){
+            // The authorized SQLite commit is already final. This IPC can only reload
+            // that published version; never retry the publication or a command.
+            integration::forward_::LocalRuntimeClient runtime(m_socket);
+            const auto routes=result.body.value("generation").toString().toLongLong();
+            QString state="notApplied",reason="unavailable";
+            if(routes>0&&runtime.connectToRuntime(nullptr)){
+                const auto reload=runtime.reloadControl(snapshot.generation,snapshot.sha256,routes);
+                if(reload.unknown){state="unknown";reason="unconfirmed";}
+                else if(reload.ok&&reload.generation==snapshot.generation&&
+                    reload.configSha256==QString::fromLatin1(snapshot.sha256)){
+                    state=reload.code=="CONTROL_DISABLED"?"disabled":"active";reason.clear();
+                }else if(reload.code=="CONTROL_RELOAD_UNSUPPORTED")reason="unsupported";
+                else if(reload.state!="running")reason="notRunning";
+                else if(reload.code=="CONTROL_RELOAD_CONFLICT")reason="configurationChanged";
+                else reason="rejected";
+            }
+            out.catalog.insert("runtimeApplyState",state);
+            if(!reason.isEmpty())out.catalog.insert("runtimeApplyReason",reason);
+        }
+        return out;
     }
     Reply read() {
         const auto value=m_store->read();
