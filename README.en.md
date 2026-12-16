@@ -6,7 +6,7 @@
 
 `C++17 / Qt 6` · `React` · `IEC 60870-5-104` · `IEC 61850 MMS` · `MySQL / SQLite`
 
-[Screenshots](#screenshots) · [Engineering highlights](#engineering-highlights) · [Architecture Wiki (Chinese)](docs/wiki/README.md) · [Validation](#validation) · [Preview and build](#preview-and-build)
+[Screenshots](#screenshots) · [Engineering highlights](#engineering-highlights) · [Architecture Wiki (Chinese)](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Validation](#validation) · [Preview and build](#preview-and-build)
 
 ## Screenshots
 
