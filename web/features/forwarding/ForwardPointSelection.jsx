@@ -7,7 +7,7 @@ import {pointLabels, sourceEligibility, sourceCanRun} from './model.mjs';
 import {maintenancePointKind, maintenancePointKinds, maintenancePointTypeLabel} from '../points/point-entry.mjs';
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import {PointTypeTabs,fourRemotePointTabs} from '../../shared/ui/PointTypeTabs.jsx';
-import {PointNameResizeHandle} from '../../shared/ui/PointNameResizeHandle.jsx';
+import {PointNameResizeHandle,pointTableWidth,usePointSequenceColumn} from '../../shared/ui/PointNameResizeHandle.jsx';
 import {Dialog, Icon} from '../../shared/ui/engineering-ui.jsx';
 import {Iec104ChannelSelection} from './Iec104ChannelSelection.jsx';
 import {ForwardPointInsert} from './ForwardPointInsert.jsx';
@@ -40,7 +40,8 @@ export function ForwardPointSelection({selected,mappings,client,page,visible,edi
   const [paste,setPaste]=useState(null),pasteRead=useRef(null);
   useEffect(()=>()=>pasteRead.current?.abort(),[]);
   const [manualSelection,setManualSelection]=useState(false),[batchPending,setBatchPending]=useState(false);
-  const [pointNameWidth,setPointNameWidth]=useState(250),[ownedKind,setOwnedKind]=useState('signal'),[controlPending,setControlPending]=useState(false);
+  const sequenceColumn=usePointSequenceColumn();
+  const [pointNameWidth,setPointNameWidth]=useState(null),[ownedKind,setOwnedKind]=useState('signal'),[controlPending,setControlPending]=useState(false);
   const serial=useRef(0),callbacks=useRef({onSourceError}),list=useRef(null);callbacks.current={onSourceError};
   const typeTabsId=useId();
   const choosingSources=tab==='sources';
@@ -176,17 +177,17 @@ export function ForwardPointSelection({selected,mappings,client,page,visible,edi
       {unsupportedCounter&&<p role="status">此转发目标暂不支持新增遥脉转发。</p>}
       {rows.length&&!failure?
           <div className="eg-table-wrap ps-point-table-wrap" {...listRegion} tabIndex={0} ref={list} aria-busy={loading}>
-            <table className="eg-data-table ps-point-table" style={choosingSources?undefined:{minWidth:`${735+pointNameWidth}px`}}>
+            <table className="eg-data-table ps-point-table" style={pointTableWidth(412+(choosingSources?0:150)+(choosingSources||readOnly?0:154)+sequenceColumn.width,choosingSources?null:pointNameWidth)}>
               <colgroup>
-                <col className="ps-col-index"/><col style={choosingSources?undefined:{width:`${pointNameWidth}px`}}/>
+                {sequenceColumn.col}<col style={{width:choosingSources?undefined:pointNameWidth??undefined}}/>
                 <col className="ps-col-type"/><col className="fps-col-channel"/><col className="ps-col-address"/>
                 {!choosingSources&&<col className="fps-col-output"/>}<col className="fps-col-switch"/>
-                {!choosingSources&&<col className="ps-col-actions"/>}
+                {!choosingSources&&!readOnly&&<col className="ps-col-actions"/>}
               </colgroup>
               <thead><tr>
-                <th scope="col">序号</th>
+                {sequenceColumn.heading}
                 <th scope="col" className={choosingSources?undefined:'ps-point-name-heading'}>点名称
-                  {!choosingSources&&<PointNameResizeHandle width={pointNameWidth} onResize={setPointNameWidth}/>}
+                  {!choosingSources&&<PointNameResizeHandle width={pointNameWidth} onResize={setPointNameWidth} onReset={()=>setPointNameWidth(null)}/>}
                 </th>
                 <th scope="col">类型</th><th scope="col">采集通道</th><th scope="col">采集地址</th>
                 {!choosingSources&&<th scope="col">输出地址</th>}

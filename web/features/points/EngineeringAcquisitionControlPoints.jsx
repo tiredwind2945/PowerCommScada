@@ -1,3 +1,4 @@
+import {usePointSequenceColumn} from '../../shared/ui/PointNameResizeHandle.jsx';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import {createForwardingClient} from '../forwarding/client.mjs';
 import {createDataClient} from '../data/client.mjs';
@@ -305,6 +306,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
     }catch(e){if(!abort.signal.aborted)failure(e);}
     finally{if(!abort.signal.aborted)setBusy(false);}
   }
+  const sequenceColumn=usePointSequenceColumn();
   const field=(key,label,attrs={})=><label key={key}>{label}<input {...attrs} value={form[key]} disabled={!editable}
     onChange={e=>setForm({...form,[key]:e.target.value})}/></label>;
   const verifyButton=pending&&<button className="eg-button" type="button" disabled={busy||context.published} onClick={verify}>核验原保存操作</button>;
@@ -321,8 +323,8 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
       </div>
       {rows.length?<div {...typePanel} className="eg-table-wrap ps-point-table-wrap">
         <table className="eg-data-table ps-point-table">
-          <colgroup><col className="ps-col-index"/><col/><col className="ps-col-type"/><col className="ps-col-address"/><col/><col className="ps-col-value"/>{!context.published&&<col className="ps-col-actions"/>}</colgroup>
-          <thead><tr>{['序号','设备 / 点位','动作','命令地址','反馈','状态',...(!context.published?['操作']:[])].map(heading=><th key={heading} scope="col">{heading}</th>)}</tr></thead>
+          <colgroup>{sequenceColumn.col}<col/><col className="ps-col-type"/><col className="ps-col-address"/><col/><col className="ps-col-value"/>{!context.published&&<col className="ps-col-actions"/>}</colgroup>
+          <thead><tr>{sequenceColumn.heading}{['设备 / 点位','动作','命令地址','反馈','状态',...(!context.published?['操作']:[])].map(heading=><th key={heading} scope="col">{heading}</th>)}</tr></thead>
           <tbody>{rows.slice(pageOffset,pageOffset+pageSize).map((t,index)=>{
             const linked=mapped.has(t.targetId),address=`${t.protocolControl.commonAddress} / ${t.protocolControl.ioa}`;
             return <tr key={t.targetId} className={(form?.targetId||form?.afterTargetId)===t.targetId?'selected':undefined}>

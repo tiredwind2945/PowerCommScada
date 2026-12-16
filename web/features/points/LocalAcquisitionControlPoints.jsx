@@ -1,3 +1,4 @@
+import {usePointSequenceColumn} from '../../shared/ui/PointNameResizeHandle.jsx';
 import React,{useCallback,useEffect,useId,useMemo,useRef,useState} from 'react';
 import {Dialog,EmptyState,Field} from '../../shared/ui/engineering-ui.jsx';
 import {createLocalControlRequest} from '../forwarding/local-control-http.mjs';
@@ -15,6 +16,7 @@ const id=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 const empty={targetId:'',equipmentId:'',pointId:'',ioa:'',minimum:'',maximum:'',step:'',feedbackPointId:'',tolerance:''};
 const selectedOptions=(points,selected='',name='')=>!selected||points.some(p=>p.id===selected)?points:[...points,{id:selected,name:name||''}];
 export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingChange}){
+  const sequenceColumn=usePointSequenceColumn();
   const analog=kind==='setpoint',label=analog?'遥调':'遥控';
   const request=useMemo(()=>createLocalControlRequest({endpoint,csrfToken:context.csrfToken}),[context.csrfToken]);
   const local=useMemo(()=>createLocalForwardClient({csrfToken:context.csrfToken}),[context.csrfToken]);
@@ -197,10 +199,11 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
       {Array.isArray(catalog.reviewReferences)&&<ul>{catalog.reviewReferences.filter(row=>row.channelId===channelId&&(row.action==='setpoint')===analog)
         .map((row,index)=><li key={index}>{labels[row.action]||'控制点'} · 设备命令点号 {row.ioa}</li>)}</ul>}</>}
     {catalog&&!eligible&&channel&&<EmptyState title="当前通道不支持控制点维护">请选择已启用的 IEC 104 采集通道。</EmptyState>}
-    {catalog?.available&&eligible&&(visible.length?<div className="eg-table-wrap lac-table">
-      <table className="eg-data-table"><thead><tr><th>序号</th><th>设备命令点号</th><th>动作</th><th>关联采集点</th>
+    {catalog?.available&&eligible&&(visible.length?<div className="eg-table-wrap lac-table ps-point-table-wrap">
+      <table className="eg-data-table ps-point-table"><colgroup>{sequenceColumn.col}<col style={{width:110}}/><col className="ps-col-type"/><col/>{analog&&<><col className="ps-col-address"/><col/></>}{stage&&<col className="ps-col-actions"/>}</colgroup>
+      <thead><tr>{sequenceColumn.heading}<th>设备命令点号</th><th>动作</th><th>关联采集点</th>
       {analog&&<><th>量程 / 单位</th><th>反馈点</th></>}{stage&&<th>操作</th>}</tr></thead><tbody>
-        {visible.map((row,index)=><tr key={row.targetId} className={editor?.targetId===row.targetId?'selected':undefined}><td>{(currentPage-1)*pageSize+index+1}</td><td>{row.ioa}</td><td>{labels[row.action]}</td><td>{row.pointName||row.pointId}</td>
+        {visible.map((row,index)=><tr key={row.targetId} className={editor?.targetId===row.targetId?'selected':undefined}><td className="ps-point-row-index">{(currentPage-1)*pageSize+index+1}</td><td>{row.ioa}</td><td>{labels[row.action]}</td><td>{row.pointName||row.pointId}</td>
           {analog&&<><td>{row.minimum} ～ {row.maximum} {row.unit}</td><td>{row.feedbackPointName||row.feedbackPointId}</td></>}
           {stage&&<td>{row.editable?<><button type="button" className="ps-point-action" disabled={!editable||working||!!editor||!!remove||!!paste} onClick={()=>edit(row)}>编辑</button>
             {catalog.targets.some(t=>t.targetId===row.targetId)&&<button type="button" className="ps-point-action"

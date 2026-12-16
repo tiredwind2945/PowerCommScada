@@ -1,3 +1,4 @@
+import {usePointSequenceColumn} from '../../shared/ui/PointNameResizeHandle.jsx';
 import {forwardCounterTab,forwardMaintenanceKind,supportsCounterForwarding} from './forward-point-tabs.mjs';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import {createDataClient} from '../data/client.mjs';
@@ -16,6 +17,7 @@ const outputNumber=m=>m.iec104Address?.ioa??m.udpAddress?.monitorIndex??m.modbus
 const compare=(a,b)=>a.outputNumber-b.outputNumber||(a.id<b.id?-1:a.id>b.id?1:0);
 
 export function PublishedForwardPointSelection({selected,configuration,revisionId,kind,onKindChange,onSessionExpired}){
+  const sequenceColumn=usePointSequenceColumn();
   const id=useId(),abortCallback=useRef(onSessionExpired);abortCallback.current=onSessionExpired;
   const [query,setQuery]=useState(''),[search,setSearch]=useState(''),[number,setNumber]=useState(1),[size,setSize]=useState(20);
   const [metadata,setMetadata]=useState(null);
@@ -76,7 +78,8 @@ export function PublishedForwardPointSelection({selected,configuration,revisionI
       </div>
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${kind}`} tabIndex={0} className="eg-table-wrap ps-point-table-wrap">
         {slice.length?<table className="eg-data-table ps-point-table">
-          <thead><tr><th scope="col">序号</th><th scope="col">{command?'下游控制点':'采集点名称'}</th><th scope="col">{command?'动作':'点类型'}</th>
+          <colgroup>{sequenceColumn.col}<col/><col className="ps-col-type"/><col style={{width:180}}/><col className="ps-col-value"/></colgroup>
+          <thead><tr>{sequenceColumn.heading}<th scope="col">{command?'下游控制点':'采集点名称'}</th><th scope="col">{command?'动作':'点类型'}</th>
             <th scope="col">{command?'上级公共地址 / 命令点号':'输出地址'}</th><th scope="col">配置状态</th></tr></thead>
           <tbody>{slice.map((row,index)=><tr key={row.id}>
             <td className="ps-point-row-index">{offset+index+1}</td>
