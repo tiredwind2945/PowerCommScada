@@ -13,6 +13,7 @@
 
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/app/model/projectmodel.h>
+#include <powercomm/app/protocol/iprotocolendpoint.h>
 #include <powercomm/app/model/projectmodeljsoncodec.h>
 #include <powercomm/forwardmodel/RuntimeBundleModel.h>
 
@@ -30,11 +31,13 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
     QStringView targetNodeId, PowerComm::App::ProjectModel *model, QJsonObject *extension, QJsonObject *evExtension)
 {
     using namespace PowerComm::App;
-    if(source.forwardingConfigurationJson.isEmpty())return {};
+    if(source.forwardingConfigurationJson.isEmpty()&&source.localForwardingConfiguration.isEmpty())return {};
+    if(!source.forwardingConfigurationJson.isEmpty()&&!source.localForwardingConfiguration.isEmpty())
+        return QStringLiteral("MODEL_FORWARDING_INVALID");
     if(source.forwardingConfigurationJson.size()>128*1024*1024)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
-    const auto document=QJsonDocument::fromJson(source.forwardingConfigurationJson);
-    if(!document.isObject())return QStringLiteral("MODEL_FORWARDING_INVALID");
-    const auto config=document.object();
+    const auto config=source.localForwardingConfiguration.isEmpty()
+        ? QJsonDocument::fromJson(source.forwardingConfigurationJson).object()
+        : source.localForwardingConfiguration;
     const auto schema=config.value("schemaVersion").toInt();
     if((schema!=1&&schema!=2)||(schema==2?config.size()!=5:config.size()!=4)
         ||schema==2&&!config.value("iec104Ranges").isArray()
@@ -187,10 +190,22 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
             PointBinding output;output.id={bindingId};output.pointId=derived.id;output.channelId=channel.id;output.mode=BindingMode::DataOutput;
             if(protocol==u"iec104Server"){
                 const auto address=mapping.value("iec104Address").toObject();const auto type=address.value("typeId").toInt(),ioa=address.value("ioa").toInt();
-                // The locked external Framework version has real CP56 support
-                // for 30/36. A configured 31/35 must not produce false success.
-                if(type!=1&&type!=13&&type!=30&&type!=36)return QStringLiteral("MODEL_FORWARD_OUTPUT_UNSUPPORTED");
-                if(ioa<1||ioa>0xffffff||((type==1||type==30)&&derived.valueType!=ValueType::Boolean)||((type==13||type==36)&&(derived.kind!=PointKind::Measurement||derived.valueType!=ValueType::Real)))return QStringLiteral("MODEL_FORWARD_OUTPUT_TYPE_INVALID");
+                const bool dp=type==3||type==31, scaled=type==11||type==35, counter=type==15||type==37;
+                const bool extended=dp||scaled||counter;
+#ifndef POWERCOMM_APP_IEC104_TYPED_MONITORING_V1
+                if(extended)return QStringLiteral("MODEL_FORWARD_TYPED_IEC104_SDK_REQUIRED");
+#endif
+                if(!extended&&type!=1&&type!=13&&type!=30&&type!=36)return QStringLiteral("MODEL_FORWARD_OUTPUT_UNSUPPORTED");
+                if(ioa<1||ioa>0xffffff
+                    ||((type==1||type==30)&&(point->type!=RuntimePointType::SinglePoint||derived.valueType!=ValueType::Boolean))
+                    ||((type==13||type==36)&&(point->type!=RuntimePointType::Analog||derived.valueType!=ValueType::Real))
+                    ||(dp&&(point->type!=RuntimePointType::DoublePoint||derived.valueType!=ValueType::Integer))
+                    ||(scaled&&(point->type!=RuntimePointType::Analog||derived.valueType!=ValueType::Integer||!selected
+                        ||(selected->typeId!=11&&selected->typeId!=12&&selected->typeId!=35)))
+                    ||(counter&&(point->type!=RuntimePointType::Counter||derived.valueType!=ValueType::Integer||!selected
+                        ||(selected->typeId!=15&&selected->typeId!=37))))return QStringLiteral("MODEL_FORWARD_OUTPUT_TYPE_INVALID");
+                if((type==31||type==35||type==37)&&(!selected||selected->typeId!=type))
+                    return QStringLiteral("MODEL_FORWARD_OUTPUT_SOURCE_TIME_REQUIRED");
                 output.address=Iec104Address{quint32(ioa),quint8(type)};
             }else if(protocol==u"modbusTcpServer"){
                 const auto a=mapping.value("modbusAddress").toObject();ModbusAddress address;address.unitId=quint8(a.value("unitId").toInt());address.offset=quint16(a.value("offset").toInt());address.registerCount=quint16(a.value("registerCount").toInt());

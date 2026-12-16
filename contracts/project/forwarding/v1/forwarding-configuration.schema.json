@@ -8,7 +8,8 @@
     "schemaVersion",
     "projectId",
     "destinations",
-    "mappings"
+    "mappings",
+    "iec104Ranges"
   ],
   "properties": {
     "schemaVersion": {
@@ -26,7 +27,7 @@
     },
     "mappings": {
       "type": "array",
-      "maxItems": 4096,
+      "maxItems": 200000,
       "items": {
         "$ref": "#/$defs/mapping"
       }
@@ -40,9 +41,9 @@
       "additionalProperties": {"enum": ["direct", "selectBeforeExecute"]}
     },
     "controlPoints": {
-      "description": "Staged downstream points, not runtime control targets.",
+      "description": "At most 2048 distinct downstream IEC 104 addresses by channel and command type; open/close may share one address. Not runtime control grants.",
       "type": "array",
-      "maxItems": 256,
+      "maxItems": 4096,
       "items": {
         "allOf": [
           {"$ref": "https://powercomm.local/contracts/control/v2/target-set.schema.json#/$defs/target"},
@@ -51,9 +52,9 @@
       }
     },
     "controlMappings": {
-      "description": "Engineering-only IEC 104 command mappings. Not projected to Forward runtime.",
+      "description": "Engineering-only IEC 104 command mappings. May be included in a node inventory, not as control grants.",
       "type": "array",
-      "maxItems": 256,
+      "maxItems": 8192,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -370,11 +371,15 @@
           "type": "integer",
           "enum": [
             1,
+            3,
+            11,
             13,
+            15,
             30,
             31,
             35,
-            36
+            36,
+            37
           ]
         }
       }
@@ -668,7 +673,8 @@
               "enum": [
                 "single_point",
                 "double_point",
-                "analog"
+                "analog",
+                "counter"
               ]
             },
             "enabled": {
@@ -698,6 +704,23 @@
                 "calculated"
               ],
               "default": "acquired"
+            }
+          },
+          "if": {
+            "properties": {"expectedPointType": {"const": "counter"}}
+          },
+          "then": {
+            "properties": {
+              "operation": {"const": "direct"},
+              "scale": {"const": 1},
+              "offset": {"const": 0},
+              "sourceKind": {"const": "acquired"},
+              "iec104Address": {"properties": {"typeId": {"enum": [15, 37]}}}
+            }
+          },
+          "else": {
+            "properties": {
+              "iec104Address": {"properties": {"typeId": {"not": {"enum": [15, 37]}}}}
             }
           }
         },

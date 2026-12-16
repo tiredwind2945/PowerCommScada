@@ -96,3 +96,10 @@ test('channel mode applies across control and setpoint without changing other sc
   assert.ok(sameChannelModes({'1':'direct'},{'1':'direct'}));
   assert.throws(()=>checkedControlRouteSnapshot({...snapshot,publishedModes:{'1':'mixed'}}));
 });
+
+test('accepts the full project mapping tier and rejects one past it',()=>{
+  const routes=Array.from({length:8192},(_,i)=>({...route,ioa:i+1,point:`up-${i+1}`}));
+  assert.equal(controlRouteDraftIssue(routes,[target]),'');
+  assert.equal(checkedControlRouteSnapshot({...snapshot,published:routes}).published.length,8192);
+  assert.throws(()=>checkedControlRouteSnapshot({...snapshot,published:[...routes,{...route,ioa:8193,point:'extra'}]}));
+});

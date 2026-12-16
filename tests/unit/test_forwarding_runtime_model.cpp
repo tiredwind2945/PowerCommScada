@@ -2,6 +2,9 @@
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
 
+#ifdef POWERCOMMSCADA_TEST_FRAMEWORK_APP_HEADERS
+#include <powercomm/app/protocol/iprotocolendpoint.h>
+#endif
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
@@ -45,7 +48,7 @@ private slots:
     void mixedStatusAndAnalogSendPoliciesKeepStatusDeadbandZero();
     void multipleSourceChannelsUseSeparateReachableGroups();
     void preservesDoublePointIntegerTypeInModbusAndUdp();
-    void rejectsNativeUnsupportedCp56AndQualityLossWithoutConsent();
+    void typedMonitoringRequiresMatchingSourceAndQualityConsent();
     void rejectsEndpointLoopDerivedCollisionAndCrossNodeSource();
     void rejectsUnspecifiedAcquisitionEndpointForActiveForwarding();
     void disabledAndUnassignedCandidatesDoNotEmitOutputs();
@@ -162,10 +165,25 @@ void ForwardingRuntimeModelTest::preservesDoublePointIntegerTypeInModbusAndUdp()
         auto result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));for(const auto&v:model(result)["points"].toArray()){const auto p=v.toObject();QCOMPARE(p["kind"].toInt(),0);QCOMPARE(p["valueType"].toInt(),1);}QCOMPARE(model(result)["mappings"].toArray()[0].toObject()["operation"].toInt(),0);QCOMPARE(model(result)["forwardRules"].toArray()[0].toObject()["sendPolicy"].toObject()["deadband"].toDouble(),0.0);
     }
 }
-void ForwardingRuntimeModelTest::rejectsNativeUnsupportedCp56AndQualityLossWithoutConsent()
+void ForwardingRuntimeModelTest::typedMonitoringRequiresMatchingSourceAndQualityConsent()
 {
-    auto s=source();auto c=configuration();s.points[0].type=RuntimePointType::DoublePoint;s.points[0].inputs[0].typeId=31;c.mappings[0].expectedPointType=LogicalPointType::DoublePoint;c.mappings[0].iec104Address->typeId=31;auto result=build(s,c);QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_FORWARD_OUTPUT_UNSUPPORTED");
-    s.points[0].type=RuntimePointType::Analog;s.points[0].inputs[0].typeId=35;c.mappings[0].expectedPointType=LogicalPointType::Analog;c.mappings[0].iec104Address->typeId=35;result=build(s,c);QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_FORWARD_OUTPUT_UNSUPPORTED");
+    auto s=source();auto c=configuration();RuntimeModelBuildResult result;
+    for(const int ti:{3,31,11,35,15,37}) {
+        const bool dual=ti==3||ti==31,counter=ti==15||ti==37;
+        s.points[0].type=dual?RuntimePointType::DoublePoint:counter?RuntimePointType::Counter:RuntimePointType::Analog;
+        s.points[0].inputs[0].typeId=ti;
+        c.mappings[0].expectedPointType=dual?LogicalPointType::DoublePoint:counter?LogicalPointType::Counter:LogicalPointType::Analog;
+        c.mappings[0].iec104Address->typeId=ti;result=build(s,c);
+#ifdef POWERCOMM_APP_IEC104_TYPED_MONITORING_V1
+        QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));
+#else
+        QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_FORWARD_TYPED_IEC104_SDK_REQUIRED");
+#endif
+    }
+#ifdef POWERCOMM_APP_IEC104_TYPED_MONITORING_V1
+    s.points[0].inputs[0].typeId=15;result=build(s,c);
+    QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_FORWARD_OUTPUT_SOURCE_TIME_REQUIRED");
+#endif
     c=configuration(ForwardingProtocol::ModbusTcpServer);c.destinations[0].qualityLossPolicy=ForwardingQualityLossPolicy::Reject;result=build(source(),c);QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_FORWARD_QUALITY_LOSS_REQUIRES_CONFIRMATION");
 }
 void ForwardingRuntimeModelTest::rejectsEndpointLoopDerivedCollisionAndCrossNodeSource()
@@ -192,8 +210,12 @@ void ForwardingRuntimeModelTest::rejectsUnspecifiedAcquisitionEndpointForActiveF
 }
 void ForwardingRuntimeModelTest::allNativeBudgetsIncludeDerivedOutputObjects()
 {
-    auto s=source();auto c=configuration();for(int i=2;i<=40001;++i){auto p=s.points[0];p.pointId=QStringLiteral("point-%1").arg(i);p.inputs[0].bindingId=QStringLiteral("binding-%1").arg(i);p.inputs[0].ioa=quint32(i);s.points.append(p);}auto result=build(s,c);QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_SOURCE_LIMIT_EXCEEDED");
-    s.points.removeLast();result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));QCOMPARE(model(result)["points"].toArray().size(),40001);
+    auto s=source();auto c=configuration();
+    // The capacity threshold moved to 200k independently of the type projection.
+    auto oversized=s;oversized.points.resize(MaximumForwardingMappings+1);
+    auto result=build(oversized,c);QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_SOURCE_LIMIT_EXCEEDED");
+    for(int i=2;i<=40000;++i){auto p=s.points[0];p.pointId=QStringLiteral("point-%1").arg(i);p.inputs[0].bindingId=QStringLiteral("binding-%1").arg(i);p.inputs[0].ioa=quint32(i);s.points.append(p);}
+    result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));QCOMPARE(model(result)["points"].toArray().size(),40001);
 }
 void ForwardingRuntimeModelTest::projectsLargeSingleDestination()
 {
@@ -201,7 +223,9 @@ void ForwardingRuntimeModelTest::projectsLargeSingleDestination()
     for(int i=2;i<=1252;++i){auto p=s.points[0];p.pointId=QStringLiteral("point-%1").arg(i);p.inputs[0].bindingId=QStringLiteral("binding-%1").arg(i);p.inputs[0].ioa=quint32(i);s.points.append(p);auto m=c.mappings[0];m.mappingId=QStringLiteral("mapping-%1").arg(i);m.sourcePointId=p.pointId;m.iec104Address->ioa=quint32(i+10);c.mappings.append(m);}
     QVERIFY(validateForwardingConfiguration(c));const auto result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));QCOMPARE(model(result)["mappings"].toArray().size(),1252);
     for(int i=1253;i<=40001;++i){auto m=c.mappings[0];m.mappingId=QStringLiteral("mapping-%1").arg(i);m.sourcePointId=QStringLiteral("point-%1").arg(i);m.iec104Address->ioa=quint32(i+10);c.mappings.append(m);}
-    QVERIFY(!validateForwardingConfiguration(c));c.mappings.removeLast();QVERIFY(validateForwardingConfiguration(c));
+    QVERIFY(validateForwardingConfiguration(c));
+    c.mappings.resize(MaximumForwardingMappings+1);
+    QVERIFY(!validateForwardingConfiguration(c));
 }
 QTEST_GUILESS_MAIN(ForwardingRuntimeModelTest)
 #include "test_forwarding_runtime_model.moc"

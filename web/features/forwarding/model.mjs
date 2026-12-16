@@ -1,6 +1,7 @@
+import {fitsForwardControlPoints,forwardControlPointCapacityIssue,maxForwardControlActions,maxForwardControlRoutes} from './control-capacity.mjs';
 import {rangeIssues} from './iec104-ranges.mjs';
 export const protocolLabels = {iec104Server: 'IEC 60870-5-104 服务端', modbusTcpServer: 'Modbus TCP 服务端（只读）', udpSender: 'UDP 点流发送'};
-export const pointLabels = {single_point: '单点状态', double_point: '双点状态', analog: '模拟量'};
+export const pointLabels = {single_point: '单点状态', double_point: '双点状态', analog: '模拟量', counter: '累计量'};
 export const sendModeLabels = {onChange: '变化发送', everyUpdate: '每次更新发送', periodic: '周期发送', changeOrPeriodic: '变化或周期发送'};
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?![\s\S])/.test(value);
 export const validVersion = value => typeof value === 'string' && /^(0|[1-9][0-9]*)$(?![\s\S])/.test(value) && value.length <= 20 && BigInt(value) <= 18446744073709551615n;
@@ -45,31 +46,46 @@ function integerMeasurement(point) {
 }
 
 export function sourceCanRun(point, destination) {
-  if (destination.protocol === 'iec104Server') return point.type === 'single_point' || point.type === 'analog' && !integerMeasurement(point);
-  return destination.protocol !== 'udpSender' || destination.udpSender?.payloadProfileId !== 'ev8000.point.v1' || ['single_point','analog'].includes(point.type);
+  const input = point.inputs?.find(input => input.enabled);
+  if (destination.protocol === 'iec104Server')
+    return point.type === 'single_point' || point.type === 'double_point'
+      || point.type === 'counter' && [15,37].includes(input?.typeId)
+      || point.type === 'analog' && (!integerMeasurement(point) || [11,12,35].includes(input?.typeId));
+  return point.type!=='counter' && (destination.protocol !== 'udpSender'
+    || destination.udpSender?.payloadProfileId !== 'ev8000.point.v1' || ['single_point','analog'].includes(point.type));
 }
 
+export function iec104TypesForSource(point) {
+  if (!point||!sourceCanRun(point,{protocol:'iec104Server'})) return [];
+  const input=point.inputs?.find(input=>input.enabled);
+  if(point.type==='single_point')return [1,30];
+  if(point.type==='double_point')return input?.typeId===31?[3,31]:[3];
+  if(point.type==='counter')return input?.typeId===37?[15,37]:[15];
+  if(integerMeasurement(point))return input?.typeId===35?[11,35]:[11];
+  return [13,36];
+}
 export function createMapping(destination, point, index = 0) {
   const integerAnalog = integerMeasurement(point);
   const input = point.inputs?.find(input => input.enabled);
-  // The source picker does not guarantee a device timestamp on every MMS report.
+  // MMS has no guaranteed source timestamp, and its integer width may exceed int16.
   const untimed = input?.protocol === 'iec61850' || [1, 9, 13, 21].includes(input?.typeId);
-  const address = destination.protocol === 'iec104Server' ? {iec104Address: {ioa: index + 1, typeId: point.type === 'single_point' ? (untimed ? 1 : 30) : point.type === 'double_point' ? 31 : integerAnalog ? 35 : (untimed ? 13 : 36)}} :
+  const address = destination.protocol === 'iec104Server' ? {iec104Address: {ioa: index + 1, typeId: point.type === 'single_point' ? (untimed ? 1 : 30) : point.type === 'double_point' ? (input?.typeId===31?31:3) : point.type==='counter' ? (input?.typeId===37?37:15) : integerAnalog ? (input?.typeId===35?35:11) : (untimed ? 13 : 36)}} :
     destination.protocol === 'modbusTcpServer' ? {modbusAddress: {unitId: destination.modbusTcpServer.defaultUnitId, table: point.type === 'single_point' ? 'discreteInput' : 'inputRegister', offset: index * 4, valueEncoding: point.type === 'single_point' ? 'boolean' : point.type === 'double_point' ? 'uint16' : integerAnalog ? 'int16' : 'float64', registerCount: point.type === 'single_point' || point.type === 'double_point' || integerAnalog ? 1 : 4, wordOrder: 'mostSignificantFirst', byteOrder: 'bigEndian'}} :
       {udpAddress: {key: point.id, ...(destination.udpSender?.payloadProfileId === 'ev8000.point.v1' ? {monitorIndex: 0} : {})}};
   const mapping = {mappingId: newStableId('mapping'), destinationId: destination.destinationId, sourcePointId: point.id, expectedPointType: point.type, enabled: true, operation: 'direct', scale: 1, offset: 0, ...address};
   if(point.sourceKind==='calculated')mapping.sourceKind='calculated';
-  if (!mappingCanRun(mapping, destination)) mapping.enabled = false;
+  if (!sourceCanRun(point, destination) || !mappingCanRun(mapping, destination)) mapping.enabled = false;
   return mapping;
 }
 
 export function mappingCanRun(mapping, destination) {
   if (destination.protocol === 'udpSender' && destination.udpSender?.payloadProfileId === 'ev8000.point.v1') return ['single_point','analog'].includes(mapping.expectedPointType) && mapping.operation === 'direct';
-  return destination.protocol !== 'iec104Server' || [1, 13, 30, 36].includes(mapping.iec104Address?.typeId);
+  return destination.protocol==='iec104Server' ? [1,3,11,13,15,30,31,35,36,37].includes(mapping.iec104Address?.typeId)
+    && !(mapping.sourceKind==='calculated'&&[3,11,15,31,35,37].includes(mapping.iec104Address.typeId)) : mapping.expectedPointType!=='counter';
 }
 function configurationControlIssues(value) {
   const points=value.controlPoints??[];
-  if(Object.hasOwn(value,'controlPoints')&&!Array.isArray(value.controlPoints)||points.length>256) return ['采集控制点格式或数量无效。'];
+  if(Object.hasOwn(value,'controlPoints')&&!Array.isArray(value.controlPoints)||points.length>maxForwardControlActions) return ['采集控制点格式或数量无效。'];
   const modes=Object.hasOwn(value,'acquisitionControlModes')?value.acquisitionControlModes:undefined;
   if(modes!==undefined&&(!modes||typeof modes!=='object'||Array.isArray(modes)
     ||!Object.keys(modes).length||Object.keys(modes).length>256
@@ -86,8 +102,9 @@ function configurationControlIssues(value) {
       return ['控制点执行方式与采集通道设置不一致。'];
     targets.set(t.targetId,t);
   }
+  if(!fitsForwardControlPoints(points))return [forwardControlPointCapacityIssue];
   const controls=value.controlMappings??[];
-  if(!Array.isArray(controls)||controls.length>256||Object.hasOwn(value,'controlMappings')&&!Array.isArray(value.controlMappings)) return ['遥控遥调映射格式或数量无效。'];
+  if(!Array.isArray(controls)||controls.length>maxForwardControlRoutes||Object.hasOwn(value,'controlMappings')&&!Array.isArray(value.controlMappings)) return ['遥控遥调映射格式或数量无效。'];
   const commandAddresses=new Set(), iec104=new Map(value.destinations.filter(d=>d?.protocol==='iec104Server').map(d=>[d.destinationId,d]));
   for(const row of controls){
     const key=JSON.stringify([row?.destinationId,row?.ioa,row?.action]);
@@ -106,7 +123,7 @@ export function configurationRuntimeIssues(value) {
   for (const destination of value.destinations) {
     if (!destination.enabled) continue;
     if (destination.protocol === 'modbusTcpServer' && destination.qualityLossPolicy !== 'allowWithDiagnostic') issues.push(`${destination.name}：Modbus 无质量与源时标字段。启用前请显式选择允许并诊断质量损失，或保持目标停用。`);
-    for (const mapping of value.mappings.filter(item => item.destinationId === destination.destinationId && item.enabled)) if (!mappingCanRun(mapping, destination)) issues.push(`${destination.name}：当前 IEC 104 执行器尚不能完整发送 31/35 类型；请停用候选映射，双点和整数模拟量可选择 UDP 或 Modbus。`);
+    for (const mapping of value.mappings.filter(item => item.destinationId === destination.destinationId && item.enabled)) if (!mappingCanRun(mapping, destination)) issues.push(`${destination.name}：输出类型或来源不适用，请核对采集协议和点型。`);
   }
   return [...new Set(issues)];
 }
@@ -118,7 +135,7 @@ export function sourceEligibility(point, nodeId = '') {
   if(point.sourceKind==='calculated'){if(!['boolean','int64','float64'].includes(point.valueType)||point.inputs?.length||!validId(nodeId))return {eligible:false,reason:'计算来源需冻结定义与明确执行节点'};return {eligible:true,nodeId,sourceKind:'calculated'};}
   const writers = point.inputs?.filter(input => input.enabled) || [];
   if (writers.length !== 1) return {eligible: false, reason: writers.length ? '存在多个启用来源' : '没有启用来源'};
-  const supportedTypes = point.type === 'single_point' ? [1, 2, 30] : point.type === 'double_point' ? [3, 4, 31] : [9, 10, 11, 12, 13, 14, 21, 34, 35, 36];
+  const supportedTypes = point.type === 'single_point' ? [1, 2, 30] : point.type === 'double_point' ? [3, 4, 31] : point.type==='counter' ? [15,37] : [9, 10, 11, 12, 13, 14, 21, 34, 35, 36];
   if (writers[0].protocol==="iec61850" ? (writers[0].mmsType==="integer"?"analog":writers[0].mmsType)!==point.type : !supportedTypes.includes(writers[0].typeId)) return {eligible: false, reason: '源协议类型与逻辑点语义不匹配'};
   if (!validId(writers[0].nodeId)) return {eligible: false, reason: '来源执行节点尚未核验'};
   if (nodeId && writers[0].nodeId !== nodeId) return {eligible: false, reason: '源点属于其他执行节点'};
@@ -167,10 +184,11 @@ export function validateConfiguration(value) {
     mappings.add(mapping.mappingId);
     counts.set(destination.destinationId, (counts.get(destination.destinationId) || 0) + 1);
     if (counts.get(destination.destinationId) > 200000) errors.push(`${destination.name}：映射超过 200000 个。`);
+    if (mapping.expectedPointType==='counter'&&(destination.protocol!=='iec104Server'||mapping.sourceKind==='calculated')) errors.push('累计量当前仅支持 IEC 104 采集到 IEC 104 输出。');
     if (mapping.operation === 'boolInvert' && mapping.expectedPointType !== 'single_point' || mapping.operation === 'scaleOffset' && mapping.expectedPointType !== 'analog' || mapping.operation !== 'scaleOffset' && (mapping.scale !== 1 || mapping.offset !== 0)) errors.push('转换必须符合源点类型；直接映射与单点取反保持比例 1、偏移 0。');
     const address = mapping[addressKey];
     if (destination.protocol === 'iec104Server') {
-      const types = mapping.expectedPointType === 'single_point' ? [1, 30] : mapping.expectedPointType === 'double_point' ? [31] : [13, 35, 36];
+      const types = mapping.expectedPointType === 'single_point' ? [1, 30] : mapping.expectedPointType === 'double_point' ? [3,31] : mapping.expectedPointType==='counter' ? [15,37] : [11,13,35,36];
       if (!exact(address, ['ioa', 'typeId']) || !integer(address.ioa, 1, 16777215) || !types.includes(address.typeId) || mapping.operation === 'scaleOffset' && ![13,36].includes(address.typeId)) errors.push('IEC 104 输出必须匹配源语义，带时标类型需要有效源时标，IOA 从 1 开始。');
       else { const key = `${destination.destinationId}/ioa/${address.ioa}`; if (addresses.has(key)) errors.push('同目标 IEC 104 输出 IOA 重复。'); addresses.set(key, mapping.mappingId); }
     } else if (destination.protocol === 'modbusTcpServer') {

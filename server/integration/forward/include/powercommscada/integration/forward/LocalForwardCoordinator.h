@@ -34,12 +34,13 @@ public:
     // must update it after every configuration operation.
     Result inspectSnapshot(const Snapshot &saved);
     Result reconcile();
+    LocalRuntimeClient::Result reloadControl(const Snapshot &saved,qint64 routeGeneration);
     PointReadResult readPoints(const Snapshot &saved, const QStringList &pointIds);
     PointReadResult readChanges(const Snapshot &saved,const QString &epoch,quint64 afterSequence);
     PointReadResult readSoe(const Snapshot &saved,const QString &epoch,quint64 afterSequence);
     PointReadResult readChannels(const Snapshot &saved,const QStringList &channelIds);
 private:
-    Result applyDraft(const QJsonObject &, qint64, const QString &draftId, bool rebuild = false);
+    Result applyDraft(const Snapshot &, qint64, const QString &draftId, bool rebuild = false);
     LocalRuntimeClient::Result runtimeStatus();
     LocalRuntimeClient::Result stopUntilStopped(LocalRuntimeClient::Result current);
     Result activateSaved(const Snapshot &, const LocalRuntimeClient::Result &current);

@@ -2,7 +2,7 @@
 
 IEC 104 目标可携带 `allowedClientAddresses`，为 1–64 个不重复的具体来源 IP；省略表示旧目标维持原无限制行为，空数组无效。限制按目标独立，在 TCP 接入回调检查，观察到的是 NAT 后的来源地址。含此限制的节点运行模型使用 schemaVersion 7；旧节点应拒绝该模型，不能忽略限制。修改仍须发布生效；IP 过滤不是身份认证。
 
-2026-11-02 增量：IEC104 输出地址兼容新增 ASDU 1（无时标单点）、13（无时标短浮点）；执行器支持 1/13/30/36，31/35 仍拒绝生成运行工件。1/13 输入默认生成 1/13 输出，30/36 输入保留带源时标输出。13 与 36 同为实数类型族，允许实数线性变换，禁止整数隐式转换；不补造源时标。高级编辑保留显式选择，已有映射不静默改写。schemaVersion 仍为 1，既有配置保持兼容。
+2026-11-02 历史增量（发送范围已由下文更新）：IEC104 输出地址兼容新增 ASDU 1（无时标单点）、13（无时标短浮点）；执行器支持 1/13/30/36，31/35 仍拒绝生成运行工件。1/13 输入默认生成 1/13 输出，30/36 输入保留带源时标输出。13 与 36 同为实数类型族，允许实数线性变换，禁止整数隐式转换；不补造源时标。高级编辑保留显式选择，已有映射不静默改写。schemaVersion 仍为 1，既有配置保持兼容。
 
 本契约属于 SCADA 正式工程权威，配置经已授权草稿、派生运行工件和既有发布流程部署到本仓 Forward 独立进程。浏览器不访问纳管节点的本地管理 API。保存只改变草稿，不启用网络、不修改 activeRevision、不授权任何控制。
 
@@ -16,9 +16,9 @@ IEC 104 目标可携带 `allowedClientAddresses`，为 1–64 个不重复的具
 
 去向包含稳定 destinationId、名称、执行 nodeId、enabled、类型化协议设置、qualityLossPolicy 和发送策略。协议仅为 IEC104 Server、ModbusTCP Server、UDP Sender。IEC104 不接受控制 ASDU，时钟同步关闭；Modbus 写策略固定 reject；UDP profile 可选择原有 powercomm.point.v1 或显式 ev8000.point.v1。禁用去向 nodeId 可为空，普通导入关闭去向和映射并清空节点分配，必须另行授权发布。
 
-映射只引用既有逻辑点，不创建第二个采集来源。保存始终核验源点存在、expectedPointType 和协议地址相容；同时启用的映射/去向要求唯一已启用 IEC104 输入来源、启用采集通道和同节点归属。仅支持 single_point/double_point/analog。direct 保持源值类型；scaleOffset 仅用于 real Analog，禁止整数来源强制转 double；boolInvert 仅用于 single_point；双点保持 0～3 原语义。
+映射只引用既有逻辑点，不创建第二个采集来源。保存始终核验源点存在、expectedPointType 和协议地址相容；同时启用的映射/去向要求唯一已启用 IEC104 输入来源、启用采集通道和同节点归属。支持 single_point/double_point/analog；counter 仅支持 IEC 104 到 IEC 104 直接映射。direct 保持源值类型；scaleOffset 仅用于 real Analog，禁止整数来源强制转 double；boolInvert 仅用于 single_point；双点保持 0～3 原语义。
 
-IEC104 配置允许无时标 ASDU 1/13 及 CP56 ASDU 30/31/35/36（IOA 从 1 开始），分别表达单点、双点、scaled 整数 Analog、float Analog，目标站点时区必须有效。当前外部 Framework 的发送适配仅具备 30/36 的完整时标路径，31/35 在工件生成时明确拒绝并返回 `MODEL_FORWARD_OUTPUT_UNSUPPORTED`，不能将草稿表达能力描述为运行支持；双点和整数模拟量当前使用 UDP 或 Modbus。ASDU 36 编码为 Float32；线性变换结果可能按该协议精度舍入，保留 Float64 数值编码可选 UDP 原生载荷或 Modbus Float64。Modbus 地址按 unit/table/register 区间拒绝重叠，类型和寄存器数必须一致，单点为 Boolean、双点为 UInt16、整数 Analog 为 Int16/Int32、real Analog 为 Float64；双点不能编码为 Boolean。Modbus 无质量与时标字段，质量损失策略必须明确，默认 reject 可保存草稿但禁止生成运行工件，选择 allowWithDiagnostic 后才允许生成，不能宣称无损转发。框架进程内映射保留源时标和质量对象，接收时间独立记录；线上发送仍受目标协议的编码能力约束。
+IEC 104 输出支持单点 TI 1/30、双点 TI 3/31、标度有符号 int16 TI 11/35、短浮点 TI 13/36、累计量 BCR 有符号 int32 TI 15/37（输出 IOA 从 1 开始）。新增类型需要带类型化监视能力的配套 Framework；旧 SDK 明确拒绝生成运行工件。TI 31/35/37 要求相同带 CP56 源类型和有效源时标，不借接收时间补值。MMS 双点可转无时标 TI 3；未证明可无损压缩到 int16 的 MMS 或计算整数，不允许转为 TI 11/35。累计量保留 BCR 的序号、进位、调整、无效位及有符号值，只支持自发上送和只读累计量召唤，不执行冻结或清零；累计量不混入总召。ASDU 36 编码为 Float32；线性变换结果可能按该协议精度舍入，保留 Float64 数值编码可选 UDP 原生载荷或 Modbus Float64。Modbus 地址按 unit/table/register 区间拒绝重叠，类型和寄存器数必须一致，单点为 Boolean、双点为 UInt16、整数 Analog 为 Int16/Int32、real Analog 为 Float64；双点不能编码为 Boolean。Modbus 无质量与时标字段，质量损失策略必须明确，默认 reject 可保存草稿但禁止生成运行工件，选择 allowWithDiagnostic 后才允许生成，不能宣称无损转发。框架进程内映射保留源时标和质量对象，接收时间独立记录；线上发送仍受目标协议的编码能力约束。
 
 UDP `powercomm.point.v1` 当前编码 bool/int64/float64 值、数据质量 validity/11 个标志/原始质量码，以及可选源时标的种类和毫秒值。它不编码完整 TimeQuality（夏令时、时钟故障/未同步、闰秒、accuracy 和原始时间质量码等）、原始 precisionBits、源接收时间或业务点类别；解码后时标精度设置为固定值。缺失源时标以 kind=0 表达，原生 codec 拒绝显式无效时标，不用接收时间补造源时标。双点保持 int64 的 0～3 数值，双点类别由工程 `expectedPointType` 约定，报文自身不携带该业务类型。`qualityLossPolicy` 复用 Framework 的数据质量策略，不代表这些时间元数据细节可以完整往返；本切片不改写或分叉外部 profile，也不宣称 UDP 保存完整中心点语义。
 
@@ -51,8 +51,8 @@ UDP `powercomm.point.v1` 当前编码 bool/int64/float64 值、数据质量 vali
 但这些点使用固定的 `forwarding-config-only` 标记且始终停用，不写入控制策略目标集。
 `controlMappings` 保存 IEC 104 转发目标与上级命令 IOA、动作、下游目标的对应关系；
 点位和去向必须在同一执行节点，分合共地址时必须指向同一个下游点。
-每个集合最多 256 项，旧快照不带字段时含义不变。保存不发布，不增加监听，
-生成的节点运行工件不包含任何上述配置，也不改变既有现场控制权限。
+每工程最多 2048 个命令点（同一通道、地址与命令类型的分合动作合计为一个点）、4096 条动作记录、8192 条映射；控制方式仍最多 256 个通道。旧快照不带字段时含义不变。保存不发布，不增加监听，
+运行节点的发布清单可携带这些映射的工程元数据，但不会据此授权控制，也不改变既有现场控制权限。
 
 完整备份回读保留这两组配置；克隆或跨工程配置导入不带入命令地址及映射，
 需要在目标工程按设备和节点重新选择。遥信、遥测及原有控制策略继续使用原接口。

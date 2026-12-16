@@ -108,14 +108,14 @@ test('批量预览检查现有地址、区间、溢出和来源范围，失败�
   assert.equal(existing.mappings.length,1);assert.equal(existing.mappings[0].iec104Address.ioa,2);
 });
 
-test('遥信范围报告不支持的双点并保留已选点，不影响后续地址', () => {
+test('遥信范围保留双点语义并跳过禁用与已选点', () => {
   const {destination, configuration}=fixture();
   const existing=addSelectedPoints(configuration,destination.destinationId,[point('old',40)]);
   const double={...point('double',3),type:'double_point',inputs:[{...point('double',3).inputs[0],typeId:3}]};
   const disabled={...point('disabled',4),sourceStatus:'disabled',inputs:[{...point('disabled',4).inputs[0],enabled:false}]};
   const result=planIec104ChannelBatch({destination,mappings:existing.mappings,channelIds:['ch-1'],points:[point('old',40),point('new',1),double,disabled],pointType:'signal',startIoa:1});
-  assert.deepEqual(result.rows.map(row=>[row.point.id,row.outputIoa]),[['new',1]]);
-  assert.equal(result.alreadySelected,1);assert.equal(result.skipped,2);
+  assert.deepEqual(result.rows.map(row=>[row.point.id,row.outputIoa]),[['new',1],['double',2]]);
+  assert.equal(result.alreadySelected,1);assert.equal(result.skipped,1);
 });
 
 test('按通道跨页读取，保持指定点类型并拒绝中途变化', async () => {

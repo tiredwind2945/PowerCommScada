@@ -8,7 +8,7 @@ namespace PowerCommForwarder {
 // validates a complete archive but never changes configuration or starts a runtime.
 class LocalForwardConfigBackup final {
 public:
-    static constexpr qsizetype MaximumArchiveBytes = 64 * 1024 * 1024;
+    static constexpr qsizetype MaximumArchiveBytes = LocalForwardConfigStore::MaximumConfigurationBytes + 4096;
     struct Result {
         QByteArray archive;
         QJsonObject configuration;

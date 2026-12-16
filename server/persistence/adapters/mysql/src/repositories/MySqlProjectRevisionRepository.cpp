@@ -1056,7 +1056,7 @@ MySqlProjectRevisionRepository::runtimeBundle(QStringView revision,QStringView n
         return R::failure(simpleError(DbErrorCode::Unavailable,"运行工件快照不可用","BUNDLE_BEGIN"));
     const auto fail=[&](DbErrorCode code,QString reason){m_impl->database.rollback();return R::failure(simpleError(code,"运行工件读取失败",reason));};
     QSqlQuery q(m_impl->database);
-    q.prepare("SELECT project_id,source_row_version,row_version,CASE WHEN OCTET_LENGTH(plan_bytes)<=33554432 THEN plan_bytes END,plan_sha256,CASE WHEN OCTET_LENGTH(manifest_bytes)<=1048576 THEN manifest_bytes END,manifest_sha256 FROM project_runtime_bundles WHERE revision_id=? AND node_id=?");
+    q.prepare("SELECT project_id,source_row_version,row_version,CASE WHEN OCTET_LENGTH(plan_bytes)<=33554432 THEN plan_bytes END,plan_sha256,CASE WHEN OCTET_LENGTH(manifest_bytes)<=8388608 THEN manifest_bytes END,manifest_sha256 FROM project_runtime_bundles WHERE revision_id=? AND node_id=?");
     q.addBindValue(revision.toString());q.addBindValue(node.toString());
     if(!q.exec())return fail(DbErrorCode::Unavailable,"BUNDLE_READ");
     if(!q.next()){q.finish();m_impl->database.rollback();return R::success(std::nullopt);}

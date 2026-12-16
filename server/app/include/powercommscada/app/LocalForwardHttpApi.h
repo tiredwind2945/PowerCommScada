@@ -4,6 +4,8 @@
 #include "powercommscada/app/SessionHttpSecurity.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
 #include <QObject>
+#include <QSemaphore>
+#include <memory>
 
 namespace powercommscada::app {
 
@@ -20,5 +22,6 @@ private:
     LocalForwardWorker &m_worker;
     AuthenticationHttpPolicy m_policy;
     QString m_instanceId;
+    std::shared_ptr<QSemaphore> m_largeRequestSlot=std::make_shared<QSemaphore>(1);
 };
 }

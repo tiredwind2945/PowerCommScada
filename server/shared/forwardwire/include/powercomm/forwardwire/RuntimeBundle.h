@@ -34,7 +34,7 @@ struct RuntimeBundle {
     QVector<QByteArray> blocks;
 };
 struct RuntimeBundleLimits {
-    static constexpr qsizetype ManifestBytes = 1024 * 1024;
+    static constexpr qsizetype ManifestBytes = 8 * 1024 * 1024;
     // Allows base64 expansion plus the authenticated envelope in a 1 MiB frame.
     static constexpr qsizetype BlockBytes = 700 * 1024;
     static constexpr qsizetype Blocks = 512;

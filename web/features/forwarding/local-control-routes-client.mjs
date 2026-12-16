@@ -1,7 +1,8 @@
+import {maxForwardControlActions,maxForwardControlChannelModes,maxForwardControlRoutes,maxForwardControlRouteBytes} from './control-capacity.mjs';
 import {LocalControlHttpError,createLocalControlRequest} from './local-control-http.mjs';
 const endpoint='/api/forward-local/v1/control-routes';
-export const maxControlRoutes=256;
-export const maxControlRoutePackageBytes=129*1024;
+export const maxControlRoutes=maxForwardControlRoutes;
+export const maxControlRoutePackageBytes=maxForwardControlRouteBytes+1024;
 const id=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 const sha=/^[a-f0-9]{64}$/;
 const numerals=/^(0|[1-9][0-9]{0,19})$/;
@@ -28,7 +29,7 @@ export function validateControlRoute(route) {
 const targetValid=value=>record(value)&&identifier(value.targetId)&&identifier(value.equipmentId)&&identifier(value.pointId)
   &&action(value.action)&&identifier(value.revision)&&sourceVersion(value.sourceGeneration)&&text(value.unit,32)
   &&(value.action==='setpoint'?!!value.unit:!value.unit);
-const validModes=value=>value===undefined||record(value)&&Object.keys(value).length<=maxControlRoutes
+const validModes=value=>value===undefined||record(value)&&Object.keys(value).length<=maxForwardControlChannelModes
   &&Object.entries(value).every(([ca,mode])=>/^[1-9][0-9]{0,4}$/.test(ca)&&Number(ca)<=65535
     &&['direct','selectBeforeExecute'].includes(mode));
 export const sameChannelModes=(a={},b={})=>Object.keys(a).length===Object.keys(b).length
@@ -49,7 +50,7 @@ const permissions=value=>record(value)&&permissionKeys.every(key=>typeof value[k
 export function checkedControlRouteSnapshot(value) {
   if(!record(value)||value.ok===false||value.schemaVersion!==1||typeof value.available!=='boolean'||value.active!==false
     ||(value.runtimeApplyState!==undefined&&!['active','disabled','unknown','notApplied'].includes(value.runtimeApplyState))
-    ||!validModes(value.publishedModes)||!validModes(value.draftModes)||!version(value.generation)||!draftSha(value.draftSha256)||!routeList(value.published)||!Array.isArray(value.targets)
+    ||!validModes(value.publishedModes)||!validModes(value.draftModes)||!version(value.generation)||!draftSha(value.draftSha256)||!routeList(value.published)||!Array.isArray(value.targets)||value.targets.length>maxForwardControlActions
     ||!value.targets.every(targetValid)||new Set(value.targets.map(target=>target.targetId)).size!==value.targets.length
     ||(value.draft===null?value.draftSha256!=='':!routeList(value.draft)||!value.draftSha256)
     ||!permissions(value.permissions)
@@ -76,7 +77,7 @@ export function makeControlRoute(form,target,project='local-project') {
   return route;
 }
 export function controlRouteDraftIssue(routes,targets) {
-  if(!routeList(routes))return '控制路由格式无效，最多可保存 256 条。';
+  if(!routeList(routes))return `控制路由格式无效，最多可保存 ${maxControlRoutes} 条。`;
   const byTarget=new Map(targets.map(target=>[target.targetId,target])), keysSet=new Set(), byWire=new Map(), byPoint=new Map();
   for(const [index,route] of routes.entries()){
     const target=byTarget.get(route.target);

@@ -48,8 +48,8 @@ bool validateAddress(const ForwardingMapping&m,const ForwardingDestination&d,QSt
         return fail(error,QStringLiteral("映射必须有且仅有一个类型化输出地址"));
     if(d.protocol==ForwardingProtocol::Iec104Server){
         if(!m.iec104Address)return fail(error,QStringLiteral("IEC104去向地址类型不匹配"));const auto&a=*m.iec104Address;
-        const bool compatible=(m.expectedPointType==LogicalPointType::SinglePoint&&(a.typeId==1||a.typeId==30))||(m.expectedPointType==LogicalPointType::DoublePoint&&a.typeId==31)||(m.expectedPointType==LogicalPointType::Analog&&(a.typeId==13||a.typeId==35||a.typeId==36));
-        if(a.ioa==0||a.ioa>0xffffff||!compatible||(m.operation==ForwardingOperation::ScaleOffset&&a.typeId!=13&&a.typeId!=36))return fail(error,QStringLiteral("IEC104输出需使用相容的ASDU1/13/30/31/35/36，IOA从1开始；带时标类型需要有效源时标"));
+        const bool compatible=(m.expectedPointType==LogicalPointType::SinglePoint&&(a.typeId==1||a.typeId==30))||(m.expectedPointType==LogicalPointType::DoublePoint&&(a.typeId==3||a.typeId==31))||(m.expectedPointType==LogicalPointType::Analog&&(a.typeId==11||a.typeId==13||a.typeId==35||a.typeId==36))||(m.expectedPointType==LogicalPointType::Counter&&(a.typeId==15||a.typeId==37));
+        if(a.ioa==0||a.ioa>0xffffff||!compatible||(m.operation==ForwardingOperation::ScaleOffset&&a.typeId!=13&&a.typeId!=36))return fail(error,QStringLiteral("IEC104输出需使用相容的单点、双点、标度整数、短浮点或累计量类型，IOA从1开始；带时标类型需要有效源时标"));
     }else if(d.protocol==ForwardingProtocol::ModbusTcpServer){
         if(!m.modbusAddress)return fail(error,QStringLiteral("Modbus去向地址类型不匹配"));const auto&a=*m.modbusAddress;
         const bool bits=a.table==ForwardingModbusTable::Coil||a.table==ForwardingModbusTable::DiscreteInput;
@@ -195,7 +195,7 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
     }
     if(o.contains("controlPoints")){
         const auto points=o["controlPoints"].toArray();
-        if(!o["controlPoints"].isArray()||points.size()>256)return fail(error,QStringLiteral("采集控制点超过容量上限"));
+        if(!o["controlPoints"].isArray()||points.size()>control::MaximumForwardControlActions)return fail(error,QStringLiteral("采集控制点超过容量上限"));
         for(const auto &entry:points){
             control::ControlTarget point;
             if(!entry.isObject()||!control::decodeControlTarget(entry.toObject(),&point,error))return false;
@@ -204,7 +204,7 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
     }
     if(o.contains("controlMappings")){
         const auto controls=o["controlMappings"].toArray();
-        if(!o["controlMappings"].isArray()||controls.size()>256)return fail(error,QStringLiteral("遥控遥调映射超出范围"));
+        if(!o["controlMappings"].isArray()||controls.size()>control::MaximumForwardControlRoutes)return fail(error,QStringLiteral("遥控遥调映射超出范围"));
         for(const auto &entry:controls){
             ForwardingControlMapping m;const auto row=entry.toObject();
             if(!fields(row,{"destinationId","targetId","action","ioa"},error)
@@ -245,7 +245,7 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
         const auto ap=a.iec104Server?a.iec104Server->port:a.modbusTcpServer->port;const auto bp=b.iec104Server?b.iec104Server->port:b.modbusTcpServer->port;const QHostAddress ah(aa),bh(ba);
         if(ap==bp&&(ah==bh||ah==QHostAddress(QHostAddress::AnyIPv4)||ah==QHostAddress(QHostAddress::AnyIPv6)||bh==QHostAddress(QHostAddress::AnyIPv4)||bh==QHostAddress(QHostAddress::AnyIPv6)))return fail(error,QStringLiteral("同节点转发监听端点冲突"));}
     for(const auto&m:c.mappings){const auto*d=destinations.value(m.destinationId,nullptr);
-        if((m.sourceKind!=u"acquired"&&m.sourceKind!=u"calculated")||!isForwardingIdentifier(m.mappingId)||mappingIds.contains(m.mappingId)||!isForwardingIdentifier(m.sourcePointId)||!d||(!statusType(m.expectedPointType)&&m.expectedPointType!=LogicalPointType::Analog)||forwardingOperationName(m.operation).isEmpty()||!std::isfinite(m.scale)||!std::isfinite(m.offset)
+        if((m.sourceKind!=u"acquired"&&m.sourceKind!=u"calculated")||!isForwardingIdentifier(m.mappingId)||mappingIds.contains(m.mappingId)||!isForwardingIdentifier(m.sourcePointId)||!d||(!statusType(m.expectedPointType)&&m.expectedPointType!=LogicalPointType::Analog&&!(m.expectedPointType==LogicalPointType::Counter&&d->protocol==ForwardingProtocol::Iec104Server&&m.sourceKind==u"acquired"))||forwardingOperationName(m.operation).isEmpty()||!std::isfinite(m.scale)||!std::isfinite(m.offset)
            ||(m.operation==ForwardingOperation::BoolInvert&&m.expectedPointType!=LogicalPointType::SinglePoint)||(m.operation==ForwardingOperation::ScaleOffset&&m.expectedPointType!=LogicalPointType::Analog)
            ||(m.operation!=ForwardingOperation::ScaleOffset&&(m.scale!=1.0||m.offset!=0.0))||!validateAddress(m,*d,error))return fail(error,QStringLiteral("映射身份、类型、参数或协议地址无效"));
         mappingIds.insert(m.mappingId);if(++counts[m.destinationId]>MaximumForwardingMappingsPerDestination)return fail(error,QStringLiteral("单去向映射超过容量上限"));
@@ -259,7 +259,7 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
         if(!isForwardingIdentifier(it.key())||(it.value()!="direct"&&it.value()!="selectBeforeExecute"))
             return fail(error,QStringLiteral("采集通道或控制方式无效"));
     }
-    if(c.controlPoints.size()>256)return fail(error,QStringLiteral("采集控制点超过容量上限"));
+    if(c.controlPoints.size()>control::MaximumForwardControlActions)return fail(error,QStringLiteral("采集控制点超过容量上限"));
     for(const auto &t:c.controlPoints){
         const auto action=control::controlActionName(t.action);
         const bool analog=t.action==control::ControlAction::Setpoint;
@@ -284,10 +284,11 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
             ||paired->pointId!=t.pointId||paired->targetBindingId!=t.targetBindingId))
             return fail(error,QStringLiteral("下游命令地址重复或分合目标不一致"));
         commands.insert(key,&t);points.insert(t.targetId,&t);
+        if(commands.size()>control::MaximumForwardControlPoints)return fail(error,QStringLiteral("采集控制点超过容量上限"));
     }
     QSet<QString> controls;
     QHash<QString,const control::ControlTarget*> pairedControls;
-    if(c.controlMappings.size()>256)return fail(error,QStringLiteral("遥控遥调映射不能超过 256 项"));
+    if(c.controlMappings.size()>control::MaximumForwardControlRoutes)return fail(error,QStringLiteral("遥控遥调映射超过容量上限"));
     for(const auto &m:c.controlMappings){
         const auto *d=destinations.value(m.destinationId);
         const auto key=m.destinationId+QLatin1Char('/')+QString::number(m.ioa)+QLatin1Char('/')+m.action;
@@ -317,16 +318,19 @@ QVector<ForwardingSourceReference> forwardingSourceReferences(const ForwardingCo
 {QVector<ForwardingSourceReference> out;if(!validateForwardingConfiguration(c))return out;QHash<QString,const ForwardingDestination*> ds;for(const auto&d:c.destinations)ds.insert(d.destinationId,&d);for(const auto&m:c.mappings){const auto*d=ds.value(m.destinationId);out.append({m.mappingId,m.destinationId,d->nodeId,m.sourcePointId,m.expectedPointType,m.enabled&&d->enabled,m.sourceKind});}return out;}
 bool validateForwardingSourcePoint(const ForwardingMapping&m,const LogicalPoint&p,QString*error)
 {
-    if(m.sourcePointId!=p.pointId||m.expectedPointType!=p.type||(!statusType(p.type)&&p.type!=LogicalPointType::Analog))return fail(error,QStringLiteral("源点身份或类型已变化"));
+    if(m.sourcePointId!=p.pointId||m.expectedPointType!=p.type||(!statusType(p.type)&&p.type!=LogicalPointType::Analog&&p.type!=LogicalPointType::Counter))return fail(error,QStringLiteral("源点身份或类型已变化"));
     if(m.sourceKind==u"calculated"){if(!p.iec104Inputs.isEmpty())return fail(error,QStringLiteral("计算源不能拥有协议输入"));return true;}
     bool hasEnabled=false;for(const auto&i:p.iec104Inputs)hasEnabled=hasEnabled||i.enabled;
     for(const auto&i:p.iec104Inputs){if(hasEnabled&&!i.enabled)continue;
         if(p.type==LogicalPointType::SinglePoint&&(i.typeId!=1&&i.typeId!=2&&i.typeId!=30))return fail(error,QStringLiteral("单点输入源类型无效"));
         if(p.type==LogicalPointType::DoublePoint&&(i.typeId!=3&&i.typeId!=4&&i.typeId!=31))return fail(error,QStringLiteral("双点输入源类型无效"));
+        if(p.type==LogicalPointType::Counter&&(i.typeId!=15&&i.typeId!=37))return fail(error,QStringLiteral("累计量必须来自 IEC104 TI15/37"));
+        if(m.iec104Address&&(m.iec104Address->typeId==31||m.iec104Address->typeId==35||m.iec104Address->typeId==37)&&m.iec104Address->typeId!=i.typeId)
+            return fail(error,QStringLiteral("带时标的双点、标度整数和累计量须匹配带 CP56 源类型"));
         if(p.type!=LogicalPointType::Analog)continue;
         if(!realInput(i.typeId)&&!integerInput(i.typeId))return fail(error,QStringLiteral("模拟量输入源类型无效"));
         if(m.operation==ForwardingOperation::ScaleOffset&&!realInput(i.typeId))return fail(error,QStringLiteral("整数模拟量禁止转换为double执行线性变换"));
-        if(m.iec104Address&&((m.iec104Address->typeId==35&&!integerInput(i.typeId))||((m.iec104Address->typeId==13||m.iec104Address->typeId==36)&&!realInput(i.typeId))))return fail(error,QStringLiteral("IEC104输出整数/实数类型族与输入不同"));
+        if(m.iec104Address&&(((m.iec104Address->typeId==11||m.iec104Address->typeId==35)&&!integerInput(i.typeId))||((m.iec104Address->typeId==13||m.iec104Address->typeId==36)&&!realInput(i.typeId))))return fail(error,QStringLiteral("IEC104输出整数/实数类型族与输入不同"));
         if(m.modbusAddress&&((m.modbusAddress->valueEncoding==ForwardingModbusEncoding::Float64&&!realInput(i.typeId))||(m.modbusAddress->valueEncoding!=ForwardingModbusEncoding::Float64&&!integerInput(i.typeId))))return fail(error,QStringLiteral("Modbus输出整数/实数类型族与输入不同"));
     }return true;
 }

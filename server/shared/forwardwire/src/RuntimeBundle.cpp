@@ -1,4 +1,5 @@
 #include <powercomm/forwardwire/RuntimeBundle.h>
+#include <powercomm/controlwire/ForwardControlCapacity.h>
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -47,7 +48,7 @@ bool validateIec104ControlInventory(const QJsonObject &inventory,const QSet<QStr
     if(inventory.isEmpty())return true;
     const auto rows=inventory.value("rows").toArray();
     if(!keys(inventory,{"schemaVersion","rows"})||inventory.value("schemaVersion")!=1
-        ||!inventory.value("rows").isArray()||rows.isEmpty()||rows.size()>256)return false;
+        ||!inventory.value("rows").isArray()||rows.isEmpty()||rows.size()>PowerComm::ControlWire::MaximumForwardControlRoutes)return false;
     using RowOrder=std::tuple<QString,int,int,QString,QString>;
     std::optional<RowOrder> previous;
     QSet<QString> commandKeys;

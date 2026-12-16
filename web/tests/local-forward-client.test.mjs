@@ -110,3 +110,30 @@ test('invalid read evidence is retried and does not hide an unknown write',async
  let reads=0;const client=createLocalForwardClient({csrfToken:'csrf',recoveryDelays:[0],fetchImpl:async url=>{if(url.endsWith('/apply'))throw new TypeError('lost');if(url.endsWith('/configuration'))return ++reads===1?response({schemaVersion:1,ok:true,generation:'bad'}):response(current);return response({schemaVersion:1,ok:true,generation:'1',sha256:'a'.repeat(64),runtimeState:'degraded'});}});
  const result=await client.apply(empty,'0');assert.equal(result.runtimeState,'degraded');assert.equal(reads,2);
 });
+
+test('backup summary and uncertain restore use digest and directory rather than full point arrays', async()=>{
+  const calls=[], sha256='f'.repeat(64);
+  const result={schemaVersion:1,ok:true,sha256,counts:{channels:1,points:200000,destinations:1,mappings:200000},
+    channels:[{name:'source',address:'127.0.0.1',port:102}],destinations:[{name:'target',address:'127.0.0.1',port:2404}]};
+  const directory={schemaVersion:1,ok:true,sha256,generation:'2',configuration:{schemaVersion:1,channels:[],destinations:[],pointCounts:{},mappingCounts:{}}};
+  const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async(url,options)=>{
+    calls.push(url);
+    if(url.endsWith('/backup/preview')){
+      assert.equal(options.headers['X-Forward-Backup-Preview'],'summary');
+      return response(result);
+    }
+    if(url.endsWith('/backup/restore'))throw new TypeError('lost');
+    assert.match(url,/\/directory$/);
+    return response(directory);
+  }});
+  const backup=new Blob(['zip']),preview=await client.previewBackup(backup);
+  assert.equal(preview.counts.points,200000);
+  assert.equal((await client.restoreBackup(backup,'1',preview)).code,'RECOVERED');
+  assert.equal(calls.length,3);
+});
+
+test('a different restore receipt digest is not reported as success',async()=>{
+  const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async()=>response({schemaVersion:1,ok:true,
+    generation:'2',sha256:'c'.repeat(64),runtimeState:'running',configurationSaved:true})});
+  await assert.rejects(client.restoreBackup(new Blob(['zip']),'1',{sha256:'b'.repeat(64)}),error=>error.code==='RESTORE_DIGEST_MISMATCH');
+});

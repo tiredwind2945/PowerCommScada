@@ -14,6 +14,8 @@ namespace PowerCommForwarder {
 // must run on the thread that opened the connection.
 class LocalForwardConfigStore final {
 public:
+    static constexpr qsizetype MaximumConfigurationBytes = 128 * 1024 * 1024;
+    static constexpr qint64 MaximumDraftBytes = 2 * qint64(MaximumConfigurationBytes);
     struct Snapshot {
         QJsonObject configuration;
         QByteArray sha256;
@@ -56,7 +58,7 @@ public:
     std::optional<QJsonObject> mcpReceipt(const QString &id);
     DraftResult saveDraft(const QString &id, const QJsonObject &configuration, qint64 baseGeneration,
                           const McpSave *mcp = nullptr);
-    DraftResult readDraft(const QString &id);
+    DraftResult readDraft(const QString &id, bool includeConfiguration = true);
     struct DraftListResult {
         Status status = Status::Unavailable;
         QList<Draft> drafts;

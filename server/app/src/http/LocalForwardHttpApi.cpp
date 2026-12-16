@@ -1,5 +1,6 @@
 #include "powercommscada/app/LocalForwardHttpApi.h"
 #include <powercomm/forwardwire/LocalMemoryLog.h>
+#include "application/LocalForwardConfigBackup.h"
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QSet>
@@ -14,8 +15,8 @@ using Action = LocalForwardHttpApi::Action;
 using Reply = LocalForwardWorker::Reply;
 using Status = LocalForwardWorker::Coordinator::Status;
 using HttpResponse = transport::HttpResponse;
-constexpr qsizetype MaximumBackupBytes=64*1024*1024;
-constexpr qsizetype MaximumConfigurationBytes=64*1024*1024;
+constexpr qsizetype MaximumBackupBytes=PowerCommForwarder::LocalForwardConfigBackup::MaximumArchiveBytes;
+constexpr qsizetype MaximumConfigurationBytes=PowerCommForwarder::LocalForwardConfigStore::MaximumConfigurationBytes+64*1024;
 constexpr qsizetype MaximumPointTableBytes=2*1024*1024;
 
 bool exactKeys(const QJsonObject &object, const QSet<QString> &required, const QSet<QString> &optional={}) {
@@ -32,7 +33,7 @@ bool generation(const QJsonValue &value,qint64 *out) {
 HttpResponse bad(const transport::HttpRequest &r, int status, const QString &code, const QString &message) {
     return S::publicError(r,status,code,message);
 }
-HttpResponse output(const transport::HttpRequest &context, Action action, const Reply &reply, const QString &instanceId) {
+HttpResponse output(const transport::HttpRequest &context, Action action, const Reply &reply, const QString &instanceId,bool summaryPreview) {
     const bool successful=reply.status==Status::Ok;
     const int code=successful ? 200 : reply.status==Status::Invalid ? 422 : reply.status==Status::Conflict ? 409 : 503;
     if (successful && action==Action::Backup) {
@@ -52,8 +53,23 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
         object.insert("generation",QString::number(reply.snapshot.generation));
         object.insert("sha256",QString::fromLatin1(reply.snapshot.sha256));
     }
-    if ((action==Action::Read || action==Action::Directory || action==Action::Selection || action==Action::Preview || action==Action::Import) && successful)
+    if ((action==Action::Read || action==Action::Directory || action==Action::Selection || (action==Action::Preview && !summaryPreview) || action==Action::Import) && successful)
         object.insert("configuration",reply.snapshot.configuration);
+    if(action==Action::Preview&&summaryPreview&&successful) {
+        QJsonObject counts;
+        for(auto key:{"channels","points","destinations","mappings"})
+            counts[key]=reply.snapshot.configuration[key].toArray().size();
+        object["counts"]=counts;
+        for(auto key:{"channels","destinations"}) {
+            QJsonArray list;
+            for(const auto &value:reply.snapshot.configuration[key].toArray()) {
+                if(list.size()>=100)break;
+                const auto row=value.toObject();
+                list.append(QJsonObject{{"name",row["name"]},{"address",row["address"]},{"port",row["port"]}});
+            }
+            object[key]=list;
+        }
+    }
     if ((action==Action::Catalog || action==Action::MmsModel) && successful) object.insert("catalog",reply.catalog);
     if ((action==Action::ReadMcpGrant || action==Action::SetMcpGrant) && successful)
         object.insert("grant",reply.catalog);
@@ -114,6 +130,14 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         && !request.body.isEmpty()) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求内容无效"))); }
     if (action!=Action::Directory && action!=Action::ReadDraft && action!=Action::Catalog && action!=Action::Selection && action!=Action::Points && action!=Action::Changes && action!=Action::Events && action!=Action::Channels && !request.query.isEmpty()) {
         S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求参数无效")));
+    }
+    const bool largeRequest=request.body.size()>16*1024*1024 || action==Action::Backup;
+    std::shared_ptr<void> largeSlot;
+    if(largeRequest) {
+        if(!m_largeRequestSlot->tryAcquire()) {
+            S::wipe(session.value);return S::ready(bad(context,503,"WORKER_BUSY",QStringLiteral("大型配置操作正在处理，请稍后重试")));
+        }
+        largeSlot={m_largeRequestSlot.get(),[slot=m_largeRequestSlot](void *){slot->release();}};
     }
     QJsonObject input; qint64 expectedGeneration=0; QStringList pointIds; QString epoch; quint64 after=0;
     integration::forward_::LocalForwardPointImportRequest pointRequest;
@@ -255,11 +279,12 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         valid=valid && !epoch.isEmpty() && epoch.size()<=64 && ok && QString::number(after)==sequence;
         if (!valid) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("点流游标无效"))); }
     }
+    const bool summaryPreview=action==Action::Preview&&request.headers.value("x-forward-backup-preview")=="summary";
     auto token=QString::fromLatin1(session.value);
     auto submitted=m_auth.submit(identity::CurrentSessionRequest{token,{},false}); S::wipe(session.value);
     if (!submitted.accepted()) { S::wipe(token); return S::ready(S::unavailableResponse(context,false)); }
-    return submitted.result.then(this,[this,context,action,input=std::move(input),expectedGeneration,
-            pointRequest=std::move(pointRequest),pointIds=std::move(pointIds),epoch=std::move(epoch),after,bytes=request.body,token=std::move(token)](identity::CurrentSessionResult current) mutable -> QFuture<HttpResponse> {
+    return submitted.result.then(this,[this,context,action,input=std::move(input),expectedGeneration,largeSlot,
+            pointRequest=std::move(pointRequest),pointIds=std::move(pointIds),epoch=std::move(epoch),after,summaryPreview,bytes=(action==Action::Preview||action==Action::Restore)?request.body:QByteArray{},token=std::move(token)](identity::CurrentSessionResult current) mutable -> QFuture<HttpResponse> {
         if (!active(current)) return S::ready(bad(context,current.outcome==identity::CurrentSessionOutcome::InvalidSession?401:503,
             current.outcome==identity::CurrentSessionOutcome::InvalidSession?"AUTH_SESSION_INVALID":"AUTH_UNAVAILABLE",QStringLiteral("登录会话无效或认证暂不可用")));
         if (mcpGrantAction(action) && !canManageMcp(current)) {
@@ -297,15 +322,15 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         case Action::SetMcpGrant: pending=m_worker.mcpGrant(input.value("enabled").toBool(),current.success->user.userId); break;
         case Action::Diagnostics: break;
         }
-        return pending.then(this,[this,context,action,token=std::move(token)](const Reply &reply) mutable -> QFuture<HttpResponse> {
+        return pending.then(this,[this,context,action,summaryPreview,largeSlot,token=std::move(token)](const Reply &reply) mutable -> QFuture<HttpResponse> {
             auto checked=m_auth.submit(identity::CurrentSessionRequest{token,{},false}); S::wipe(token);
             if (!checked.accepted()) return S::ready(S::unavailableResponse(context,false));
-            return checked.result.then(this,[context,action,reply,instanceId=m_instanceId](identity::CurrentSessionResult final) {
+            return checked.result.then(this,[context,action,reply,summaryPreview,largeSlot,instanceId=m_instanceId](identity::CurrentSessionResult final) {
                 if (!active(final)) return bad(context,final.outcome==identity::CurrentSessionOutcome::InvalidSession?401:503,
                     final.outcome==identity::CurrentSessionOutcome::InvalidSession?"AUTH_SESSION_INVALID":"AUTH_UNAVAILABLE",QStringLiteral("登录会话无效或认证暂不可用"));
                 if (mcpGrantAction(action) && !canManageMcp(final))
                     return bad(context,403,"MCP_GRANT_FORBIDDEN",QStringLiteral("当前账号无权管理 Codex 接入"));
-                return output(context,action,reply,instanceId);
+                return output(context,action,reply,instanceId,summaryPreview);
             });
         }).unwrap();
     }).unwrap();

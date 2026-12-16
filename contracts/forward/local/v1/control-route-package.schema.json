@@ -15,7 +15,7 @@
       "additionalProperties": {"enum": ["direct", "selectBeforeExecute"]}
     },
     "routes": {
-      "type": "array", "maxItems": 256,
+      "type": "array", "maxItems": 8192,
       "items": {
         "type": "object", "additionalProperties": false,
         "required": ["ca", "ioa", "project", "revision", "sourceGeneration", "enabled", "peer", "point", "target", "unit", "action"],

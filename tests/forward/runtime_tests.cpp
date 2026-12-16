@@ -4324,13 +4324,16 @@ void RuntimeTests::processRestoresAppliedManagedSnapshot()
 void RuntimeTests::managedIec104ControlInventoryLoadsOnlyAfterCommit_data()
 {
     QTest::addColumn<bool>("realListener");
-    QTest::newRow("activation-rollback-and-restore") << false;
-    QTest::newRow("native-iec104-listener-does-not-grant-commands") << true;
+    QTest::addColumn<int>("inventoryCount");
+    QTest::newRow("activation-rollback-and-restore") << false << 1;
+    QTest::newRow("native-iec104-listener-does-not-grant-commands") << true << 2;
+    QTest::newRow("8192-routes-activate-and-restore") << false << 8192;
 }
 
 void RuntimeTests::managedIec104ControlInventoryLoadsOnlyAfterCommit()
 {
     QFETCH(bool,realListener);
+    QFETCH(int,inventoryCount);
     using namespace PowerComm::ForwardWire;
     using namespace powercommscada::integration::forward_;
     QTemporaryDir directory; QVERIFY(directory.isValid());
@@ -4379,7 +4382,15 @@ void RuntimeTests::managedIec104ControlInventoryLoadsOnlyAfterCommit()
     auto analog=row;
     analog["targetId"]="control-2";analog["action"]="setpoint";
     analog["upstreamIoa"]=101;analog["downstreamIoa"]=201;
-    bundle->manifest.iec104ControlInventory={{"schemaVersion",1},{"rows",realListener?QJsonArray{row,analog}:QJsonArray{row}}};
+    QJsonArray inventory{row};
+    if(realListener)inventory.append(analog);
+    else for(int i=1;i<inventoryCount;++i){
+        auto next=row;next["upstreamIoa"]=100+i;
+        next["targetId"]=QString("target-%1").arg(i,55,10,QChar('0'));
+        next["downstreamIoa"]=200+(i%2048);
+        inventory.append(next);
+    }
+    bundle->manifest.iec104ControlInventory={{"schemaVersion",1},{"rows",inventory}};
     const QSet<QString> caps{"runtimeBundleV1","partitionedPointStreamV1","pointSnapshotCompactV2","iec104ControlInventoryV1"};
     Scada::PrepareConfig metadata;
     const auto context=[&](const RuntimeBundle &artifact){
@@ -4422,7 +4433,7 @@ void RuntimeTests::managedIec104ControlInventoryLoadsOnlyAfterCommit()
         QCOMPARE(QJsonDocument::fromJson(results.takeFirst().at(0).toByteArray()).object()["phase"].toString(),QString("applied"));
         QCOMPARE(service.activeIec104ControlInventory(),bundle->manifest.iec104ControlInventory);
         const auto status=service.activeIec104ControlInventoryStatus();
-        QCOMPARE(status["rows"],QJsonValue(realListener?2:1));QCOMPARE(status["executionEnabled"],QJsonValue(false));
+        QCOMPARE(status["rows"],QJsonValue(inventoryCount));QCOMPARE(status["executionEnabled"],QJsonValue(false));
         QCOMPARE(status["revisionId"],QJsonValue("revision-4"));
         QCOMPARE(status["inventorySha256"].toString().toLatin1(),runtimeBundleIec104ControlInventorySha256(bundle->manifest));
         const auto serverId=PowerComm::ForwardModel::runtimeForwardingChannelId(u"project-a",u"upstream");

@@ -38,8 +38,8 @@ test('source chooser requires a verified active unique source on the selected no
 test('mapping defaults preserve dual-point and integer versus real source families', () => {
   for (const protocol of ['iec104Server', 'modbusTcpServer', 'udpSender']) assert.deepEqual(validateConfiguration(fixture(protocol)), []);
   const destination = createDestination('iec104Server', 'node-1');
-  const double = createMapping(destination, {...point, type: 'double_point'});
-  assert.equal(double.expectedPointType, 'double_point'); assert.equal(double.iec104Address.typeId, 31); assert.equal(double.enabled, false);
+  const double = createMapping(destination, {...point, type: 'double_point', inputs:[{...point.inputs[0],typeId:31}]});
+  assert.equal(double.expectedPointType, 'double_point'); assert.equal(double.iec104Address.typeId, 31); assert.equal(double.enabled, true);
   const integer = {...point, type: 'analog', inputs: [{...point.inputs[0], typeId: 35}]};
   assert.equal(createMapping(destination, integer).iec104Address.typeId, 35);
   const modbus = createDestination('modbusTcpServer', 'node-1');
@@ -47,13 +47,13 @@ test('mapping defaults preserve dual-point and integer versus real source famili
   const real = createMapping(modbus, {...integer, inputs: [{...integer.inputs[0], typeId: 36}]});
   assert.equal(real.modbusAddress.valueEncoding, 'float64'); assert.equal(real.modbusAddress.registerCount, 4);
 });
-test('actual executor capabilities keep IEC double and integer CP56 candidates disabled and require explicit Modbus quality consent', () => {
+test('IEC double and integer CP56 are supported with a timed source; Modbus requires quality consent', () => {
   const destination = createDestination('iec104Server', 'node-1'); destination.enabled = true;
-  const double = createMapping(destination, {...point, type: 'double_point'});
+  const double = createMapping(destination, {...point, type: 'double_point', inputs:[{...point.inputs[0],typeId:31}]});
   const integer = createMapping(destination, {...point, type: 'analog', inputs: [{...point.inputs[0], typeId: 35}]}, 1);
-  assert.equal(mappingCanRun(double, destination), false); assert.equal(double.enabled, false); assert.equal(integer.enabled, false);
+  assert.equal(mappingCanRun(double, destination), true); assert.equal(double.enabled, true); assert.equal(integer.enabled, true);
   const value = emptyConfiguration(context.projectId); value.destinations.push(destination); value.mappings.push({...double, enabled: true});
-  assert.ok(configurationRuntimeIssues(value).some(issue => issue.includes('31/35')));
+  assert.deepEqual(configurationRuntimeIssues(value),[]);
   const modbus = fixture('modbusTcpServer'); assert.equal(modbus.destinations[0].qualityLossPolicy, 'reject');
   assert.ok(configurationRuntimeIssues(modbus).some(issue => issue.includes('显式选择')));
   modbus.destinations[0].qualityLossPolicy = 'allowWithDiagnostic'; assert.deepEqual(configurationRuntimeIssues(modbus), []);
@@ -213,8 +213,8 @@ test('selected point filtering preserves the explicit snapshot and rejects forei
 test('source selection uses executor capabilities and patrol UDP cannot enable double points', () => {
   const iec=createDestination('iec104Server','node-1');
   assert.equal(sourceCanRun(point,iec),true);
-  assert.equal(sourceCanRun({...point,type:'double_point'},iec),false);
-  assert.equal(sourceCanRun({...point,type:'analog',inputs:[{...point.inputs[0],typeId:35}]},iec),false);
+  assert.equal(sourceCanRun({...point,type:'double_point',inputs:[{...point.inputs[0],typeId:3}]},iec),true);
+  assert.equal(sourceCanRun({...point,type:'analog',inputs:[{...point.inputs[0],typeId:35}]},iec),true);
   const udp=createDestination('udpSender','node-1');udp.udpSender.payloadProfileId='ev8000.point.v1';
   const dual={...point,type:'double_point'};
   assert.equal(sourceCanRun(dual,udp),false);assert.equal(mappingCanRun(createMapping(udp,dual),udp),false);assert.equal(createMapping(udp,dual).enabled,false);
@@ -257,4 +257,18 @@ test('engineering-only acquisition channel mode cannot contradict its target set
     value.acquisitionControlModes=bad;
     assert.match(validateConfiguration(value).join(),/控制方式无效/);
   }
+});
+
+test('IEC 104 typed monitoring keeps timed/untimed families and rejects unbounded MMS integers',()=>{
+  const d=createDestination('iec104Server','node-1');
+  for(const [logical,src,out] of [['double_point',3,3],['double_point',31,31],['analog',11,11],['analog',35,35],['counter',15,15],['counter',37,37]]) {
+    const p={...point,type:logical,inputs:[{...point.inputs[0],typeId:src}]};
+    assert.equal(sourceEligibility(p,d.nodeId).eligible,true);
+    assert.equal(createMapping(d,p).iec104Address.typeId,out);
+    assert.equal(createMapping(d,p).enabled,true);
+  }
+  const wide={...point,type:'analog',inputs:[{...point.inputs[0],typeId:undefined,protocol:'iec61850',mmsType:'integer'}]};
+  assert.equal(sourceCanRun(wide,d),false);
+  const dp={...wide,type:'double_point',inputs:[{...wide.inputs[0],mmsType:'double_point'}]};
+  assert.equal(createMapping(d,dp).iec104Address.typeId,3);
 });

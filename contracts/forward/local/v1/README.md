@@ -14,7 +14,7 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 
 设备与目标使用不同的 `address` 含义；点与映射的 `address` 为 IEC 104 信息体地址。可省略的默认值由运行模型适配器明确提供；已提供的值必须原样生效，不支持的协议、类型或非默认参数应拒绝而非忽略。单点输入缩放当前没有运行模型支持，非默认缩放必须拒绝。模型必须使用现有 Framework 校验后才可交给运行进程。
 
-备份候选为普通不加密 ZIP，固定两项 `manifest.json` 和 `configuration.json`，仅接受本实现生成的固定结构，最大 64 MiB；清单记录格式、版本、配置字节数和配置摘要。摘要只发现损坏，不证明来源。读取只生成候选配置，不能自行提交或生效。历史工程包不兼容。
+备份候选为普通不加密 ZIP，固定两项 `manifest.json` 和 `configuration.json`，仅接受本实现生成的固定结构，上限见本页「本机完整配置字节预算」；清单记录格式、版本、配置字节数和配置摘要。摘要只发现损坏，不证明来源。读取只生成候选配置，不能自行提交或生效。历史工程包不兼容。
 
 本机进程通信候选采用 4 字节大端长度加 UTF-8 JSON 的有界帧；单帧 JSON 上限 1 MiB，`schemaVersion` 为 1，`type`、`requestId` 和 `instanceId` 为非空标识。发送方采用紧凑规范 JSON；接收端拒绝非规范编码、未知协议版本、长度为零和超限帧。大配置须在此帧之上分块，完整模型及源配置摘要由接收端复核；本帧协议不本身提供认证、重组或配置生效语义，须结合私有本机套接字与上层状态机使用。
 
@@ -38,7 +38,7 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 - `POST .../retry`：JSON `{schemaVersion:1}`；只重试当前已保存配置。
 - `POST .../point-table/parse`：带页面配置、通道、格式、列映射和 Base64 文件的 JSON，仅返回内存候选；原始文件上限 2 MiB。`autoRecognize: true` 复用原工程点表识别器，可选 `ioaStart` 与 `dataEndRow`；此模式不能同时提供明确列映射。兼容解析请求不持久化原件、识别报告或生成工件。正式采集页使用互斥的 `{schemaVersion:1,configuration,channelId,file}` 载荷，`file` 直接遵循[工程文件契约](../../../project/engineering/v1/engineering-input.schema.json)，不再转换列名、丢弃字段或另设映射限制；混用新旧字段拒绝。三业务通过同一函数执行无状态文件检查，响应 `check` 使用[检查回执契约](../../../project/engineering/v1/point-file-check.schema.json#/$defs/fileCheck)，包含原文件 ID/摘要、工作表、表头、样例、排除行、警告及最多 20 条实际行号问题。成功 200 同时返回配置候选，逐行失败 422 携带 `check`；元数据/摘要或配置适配失败不提供可通过的检查回执。明确映射模式沿用工程规则，需要稳定来源编码；自动识别模式沿用原件身份规则。保存与发布仍分别验证配置，不因文件检查通过而自动提交。
   旧 `columns` 载荷与工程文件载荷共用序号、点号连续性规则。两个列名在去除空白后识别，每列独立校验连续递增，允许从 0 起号，问题指向原始行号。
-- `GET .../backup`：返回 ZIP；`POST .../backup/preview` 和 `POST .../backup/restore` 接受 `application/zip`，后者需 `X-Expected-Generation`。ZIP 上限沿用现有备份的 64 MiB，恢复整体替换。
+- `GET .../backup`：返回 ZIP；`POST .../backup/preview` 和 `POST .../backup/restore` 接受 `application/zip`，后者需 `X-Expected-Generation`。ZIP 上限与本机配置字节预算联动，恢复整体替换。
 - `GET .../points?pointId=...`：最多 256 点的当前值；`GET .../changes?epoch=...&after=...`：读取有序变化。
 - `GET .../events?epoch=...&after=...`：读取当前运行期间的有界 SOE 缓冲；游标及保留、溢出、拒绝计数由状态接口的 `buffers` 提供。进程退出或配置切换后不恢复历史事件。
 - `GET .../diagnostics`：平台进程有界内存诊断，最多 1024 项并提供丢弃计数。
@@ -77,3 +77,8 @@ The separate [loopback control runtime ingress](control-runtime-ingress.md) is o
 - MMS 测点使用稳定的 SCL 点位 ID、`mmsReference` 和 `mmsType`，不使用 IEC 104 的采集 IOA 或 TI。测点增删在共享的采集通道模型编辑器里完成。现有转发点维护页可选取单点遥信及短浮点遥测，输出地址独立编号，默认 IEC 104 TI 1 / TI 13。
 - `POST /api/forward-local/v1/iec61850/model` 要求会话及 CSRF。载荷包含 `schemaVersion: 1`、`resource`，以及 `channelId`、`mms`（选点预检）或 `ied`、`accessPoint`、`report`、`offset`（分页目录）。预检不修改配置或运行状态。
 - 范围仅为 MMS 报告采集和既有目标协议的映射，不含 GOOSE、SV、MMS 服务端转发或 MMS 控制。
+
+### 本机完整配置字节预算
+
+规范化配置 JSON 最大 128 MiB；不改变点数、映射数及运行模型的独立上限。写入请求预留 64 KiB 给 HTTP JSON 外层，请求与配置正文分别核验；ZIP v1 仍为固定两个 STORE 条目，外层最多再用 4 KiB。超过 16 MiB 的写入与备份导出同一时间只接纳一个。草稿总量最多 256 MiB / 16 条，仍只清理已发布或失败草稿。跨过旧版本 64 MiB 上限后，不得用旧二进制直接回滚读取，须保留旧版本可读的配置备份。
+备份预检支持请求头 `X-Forward-Backup-Preview: summary`：完整校验后返回 `sha256` 与 `counts`（channels、points、destinations、mappings），不回传点表，另附通道与目标各前 100 条的名称、地址及端口以供核对。未带该请求头时仍返回 V1 的完整 `configuration`。预检不修改 SQLite 或运行配置。

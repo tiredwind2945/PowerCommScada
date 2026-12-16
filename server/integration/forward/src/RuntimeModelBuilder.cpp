@@ -14,6 +14,8 @@
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/app/model/projectmodel.h>
 #include <powercomm/app/model/projectmodeljsoncodec.h>
+#include <powercomm/app/validation/projectvalidator.h>
+#include <powercomm/iec104/iec104server.h>
 static_assert(PowerComm::App::ProjectModelJsonCodec::MaximumDecodedBytes >= 256 * 1024 * 1024,
               "Rebuild Framework with the 256 MiB model decoder capacity contract");
 #endif
@@ -203,6 +205,21 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
     const auto forwardingFailure=appendForwardingProjection(source,targetNodeId,&model,&extension,&evExtension);
     if(!forwardingFailure.isEmpty())return {{},forwardingFailure};
     if(!targetNodeId.isEmpty()&&model.channels.isEmpty())return {{},QStringLiteral("MODEL_NODE_NO_ENABLED_CHANNELS")};
+    const bool generatedNative=extension.isEmpty()&&evExtension.isEmpty()&&mmsResources.isEmpty();
+    if(generatedNative) {
+        // This model has no external envelope to canonicalize. Validate the
+        // typed model before encoding rather than rebuilding the entire graph
+        // from our own JSON. The Forward process still validates received bytes.
+        QHash<QString,qsizetype> outputsByChannel;
+        for(const auto &binding:model.bindings) {
+            if(binding.enabled&&binding.mode==BindingMode::DataOutput
+                && std::holds_alternative<Iec104Address>(binding.address)
+                && ++outputsByChannel[binding.channelId.value]>PowerComm::Iec104::Iec104Server::MaximumPointCount)
+                return {{},"MODEL_IEC104_OUTPUT_CAPACITY"};
+        }
+        if(!ProjectValidator{}.validate(model).isValid())return {{},"FRAMEWORK_MODEL_STATIC_INVALID"};
+        if(!ProjectPreflightValidator{}.validate(model,{}).isValid())return {{},"FRAMEWORK_MODEL_RESOURCE_UNRESOLVED"};
+    }
     auto encoded = ProjectModelJsonCodec::encode(model);
     if (!encoded || encoded.value().size() > ForwardConfigCodec::MaximumModelBytes)
         return {{}, QStringLiteral("MODEL_ENCODING_FAILED")};
@@ -210,6 +227,7 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
         auto json=QJsonDocument::fromJson(encoded.value()).object();if(!mmsResources.isEmpty()){json["iec61850Resources"]=mmsResources;json["scadaMmsAcquisitionV1"]=true;}if(!extension.isEmpty())json["scadaDerivedInputs"]=extension;if(!evExtension.isEmpty())json["ev8000Outputs"]=evExtension;
         encoded=AppResult<QByteArray>::success(QJsonDocument(json).toJson(QJsonDocument::Compact));
     }
+    if(generatedNative)return {std::move(encoded.value()),{}};
     const FrameworkAppRuntimeModelValidator validator;
     const auto validation = validator.validate(encoded.value());
     if (!validation.valid) return {{}, validation.diagnosticCode};

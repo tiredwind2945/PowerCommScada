@@ -24,7 +24,7 @@ namespace PowerCommForwarder {
 namespace {
 using Result = LocalForwardConfigStore::Result;
 using Status = LocalForwardConfigStore::Status;
-constexpr qsizetype MaxBytes = 64 * 1024 * 1024;
+constexpr qsizetype MaxBytes = LocalForwardConfigStore::MaximumConfigurationBytes;
 constexpr qsizetype MaxRows = 1000000;
 const QStringList Names{"channels", "points", "destinations", "mappings"};
 const QStringList Tables{"channels", "points", "destinations", "mappings"};
@@ -38,14 +38,36 @@ const QList<QSet<QString>> Fields{
 Result failure(Status status, const QString &message) { return {status, {}, message}; }
 bool execute(QSqlDatabase &db, const QString &sql) { QSqlQuery q(db); return q.exec(sql); }
 QByteArray serialize(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
-QByteArray digest(const QJsonObject &object) { return QCryptographicHash::hash(serialize(object), QCryptographicHash::Sha256).toHex(); }
+// Feed the same compact, key-ordered JSON bytes that Qt emits, without
+// materializing a second full encoded copy just for the byte budget or SHA.
+QByteArray digest(const QJsonObject &object) {
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    qsizetype bytes=0;
+    const auto add=[&](QByteArrayView chunk) {
+        if(chunk.size()>MaxBytes-bytes)return false;
+        bytes+=chunk.size();hash.addData(chunk);return true;
+    };
+    if(!add("{"))return {};
+    for(auto key:{"channels","destinations","mappings","points"}) {
+        if(!add(R"(")")||!add(key)||!add(R"(":[)"))return {};
+        bool first=true;
+        for(const auto &value:object.value(key).toArray()) {
+            if(!first&&!add(","))return {};
+            if(!add(serialize(value.toObject())))return {};
+            first=false;
+        }
+        if(!add("],"))return {};
+    }
+    if(!add(R"("schemaVersion":1})"))return {};
+    return hash.result().toHex();
+}
 
 // Canonical order makes content equality independent of input row ordering.
 bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
     if (input.size() != 5 || input.value("schemaVersion") != 1) {
         *error = "invalid configuration format"; return false;
     }
-    *output = {{"schemaVersion", 1}};
+    *output = input;
     QSet<QString> channelIds, pointIds, destinationIds, pointOrders;
     QHash<QString,QString> sheetNames;
     qsizetype total = 0;
@@ -54,8 +76,9 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
         if (!value.isArray()) { *error = "missing configuration array"; return false; }
         const auto array = value.toArray(); total += array.size();
         if (total > MaxRows) { *error = "too many configuration rows"; return false; }
-        QList<QJsonObject> rows; QSet<QString> ids;
-        rows.reserve(array.size());
+        QSet<QString> ids;
+        QString last;
+        bool sorted=true;
         for (const auto &item : array) {
             if (!item.isObject()) { *error = "configuration row is not an object"; return false; }
             const auto row = item.toObject();
@@ -131,18 +154,23 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
                 }
                 pointOrders.insert(orderKey);sheetNames.insert(sheetKey,sheet);
             }
-            ids.insert(id.toString()); rows.append(row);
+            const auto idText=id.toString();
+            if(!last.isEmpty()&&idText<last)sorted=false;
+            last=idText;ids.insert(idText);
         }
-        std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) {
-            return a.value("id").toString() < b.value("id").toString();
-        });
-        QJsonArray sorted; for (const auto &row : rows) sorted.append(row);
-        output->insert(Names[group], sorted);
+        if(!sorted) {
+            QList<QJsonObject> rows;rows.reserve(array.size());
+            for(const auto &row:array)rows.append(row.toObject());
+            std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) {
+                return a.value("id").toString() < b.value("id").toString();
+            });
+            QJsonArray ordered;for(const auto &row:rows)ordered.append(row);
+            output->insert(Names[group],ordered);
+        }
         if (group == 0) channelIds = ids;
         else if (group == 1) pointIds = ids;
         else if (group == 2) destinationIds = ids;
     }
-    if (serialize(*output).size() > MaxBytes) { *error = "configuration exceeds size limit"; return false; }
     return true;
 }
 
@@ -169,7 +197,9 @@ LocalForwardConfigStore::~LocalForwardConfigStore() = default;
 LocalForwardConfigStore::Result LocalForwardConfigStore::validate(const QJsonObject &configuration) {
     QJsonObject normalized; QString error;
     if (!normalize(configuration, &normalized, &error)) return failure(Status::Invalid, error);
-    return {Status::Ok, {normalized, digest(normalized), 0}, {}};
+    const auto hash=digest(normalized);
+    if(hash.isEmpty())return failure(Status::Invalid,"configuration exceeds size limit");
+    return {Status::Ok, {normalized, hash, 0}, {}};
 }
 
 bool LocalForwardConfigStore::open(QString *error) {
@@ -312,9 +342,10 @@ LocalForwardConfigStore::Result LocalForwardConfigStore::replace(
     if (!d->onOwner() || !d->db.isOpen()) return failure(Status::Unavailable, "configuration database unavailable");
     QJsonObject normalized; QString error;
     if (!normalize(configuration, &normalized, &error) || expectedGeneration < 0) return failure(Status::Invalid, error);
-    const auto current = read(); if (!current.ok()) return current;
+    auto current = read(); if (!current.ok()) return current;
     if (current.snapshot.generation != expectedGeneration) return failure(Status::Conflict, "configuration generation changed");
     const auto hash = digest(normalized);
+    if(hash.isEmpty())return failure(Status::Invalid,"configuration exceeds size limit");
     if (rebuild && (!validDraftId(draftId) || std::any_of(Names.begin(), Names.end(),
           [&](const auto &name){return !normalized.value(name).toArray().isEmpty();})))
         return failure(Status::Invalid, "REBUILD_CONFIGURATION_INVALID");
@@ -350,6 +381,7 @@ LocalForwardConfigStore::Result LocalForwardConfigStore::replace(
             check.finish(); if (!db.commit()) return fail(); return current;
         }
     }
+    current.snapshot.configuration={};
     for (const auto &table : QStringList{"mappings", "points", "destinations", "channels"})
         if (!execute(db, "DELETE FROM " + table)) return fail();
     const QStringList sql{
@@ -376,23 +408,33 @@ LocalForwardConfigStore::Result LocalForwardConfigStore::replace(
 bool LocalForwardConfigStore::validDraftId(const QString &id) {
     return id.size()==36 && !QUuid(id).isNull() && QUuid(id).toString(QUuid::WithoutBraces)==id;
 }
-LocalForwardConfigStore::DraftResult LocalForwardConfigStore::readDraft(const QString &id) {
+LocalForwardConfigStore::DraftResult LocalForwardConfigStore::readDraft(const QString &id,bool includeConfiguration) {
     if (!d->onOwner() || !d->db.isOpen()) return {Status::Unavailable,{},"DRAFT_STORAGE_UNAVAILABLE"};
     if (!validDraftId(id)) return {Status::Invalid,{},"DRAFT_ID_INVALID"};
-    QSqlQuery q(d->db); q.prepare("SELECT base_generation,sha256,data,state,published_generation,EXISTS(SELECT 1 FROM mcp_audit WHERE job_id=configuration_drafts.id) FROM configuration_drafts WHERE id=?"); q.addBindValue(id);
+    QSqlQuery q(d->db);
+    q.prepare(QStringLiteral("SELECT base_generation,sha256,%1,state,published_generation,EXISTS(SELECT 1 FROM mcp_audit WHERE job_id=configuration_drafts.id),length(data) FROM configuration_drafts WHERE id=?")
+              .arg(includeConfiguration?QStringLiteral("data"):QStringLiteral("NULL")));
+    q.addBindValue(id);
     if (!q.exec()) return {Status::Unavailable,{},"DRAFT_READ_FAILED"};
     if (!q.next()) return {Status::Conflict,{},"DRAFT_NOT_FOUND"};
-    const auto bytes=q.value(2).toByteArray();
-    if (bytes.size()>MaxBytes) return {Status::Unavailable,{},"DRAFT_INTEGRITY_FAILED"};
-    QJsonParseError error; const auto doc=QJsonDocument::fromJson(bytes,&error);
-    const auto candidate=validate(doc.object());
+    const auto sha=q.value(1).toByteArray();
+    const auto size=q.value(6).toLongLong();
     const auto base=q.value(0).toLongLong(), published=q.value(4).isNull()?-1:q.value(4).toLongLong();
     const auto state=q.value(3).toString();
-    if (error.error!=QJsonParseError::NoError || !candidate.ok() || candidate.snapshot.sha256!=q.value(1).toByteArray()
+    if(size<=0||size>MaxBytes||sha.size()!=64||std::any_of(sha.cbegin(),sha.cend(),[](char c){return !(c>='0'&&c<='9')&&!(c>='a'&&c<='f');})
         || base<0 || !QStringList{"draft","publishing","published","failed"}.contains(state)
         || (state=="published" ? (published<base || (published>base && published-base!=1)) : published!=-1))
         return {Status::Unavailable,{},"DRAFT_INTEGRITY_FAILED"};
-    return {Status::Ok,{id,state,candidate.snapshot,base,published,q.value(5).toBool()},{}};
+    Snapshot candidate{{},sha,0};
+    if(includeConfiguration) {
+        const auto bytes=q.value(2).toByteArray();
+        QJsonParseError error;const auto doc=QJsonDocument::fromJson(bytes,&error);
+        const auto checked=validate(doc.object());
+        if(error.error!=QJsonParseError::NoError||!checked.ok()||checked.snapshot.sha256!=sha)
+            return {Status::Unavailable,{},"DRAFT_INTEGRITY_FAILED"};
+        candidate=checked.snapshot;
+    }
+    return {Status::Ok,{id,state,candidate,base,published,q.value(5).toBool()},{}};
 }
 std::optional<LocalForwardConfigStore::McpGrant> LocalForwardConfigStore::mcpGrant() {
     if (!d->onOwner() || !d->db.isOpen()) return std::nullopt;
@@ -438,10 +480,10 @@ LocalForwardConfigStore::DraftResult LocalForwardConfigStore::saveDraft(const QS
     const auto candidate=validate(configuration);
     if (!validDraftId(id) || base<0 || !candidate.ok()) return {Status::Invalid,{},"DRAFT_INVALID"};
     if (mcp && candidate.snapshot.sha256!=mcp->sha256) return {Status::Conflict,{},"PLAN_DIGEST_CHANGED"};
-    const auto existing=readDraft(id);
+    const auto existing=readDraft(id,false);
     if (existing.ok()) {
         if (mcp) return {Status::Conflict,{},"DRAFT_ID_REUSED"};
-        if (existing.draft.baseGeneration==base && existing.draft.candidate.sha256==candidate.snapshot.sha256) return existing;
+        if (existing.draft.baseGeneration==base && existing.draft.candidate.sha256==candidate.snapshot.sha256) return readDraft(id);
         return {Status::Conflict,{},"DRAFT_ID_REUSED"};
     }
     if (existing.error!="DRAFT_NOT_FOUND") return existing;
@@ -473,7 +515,7 @@ LocalForwardConfigStore::DraftResult LocalForwardConfigStore::saveDraft(const QS
     for (;;) {
         QSqlQuery budget(db);
         if (!budget.exec("SELECT count(*),coalesce(sum(length(data)),0) FROM configuration_drafts") || !budget.next()) return fail(Status::Unavailable,"DRAFT_SAVE_FAILED");
-        const bool fits=budget.value(0).toInt()<16 && budget.value(1).toLongLong()+bytes.size()<=128*1024*1024;
+        const bool fits=budget.value(0).toInt()<16 && budget.value(1).toLongLong()+bytes.size()<=MaximumDraftBytes;
         budget.finish(); if (fits) break;
         QSqlQuery prune(db);
         if (!prune.exec("DELETE FROM configuration_drafts WHERE ordinal=(SELECT min(ordinal) FROM configuration_drafts WHERE state IN ('published','failed'))")) return fail(Status::Unavailable,"DRAFT_SAVE_FAILED");
@@ -501,7 +543,7 @@ LocalForwardConfigStore::DraftListResult LocalForwardConfigStore::listDrafts() {
     while(q.next())ids.append(q.value(0).toString());q.finish();
     if(ids.size()>16){db.rollback();return {Status::Unavailable,{},"DRAFT_CAPACITY_EXCEEDED"};}
     QList<Draft> drafts;
-    for(const auto &id:ids){auto value=readDraft(id);if(!value.ok()){db.rollback();return {value.status,{},value.error};}
+    for(const auto &id:ids){auto value=readDraft(id,false);if(!value.ok()){db.rollback();return {value.status,{},value.error};}
         value.draft.candidate.configuration={};drafts.append(std::move(value.draft));}
     if(!db.commit()){db.rollback();return {Status::Unavailable,{},"DRAFT_LIST_FAILED"};}
     return {Status::Ok,drafts,{}};

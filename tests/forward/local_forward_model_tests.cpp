@@ -59,6 +59,96 @@ QJsonObject config() {
 class LocalForwardModelTests final : public QObject {
     Q_OBJECT
 private slots:
+#ifdef POWERCOMM_APP_IEC104_TYPED_MONITORING_V1
+    void typedIec104OutputsPreserveValuesAndQuality() {
+        using namespace PowerComm::Iec104;
+        QTcpServer a,b;
+        QVERIFY(a.listen(QHostAddress::LocalHost,0));QVERIFY(b.listen(QHostAddress::LocalHost,0));
+        const auto sourcePort=a.serverPort(),outputPort=b.serverPort();a.close();b.close();
+        auto configured=config();
+        auto channel=configured["channels"].toArray().first().toObject();channel["port"]=sourcePort;
+        auto target=configured["destinations"].toArray().first().toObject();target["port"]=outputPort;target["independentSessions"]=true;
+        configured["channels"]=QJsonArray{channel};configured["destinations"]=QJsonArray{target};
+        QJsonArray points,mappings;
+        const QList<int> types{3,31,11,35,15,37};
+        for(int i=0;i<types.size();++i) {
+            const auto id=QString("typed-%1").arg(i);
+            points.append(QJsonObject{{"id",id},{"channelId","c1"},{"name",id},{"type",i<2?"double_point":i<4?"analog":"counter"},
+                {"address",i+1},{"typeId",types[i]}});
+            mappings.append(QJsonObject{{"id",QString("map-%1").arg(i)},{"pointId",id},{"destinationId","d1"},
+                {"address",i+101},{"typeId",types[i]}});
+        }
+        configured["points"]=points;configured["mappings"]=mappings;
+        auto wrong=mappings[0].toObject();wrong["typeId"]=31;mappings[0]=wrong;configured["mappings"]=mappings;
+        QCOMPARE(buildLocalForwardRuntimeModel(configured).error,QStringLiteral("MODEL_FORWARD_OUTPUT_SOURCE_TIME_REQUIRED"));
+        wrong["typeId"]=3;mappings[0]=wrong;configured["mappings"]=mappings;
+        const auto model=buildLocalForwardRuntimeModel(configured);QVERIFY2(model.ok(),qPrintable(model.error));
+        Iec104Server device;device.start("127.0.0.1",sourcePort);QTRY_VERIFY_WITH_TIMEOUT(device.isRunning(),5000);
+        PowerCommForwarder::ForwardRuntimeHost host;
+        const auto loaded=host.load(model.model);QVERIFY2(loaded,qPrintable(loaded.error().message));
+        const auto started=host.start();QVERIFY2(started,qPrintable(started.error().message));
+        QTRY_COMPARE_WITH_TIMEOUT(device.clientCount(),1,7000);
+        Iec104Client receiver;receiver.setAutoReconnect(false);receiver.connectTo("127.0.0.1",outputPort);
+        QTRY_VERIFY_WITH_TIMEOUT(receiver.isConnected(),7000);
+        QHash<quint32,PointSample> observed;
+        connect(&receiver,&Iec104Client::pointSampleReceived,this,[&](const PointSample &sample) {
+            if (sample.causeOfTransmission==3) observed[sample.ioa]=sample;
+        });
+        const QList<qint64> values{0,3,-32768,32767,-2147483648LL,2147483647LL};
+        for(int i=0;i<types.size();++i) {
+            DataUpdate update;update.ioa=i+1;update.typeId=types[i];update.value=QVariant::fromValue(values[i]);
+            update.quality=i<2?0x10:i<4?0x01:0x67;
+            update.timestamp.kind=TimestampKind::Cp56Time2a;update.timestamp.date=QDate(2026,11,4);update.timestamp.time=QTime(5,6,7,123);
+            QVERIFY(device.requestPointUpdate(update));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(observed.size(),6,10000);
+        for(int i=0;i<types.size();++i) {
+            const auto sample=observed.value(i+101);
+            QCOMPARE(int(sample.typeId),types[i]);QCOMPARE(sample.ioa,quint32(i+101));
+            const auto value=i<2?qint64(sample.doublePoint):i<4?qint64(sample.measurement):sample.value.toLongLong();
+            QCOMPARE(value,values[i]);QCOMPARE(int(sample.quality),i<2?0x10:i<4?0x01:0x67);
+            if(types[i]>=30){QCOMPARE(sample.timestamp.date,QDate(2026,11,4));QCOMPARE(sample.timestamp.time,QTime(5,6,7,123));}
+        }
+        // A separate raw read-only counter interrogation must return a snapshot,
+        // not reset it or mix counters into general interrogation.
+        QTcpSocket poll;poll.connectToHost(QHostAddress::LocalHost,outputPort);QTRY_COMPARE(poll.state(),QAbstractSocket::ConnectedState);
+        poll.write(QByteArray::fromHex("680407000000"));QTRY_VERIFY(poll.bytesAvailable()>=6);
+        QCOMPARE(poll.read(6),QByteArray::fromHex("68040b000000"));
+        poll.write(QByteArray::fromHex("680e0000000065010600010000000005"));
+        QByteArray bytes;QHash<int,QPair<int,quint8>> totals;bool completed=false;quint16 nextResponseSequence=0;
+        QElapsedTimer clock;clock.start();
+        while(!completed&&clock.elapsed()<5000) {
+            QTest::qWait(10);bytes+=poll.readAll();
+            while(bytes.size()>=2&&bytes.size()>=2+quint8(bytes[1])) {
+                const int length=2+quint8(bytes[1]);const auto frame=bytes.left(length);bytes.remove(0,length);
+                if(quint8(frame[2])&1)continue;
+                auto ack=QByteArray::fromHex("680401000000");
+                const quint16 sequence=(quint16(quint8(frame[3]))<<8|quint8(frame[2]))+2;
+                nextResponseSequence=sequence;
+                ack[4]=char(sequence);ack[5]=char(sequence>>8);poll.write(ack);
+                const int ti=quint8(frame[6]),cot=quint8(frame[8])&63;
+                if(ti==101&&cot==10)completed=true;
+                if(cot==37&&(ti==15||ti==37)){QVERIFY(frame.size()>=20);totals[quint8(frame[12])]={ti,quint8(frame[19])};}
+            }
+        }
+        QVERIFY(completed);QCOMPARE(totals.size(),2);QCOMPARE(totals.value(105).first,15);
+        QCOMPARE(totals.value(106).first,37);QCOMPARE(totals.value(105).second,quint8(0x67));
+        QCOMPARE(totals.value(106).second,quint8(0x67));
+        auto readOnlyViolation=QByteArray::fromHex("680e0200000065010600010000000085");
+        readOnlyViolation[4]=char(nextResponseSequence);readOnlyViolation[5]=char(nextResponseSequence>>8);
+        poll.write(readOnlyViolation);
+        QTRY_VERIFY_WITH_TIMEOUT(poll.bytesAvailable()>=16,5000);
+        const auto rejection=poll.readAll();
+        QVERIFY(rejection.contains(QByteArray::fromHex("65014700010000000085")));
+        observed.clear();
+        DataUpdate changed;changed.ioa=5;changed.typeId=15;changed.value=QVariant::fromValue(values[4]);
+        changed.quality=0xe8;QVERIFY(device.requestPointUpdate(changed));
+        QTRY_VERIFY_WITH_TIMEOUT(observed.contains(105),5000);
+        QCOMPARE(observed.value(105).value.toLongLong(),values[4]);
+        QCOMPARE(observed.value(105).quality,quint8(0xe8));
+        poll.disconnectFromHost();receiver.disconnect();host.stop();device.stop();
+    }
+#endif
     void fiveIndependent104OutputsAndDeniedPeer() {
         std::array<QTcpServer,7> probes;for(auto &probe:probes)QVERIFY(probe.listen(QHostAddress::LocalHost,0));
         std::array<quint16,7> ports{};for(size_t i=0;i<probes.size();++i){ports[i]=probes[i].serverPort();probes[i].close();}

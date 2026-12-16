@@ -166,7 +166,10 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
 {
     const bool productionEndpoints = !factory;
     auto native=QJsonDocument::fromJson(projectJson).object();
+    const bool hasEngineeringMarker=native.contains("scadaMmsAcquisitionV1");
     native.remove("scadaMmsAcquisitionV1");
+    QJsonObject resourceEnvelope;
+    if(native.contains("iec61850Resources"))resourceEnvelope["iec61850Resources"]=native["iec61850Resources"];
     const auto extension=native.take("scadaDerivedInputs");
     const auto patrolExtension=native.take("ev8000Outputs");
     QSet<QString> patrolChannelIds;
@@ -180,10 +183,13 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
         patrolChannelIds.insert(id);
         config.insert("payloadProfileId", "powercomm.point.v1"); channel.insert("config", config); channels[i] = channel;
     }
-    native.insert("channels", channels);
+    if(!patrolChannelIds.isEmpty())native.insert("channels",channels);
+    channels={};
     if(!extension.isUndefined()&&!PowerComm::ForwardWire::derivedModelEnvelope(extension))
         return AppStatus::failure({AppErrorCode::InvalidProject,"派生输入扩展无效",{}, {}});
-    const auto nativeBytes=QJsonDocument(native).toJson(QJsonDocument::Compact);
+    const bool untouched=!hasEngineeringMarker&&extension.isUndefined()&&patrolExtension.isUndefined()&&patrolChannelIds.isEmpty();
+    const auto nativeBytes=untouched?projectJson:QJsonDocument(native).toJson(QJsonDocument::Compact);
+    if(extension.isUndefined())native={};
     const auto decoded = ProjectModelJsonCodec::decode(nativeBytes);
 #if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
     QVector<ExternalInputRoute> externalRoutes;
@@ -241,7 +247,7 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
                     "IEC61850 数据接入仅支持 ST/MX 引用，不支持控制绑定",{{"bindingId",binding.id.value}}, {}});
         }
     }
-    const auto resources = Iec61850Resources::resolve(QJsonDocument::fromJson(projectJson).object());
+    const auto resources = Iec61850Resources::resolve(resourceEnvelope);
     if (!resources) return AppStatus::failure(resources.error());
     const auto dispatcher=m_runtime.setOutputDispatcher((m_queue || validationOnly)
         ? ProjectRuntime::OutputDispatcher([this](const ChannelId &channel,const PublishRequest &request) {

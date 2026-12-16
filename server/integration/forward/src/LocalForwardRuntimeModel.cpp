@@ -242,8 +242,8 @@ LocalForwardRuntimeModelResult buildLocalForwardRuntimeModel(const QJsonObject &
         else { QJsonObject address{{"key",row.value("key")}}; if (row.contains("monitorIndex")) address.insert("monitorIndex",row.value("monitorIndex")); projected.insert("udpAddress",address); }
         mappings.append(projected);
     }
-    source.forwardingConfigurationJson = QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId",source.projectId},
-        {"destinations",destinations},{"mappings",mappings}}).toJson(QJsonDocument::Compact);
+    source.localForwardingConfiguration = {{"schemaVersion",1},{"projectId",source.projectId},
+        {"destinations",destinations},{"mappings",mappings}};
     const auto result = FrameworkAppRuntimeModelBuilder{}.build(source);
     return result.valid() ? LocalForwardRuntimeModelResult{result.modelJson,{}} : fail(result.diagnosticCode);
 }

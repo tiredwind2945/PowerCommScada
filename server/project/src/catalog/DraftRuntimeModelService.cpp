@@ -35,7 +35,7 @@ integration::forward_::RuntimePointType runtimeType(LogicalPointType type)
 std::optional<QJsonObject> controlInventory(const DraftRuntimeModelSource &snapshot,QStringView node){
     if(!snapshot.forwarding)return QJsonObject{};
     const auto &config=*snapshot.forwarding;
-    if(config.controlMappings.size()>256)return std::nullopt;
+    if(config.controlMappings.size()>control::MaximumForwardControlRoutes)return std::nullopt;
     QHash<QString,const ForwardingDestination*> destinations;
     QHash<QString,const control::ControlTarget*> targets;
     for(const auto &d:config.destinations)if(d.enabled&&d.nodeId==node)

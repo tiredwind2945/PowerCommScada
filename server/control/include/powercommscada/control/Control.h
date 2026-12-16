@@ -11,8 +11,10 @@
 #include <optional>
 #include "powercommscada/realtime/PointPartitionStore.h"
 #include "powercommscada/control/ControlOperation.h"
+#include <powercomm/controlwire/ForwardControlCapacity.h>
 
 namespace powercommscada::control {
+using namespace PowerComm::ControlWire;
 
 inline constexpr qsizetype MaximumControlTargets = 64;
 inline constexpr qsizetype MaximumControlTargetSetBytes = 128 * 1024;
@@ -196,6 +198,7 @@ bool validateControlParameter(const ControlParameter &parameter, const ControlTa
                               QString *error = nullptr);
 // Exact finite decimal comparison; input <=64 characters, exponent in [-308,308].
 bool compareControlDecimals(QStringView left, QStringView right, int *comparison);
+bool validateLocalForwardControlCapacity(const ControlTargetSet &);
 bool validateControlTargetSet(const ControlTargetSet &set, QString *error = nullptr);
 // Execution subset only; unsupported/legacy scene configurations remain readable.
 bool supportedProtocolControlScene(const ControlTargetSet &, const ControlScene &);

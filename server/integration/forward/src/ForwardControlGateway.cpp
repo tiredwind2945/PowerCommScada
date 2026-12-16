@@ -22,7 +22,7 @@ bool samePeer(const ForwardControlPeer &a,const ForwardControlPeer &b){
         &&a.actor.system==b.actor.system;
 }
 bool scoped(QStringView project,const QVector<ForwardControlRoute> &routes){
-    if(!control::isControlIdentifier(project)||routes.isEmpty()||routes.size()>256)return false;
+    if(!control::isControlIdentifier(project)||routes.isEmpty()||routes.size()>control::MaximumForwardControlRoutes)return false;
     for(const auto &route:routes)if(route.projectId!=project)return false;
     return true;
 }

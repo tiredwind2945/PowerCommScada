@@ -1,3 +1,4 @@
+import {fitsForwardControlPoints,forwardControlPointCapacityIssue,maxForwardControlEditOperations} from '../forwarding/control-capacity.mjs';
 import React,{useCallback,useEffect,useId,useMemo,useRef,useState} from 'react';
 import {Dialog,Field} from '../../shared/ui/engineering-ui.jsx';
 import {createLocalControlRequest} from '../forwarding/local-control-http.mjs';
@@ -106,7 +107,8 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
       next.splice(index,1);
     else if(index>=0)next[index]=operation;
     else next.push(operation);
-    if(next.length>256){setFeedback('本次最多修改 256 条，请先保存。');return false;}
+    if(next.length>maxForwardControlEditOperations){setFeedback(`本次最多修改 ${maxForwardControlEditOperations} 条，请先保存。`);return false;}
+    if(!fitsForwardControlPoints(listStagedTargets(catalog,next))){setFeedback(forwardControlPointCapacityIssue);return false;}
     pending.catalog=next.length?(pending.catalog??catalog):null;
     pending.operations=next;pending.onChange();
     return true;
@@ -125,9 +127,6 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
       (row.action===action||row.pointId!==pointId||row.equipmentId!==equipmentId))){
       setFeedback('该命令点号已被其他点使用。请核对设备命令点表。');return;
     }
-    if(!targetId&&listStagedTargets(catalog,stage.current.operations).length>=256){
-      setFeedback('控制点目录最多 256 条。');return;
-    }
     const key=targetId||'pending-'+crypto.randomUUID();
     const anchor=existing?.target?.afterTargetId||afterTargetId;
     const target={targetId:savedId,equipmentId,pointId,action,ioa:Number(ioa),channelId,
@@ -142,8 +141,8 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
     if(!editable||!paste||task.current)throw Error('当前目录不可修改，请重新读取。');
     const baseline=stage.current.operations, all=listStagedTargets(catalog,baseline),
       fields=controlPasteFields(text,analog), occupied=all.filter(row=>row.channelId===channelId);
-    if(baseline.length+fields.length>256||all.length+fields.length>256)
-      throw Error('本次最多修改 256 条，控制点目录也最多容纳 256 条。');
+    if(baseline.length+fields.length>maxForwardControlEditOperations)
+      throw Error(`本次最多修改 ${maxForwardControlEditOperations} 条，请先保存。`);
     if(paste.afterTargetId&&!occupied.some(row=>row.targetId===paste.afterTargetId))
       throw Error('插入参考点已变化，请重新选择。');
     const abort=new AbortController();task.current=abort;setWorking(true);
@@ -191,6 +190,7 @@ export function LocalAcquisitionControlPoints({context,channelId,kind,onPendingC
         result.push({name:row.name,detail:`${labels[row.action]} / ${row.ioa}${partner?` / 反馈：${partner.name} / ${row.minimum}～${row.maximum}（步长 ${row.step}，允许偏差 ${row.tolerance}）`:''}`,
           operation:{action:'save',key,target,view},baseline,catalog});
       }
+      if(!fitsForwardControlPoints([...all,...result.map(row=>row.operation.view)]))throw Error(forwardControlPointCapacityIssue);
       return result;
     }finally{if(task.current===abort){task.current=null;setWorking(false);}}
   }

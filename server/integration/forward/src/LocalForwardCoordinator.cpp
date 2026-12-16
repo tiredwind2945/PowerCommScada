@@ -23,6 +23,14 @@ bool hasEnabledChannels(const QJsonObject &configuration) {
 }
 }
 LocalForwardCoordinator::LocalForwardCoordinator(Store &store, QString path) : m_store(store), m_client(std::move(path)) {}
+LocalRuntimeClient::Result LocalForwardCoordinator::reloadControl(const Snapshot &saved,qint64 routeGeneration) {
+    // The runtime socket accepts exactly one owner. Telemetry/status and the
+    // published configuration reload must share this serialized connection.
+    if(!m_client.connected()&&!m_client.connectToRuntime(nullptr))
+        return {false,false,"CONNECT_FAILED",{},{},{},0};
+    return m_client.reloadControl(saved.generation,saved.sha256,routeGeneration);
+}
+
 LocalRuntimeClient::Result LocalForwardCoordinator::runtimeStatus() {
     QString error;
     if (!m_client.connected() && !m_client.connectToRuntime(&error)) return {false,true,"CONNECT_FAILED",{},{},{},0};
@@ -45,9 +53,10 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::activateSaved(const Sna
     }
     if (current.generation == saved.generation && current.configSha256.toLatin1() == saved.sha256 && active(current.state))
         return {Status::Ok,saved,current.state,"OK",true};
-    const auto model = buildLocalForwardRuntimeModel(saved.configuration);
+    auto model = buildLocalForwardRuntimeModel(saved.configuration);
     if (!model.ok()) return {Status::Invalid,saved,current.state,model.error,true};
     auto step = m_client.prepare(saved.generation,saved.sha256,model.model);
+    model.model=QByteArray{};
     if (!step.ok) return {runtimeFailure(step),saved,step.state,step.code,true};
     step = stopUntilStopped(step);
     if (!step.ok) return {runtimeFailure(step),saved,step.state,step.code,true};
@@ -118,7 +127,7 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::saveAndApply(const QJso
     return publishDraft(draft.draft.id);
 }
 LocalForwardCoordinator::Result LocalForwardCoordinator::publishDraft(const QString &id) {
-    const auto read=m_store.readDraft(id);
+    const auto read=m_store.readDraft(id,false);
     if (!read.ok()) return {read.status==Store::Status::Conflict?Status::Conflict:read.status==Store::Status::Invalid?Status::Invalid:Status::StorageError,{}, {},read.error,false};
     const auto &draft=read.draft;
     if (draft.state=="published") {
@@ -132,7 +141,7 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::publishDraft(const QStr
     if (draft.state=="failed") return {Status::Conflict,{}, {},"PUBLICATION_FAILED",false};
     const auto claimed=m_store.claimDraft(id);
     if (!claimed.ok()) return {claimed.status==Store::Status::Conflict?Status::Conflict:Status::StorageError,{}, {},claimed.error,false};
-    const auto result=applyDraft(draft.candidate.configuration,draft.baseGeneration,id);
+    const auto result=applyDraft(claimed.draft.candidate,claimed.draft.baseGeneration,id);
     if (result.status!=Status::Ok && result.status!=Status::Unknown && !result.configurationSaved) m_store.failDraft(id);
     return result;
 }
@@ -151,43 +160,43 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::rebuild(const QString &
     if (!drafts.ok()) return {Status::StorageError,{},{},drafts.error,false};
     for (const auto &draft : drafts.drafts)
         if (draft.state == u"publishing") return {Status::Conflict,{},{},"REBUILD_PUBLICATION_PENDING",false};
-    return applyDraft(empty, expectedGeneration, id, true);
+    return applyDraft(Store::validate(empty).snapshot, expectedGeneration, id, true);
 }
 LocalForwardCoordinator::Result LocalForwardCoordinator::applyDraft(
-    const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId, bool rebuild) {
-    const auto candidate = Store::validate(configuration);
-    if (!candidate.ok()) return {Status::Invalid,{}, {},candidate.error,false};
+    const Snapshot &candidate, qint64 expectedGeneration, const QString &draftId, bool rebuild) {
+    if (candidate.sha256.isEmpty()) return {Status::Invalid,{}, {}, "CONFIGURATION_INVALID",false};
     const auto previous = m_store.read();
     if (!previous.ok()) return {Status::StorageError,{}, {},previous.error,false};
     if (previous.snapshot.generation != expectedGeneration)
         return {Status::Conflict,previous.snapshot,{},"GENERATION_CONFLICT",false};
     const auto runtime = runtimeStatus();
     if (!runtime.ok) return {runtimeFailure(runtime),previous.snapshot,runtime.state,runtime.code,false};
-    if (!rebuild && candidate.snapshot.sha256 == previous.snapshot.sha256) {
+    if (!rebuild && candidate.sha256 == previous.snapshot.sha256) {
         const bool blank = previous.snapshot.generation == 0 && runtime.generation == 0 && runtime.state == "stopped";
         const bool matching = runtime.generation == previous.snapshot.generation
             && runtime.configSha256.toLatin1() == previous.snapshot.sha256;
         if (!blank && !matching) return {Status::RuntimeError,previous.snapshot,runtime.state,"RUNTIME_MISMATCH",false};
         if (runtime.state == "error" || (runtime.state == "stopped" && hasEnabledChannels(previous.snapshot.configuration)))
             return {Status::RuntimeError,previous.snapshot,runtime.state,"SAVED_NOT_RUNNING",false};
-        const auto committed=m_store.replace(candidate.snapshot.configuration,expectedGeneration,draftId);
+        const auto committed=m_store.replace(candidate.configuration,expectedGeneration,draftId);
         if (!committed.ok()) return {Status::StorageError,previous.snapshot,runtime.state,committed.error,false};
         return {Status::Ok,previous.snapshot,runtime.state,"UNCHANGED",false};
     }
     if (expectedGeneration == std::numeric_limits<qint64>::max())
         return {Status::StorageError,previous.snapshot,runtime.state,"GENERATION_EXHAUSTED",false};
-    const auto model = buildLocalForwardRuntimeModel(candidate.snapshot.configuration);
+    auto model = buildLocalForwardRuntimeModel(candidate.configuration);
     if (!model.ok()) return {Status::Invalid,previous.snapshot,runtime.state,model.error,false};
-    auto step = m_client.prepare(expectedGeneration+1,candidate.snapshot.sha256,model.model);
+    auto step = m_client.prepare(expectedGeneration+1,candidate.sha256,model.model);
+    model.model=QByteArray{};
     if (!step.ok) return {runtimeFailure(step),previous.snapshot,step.state,step.code,false};
     step = stopUntilStopped(step);
     if (!step.ok) return {runtimeFailure(step),previous.snapshot,step.state,step.code,false};
-    const auto saved = m_store.replace(candidate.snapshot.configuration,expectedGeneration,draftId,rebuild);
+    const auto saved = m_store.replace(candidate.configuration,expectedGeneration,draftId,rebuild);
     if (!saved.ok()) {
         const auto observed = m_store.read();
         if (!observed.ok()) return {Status::Unknown,{},"stopped","COMMIT_UNKNOWN",false};
-        if (observed.snapshot.generation == expectedGeneration+1 && observed.snapshot.sha256 == candidate.snapshot.sha256) {
-            const auto receipt=m_store.readDraft(draftId);
+        if (observed.snapshot.generation == expectedGeneration+1 && observed.snapshot.sha256 == candidate.sha256) {
+            const auto receipt=m_store.readDraft(draftId,false);
             if (receipt.ok() && receipt.draft.state=="published" && receipt.draft.publishedGeneration==observed.snapshot.generation)
                 return {Status::Unknown,observed.snapshot,"stopped","COMMIT_UNKNOWN",true};
         }

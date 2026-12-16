@@ -3,7 +3,7 @@ import React, {useEffect,useRef,useState} from 'react';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {clearPendingWrite,readPendingWrite,rememberPendingWrite,unknownWriteStatus,withPendingWriteLock} from '../../features/project/pending-write.mjs';
 import {Dialog,Icon} from '../../shared/ui/engineering-ui.jsx';
-import {createLocalForwardClient} from '../../features/project/local-forward-client.mjs';
+import {createLocalForwardClient,MAXIMUM_LOCAL_BACKUP_BYTES} from '../../features/project/local-forward-client.mjs';
 import {beginLocalForwardOperation} from '../../features/project/local-forward-operation.mjs';
 import {BackupTabs} from './BackupTabs.jsx';
 import './forward-backup.css';
@@ -56,10 +56,9 @@ function LocalForwardBackupPanel({csrfToken,disabled,rebuildDisabled,dirty,onPen
   async function download(){await task('export',async()=>{const blob=await client.current.backup();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='forward-config.zip';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('配置已导出。');});}
   async function chooseFile(file){await task('restore',async()=>{
     setArchive(null);setPreview(null);setFileName('');setGeneration(null);
-    if(!file)return;if(file.size<=0||file.size>64*1024*1024)throw Error('请选择不超过 64 MiB 的备份压缩包。');
-    const current=await client.current.read();const result=await client.current.previewBackup(file);
-    const cfg=result.configuration;if(!cfg||!['channels','points','destinations','mappings'].every(key=>Array.isArray(cfg[key])))throw Error('备份预览无法核验。');
-    setArchive(file);setPreview(cfg);setGeneration(current.generation);setFileName(file.name);
+    if(!file)return;if(file.size<=0||file.size>MAXIMUM_LOCAL_BACKUP_BYTES)throw Error('请选择配置内容不超过 128 MiB 的备份压缩包。');
+    const current=await client.current.directory();const result=await client.current.previewBackup(file);
+    setArchive(file);setPreview(result);setGeneration(current.generation);setFileName(file.name);
   });}
   async function restore(){await task('restore',async()=>{
     const releaseOperation=beginLocalForwardOperation('正在恢复并生效');
@@ -132,8 +131,8 @@ function LocalForwardBackupPanel({csrfToken,disabled,rebuildDisabled,dirty,onPen
   const feedback=<BackupFeedback busy={busy} message={message} failure={failure}/>;
   if(backupOnly)return <><BackupTabs localForward notice={notice} lockedTab={busy||unknown||open?taskTab:undefined} panels={{
     export:<section className="ps-backup-section"><div className="ps-backup-section-heading"><p>导出当前生效配置。</p><button type="button" className="eg-button" disabled={locked} onClick={()=>void download()}>导出 ZIP</button></div>{taskTab==='export'&&feedback}</section>,
-    restore:<section className="ps-backup-section"><p>还原会整体替换当前配置，请先核对通道和地址。</p><div className="ps-backup-file-row"><label className={`ps-backup-file-button${locked?' is-disabled':''}`}>选择 ZIP 文件<input aria-label="选择 ZIP 文件" type="file" accept=".zip,application/zip" disabled={locked} onChange={event=>{const file=event.target.files?.[0];event.target.value='';void chooseFile(file);}}/></label><span>{fileName||'最大 64 MiB'}</span></div>
-      {preview&&<div className="ps-backup-preview" aria-label="备份预检结果"><div className="ps-backup-preview-heading"><strong>备份信息</strong><span>确认后整体替换</span></div><div className="ps-backup-counts"><span>通道 <strong>{preview.channels.length}</strong></span><span>点位 <strong>{preview.points.length}</strong></span><span>转发目标 <strong>{preview.destinations.length}</strong></span><span>映射 <strong>{preview.mappings.length}</strong></span></div><p>{preview.channels.map(c=>`${c.name}（${c.address}:${c.port}）`).join('、')}</p><p>{preview.destinations.map(d=>`${d.name}（${d.address}:${d.port}）`).join('、')}</p></div>}
+    restore:<section className="ps-backup-section"><p>还原会整体替换当前配置，请先核对通道和地址。</p><div className="ps-backup-file-row"><label className={`ps-backup-file-button${locked?' is-disabled':''}`}>选择 ZIP 文件<input aria-label="选择 ZIP 文件" type="file" accept=".zip,application/zip" disabled={locked} onChange={event=>{const file=event.target.files?.[0];event.target.value='';void chooseFile(file);}}/></label><span>{fileName||'配置内容最大 128 MiB'}</span></div>
+      {preview&&<div className="ps-backup-preview" aria-label="备份预检结果"><div className="ps-backup-preview-heading"><strong>备份信息</strong><span>确认后整体替换</span></div><div className="ps-backup-counts"><span>通道 <strong>{preview.counts.channels}</strong></span><span>点位 <strong>{preview.counts.points}</strong></span><span>转发目标 <strong>{preview.counts.destinations}</strong></span><span>映射 <strong>{preview.counts.mappings}</strong></span></div><p>{preview.channels.map(c=>`${c.name}（${c.address}:${c.port}）`).join('、')}{preview.counts.channels>preview.channels.length?'（仅显示前 100 个）':''}</p><p>{preview.destinations.map(d=>`${d.name}（${d.address}:${d.port}）`).join('、')}{preview.counts.destinations>preview.destinations.length?'（仅显示前 100 个）':''}</p></div>}
       {(unknown&&!rebuildRecord)||preview ? <div className="ps-backup-actions">{unknown?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void reconcile()}>读取当前配置</button>:<button type="button" className="eg-button primary" disabled={locked} onClick={()=>void restore()}>恢复并生效</button>}</div>:null}
       {taskTab==='restore'&&feedback}
     </section>,

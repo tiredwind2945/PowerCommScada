@@ -1,3 +1,4 @@
+import {fitsForwardControlPoints,maxForwardControlActions,maxForwardControlChannelModes} from '../forwarding/control-capacity.mjs';
 import {createLocalControlRequest} from '../forwarding/local-control-http.mjs';
 
 export const localControlTargetsEndpoint='/api/forward-local/v1/control-targets';
@@ -16,8 +17,8 @@ export function checkedLocalControlCatalog(data){
       ||typeof data.catalogSha256!=='string'||data.catalogSha256!==''&&!hex.test(data.catalogSha256)
       ||data.available&&(!positive.test(data.acquisitionGeneration)||!hex.test(data.acquisitionSha256))
       ||data.channelModes!==undefined&&(!data.channelModes||typeof data.channelModes!=='object'||Array.isArray(data.channelModes)
-        ||Object.keys(data.channelModes).length>256||Object.entries(data.channelModes).some(([channel,mode])=>!id.test(channel)||!validMode(mode)))
-      ||!Array.isArray(data.targets)||data.targets.length>256||!data.targets.every(validTarget)
+        ||Object.keys(data.channelModes).length>maxForwardControlChannelModes||Object.entries(data.channelModes).some(([channel,mode])=>!id.test(channel)||!validMode(mode)))
+      ||!Array.isArray(data.targets)||data.targets.length>maxForwardControlActions||!data.targets.every(validTarget)||!fitsForwardControlPoints(data.targets)
       ||data.channelModes&&data.targets.some(t=>Object.hasOwn(data.channelModes,t.channelId)
         &&(t.downstreamMode||'selectBeforeExecute')!==data.channelModes[t.channelId])
       ||new Set(data.targets.map(t=>t.targetId)).size!==data.targets.length)

@@ -1,3 +1,4 @@
+import {maxForwardControlRoutes} from './control-capacity.mjs';
 import {ForwardControlTable,ForwardControlToolbar} from './ForwardControlMaintenance.jsx';
 import {CommandPointAddressField} from '../points/CommandPointAddressField.jsx';
 import {numberedOption,optionNumbers} from '../points/numbered-options.mjs';
@@ -28,7 +29,7 @@ export function EngineeringForwardControlMappings({destination,kind,mappings,poi
   async function reviewPaste(text){
     read.current?.abort();const abort=new AbortController();read.current=abort;
     const matched=readPointPaste(text,{columns:3});
-    if(mappings.length+matched.length>256)throw Error('当前工程最多配置 256 条遥控遥调映射。');
+    if(mappings.length+matched.length>maxForwardControlRoutes)throw Error(`当前工程最多配置 ${maxForwardControlRoutes} 条遥控遥调映射。`);
     const seen=new Set(rows.map(r=>`${r.ioa}/${r.action}`));
     const actionByName=new Map([['分闸','open'],['合闸','close'],['遥调','setpoint']]);
     const expected=baseline();
@@ -56,7 +57,7 @@ export function EngineeringForwardControlMappings({destination,kind,mappings,poi
   }
   async function applyPaste(result){
     if(!editable||!pasting||result[0]?.expected!==baseline())throw Error('转发配置已变化，请重新预览。');
-    if(mappings.length+result.length>256)throw Error('当前工程最多配置 256 条遥控遥调映射。');
+    if(mappings.length+result.length>maxForwardControlRoutes)throw Error(`当前工程最多配置 ${maxForwardControlRoutes} 条遥控遥调映射。`);
     const index=pasting.after?mappings.findIndex(row=>rowKey(row)===pasting.after)+1:mappings.length;
     if(pasting.after&&index===0)throw Error('参考映射已变化，请重新选择。');
     onChange([...mappings.slice(0,index),...result.map(row=>row.mapping),...mappings.slice(index)]);
@@ -96,7 +97,7 @@ export function EngineeringForwardControlMappings({destination,kind,mappings,poi
     const target=options.find(t=>t.targetId===targetId),address=Number(ioa);
     if(!writable||!target||!Number.isInteger(address)||address<1||address>0xffffff){setError('请选择同节点的工程控制点并选择有效的上级命令点号。');return;}
     if(rows.some(r=>r!==editing&&r.ioa===address&&r.action===target.action)){setError('此转发目标已存在同地址、同动作的映射。');return;}
-    if(!editing&&mappings.length>=256){setError('当前工程最多配置 256 条遥控遥调映射。');return;}
+    if(!editing&&mappings.length>=maxForwardControlRoutes){setError(`当前工程最多配置 ${maxForwardControlRoutes} 条遥控遥调映射。`);return;}
     if(afterKey&&!reference){setError('参考映射已变化，请重新选择后再插入。');return;}
     const next={destinationId:destination.destinationId,targetId,action:target.action,ioa:address};
     if(editing&&!mappings.includes(editing)){setError('映射已变化，请重新选择。');return;}
@@ -104,7 +105,7 @@ export function EngineeringForwardControlMappings({destination,kind,mappings,poi
     clearForm();
   }
   const visible=rows.filter(r=>[r.ioa,nameOf(options.find(t=>t.targetId===r.targetId))].some(v=>String(v??'').toLowerCase().includes(search.trim().toLowerCase())));
-  const addDisabled=pending||!options.length||mappings.length>=256;
+  const addDisabled=pending||!options.length||mappings.length>=maxForwardControlRoutes;
   return <section className="fcr-page" aria-label="工程转发遥控遥调映射">
     <ForwardControlToolbar search={query} onSearchChange={setQuery} onSearch={()=>setSearch(query)} locked={pending}
       modeStatus={{label:'主站下令',value:'仅配置工程映射'}}>

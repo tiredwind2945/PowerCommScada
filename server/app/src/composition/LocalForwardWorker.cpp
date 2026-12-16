@@ -148,7 +148,7 @@ public:
         return reply;
     }
     Reply readDraft(const QString &id,bool includeConfiguration=false) {
-        const auto value=m_store->readDraft(id);auto reply=draftReply(value);
+        const auto value=m_store->readDraft(id,includeConfiguration);auto reply=draftReply(value);
         if(value.ok()&&includeConfiguration)reply.snapshot=value.draft.candidate;
         return reply;
     }
@@ -189,16 +189,16 @@ public:
             (a==A::Publish&&input.value("activationPolicy")=="local104OnActivation"))){
             // The authorized SQLite commit is already final. This IPC can only reload
             // that published version; never retry the publication or a command.
-            integration::forward_::LocalRuntimeClient runtime(m_socket);
             const auto routes=result.body.value("generation").toString().toLongLong();
             QString state="notApplied",reason="unavailable";
-            if(routes>0&&runtime.connectToRuntime(nullptr)){
-                const auto reload=runtime.reloadControl(snapshot.generation,snapshot.sha256,routes);
+            if(routes>0){
+                const auto reload=m_coordinator->reloadControl(snapshot,routes);
                 if(reload.unknown){state="unknown";reason="unconfirmed";}
                 else if(reload.ok&&reload.generation==snapshot.generation&&
                     reload.configSha256==QString::fromLatin1(snapshot.sha256)){
                     state=reload.code=="CONTROL_DISABLED"?"disabled":"active";reason.clear();
                 }else if(reload.code=="CONTROL_RELOAD_UNSUPPORTED")reason="unsupported";
+                else if(reload.code=="CONNECT_FAILED")reason="unavailable";
                 else if(reload.state!="running")reason="notRunning";
                 else if(reload.code=="CONTROL_RELOAD_CONFLICT")reason="configurationChanged";
                 else reason="rejected";

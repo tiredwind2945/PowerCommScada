@@ -3,6 +3,20 @@ import {createConfigurationLifecycle} from './configuration-lifecycle.mjs';
 // In-memory adapter for the original engineering and runtime views.  The
 // server owns draft persistence, publication and the current configuration.
 const base = '/api/forward-local/v1/';
+export const MAXIMUM_LOCAL_BACKUP_BYTES=128*1024*1024+4096;
+const backupKeys=['channels','points','destinations','mappings'];
+function backupPreview(reply) {
+  if(!/^[a-f0-9]{64}$/.test(reply?.sha256||''))throw Error('备份摘要无法核验。');
+  const counts=reply.counts??(configuration(reply.configuration)?Object.fromEntries(backupKeys.map(key=>[key,reply.configuration[key].length])):null);
+  const directory=key=>reply.counts?reply[key]:reply.configuration?.[key]?.slice(0,100);
+  if(!counts||!backupKeys.every(key=>Number.isSafeInteger(counts[key])&&counts[key]>=0)||
+      !['channels','destinations'].every(key=>{
+        const rows=directory(key);
+        return Array.isArray(rows)&&rows.length===Math.min(100,counts[key])&&rows.every(row=>typeof row?.name==='string'&&typeof row?.address==='string'&&Number.isInteger(row?.port));
+      }))throw Error('备份预览无法核验。');
+  return {sha256:reply.sha256,counts,channels:directory('channels'),destinations:directory('destinations')};
+}
+
 const generation = value => typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value) && BigInt(value) <= 9223372036854775807n;
 const uncertainRuntime = code => ['RESPONSE_UNKNOWN','SEND_UNKNOWN','SEND_FAILED','RUNTIME_DISCONNECTED','RESPONSE_INVALID','RESPONSE_UNEXPECTED','RUNTIME_INSTANCE_CHANGED'].includes(code);
 const configuration = value => value && value.schemaVersion === 1 && ['channels','points','destinations','mappings'].every(key => Array.isArray(value[key]));
@@ -63,6 +77,12 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
       throw new LocalForwardError('当前配置响应无法核验。',{code:'INVALID_RESPONSE'});
     return result;
   }
+  async function localDirectory(signal,{includeSourceFiles=false}={}){
+      const result=await request('directory'+(includeSourceFiles?'?includeSourceFiles=true':''),{signal});
+      if(!generation(result.generation)||!/^[a-f0-9]{64}$/.test(result.sha256)||result.configuration?.schemaVersion!==1||!Array.isArray(result.configuration.channels)||!Array.isArray(result.configuration.destinations))
+        throw new LocalForwardError('通道目录响应无法核验。',{code:'INVALID_RESPONSE'});
+      return result;
+    }
   async function settleRuntime(receipt) {
     if(receipt.runtimeState!=='starting'||!generation(receipt.generation))return receipt;
     const until=Date.now()+15000;
@@ -263,12 +283,7 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
         return result;
       });
     },
-    async directory(signal,{includeSourceFiles=false}={}){
-      const result=await request('directory'+(includeSourceFiles?'?includeSourceFiles=true':''),{signal});
-      if(!generation(result.generation)||!/^[a-f0-9]{64}$/.test(result.sha256)||result.configuration?.schemaVersion!==1||!Array.isArray(result.configuration.channels)||!Array.isArray(result.configuration.destinations))
-        throw new LocalForwardError('通道目录响应无法核验。',{code:'INVALID_RESPONSE'});
-      return result;
-    },
+    directory:localDirectory,
     async selection(generationValue,sha256,signal){
       if(!generation(generationValue)||!/^[a-f0-9]{64}$/.test(sha256))throw new LocalForwardError('配置代次无效。',{code:'INVALID_INPUT'});
       const result=await request('selection?'+new URLSearchParams({generation:generationValue,sha256}),{signal});
@@ -281,22 +296,29 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
     mmsModel:fields=>deadlineRequest(signal=>request('iec61850/model',{method:'POST',json:{...fields,schemaVersion:1},signal}),60000),
     parsePoints:fields=>request('point-table/parse',{method:'POST',json:{...fields,schemaVersion:1}}),
     backup:()=>request('backup'),
-    previewBackup:archive=>request('backup/preview',{method:'POST',body:archive,contentType:'application/zip'}),
+    previewBackup:async archive=>backupPreview(await deadlineRequest(signal=>request('backup/preview',{method:'POST',body:archive,
+      contentType:'application/zip',headers:{'X-Forward-Backup-Preview':'summary'},signal}),120000)),
     restoreBackup:async(archive,expectedGeneration,expectedConfiguration)=>{
       if(!generation(expectedGeneration))throw new LocalForwardError('配置代次无效。',{code:'INVALID_INPUT'});
-      if(!configuration(expectedConfiguration))throw new LocalForwardError('备份预览无效。',{code:'INVALID_INPUT'});
+      const expectedHash=/^[a-f0-9]{64}$/.test(expectedConfiguration?.sha256||'')?expectedConfiguration.sha256:null;
+      if(!expectedHash&&!configuration(expectedConfiguration))throw new LocalForwardError('备份预览无效。',{code:'INVALID_INPUT'});
       let receipt;
       try{receipt=await deadlineRequest(signal=>request('backup/restore',{method:'POST',body:archive,contentType:'application/zip',headers:{'X-Expected-Generation':expectedGeneration},signal}),300000);}
       catch(error){
         if(error.name==='AbortError')throw error;
         const recovered=await reconcileSavedActivation(error,expectedGeneration);
-        if(recovered)return recovered;
+        if(recovered&&(!expectedHash||recovered.sha256===expectedHash))return recovered;
         const unknown=error.code==='NETWORK'||(error.code==='INVALID_RESPONSE'&&error.status>=200&&error.status<300);
         if(!unknown)throw error;
-        try{const current=await deadlineRequest(signal=>read(signal),20000);if(JSON.stringify(canonical(current.configuration))===JSON.stringify(canonical(expectedConfiguration)))
-          return {...current,code:'RECOVERED',configurationSaved:true};}catch{}
+        try{
+          const current=expectedHash?await deadlineRequest(signal=>localDirectory(signal),20000):await deadlineRequest(signal=>read(signal),20000);
+          if(expectedHash?(current.sha256===expectedHash&&[BigInt(expectedGeneration),BigInt(expectedGeneration)+1n].includes(BigInt(current.generation))):
+            JSON.stringify(canonical(current.configuration))===JSON.stringify(canonical(expectedConfiguration)))
+            return {...current,code:'RECOVERED',configurationSaved:true};
+        }catch{}
         throw new LocalForwardError('恢复结果未知，请读取当前配置和运行状态后再操作。',{code:'SAVE_UNKNOWN',unknown:true});
       }
+      if(expectedHash&&receipt.sha256!==expectedHash)throw new LocalForwardError('恢复后摘要与预检不一致，请核对当前配置。',{code:'RESTORE_DIGEST_MISMATCH',unknown:true});
       return settleRuntime(receipt);
     },
     points:ids=>request('points?'+ids.map(id=>'pointId='+encodeURIComponent(id)).join('&')),

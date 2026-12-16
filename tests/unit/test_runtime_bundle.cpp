@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
+#include <powercomm/controlwire/ForwardControlCapacity.h>
 #include <QElapsedTimer>
 #include <QFile>
 
@@ -72,7 +73,20 @@ private slots:
         variant=row;variant["targetId"]="breaker-duplicate";QVERIFY(rejects({row,variant}));
         variant=row;variant["upstreamIoa"]=952;QVERIFY(rejects({variant,row}));
         variant=row;variant["action"]="open";variant["downstreamIoa"]=72;QVERIFY(rejects({row,variant}));
-        QJsonArray huge;for(int i=0;i<257;++i){variant=row;variant["upstreamIoa"]=i+1;huge.append(variant);}
+        QJsonArray huge;
+        for(int i=0;i<PowerComm::ControlWire::MaximumForwardControlRoutes;++i){
+            variant=row;
+            variant["upstreamIoa"]=i+1;
+            variant["targetId"]=QString("t-%1").arg(i,62,10,QChar('0'));
+            huge.append(variant);
+        }
+        manifest.iec104ControlInventory["rows"]=huge;
+        const auto large=encodeRuntimeBundleManifest(manifest);
+        QVERIFY(large.size()>1024*1024);
+        const auto read=decodeRuntimeBundleManifest(large);
+        QVERIFY(read);QCOMPARE(read->iec104ControlInventory["rows"].toArray().size(),huge.size());
+        variant["upstreamIoa"]=huge.size()+1;
+        huge.append(variant);
         QVERIFY(rejects(huge));
     }
     void mixedMmsAnd104RetainResourcesAndSourceProtocol() {

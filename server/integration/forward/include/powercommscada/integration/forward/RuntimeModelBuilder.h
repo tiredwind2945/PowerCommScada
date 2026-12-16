@@ -74,6 +74,8 @@ struct RuntimeModelSource
     QByteArray calculationJson;
     // Local acquisition must continue when an individual channel fails.
     bool isolateChannelFailures = false;
+    // Only for an already bounded, locally projected configuration.
+    QJsonObject localForwardingConfiguration;
 };
 
 struct RuntimeModelBuildResult

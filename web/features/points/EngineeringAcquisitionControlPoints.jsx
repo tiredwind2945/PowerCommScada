@@ -1,3 +1,4 @@
+import {fitsForwardControlPoints,forwardControlPointCapacityIssue,maxForwardControlActions} from '../forwarding/control-capacity.mjs';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import {createForwardingClient} from '../forwarding/client.mjs';
 import {createDataClient} from '../data/client.mjs';
@@ -277,7 +278,6 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
         const target=makeTarget({...form,selectBeforeExecute:form.targetId?form.selectBeforeExecute:defaultSbo},candidates?.channel,anchor,feedback);
         if(form.targetId)next=points.map(t=>t.targetId===form.targetId?target:t);
         else {
-          if(points.length>=256)throw Error('当前工程最多配置 256 个遥控遥调点。');
           next=insertAfter(points,target,reference?t=>t.targetId===reference.targetId:undefined);
         }
       }
@@ -287,10 +287,9 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
   function reviewPaste(text){
     if(!editable||!candidates?.channel)throw Error(candidates?.error||metadata?.error||'正在读取当前通道的点位，请稍后重试。');
     const fields=controlPasteFields(text,kind==='setpoint');
-    if(points.length+fields.length>256)throw Error('当前工程最多配置 256 个遥控遥调点。');
     const catalog=candidates.devices.flatMap(device=>device.points.map(point=>({point,device})));
     const occupied=points.filter(t=>t.protocolControl.channelId===channelId);
-    return fields.map(row=>{
+    const additions=fields.map(row=>{
       const matches=catalog.filter(({point})=>point.name===row.name);
       if(matches.length!==1)throw Error(`第 ${row.line} 行：当前通道没有唯一匹配的已绑定点“${row.name}”。`);
       const {device,point}=matches[0];
@@ -306,6 +305,8 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
       occupied.push(target);
       return {name:row.name,detail:`${device.name} / ${title[row.action]} / ${row.ioa}${row.feedbackName?` / 反馈：${row.feedbackName} / ${row.minimum}～${row.maximum}（步长 ${row.step}，允许偏差 ${row.tolerance}）`:''}`,target,baseline:page};
     });
+    if(!fitsForwardControlPoints([...points,...additions.map(row=>row.target)]))throw Error(forwardControlPointCapacityIssue);
+    return additions;
   }
   async function applyPaste(rows){
     if(!editable||!paste||rows.some(row=>row.baseline!==page))throw Error('工程草稿已变化，请重新预览。');
@@ -327,6 +328,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
     await saveTargets(next,false,{...page.configuration.acquisitionControlModes,[channelId]:nextMode});
   }
   async function saveTargets(next,reportPasteError=false,channelModes){
+    if(!fitsForwardControlPoints(next)){setError(forwardControlPointCapacityIssue);if(reportPasteError)throw Error(forwardControlPointCapacityIssue);return;}
     const op=crypto.randomUUID();
     if(!persistPendingForwardingOperation(context,op)){setError('无法保留操作 ID，请核查原操作。');setPending(readPendingForwardingOperation(context));if(reportPasteError)throw Error('无法保留操作 ID，请核查原操作。');return;}
     const abort=new AbortController();abortRef.current=abort;setBusy(true);setError('');
@@ -373,7 +375,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
       feedback:t.feedback?pointLabel(t,t.feedback.pointId):undefined,feedbackId:t.feedback?.pointId,
       status:t.enabled?'配置启用':'停用',statusTone:t.enabled?'blue':'neutral',
       actionNote:linked?'已关联转发':undefined,actionNoteTitle:linked?'已关联转发映射，请先解除映射':undefined,
-      editDisabled:!editable||locked,insertDisabled:!editable||locked||points.length>=256,
+      editDisabled:!editable||locked,insertDisabled:!editable||locked||points.length>=maxForwardControlActions,
       onEdit:canChange?()=>edit(t):undefined,onRemove:canChange?()=>setRemove(t):undefined,
       onInsert:showActions?()=>beginInsert(t,pageOffset+index+1):undefined,
       onPasteInsert:showActions?()=>setPaste({afterTargetId:t.targetId}):undefined};
@@ -387,7 +389,7 @@ export function EngineeringAcquisitionControlPoints({context,channelId,kind,onPe
     locked={locked||reading} rows={tableRows} showActions={showActions}
     onAdd={showActions?()=>{setDeviceSearch('');setForm(empty(kind));setError('');}:undefined}
     onPaste={showActions?()=>setPaste({}):undefined}
-    addDisabled={!editable||!channelId} pasteDisabled={!editable||!channelId||points.length>=256}
+    addDisabled={!editable||!channelId} pasteDisabled={!editable||!channelId||points.length>=maxForwardControlActions}
     empty={{title:reading?'正在读取点表':!page?'点表尚未读取':appliedSearch?'未找到匹配点':`暂无${label}`,
       detail:page?(appliedSearch?'调整搜索条件后重试。':context.published?'当前通道没有已发布的点位。':'可以添加点。'):undefined,
       onRetry:!reading&&!page?()=>refresh(v=>v+1):undefined}}

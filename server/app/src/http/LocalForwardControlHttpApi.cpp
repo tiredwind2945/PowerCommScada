@@ -1,4 +1,5 @@
 #include "powercommscada/app/LocalForwardControlHttpApi.h"
+#include <powercomm/controlwire/ForwardControlCapacity.h>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QUrl>
@@ -50,7 +51,7 @@ bool validInput(const QJsonObject &o,Action action){
         if(!core)return false;
         if(action==Action::TargetBatch){
             const auto ops=o["operations"].toArray();
-            if(ops.isEmpty()||ops.size()>256)return false;
+            if(ops.isEmpty()||ops.size()>PowerComm::ControlWire::MaximumForwardControlEditOperations)return false;
             for(const auto &value:ops){
                 const auto op=value.toObject();
                 if(op.size()!=2||!((op["action"]=="save"&&op["target"].isObject())
@@ -104,11 +105,14 @@ QFuture<HttpResponse> LocalForwardControlHttpApi::handle(const HttpRequest &requ
     if(!request.query.isEmpty())return S::ready(response(context,400,"REQUEST_INVALID"));
     S::CookieResult cookie;
     QJsonObject input;
+    const auto routePayload=action==Action::Stage||action==Action::Import;
+    const auto requestLimit=journal?qsizetype(34*1024*1024):routePayload
+        ?PowerComm::ControlWire::MaximumForwardControlRouteBytes+4096:MaximumRequest;
     if(write){
         if(QUrl(request.headers.value("origin")).scheme()!="https")
             return S::ready(response(context,403,"CONTROL_ROUTE_HTTPS_REQUIRED"));
         if(const auto invalid=S::readMutationSession(request,m_policy,cookie))return S::ready(*invalid);
-        if(!S::contentTypeIsJson(request)||request.body.size()>(journal?qsizetype(34*1024*1024):MaximumRequest)
+        if(!S::contentTypeIsJson(request)||request.body.size()>requestLimit
             ||!validInput(input=QJsonDocument::fromJson(request.body).object(),action)){
             S::wipe(cookie.value);return S::ready(response(context,400,"REQUEST_INVALID"));
         }

@@ -24,7 +24,7 @@ using PowerCommForwarder::Infrastructure::LocalControlRepository;
 using namespace powercommscada::control;
 namespace {
 constexpr auto Project="local-project";
-constexpr qint64 MaxManifest=2*1024*1024;
+constexpr qint64 MaxManifest=MaximumForwardControlCatalogBytes;
 using Action=LocalForwardControlConfig::Action;
 using Result=LocalForwardControlConfig::Result;
 using Store=ForwardControlRouteStore;
@@ -57,7 +57,7 @@ std::optional<ControlTargetSet> decodeTargets(QByteArrayView bytes,qint64 genera
         ||(envelope.contains("channelModes")&&!envelope["channelModes"].isObject())||modes.size()>256||envelope["schemaVersion"]!=1||envelope["forwardGeneration"]!=QString::number(generation)
         ||envelope["forwardSha256"].toString().toLatin1()!=sha||!envelope["targets"].isObject()
         ||!decodeControlTargetSet(QJsonDocument(envelope["targets"].toObject()).toJson(QJsonDocument::Compact),&targets)
-        ||targets.projectId!=Project||!targets.scenes.isEmpty()||targets.targets.size()>256)return {};
+        ||!validateLocalForwardControlCapacity(targets))return {};
     QHash<QString,QJsonObject> points,channels;
     for(const auto &v:acquisition["points"].toArray()){const auto p=v.toObject();points.insert(p["id"].toString(),p);}
     for(const auto &v:acquisition["channels"].toArray()){const auto c=v.toObject();channels.insert(c["id"].toString(),c);}
@@ -204,7 +204,7 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
         const auto operations=a==Action::TargetBatch?input["operations"].toArray():QJsonArray{
             a==Action::TargetRemove?QJsonObject{{"action","remove"},{"targetId",input["targetId"]}}:
                 QJsonObject{{"action","save"},{"target",input["target"]}}};
-        if(operations.isEmpty()||operations.size()>256)return {422,"CONTROL_TARGETS_INVALID",{}};
+        if(operations.isEmpty()||operations.size()>MaximumForwardControlEditOperations)return {422,"CONTROL_TARGETS_INVALID",{}};
         const auto unreferenced=[&](const QString &targetId){
             if(!existsOrLink(routePath))return true;
             Store routes(routePath,Project);
@@ -272,17 +272,17 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
                         return {409,"CONTROL_TARGETS_CHANGED",{}};
                     set.targets.insert(after+1,*target);
                 }else if(existing)*it=*target;else set.targets.push_back(*target);
-                if(target->operation)set.schemaVersion=2;
+                if(target->operation||set.targets.size()>MaximumControlTargets)set.schemaVersion=2;
             }
-            if(set.targets.size()>256)return {422,"CONTROL_TARGETS_INVALID",{}};
+            if(set.targets.size()>MaximumForwardControlActions)return {422,"CONTROL_TARGETS_INVALID",{}};
         }
-        if(set.rowVersion==std::numeric_limits<quint64>::max()||set.targets.size()>256)return {422,"CONTROL_TARGETS_INVALID",{}};
+        if(set.rowVersion==std::numeric_limits<quint64>::max()||set.targets.size()>MaximumForwardControlActions)return {422,"CONTROL_TARGETS_INVALID",{}};
         ++set.rowVersion;
         QJsonObject manifest{{"schemaVersion",1},{"forwardGeneration",QString::number(generation)},
             {"forwardSha256",QString::fromLatin1(sha)},{"targets",controlTargetSetToJson(set)}};
         if(!channelModes.isEmpty())manifest.insert("channelModes",channelModes);
         const auto json=QJsonDocument(manifest).toJson(QJsonDocument::Compact);
-        if(!decodeTargets(json,generation,sha,acquisition))return {422,"CONTROL_TARGETS_INVALID",{}};
+        if(json.size()>MaxManifest||!decodeTargets(json,generation,sha,acquisition))return {422,"CONTROL_TARGETS_INVALID",{}};
         if(!commit()||existsOrLink(path)==absent||readPrivateCatalog(path)!=bytes)return {409,stale,{}};
         QSaveFile file(path);
         if(!file.open(QIODevice::WriteOnly)||!file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)
@@ -296,7 +296,7 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
         const auto envelope=QJsonDocument::fromJson(bytes).object();
         ControlTargetSet historical;
         if(decodeControlTargetSet(QJsonDocument(envelope["targets"].toObject()).toJson(QJsonDocument::Compact),&historical)
-            &&historical.projectId==Project&&historical.targets.size()<=256){
+            &&validateLocalForwardControlCapacity(historical)){
             for(const auto &t:historical.targets)if(t.protocolControl){
                 QJsonObject row{{"pointId",t.pointId},{"channelId",t.protocolControl->channelId},{"ioa",t.protocolControl->ioa},
                     {"action",controlActionName(t.action)}};

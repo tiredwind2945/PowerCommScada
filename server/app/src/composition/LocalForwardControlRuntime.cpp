@@ -75,33 +75,35 @@ std::optional<Role> role(const QJsonValue &value,quint64 epoch){
 bool sameActor(const ControlActor &a,const ControlActor &b){
     return !a.system&&a.actorId==b.actorId&&a.sessionId==b.sessionId&&a.authzVersion==b.authzVersion;
 }
-bool matches(const ProjectRuntime &runtime,const ControlTarget &target){
+struct MatchIndex {
+    QHash<QString,const ChannelDefinition *> channels;
+    QHash<QString,const PointBinding *> bindings;
+    QHash<QString,const PointDefinition *> points;
+    explicit MatchIndex(const ProjectModel &model){
+        for(const auto &c:model.channels)channels.insert(c.id.value,&c);
+        for(const auto &b:model.bindings)bindings.insert(b.id.value,&b);
+        for(const auto &p:model.points)points.insert(p.id.value,&p);
+    }
+};
+bool matches(const MatchIndex &index,const ControlTarget &target){
     if(target.nodeId!="local-node"||!target.enabled||!target.protocolControl
         ||target.executionMode!="protocol")return false;
     const auto &p=*target.protocolControl;
-    const auto &model=runtime.project();
-    bool loopback=false;
-    for(const auto &channel:model.channels)if(channel.id.value==p.channelId){
-        const auto *config=std::get_if<Iec104ClientConfig>(&channel.config);
-        loopback=config&&channel.enabled&&channel.role==ChannelRole::Client
-            &&QHostAddress(config->remoteAddress).isLoopback()&&config->commonAddress==p.commonAddress;
-        break;
-    }
-    if(!loopback)return false;
+    const auto *channel=index.channels.value(p.channelId);
+    const auto *config=channel?std::get_if<Iec104ClientConfig>(&channel->config):nullptr;
+    if(!config||!channel->enabled||channel->role!=ChannelRole::Client
+        ||!QHostAddress(config->remoteAddress).isLoopback()||config->commonAddress!=p.commonAddress)return false;
     const auto bound=[&](const QString &point,const QString &id){
-        return std::any_of(model.bindings.cbegin(),model.bindings.cend(),[&](const auto &binding){
-            return binding.id.value==id&&binding.pointId.value==point&&binding.enabled
-                &&binding.mode==BindingMode::DataInput&&binding.channelId.value==p.channelId;
-        });
+        const auto *binding=index.bindings.value(id);
+        return binding&&binding->pointId.value==point&&binding->enabled
+            &&binding->mode==BindingMode::DataInput&&binding->channelId.value==p.channelId;
     };
     if(!bound(target.pointId,target.targetBindingId))return false;
     if(target.action==ControlAction::Setpoint){
         if(!target.operation||!target.feedback||!p.encoding||p.encoding->typeId!=50)return false;
-        const auto measured=std::find_if(model.points.cbegin(),model.points.cend(),[&](const auto &point){
-            return point.id.value==target.feedback->pointId&&point.kind==PointKind::Measurement
-                &&point.valueType==ValueType::Real&&point.unit==target.operation->unit;
-        });
-        if(measured==model.points.cend())return false;
+        const auto *measured=index.points.value(target.feedback->pointId);
+        if(!measured||measured->kind!=PointKind::Measurement||measured->valueType!=ValueType::Real
+            ||measured->unit!=target.operation->unit)return false;
     }else if((target.action!=ControlAction::Open&&target.action!=ControlAction::Close)||target.operation)return false;
     if(target.feedback&&(!bound(target.feedback->pointId,target.feedback->bindingId)
         ||target.feedback->sourceGeneration!=target.sourceGeneration))return false;
@@ -131,7 +133,7 @@ public:
         automatic=!hasEnrollment();
         if(reloadGeneration&&!automatic)return false;
         enrollment=privateFile(dir,"control-ingress.json",4096);
-        manifest=privateFile(dir,"control-target-catalog.json",2*1024*1024);
+        manifest=privateFile(dir,"control-target-catalog.json",MaximumForwardControlCatalogBytes);
         const auto config=QJsonDocument::fromJson(enrollment).object();
         const auto current=QJsonDocument::fromJson(manifest).object();
         relay=automatic||config["mode"]=="plain104-loopback";
@@ -155,7 +157,7 @@ public:
             ||(!modes.isUndefined()&&!modes.isObject())||current["schemaVersion"]!=1||current["forwardGeneration"]!=QString::number(generation)
             ||current["forwardSha256"]!=QString::fromLatin1(digest)||!sha256(QString::fromLatin1(digest))
             ||!decodeControlTargetSet(QJsonDocument(current["targets"].toObject()).toJson(QJsonDocument::Compact),&targets)
-            ||targets.projectId!=Project||!targets.scenes.isEmpty()||targets.targets.size()>256)return false;
+            ||!validateLocalForwardControlCapacity(targets))return false;
         const auto configuredModes=modes.toObject();
         if(configuredModes.size()>256)return false;
         for(auto it=configuredModes.begin();it!=configuredModes.end();++it)
@@ -210,14 +212,20 @@ public:
         QVector<ForwardControlRoute> enabled;
         QHash<quint32,bool> wireModes;
         QHash<QString,bool> deviceModes;
+        const MatchIndex modelIndex(runtime.project());
+        QHash<QString,const ControlTarget*> targetsById;
+        for(const auto &target:targets.targets)targetsById.insert(target.targetId,&target);
+        QSet<QString> matchedTargets;
         for(const auto &entry:published.published){
             if(!entry.route.enabled)continue;
             if(!relay&&entry.directExecute)return false;
-            const auto target=std::find_if(targets.targets.cbegin(),targets.targets.cend(),
-                [&](const auto &t){return t.targetId==entry.route.targetId;});
-            if(entry.route.upstreamId!=peer||target==targets.targets.cend()||target->sourceGeneration!=QString::number(generation)
-                ||target->approvalRequired==relay||!matches(runtime,*target)
-                ||(relay&&entry.commonAddress!=upstreamCa))return false;
+            const auto *target=targetsById.value(entry.route.targetId);
+            if(entry.route.upstreamId!=peer||!target||target->sourceGeneration!=QString::number(generation)
+                ||target->approvalRequired==relay||(relay&&entry.commonAddress!=upstreamCa))return false;
+            if(!matchedTargets.contains(target->targetId)){
+                if(!matches(modelIndex,*target))return false;
+                matchedTargets.insert(target->targetId);
+            }
             const auto &p=*target->protocolControl;
             const auto deviceKey=p.channelId+"/"+QString::number(p.commonAddress)+"/"+QString::number(p.ioa)
                 +(target->action==ControlAction::Setpoint?"/50":"/45");
@@ -342,15 +350,17 @@ private:
         bridge.reset();
         handles.clear();
         relaySessions.clear();
-        QList<quint32> discrete,analog,directDiscrete,directAnalog;
+        QSet<quint32> discreteSet,analogSet,directDiscreteSet,directAnalogSet;
         for(auto it=relayPoints.cbegin();it!=relayPoints.cend();++it){
             const bool setpoint=it.key()>>24==quint32(ControlAction::Setpoint);
-            auto &list=setpoint?analog:discrete;
-            auto &direct=setpoint?directAnalog:directDiscrete;
+            auto &list=setpoint?analogSet:discreteSet;
+            auto &direct=setpoint?directAnalogSet:directDiscreteSet;
             const auto ioa=it.key()&0xffffff;
-            if(!list.contains(ioa))list.append(ioa);
-            if(it->directExecute&&!direct.contains(ioa))direct.append(ioa);
+            list.insert(ioa);
+            if(it->directExecute)direct.insert(ioa);
         }
+        const auto discrete=discreteSet.values(), analog=analogSet.values();
+        const auto directDiscrete=directDiscreteSet.values(), directAnalog=directAnalogSet.values();
 #if defined(POWERCOMM_IEC104_EXTERNAL_DIRECT_V1)
         const auto configured=reload
             ?server.reloadExternalControlCommandsWithModes(discrete,analog,directDiscrete,directAnalog,5000)
@@ -414,7 +424,7 @@ private:
         const auto published=readRoutes();
         if(!privateOwner(QFileInfo(dir.absolutePath()))
             ||(automatic?hasEnrollment():privateFile(dir,"control-ingress.json",4096)!=enrollment)
-            ||privateFile(dir,"control-target-catalog.json",2*1024*1024)!=manifest
+            ||privateFile(dir,"control-target-catalog.json",MaximumForwardControlCatalogBytes)!=manifest
             ||published.status!=ForwardControlRouteStore::Status::Ok||quint64(published.generation)!=routeGeneration
             ||(automatic&&!published.local104OnActivation)
             ||ForwardControlRouteStore::encodeRows(published.published)!=publishedSnapshot){

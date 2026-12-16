@@ -22,7 +22,10 @@ using Targets=ForwardControlRouteStore::Targets;
 using Status=ForwardControlRouteStore::Status;
 
 namespace {
-constexpr int MaxRoutes=256,MaxPayload=128*1024;
+constexpr auto MaxRoutes=MaximumForwardControlRoutes;
+constexpr auto MaxPayload=MaximumForwardControlRouteBytes;
+// Live, previous and draft coexist. Allow bounded SQLite page/journal headroom.
+constexpr qsizetype MaxDatabaseBytes=64*1024*1024;
 constexpr int AppId=0x50435254; // PCRT
 const QByteArray Empty="[]";
 QByteArray sha(const QByteArray &bytes){return QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();}
@@ -111,7 +114,7 @@ QByteArray payload(const Entries &rows,const QJsonObject &modes){
                                     {"channelModes",modes}}).toJson(QJsonDocument::Compact);
 }
 bool validModes(const QJsonObject &modes,const Entries &rows){
-    if(modes.size()>MaxRoutes)return false;
+    if(modes.size()>MaximumForwardControlChannelModes)return false;
     for(auto it=modes.begin();it!=modes.end();++it){
         bool ok=false;const auto ca=it.key().toUInt(&ok);
         if(!ok||!ca||ca>65535||QString::number(ca)!=it.key()
@@ -221,7 +224,7 @@ QJsonArray ForwardControlRouteStore::encodeRows(const Entries &rows){
 bool ForwardControlRouteStore::open(){
     const QFileInfo f(d->path);
     if(d->owner!=QThread::currentThread()||d->db.isValid()||!f.isAbsolute()||f.isSymLink()
-        ||(f.exists()&&!f.isFile())||f.size()>4*1024*1024||!isControlIdentifier(d->project))return false;
+        ||(f.exists()&&!f.isFile())||f.size()>MaxDatabaseBytes||!isControlIdentifier(d->project))return false;
     d->lock=std::make_unique<QLockFile>(d->path+".owner.lock");d->lock->setStaleLockTime(0);
     if(!d->lock->tryLock())return false;
     d->name="forward-routes-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -254,7 +257,7 @@ bool ForwardControlRouteStore::open(){
 bool ForwardControlRouteStore::openReadOnly(){
     const QFileInfo f(d->path);
     if(d->owner!=QThread::currentThread()||d->db.isValid()||!f.isAbsolute()||f.isSymLink()
-        ||!f.isFile()||f.size()>4*1024*1024||!isControlIdentifier(d->project))return false;
+        ||!f.isFile()||f.size()>MaxDatabaseBytes||!isControlIdentifier(d->project))return false;
     d->readOnly=true;
     d->name="forward-routes-reader-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
     d->db=QSqlDatabase::addDatabase("QSQLITE",d->name);
@@ -310,6 +313,18 @@ ForwardControlRouteStore::Result ForwardControlRouteStore::publish(const Targets
         return {Status::Conflict,s->generation};
     const auto previous=decodePayload(s->live),proposed=decodePayload(s->draft);
     if(!previous||!proposed||targets.projectId!=d->project||!valid(*proposed,targets))return {Status::Invalid,generation};
+    if(policy==PublicationPolicy::Local104OnActivation){
+        // The native listener still has the existing Framework allowlist
+        // limit per command type. Reject before committing a non-loadable draft.
+        constexpr qsizetype MaxNativeAddressesPerType=4096;
+        QSet<quint32> single,adjustment;
+        for(const auto &row:*proposed){
+            if(!row.route.enabled)continue;
+            auto &addresses=row.route.action==ControlAction::Setpoint?adjustment:single;
+            addresses.insert(row.informationAddress);
+            if(addresses.size()>MaxNativeAddressesPerType)return {Status::Invalid,generation};
+        }
+    }
     const auto configuredModes=modesOf(s->draft);
     if(policy!=PublicationPolicy::Local104OnActivation&&
         (std::any_of(configuredModes.begin(),configuredModes.end(),[](const auto &mode){return mode=="direct";})

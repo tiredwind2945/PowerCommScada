@@ -170,7 +170,8 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
             const auto *mapping=mappings.value(reference.mappingId);
             const bool real=definition->valueType==rules::CalculationValueType::Float64,integer=definition->valueType==rules::CalculationValueType::Int64;
             if((mapping->operation==project::ForwardingOperation::ScaleOffset&&!real)
-                ||(mapping->iec104Address&&((mapping->iec104Address->typeId==36&&!real)||(mapping->iec104Address->typeId==35&&!integer)))
+                ||(mapping->iec104Address&&(((mapping->iec104Address->typeId==13||mapping->iec104Address->typeId==36)&&!real)
+                    ||((mapping->iec104Address->typeId==11||mapping->iec104Address->typeId==35)&&(!integer||reference.active))))
                 ||(mapping->modbusAddress&&((mapping->modbusAddress->valueEncoding==project::ForwardingModbusEncoding::Float64&&!real)||(mapping->modbusAddress->valueEncoding!=project::ForwardingModbusEncoding::Float64&&mapping->modbusAddress->valueEncoding!=project::ForwardingModbusEncoding::Boolean&&!integer))))return invalid(QStringLiteral("FORWARDING_CALCULATION_TYPE_INVALID"));
             continue;
         }
@@ -195,7 +196,8 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
             const auto mapping=mappings.value(reference.mappingId);
             const auto type=origin["mmsType"].toString();
             if(mapping->iec104Address && !((type=="single_point" && (mapping->iec104Address->typeId==1||mapping->iec104Address->typeId==30))
-                ||(type=="analog" && (mapping->iec104Address->typeId==13||mapping->iec104Address->typeId==36))))
+                ||(type=="analog" && (mapping->iec104Address->typeId==13||mapping->iec104Address->typeId==36))
+                ||(type=="double_point" && mapping->iec104Address->typeId==3)))
                 return invalid("FORWARDING_MMS_OUTPUT_TYPE_INVALID");
             ++activeInputs;inputNode=channel->nodeId;
         }

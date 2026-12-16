@@ -67,6 +67,7 @@ private slots:
     void atomicCasAuditReplayAndUnknownCommit();
     void rangedOutputReferencesAndPagedSources();
     void managedControlEngineeringDoesNotProjectCommands();
+    void managedControlConfigurationCapacity();
     void sourcePagingCrossesFullPageBoundary();
     void sourceOwnershipAndDraftMutationProtection();
     void publishedIsolationInheritanceAndBoundedPointBatches();
@@ -282,6 +283,77 @@ void MySqlForwardingTest::managedControlEngineeringDoesNotProjectCommands()
     }
     QVERIFY(q.exec("SELECT COUNT(*) FROM project_control_targets"));QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),0);
 }
+void MySqlForwardingTest::managedControlConfigurationCapacity()
+{
+    constexpr int count=2048, deviceSize=32;
+    QVERIFY2(createBase("control-capacity",count),qPrintable(m_failure));
+    equipment::EquipmentDirectory directory;directory.projectId=m_project;
+    directory.stations={{"station","isolated capacity station",{},{}}};
+    QJsonArray controlPoints,controlMappings;
+    const QString outputId="capacity-output-"+QString(40,'x');
+    for(int start=0;start<count;start+=deviceSize){
+        equipment::Equipment device;
+        device.equipmentId=QString("device-%1").arg(start/deviceSize);
+        device.stationId="station";device.name=device.equipmentId;device.category="fan";
+        for(int i=start;i<start+deviceSize;++i){
+            const auto &p=m_points[i];
+            const QString slot=QString("status-%1").arg(i);
+            device.pointSlots.append({slot,slot,{equipment::PointSemantic::SinglePoint},{},true});
+            device.pointBindings.append({slot,slot,p.pointId});
+            for(bool closing:{false,true}){
+                const QString action=closing?"close":"open";
+                control::ControlTarget t;
+                t.targetId=QString("target-%1-%2").arg(i,48,10,QChar('0')).arg(action);
+                t.equipmentId=device.equipmentId;t.nodeId=m_node;t.pointId=p.pointId;
+                t.targetBindingId=p.iec104Inputs[0].bindingId;t.sourceGeneration="1";
+                t.configRevision="forwarding-config-only";t.enabled=false;t.approvalRequired=true;
+                t.executionMode="protocol";t.action=closing?control::ControlAction::Close:control::ControlAction::Open;
+                t.operation=control::ControlOperation{closing?"合闸":"分闸",{},{},{},0};
+                t.protocolControl=control::ControlProtocol{m_channel.channelId,m_channel.iec104Client->commonAddress,3000+i,true};
+                t.protocolControl->encoding=control::ControlEncoding{45,"fixed",closing?"1":"0","1","0"};
+                controlPoints.append(control::controlTargetToJson(t));
+                for(int alias=0;alias<2;++alias)
+                    controlMappings.append(QJsonObject{{"destinationId",outputId},{"targetId",t.targetId},
+                        {"action",action},{"ioa",5000+i+alias*count}});
+            }
+        }
+        directory.equipment.append(device);
+    }
+    auto destinationJson=destination(m_node);destinationJson["destinationId"]=outputId;
+    auto body=configuration();body["destinations"]=QJsonArray{destinationJson};
+    body["mappings"]=QJsonArray{mapping("status-map",m_points[0].pointId,1000)};
+    auto telemetry=body["mappings"].toArray()[0].toObject();telemetry["destinationId"]=outputId;
+    body["mappings"]=QJsonArray{telemetry};
+    body["controlPoints"]=controlPoints;body["controlMappings"]=controlMappings;
+    project::ForwardingConfiguration decoded;QString error;
+    QVERIFY2(project::decodeForwardingConfiguration(record(body).configurationJson,&decoded,&error),qPrintable(error));
+    auto over=decoded;
+    auto extra=over.controlPoints.first();extra.targetId="extra";
+    ++extra.protocolControl->ioa;extra.protocolControl->ioa+=count;
+    // Keep the action-row count unchanged: rejection must be based on 2049 distinct addresses.
+    over.controlPoints[1]=extra;
+    QVERIFY(!project::validateForwardingConfiguration(over,&error));QVERIFY(error.contains("采集控制点超过"));
+    over=decoded;over.controlMappings.append(over.controlMappings.first());
+    QVERIFY(!project::validateForwardingConfiguration(over,&error));QVERIFY(error.contains("映射超过容量"));
+    const auto directoryBytes=equipment::encodeEquipmentDirectory(directory);QVERIFY(!directoryBytes.isEmpty());
+    FixtureConnection connection(m_config);QVERIFY(connection.db.open());QSqlQuery q(connection.db);
+    q.prepare("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?)");
+    q.addBindValue(m_revision);q.addBindValue(directoryBytes);QVERIFY2(q.exec(),qPrintable(q.lastError().text()));q.finish();
+    const auto saved=m_repository->saveDraft(record(body),0,m_revisionVersion,u"managed-capacity",u"engineer",[]{return true;});
+    QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));m_revisionVersion=saved.value().revisionRowVersion;
+    const auto prepared=m_revisions->prepareRuntimeBundle(m_revision,m_revisionVersion,m_node,0);
+    QVERIFY2(prepared,prepared?"":qPrintable(prepared.error().diagnosticCode));
+    const auto encoded=PowerComm::ForwardWire::encodeRuntimeBundleManifest(prepared.value().bundle.manifest);
+    QVERIFY(encoded.size()>1024*1024);
+    const auto readback=m_revisions->runtimeBundle(m_revision,m_node);
+    QVERIFY2(readback&&readback.value(),readback?"":qPrintable(readback.error().diagnosticCode));
+    const auto &bundle=readback.value()->bundle;
+    QCOMPARE(bundle.manifest.iec104ControlInventory["rows"].toArray().size(),8192);
+    QCOMPARE(PowerComm::ForwardWire::encodeRuntimeBundleManifest(bundle.manifest),encoded);
+    QVERIFY(q.exec("SELECT COUNT(*) FROM project_control_targets"));QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),0);
+    qInfo()<<"Managed control capacity manifest bytes"<<encoded.size();
+}
+
 void MySqlForwardingTest::rangedOutputReferencesAndPagedSources()
 {
     QVERIFY2(createBase("ranges",3),qPrintable(m_failure));

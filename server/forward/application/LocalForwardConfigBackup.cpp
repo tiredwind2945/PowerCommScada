@@ -1,6 +1,7 @@
 #include "LocalForwardConfigBackup.h"
 
 #include <QJsonDocument>
+#include <QCryptographicHash>
 #include <QJsonParseError>
 #include <QtEndian>
 #include <zlib.h>
@@ -28,6 +29,12 @@ QByteArray centralHeader(const Entry &e) {
     u32(b,e.crc); u32(b,e.data.size()); u32(b,e.data.size()); u16(b,e.name.size()); u16(b,0);
     u16(b,0); u16(b,0); u16(b,0); u32(b,0); u32(b,e.offset); b += e.name; return b;
 }
+QByteArray directoryTrailer(quint32 offset, quint32 size) {
+    QByteArray output;
+    u32(output,0x06054b50); u16(output,0); u16(output,0); u16(output,2); u16(output,2);
+    u32(output,size); u32(output,offset); u16(output,0);
+    return output;
+}
 quint32 checksum(QByteArrayView bytes) {
     return quint32(crc32(0, reinterpret_cast<const Bytef *>(bytes.data()), uInt(bytes.size())));
 }
@@ -43,7 +50,7 @@ LocalForwardConfigBackup::Result LocalForwardConfigBackup::write(const Snapshot 
     const QByteArray manifest = json({{"format", "powercommscada.forward-local"}, {"version", 1},
         {"configurationBytes", double(configuration.size())}, {"sha256", QString::fromLatin1(snapshot.sha256)}});
     QList<Entry> entries{{"manifest.json", manifest}, {"configuration.json", configuration}};
-    QByteArray output;
+    QByteArray output;output.reserve(configuration.size()+manifest.size()+512);
     for (auto &entry : entries) {
         entry.crc = checksum(entry.data); entry.offset = quint32(output.size());
         const auto header = localHeader(entry);
@@ -54,8 +61,7 @@ LocalForwardConfigBackup::Result LocalForwardConfigBackup::write(const Snapshot 
     const quint32 centralOffset = quint32(output.size());
     for (const auto &entry : entries) output += centralHeader(entry);
     const quint32 centralSize = quint32(output.size()) - centralOffset;
-    u32(output,0x06054b50); u16(output,0); u16(output,0); u16(output,2); u16(output,2);
-    u32(output,centralSize); u32(output,centralOffset); u16(output,0);
+    output+=directoryTrailer(centralOffset,centralSize);
     if (output.size() > MaximumArchiveBytes) return fail("archive exceeds size limit");
     return {output, validated.snapshot.configuration, snapshot.sha256, {}};
 }
@@ -63,7 +69,7 @@ LocalForwardConfigBackup::Result LocalForwardConfigBackup::write(const Snapshot 
 LocalForwardConfigBackup::Result LocalForwardConfigBackup::read(QByteArrayView archive) {
     if (archive.size() > MaximumArchiveBytes || archive.size() < 22) return fail("archive size invalid");
     const QList<QByteArray> expectedNames{"manifest.json", "configuration.json"};
-    QList<QByteArray> contents; qsizetype pos = 0;
+    QList<Entry> entries; qsizetype pos = 0;
     for (const auto &expectedName : expectedNames) {
         if (!fits(archive,pos,30) || r32(archive,pos) != 0x04034b50) return fail("invalid archive entry");
         const quint32 compressed = r32(archive,pos+18), expanded = r32(archive,pos+22);
@@ -74,26 +80,35 @@ LocalForwardConfigBackup::Result LocalForwardConfigBackup::read(QByteArrayView a
         if (QByteArrayView(archive.data()+pos+30,nameLength) != QByteArrayView(expectedName)) return fail("unexpected archive entry");
         const qsizetype dataPos = pos+30+nameLength;
         const QByteArrayView data(archive.data()+dataPos,expanded);
-        if (checksum(data) != r32(archive,pos+14)) return fail("archive checksum mismatch");
-        contents.append(QByteArray(data.data(),data.size())); pos = dataPos+expanded;
+        const auto crc=checksum(data);
+        if (crc!=r32(archive,pos+14)) return fail("archive checksum mismatch");
+        Entry entry{expectedName,QByteArray::fromRawData(data.data(),data.size()),crc,quint32(pos)};
+        if (QByteArrayView(localHeader(entry))!=archive.sliced(pos,30+nameLength)) return fail("archive structure invalid");
+        entries.append(entry);pos=dataPos+expanded;
     }
+    const auto centralOffset=quint32(pos);
+    for (const auto &entry:entries) {
+        const auto header=centralHeader(entry);
+        if (!fits(archive,pos,header.size())||QByteArrayView(header)!=archive.sliced(pos,header.size())) return fail("archive structure invalid");
+        pos+=header.size();
+    }
+    if (archive.sliced(pos)!=QByteArrayView(directoryTrailer(centralOffset,quint32(pos)-centralOffset))) return fail("archive structure invalid");
     QJsonParseError parse;
-    const auto manifestDoc = QJsonDocument::fromJson(contents[0], &parse);
+    const auto manifestDoc = QJsonDocument::fromJson(entries[0].data, &parse);
     if (parse.error != QJsonParseError::NoError || !manifestDoc.isObject()) return fail("invalid manifest");
     const auto manifest = manifestDoc.object();
     if (manifest.size() != 4 || manifest.value("format") != "powercommscada.forward-local"
         || manifest.value("version") != 1 || !manifest.value("configurationBytes").isDouble()
-        || manifest.value("configurationBytes").toDouble() != contents[1].size()
+        || manifest.value("configurationBytes").toDouble() != entries[1].data.size()
         || !manifest.value("sha256").isString()) return fail("unsupported manifest");
-    const auto document = QJsonDocument::fromJson(contents[1], &parse);
+    const auto document = QJsonDocument::fromJson(entries[1].data, &parse);
     if (parse.error != QJsonParseError::NoError || !document.isObject()) return fail("invalid configuration");
     const auto validated = LocalForwardConfigStore::validate(document.object());
     if (!validated.ok() || validated.snapshot.sha256 != manifest.value("sha256").toString().toLatin1())
         return fail("configuration integrity check failed");
-    // Reconstructing the exact format checks the central directory, entry order,
-    // duplicate names, header consistency, canonical JSON and trailing data.
-    const auto canonical = write(validated.snapshot);
-    if (!canonical.ok() || QByteArrayView(canonical.archive) != archive) return fail("archive structure invalid");
+    // Compare raw JSON against the canonical digest without rebuilding the ZIP.
+    if (QCryptographicHash::hash(entries[1].data,QCryptographicHash::Sha256).toHex()!=validated.snapshot.sha256
+        || json(manifest)!=entries[0].data) return fail("archive structure invalid");
     return {{}, validated.snapshot.configuration, validated.snapshot.sha256, {}};
 }
 }

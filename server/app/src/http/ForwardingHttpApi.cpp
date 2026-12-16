@@ -376,7 +376,7 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                     if(calculations.contains(point.pointId)&&point.iec104Inputs.isEmpty())nodeMatches=query.nodeId.isEmpty()||nodes.contains(query.nodeId);
                     if(!nodeMatches)continue;
                     QString status=bindings.isEmpty()?QStringLiteral("unbound"):enabled>1?QStringLiteral("ambiguous"):(enabled==1&&usable==1)?QStringLiteral("active"):QStringLiteral("disabled");
-                    if(point.type!=project::LogicalPointType::SinglePoint&&point.type!=project::LogicalPointType::DoublePoint&&point.type!=project::LogicalPointType::Analog)status=QStringLiteral("unsupported");
+                    if(point.type!=project::LogicalPointType::SinglePoint&&point.type!=project::LogicalPointType::DoublePoint&&point.type!=project::LogicalPointType::Analog&&point.type!=project::LogicalPointType::Counter)status=QStringLiteral("unsupported");
                     QJsonObject row{{"pointId",point.pointId},{"name",point.name},{"type",project::logicalPointTypeName(point.type)},
                         {"unit",point.unit},{"sourceStatus",status},{"sources",bindings}};
                     if(calculations.contains(point.pointId)&&point.iec104Inputs.isEmpty()){

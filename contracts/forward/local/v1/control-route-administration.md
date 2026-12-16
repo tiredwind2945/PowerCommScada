@@ -115,3 +115,13 @@ does not replace or reinitialize its owner.
 控制目录读取返回 `channelModes`，键为已启用的 IEC 104 采集通道 ID，值为 `direct` 或 `selectBeforeExecute`。旧目录该字段为空；无显式默认值的已有目标保持各自的有效方式，新目标默认预置后执行。
 
 通过既有 `POST /control-targets/apply` 及采集/目录摘要比较，将 `{action:"channelMode",channelMode:{channelId,mode}}` 与目标目录原子保存。该通道的遥控和遥调同时更新，新点继承；与显式通道方式冲突的单点写入被拒绝。转发草稿、发布或回退版本引用的目标和旧版只读目标仍受原有保护，任一受保护目标需要改变时整次拒绝。接口不下发命令，也不自动重新加载运行实例。
+
+### Configuration capacity
+
+The standalone project supports 2,048 distinct downstream IEC 104 control
+addresses (channel, CA, IOA and command type), up to 4,096 action rows
+(open/close may share an address), and 8,192 forwarding routes. The route
+payload is limited to 8 MiB, the private target catalog to 16 MiB.
+Per-edit target batches remain limited to 256 operations. The native IEC 104
+listener still accepts at most 4,096 distinct upstream addresses per supported
+command type; route storage and command concurrency are separate limits.

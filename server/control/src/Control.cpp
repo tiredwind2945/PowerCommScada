@@ -308,6 +308,19 @@ bool validateControlParameter(const ControlParameter &parameter,const ControlTar
 bool compareControlDecimals(QStringView left,QStringView right,int *comparison) {
     ExactDecimal a,b;if(!comparison||!decimal(left,&a)||!decimal(right,&b))return false;*comparison=compare(a,b);return true;
 }
+bool validateLocalForwardControlCapacity(const ControlTargetSet &set) {
+    if(set.projectId!=u"local-project"||!set.scenes.isEmpty()||set.targets.size()>MaximumForwardControlActions)return false;
+    QSet<QString> addresses, equipment;
+    for(const auto &target:set.targets){
+        if(target.nodeId!=u"local-node"||target.executionMode!=u"protocol"||!target.protocolControl)return false;
+        const auto &p=*target.protocolControl;
+        addresses.insert(p.channelId+"/"+QString::number(p.commonAddress)+"/"+QString::number(p.ioa)
+            +(target.action==ControlAction::Setpoint?"/50":"/45"));
+        if(!target.equipmentId.isEmpty())equipment.insert(target.equipmentId);
+        if(addresses.size()>MaximumForwardControlPoints||equipment.size()>MaximumForwardControlPoints)return false;
+    }
+    return true;
+}
 bool validateControlTargetSet(const ControlTargetSet &set,QString *error) {
     if((set.schemaVersion!=1&&set.schemaVersion!=2)||!isControlIdentifier(set.projectId)||!isControlIdentifier(set.revisionId)||set.targets.size()>(set.schemaVersion==2?MaximumDeviceOperationTargets:MaximumControlTargets))
         return fail("控制目标集合无效或超出容量",error);
@@ -319,7 +332,7 @@ bool validateControlTargetSet(const ControlTargetSet &set,QString *error) {
         ids.insert(target.targetId);
         if(!target.equipmentId.isEmpty())equipment.insert(target.equipmentId);targets.insert(target.targetId,&target);
     }
-    if(set.schemaVersion==2&&equipment.size()>MaximumDeviceOperationEquipment)return fail("可控设备数超过1000",error);
+    if(set.schemaVersion==2&&equipment.size()>MaximumDeviceOperationEquipment&&!validateLocalForwardControlCapacity(set))return fail("可控设备数超过1000",error);
     if(set.scenes.size()>(set.schemaVersion==2?MaximumDeviceOperationScenes:16))return fail("场景数超限",error);
     QSet<QString> sceneIds;
     for(const auto &scene:set.scenes){
