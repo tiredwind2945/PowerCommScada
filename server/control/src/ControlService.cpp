@@ -192,6 +192,9 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
                 ||m_protocolPolicy==ProtocolExecutionPolicy::HumanDiscreteAndScenes
                 ||(forwardPolicy&&command.idempotencyKey.startsWith("f.")&&!scene);
         if(!policy||!command.target.protocolControl
+            ||(!command.target.protocolControl->selectBeforeExecute
+                &&(m_protocolPolicy!=ProtocolExecutionPolicy::ForwardLoopbackWithoutApproval||!forwardPolicy
+                    ||!command.idempotencyKey.startsWith("f.")||command.actor.system))
             ||(!forwardSetpoint&&(command.target.action==ControlAction::Setpoint
                 ||command.target.parameterType!=ControlParameterType::None)))
             return "CONTROL_PROTOCOL_UNSUPPORTED";

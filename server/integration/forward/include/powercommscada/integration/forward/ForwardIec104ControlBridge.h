@@ -10,7 +10,7 @@ namespace powercommscada::integration::forward_ {
 // configure/start a listener or enroll any peer. Reference arguments outlive it.
 class ForwardIec104ControlBridge final : public QObject {
 public:
-    struct Binding { QString authenticatedSession, upstreamPointId; };
+    struct Binding { QString authenticatedSession, upstreamPointId; bool directExecute=false; };
     // Supplied by the host and published point mapping. An IEC session is a
     // correlation key, never proof of a peer identity.
     using Resolver = std::function<std::optional<Binding>(const PowerComm::Iec104::ServerCommand &)>;

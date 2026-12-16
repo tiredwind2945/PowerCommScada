@@ -51,14 +51,21 @@ private slots:
 };
 void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamReceipt_data(){
     QTest::addColumn<bool>("analog");
-    QTest::newRow("single-point")<<false;
+    QTest::addColumn<bool>("direct");
+    QTest::newRow("single-point")<<false<<false;
 #ifdef POWERCOMM_IEC104_EXTERNAL_FLOAT_SETPOINT_V1
-    QTest::newRow("float-setpoint")<<true;
+    QTest::newRow("float-setpoint")<<true<<false;
+#endif
+#ifdef POWERCOMM_IEC104_EXTERNAL_DIRECT_V1
+    QTest::newRow("direct-single-to-select")<<false<<true;
+    QTest::newRow("direct-float-to-select")<<true<<true;
 #endif
 }
 void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamReceipt(){
     QFETCH(bool,analog);
-    const auto targets=targetSet(analog);
+    QFETCH(bool,direct);
+    auto targets=targetSet(analog);
+    if(direct)targets.targets[0].approvalRequired=false;
     QTemporaryDir dir;QVERIFY(dir.isValid());
     LocalControlRepository repository(dir.filePath("journal.sqlite"),targets);
     QVERIFY(repository.openAndRecover(QDateTime::currentDateTimeUtc()));
@@ -66,16 +73,19 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
     QVERIFY(catalog.open());
     const ForwardControlRouteStore::Entries routes{
         {{"test-master","upstream-breaker",targets.targets[0].action,"local-1",targets.targets[0].targetId,
-            "revision-1","7",true,analog?QStringLiteral("degC"):QString{}},1,11}};
+            "revision-1","7",true,analog?QStringLiteral("degC"):QString{}},1,11,direct}};
     const auto drafted=catalog.saveDraft(routes,targets,0,{},[](QStringView,const auto &,const auto &){return true;});
     QCOMPARE(drafted.status,ForwardControlRouteStore::Status::Ok);
     QVERIFY(catalog.read(targets).published.isEmpty());
     const auto released=catalog.publish(targets,0,drafted.draftSha256,u"test-publisher",
-        [](QStringView actor,QStringView,const auto &,const auto &){return actor==u"test-publisher";});
+        [](QStringView actor,QStringView,const auto &,const auto &){return actor==u"test-publisher";},
+        direct?ForwardControlRouteStore::PublicationPolicy::Local104OnActivation
+              :ForwardControlRouteStore::PublicationPolicy::ConfigurationOnly);
     QCOMPARE(released.status,ForwardControlRouteStore::Status::Ok);
     const auto activeRoutes=catalog.read(targets);
     QCOMPARE(activeRoutes.status,ForwardControlRouteStore::Status::Ok);
     QCOMPARE(activeRoutes.published.size(),1);
+    QCOMPARE(activeRoutes.published.first().directExecute,direct);
     QVector<ForwardControlRoute> engineRoutes;
     QList<quint32> singleIoas,floatIoas;
     for(const auto &entry:activeRoutes.published){
@@ -97,7 +107,10 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
     device.start("127.0.0.1",devicePort);
     QTRY_VERIFY(device.isRunning());
     const auto gatewayPort=reservePort();QVERIFY(gatewayPort);
-#ifdef POWERCOMM_IEC104_EXTERNAL_FLOAT_SETPOINT_V1
+#ifdef POWERCOMM_IEC104_EXTERNAL_DIRECT_V1
+    QVERIFY(gateway.configureExternalControlCommandsWithModes(singleIoas,floatIoas,
+        direct?singleIoas:QList<quint32>{},direct?floatIoas:QList<quint32>{},2500));
+#elif defined(POWERCOMM_IEC104_EXTERNAL_FLOAT_SETPOINT_V1)
     QVERIFY(gateway.configureExternalControlCommands(singleIoas,floatIoas,2500));
 #else
     QVERIFY(gateway.configureExternalSingleCommands(true,singleIoas,2500));
@@ -154,7 +167,8 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
             if(!submitted)return ControlDispatchOutcome::NotSent;
             sent=c;phase=DevicePhase::Selecting;
             return ControlDispatchOutcome::Sent;
-        },true,{},analog?ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint:ProtocolExecutionPolicy::HumanDiscrete);
+        },true,{},direct?ProtocolExecutionPolicy::ForwardLoopbackWithoutApproval
+                    :analog?ProtocolExecutionPolicy::ForwardDiscreteAndFloatSetpoint:ProtocolExecutionPolicy::HumanDiscrete);
     ForwardControlAdmission admission(service,
         engineRoutes,
         [&](QStringView handle)->std::optional<ForwardControlPeer>{
@@ -172,7 +186,7 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
         if(handle.isEmpty())return {};
         for(const auto &entry:activeRoutes.published)
             if(entry.informationAddress==request.ioa&&entry.commonAddress==1&&entry.route.upstreamId=="test-master")
-                return ForwardIec104ControlBridge::Binding{handle,entry.route.upstreamPointId};
+                return ForwardIec104ControlBridge::Binding{handle,entry.route.upstreamPointId,entry.directExecute};
         return {};
     });
     controlBridge=&bridge;
@@ -194,6 +208,10 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
     });
     QSignalSpy masterReplies(&master,&Iec104Client::commandFinished);
     QSignalSpy deviceApplied(&device,&Iec104Server::commandAppliedDetailed);
+    QList<CommandStage> deviceStages;
+    connect(&device,&Iec104Server::commandReceivedDetailed,this,[&](const ServerCommand &command){
+        if(command.ioa==21)deviceStages.append(command.stage);
+    });
     QSignalSpy gatewayApplied(&gateway,&Iec104Server::commandAppliedDetailed);
     QSignalSpy telemetry(&downstream,&Iec104Client::ycDataReceived);
     const auto select=[&]{return analog?master.sendSetpointCommand(11,22.5f,true):master.sendRemoteSelect(11,true);};
@@ -204,44 +222,59 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
     QTRY_COMPARE(downstream.state(),Iec104Client::Connected);
     QTRY_VERIFY(!active.isEmpty()&&active.last().at(1).toBool());
 
-    QVERIFY(select()); // No trusted context: refuse.
+    QVERIFY(direct?execute():select()); // No trusted context: refuse.
     QTRY_COMPARE(masterReplies.size(),1);
     QVERIFY(!masterReplies.last().at(2).toBool());
     QCOMPARE(sends,0);
 
     authenticatedSessions.insert(active.last().at(0).toULongLong(),"test-bound-session");
     if(analog){
-        QVERIFY(master.sendSetpointCommand(11,31.0f,true)); // Outside the published range.
+        QVERIFY(master.sendSetpointCommand(11,31.0f,!direct)); // Outside the published range.
         QTRY_COMPARE(masterReplies.size(),2);
         QVERIFY(!masterReplies.last().at(2).toBool());
-        QVERIFY(master.sendSetpointCommand(11,22.25f,true)); // Off the published 0.5 step.
+        QVERIFY(master.sendSetpointCommand(11,22.25f,!direct)); // Off the published 0.5 step.
         QTRY_COMPARE(masterReplies.size(),3);
         QVERIFY(!masterReplies.last().at(2).toBool());
         QCOMPARE(sends,0);
         // Keep the common sequence's reply indices identical to the discrete row.
         masterReplies.removeLast();masterReplies.removeLast();
     }
-    QVERIFY(select());
-    QTRY_COMPARE(masterReplies.size(),2);
-    QVERIFY(masterReplies.last().at(2).toBool());
-    QCOMPARE(sends,0);
-    auto rows=repository.listCommands(u"local-1");QVERIFY(rows);QCOMPARE(rows.value().size(),1);
-    QCOMPARE(rows.value().first().status,ControlStatus::AwaitingApproval);
-    QVERIFY(execute()); // No reviewer approval: refuse, don't send.
-    QTRY_COMPARE(masterReplies.size(),3);
-    QVERIFY(!masterReplies.last().at(2).toBool());
-    QCOMPARE(sends,0);
+    ControlCommand command;
+    if(direct){
+        QVERIFY(select()); // Opted-in direct mappings reject a Select.
+        QTRY_COMPARE(masterReplies.size(),2);
+        QVERIFY(!masterReplies.last().at(2).toBool());
+        QCOMPARE(sends,0);
+        QVERIFY(execute());
+        QTRY_COMPARE_WITH_TIMEOUT(masterReplies.size(),3,4000);
+        QVERIFY(masterReplies.last().at(2).toBool());
+        auto rows=repository.listCommands(u"local-1");QVERIFY(rows);
+        QCOMPARE(rows.value().size(),1);
+        command=rows.value().first();
+    }else{
+        QVERIFY(select());
+        QTRY_COMPARE(masterReplies.size(),2);
+        QVERIFY(masterReplies.last().at(2).toBool());
+        QCOMPARE(sends,0);
+        auto rows=repository.listCommands(u"local-1");QVERIFY(rows);QCOMPARE(rows.value().size(),1);
+        QCOMPARE(rows.value().first().status,ControlStatus::AwaitingApproval);
+        QVERIFY(execute()); // No reviewer approval: refuse, don't send.
+        QTRY_COMPARE(masterReplies.size(),3);
+        QVERIFY(!masterReplies.last().at(2).toBool());
+        QCOMPARE(sends,0);
 
-    QVERIFY(select());
-    QTRY_COMPARE(masterReplies.size(),4);
-    QVERIFY(masterReplies.last().at(2).toBool());
-    rows=repository.listCommands(u"local-1");QVERIFY(rows);QCOMPARE(rows.value().size(),2);
-    const auto command=rows.value().first();
-    QVERIFY(service.approve(command.projectId,command.commandId,command.rowVersion,reviewer,
-        QDateTime::currentDateTimeUtc()).succeeded());
-    QVERIFY(execute());
-    QTRY_COMPARE_WITH_TIMEOUT(masterReplies.size(),5,4000);
-    QVERIFY(masterReplies.last().at(2).toBool());
+        QVERIFY(select());
+        QTRY_COMPARE(masterReplies.size(),4);
+        QVERIFY(masterReplies.last().at(2).toBool());
+        rows=repository.listCommands(u"local-1");QVERIFY(rows);QCOMPARE(rows.value().size(),2);
+        command=rows.value().first();
+        QVERIFY(service.approve(command.projectId,command.commandId,command.rowVersion,reviewer,
+            QDateTime::currentDateTimeUtc()).succeeded());
+        QVERIFY(execute());
+        QTRY_COMPARE_WITH_TIMEOUT(masterReplies.size(),5,4000);
+        QVERIFY(masterReplies.last().at(2).toBool());
+    }
+    QCOMPARE(deviceStages,(QList<CommandStage>{CommandStage::Select,CommandStage::Execute}));
     QCOMPARE(sends,1);
     QCOMPARE(deviceApplied.size(),1);
     QCOMPARE(gatewayApplied.size(),0);
@@ -281,25 +314,33 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
     // The simulated device can act even when its result is lost. The upstream
     // must not receive success, and the durable interlock must hold after reconnect.
     loseExecutionReceipt=true;
-    QVERIFY(select());
-    QTRY_COMPARE(masterReplies.size(),6);
-    QVERIFY(masterReplies.last().at(2).toBool());
-    rows=repository.listCommands(u"local-1");QVERIFY(rows);QCOMPARE(rows.value().size(),3);
-    const auto uncertain=rows.value().first();
-    QVERIFY(service.approve(uncertain.projectId,uncertain.commandId,uncertain.rowVersion,reviewer,
-        QDateTime::currentDateTimeUtc()).succeeded());
+    const auto repliesBefore=masterReplies.size();
+    QString uncertainId;
+    if(!direct){
+        QVERIFY(select());
+        QTRY_COMPARE(masterReplies.size(),repliesBefore+1);
+        QVERIFY(masterReplies.last().at(2).toBool());
+        const auto rows=repository.listCommands(u"local-1");QVERIFY(rows);
+        const auto uncertain=rows.value().first();
+        QVERIFY(service.approve(uncertain.projectId,uncertain.commandId,uncertain.rowVersion,reviewer,
+            QDateTime::currentDateTimeUtc()).succeeded());
+        uncertainId=uncertain.commandId;
+    }
     QVERIFY(execute());
     QTRY_COMPARE(deviceApplied.size(),2);
+    if(direct){QVERIFY(sent);uncertainId=sent->commandId;}
     QTRY_COMPARE_WITH_TIMEOUT(master.state(),Iec104Client::Disconnected,5000);
-    QTRY_COMPARE(masterReplies.size(),7);
+    QTRY_COMPARE(masterReplies.size(),repliesBefore+(direct?1:2));
     QVERIFY(!masterReplies.last().at(2).toBool());
-    QCOMPARE(repository.findCommand(uncertain.projectId,uncertain.commandId).value()->status,ControlStatus::ResultUnknown);
+    const auto unknown=repository.findCommand(u"local-1",uncertainId);
+    QVERIFY(unknown&&unknown.value());
+    QCOMPARE(unknown.value()->status,ControlStatus::ResultUnknown);
     master.connectTo("127.0.0.1",gatewayPort);
     QTRY_COMPARE(master.state(),Iec104Client::Connected);
     QTRY_VERIFY(active.last().at(1).toBool());
     authenticatedSessions.insert(active.last().at(0).toULongLong(),"reconnected-test-session");
-    QVERIFY(select());
-    QTRY_COMPARE(masterReplies.size(),8);
+    QVERIFY(direct?execute():select());
+    QTRY_COMPARE(masterReplies.size(),repliesBefore+(direct?2:3));
     QVERIFY(!masterReplies.last().at(2).toBool());
     QCOMPARE(sends,2);
     QCOMPARE(gatewayApplied.size(),0);

@@ -141,11 +141,13 @@ ProtocolJournalResult ProtocolControlRepository::find(QStringView project,QStrin
     r.journalId=d->journalId;r.originalPayload=bytes;r.originalPayloadSha256=q.value(1).toByteArray().toHex();
     r.endpointKey=q.value(8).toString();r.equipmentKey=q.value(9).toString();r.legacyUnmapped=q.value(10).toBool();
     r.intent.endpointKey=r.endpointKey;r.intent.equipmentKey=r.equipmentKey;
+    const bool direct=PowerComm::ControlWire::localDirectCommand(r.intent.command.value("command").toObject());
     r.releaseId=q.value(11).toString();r.releaseSha256=q.value(12).toString();bool reviewOkay=false;
     r.releaseReviewVersion=q.value(13).toString().toULongLong(&reviewOkay);r.releasedAt=q.value(14).toString();r.released=!r.releaseId.isEmpty();
     if(!valid(r.intent)||r.intent.projectId!=project||r.intent.commandId!=command||encode(r.intent)!=bytes||digest(bytes)!=q.value(1).toByteArray()
         ||state<0||state>5||!versionOkay||!r.version||r.version>65535||!selectionOkay||QString::number(r.selectionRequestId)!=selection
-        ||((state==1||state==2||state==3)&&!r.selectionRequestId)||r.reason.size()>64
+        ||(direct?(r.selectionRequestId||state==0||state==1||r.legacyUnmapped)
+                  :((state==1||state==2||state==3)&&!r.selectionRequestId))||r.reason.size()>64
         ||q.value(6).toString()!=r.intent.targetKey||q.value(7).toString()!=r.intent.deadline.toUTC().toString(Qt::ISODateWithMs)
         ||r.endpointKey.size()>512||r.equipmentKey.size()>256||!reviewOkay||QString::number(r.releaseReviewVersion)!=q.value(13).toString()
         ||(!r.legacyUnmapped&&(r.endpointKey.isEmpty()||r.equipmentKey.isEmpty()))
@@ -162,8 +164,19 @@ ProtocolJournalResult ProtocolControlRepository::find(QStringView project,QStrin
     return {ProtocolJournalOutcome::Existing,r,false};
 }
 ProtocolJournalResult ProtocolControlRepository::beginSelect(const ProtocolControlIntent &intent) {
+    return begin(intent,ProtocolControlState::SelectIntent);
+}
+ProtocolJournalResult ProtocolControlRepository::beginDirectExecute(const ProtocolControlIntent &intent) {
+    return begin(intent,ProtocolControlState::ExecuteIntent);
+}
+ProtocolJournalResult ProtocolControlRepository::begin(const ProtocolControlIntent &intent,ProtocolControlState initial) {
     if(!d->usable())return result(ProtocolJournalOutcome::Unavailable);
     if(!valid(intent))return result(ProtocolJournalOutcome::Invalid);
+    const auto command=intent.command["command"].toObject();
+    const QJsonValue mode=command.value("target").toObject().value("protocolControl").toObject().value("selectBeforeExecute");
+    const bool direct=initial==ProtocolControlState::ExecuteIntent;
+    if(direct!=(mode.isBool()&&!mode.toBool())||(direct&&(!PowerComm::ControlWire::localDirectCommand(command)
+        ||intent.endpointKey.isEmpty()||intent.equipmentKey.isEmpty())))return result(ProtocolJournalOutcome::Invalid);
     auto old=find(intent.projectId,intent.commandId);
     if(old.outcome==ProtocolJournalOutcome::Unavailable)return old;
     if(old.record){if(encode(old.record->intent)!=encode(intent))return result(ProtocolJournalOutcome::Conflict);return old;}
@@ -173,10 +186,10 @@ ProtocolJournalResult ProtocolControlRepository::beginSelect(const ProtocolContr
     q.prepare("SELECT 1 FROM protocol_commands WHERE state IN(0,1,2,5) AND release_id='' AND (legacy_unmapped=1 OR (project_id=? AND target_key=?) OR (endpoint_key<>'' AND endpoint_key=?) OR (equipment_key<>'' AND equipment_key=?))");q.addBindValue(intent.projectId);q.addBindValue(intent.targetKey);q.addBindValue(intent.endpointKey);q.addBindValue(intent.equipmentKey);
     if(!q.exec())return result(ProtocolJournalOutcome::Unavailable);if(q.next())return result(ProtocolJournalOutcome::Conflict);q.finish();
     if(!d->db.transaction())return result(ProtocolJournalOutcome::Unavailable);
-    const auto bytes=encode(intent);ProtocolControlRecord r{intent,ProtocolControlState::SelectIntent,1,0,{}};
+    const auto bytes=encode(intent);ProtocolControlRecord r{intent,initial,1,0,{}};
     if(intent.endpointKey.size()>512||intent.equipmentKey.size()>256||intent.endpointKey.isEmpty()!=intent.equipmentKey.isEmpty()){d->db.rollback();return result(ProtocolJournalOutcome::Invalid);}
     const bool unmapped=intent.endpointKey.isEmpty();
-    if(!d->exec("INSERT INTO protocol_commands(project_id,command_id,target_key,deadline,payload,digest,state,version,selection_id,reason,endpoint_key,equipment_key,legacy_unmapped) VALUES(?,?,?,?,?,?,0,1,'0','',?,?,?)",{intent.projectId,intent.commandId,intent.targetKey,intent.deadline.toUTC().toString(Qt::ISODateWithMs),bytes,digest(bytes),intent.endpointKey.isNull()?QStringLiteral(""):intent.endpointKey,intent.equipmentKey.isNull()?QStringLiteral(""):intent.equipmentKey,unmapped?1:0})||!d->audit(r)){d->db.rollback();return result(ProtocolJournalOutcome::Unavailable);}
+    if(!d->exec("INSERT INTO protocol_commands(project_id,command_id,target_key,deadline,payload,digest,state,version,selection_id,reason,endpoint_key,equipment_key,legacy_unmapped) VALUES(?,?,?,?,?,?,?,1,'0','',?,?,?)",{intent.projectId,intent.commandId,intent.targetKey,intent.deadline.toUTC().toString(Qt::ISODateWithMs),bytes,digest(bytes),int(initial),intent.endpointKey.isNull()?QStringLiteral(""):intent.endpointKey,intent.equipmentKey.isNull()?QStringLiteral(""):intent.equipmentKey,unmapped?1:0})||!d->audit(r)){d->db.rollback();return result(ProtocolJournalOutcome::Unavailable);}
     if(!d->db.commit()){d->db.rollback();d->ready=false;return result(ProtocolJournalOutcome::Unavailable);}
     const auto stored=find(intent.projectId,intent.commandId);if(!stored.record)return result(ProtocolJournalOutcome::Unavailable);
     return {ProtocolJournalOutcome::Applied,stored.record,true};

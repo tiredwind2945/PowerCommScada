@@ -58,6 +58,7 @@ std::optional<ControlTargetSet> decodeTargets(QByteArrayView bytes,qint64 genera
     QHash<QString,QJsonObject> points,channels;
     for(const auto &v:acquisition["points"].toArray()){const auto p=v.toObject();points.insert(p["id"].toString(),p);}
     for(const auto &v:acquisition["channels"].toArray()){const auto c=v.toObject();channels.insert(c["id"].toString(),c);}
+    QHash<QString,bool> deviceModes;
     for(const auto &t:targets.targets){
         if(!t.enabled||t.nodeId!="local-node"||t.executionMode!="protocol"||!t.protocolControl
             ||t.sourceGeneration!=QString::number(generation)||t.targetBindingId!=bindingId(t.pointId))
@@ -66,6 +67,11 @@ std::optional<ControlTargetSet> decodeTargets(QByteArrayView bytes,qint64 genera
         if(p.isEmpty()||!p["enabled"].toBool(true)||p["channelId"]!=t.protocolControl->channelId
             ||channel["protocol"]!="iec104"||!channel["enabled"].toBool(true)
             ||channel["commonAddress"]!=t.protocolControl->commonAddress)return {};
+        const auto &protocol=*t.protocolControl;
+        const auto key=protocol.channelId+"/"+QString::number(protocol.commonAddress)+"/"+QString::number(protocol.ioa)
+            +(t.action==ControlAction::Setpoint?"/50":"/45");
+        if(deviceModes.contains(key)&&deviceModes.value(key)!=protocol.selectBeforeExecute)return {};
+        deviceModes.insert(key,protocol.selectBeforeExecute);
         if(t.action==ControlAction::Setpoint){
             if(!t.operation||!t.feedback||!t.protocolControl->encoding||t.protocolControl->encoding->typeId!=50)return {};
         }else if((t.action!=ControlAction::Open&&t.action!=ControlAction::Close)||t.operation)return {};
@@ -111,6 +117,11 @@ std::optional<ControlTarget> makeTarget(const QJsonObject &input,const QJsonObje
     const QSet<QString> basic{"targetId","equipmentId","channelId","pointId","action","ioa"};
     auto expected=basic;
     if(analog)expected.unite({"minimum","maximum","step","feedbackPointId","tolerance"});
+    const auto mode=input.value("downstreamMode");
+    if(!mode.isUndefined()){
+        if(mode!="direct"&&mode!="selectBeforeExecute")return {};
+        expected.insert("downstreamMode");
+    }
     const auto keys=input.keys();
     if(QSet<QString>(keys.cbegin(),keys.cend())!=expected)return {};
     for(const auto &key:expected)if(key!="ioa"&&(!input[key].isString()||input[key].toString().size()>64))return {};
@@ -137,6 +148,8 @@ std::optional<ControlTarget> makeTarget(const QJsonObject &input,const QJsonObje
     t.targetBindingId=bindingId(t.pointId);t.action=action;t.approvalRequired=false;t.enabled=true;
     t.configRevision=std::move(revision);t.sourceGeneration=QString::number(generation);t.executionMode="protocol";
     t.protocolControl=ControlProtocol{text("channelId"),channel["commonAddress"].toInt(),ioa,action==ControlAction::Close};
+    t.protocolControl->selectBeforeExecute=mode.isUndefined()
+        ?(!previous||previous->protocolControl->selectBeforeExecute):mode=="selectBeforeExecute";
     if(analog){
         const auto unit=point["unit"].toString(), tolerance=text("tolerance");int cmp=0;
         if(feedback["type"]!="analog"||feedback["unit"]!=unit||unit.isEmpty()||feedback["id"]==point["id"]
@@ -261,6 +274,7 @@ Result targetConfiguration(Action a,const QJsonObject &input,const QString &dire
         QJsonObject row{{"targetId",t.targetId},{"equipmentId",t.equipmentId},{"pointId",t.pointId},
             {"channelId",p.channelId},{"ca",p.commonAddress},{"ioa",p.ioa},{"action",controlActionName(t.action)},
             {"editable",simpleTarget(t)},{"pointName",names.value(t.pointId)}};
+        if(!p.selectBeforeExecute)row["downstreamMode"]="direct";
         if(t.operation){
             row["unit"]=t.operation->unit;row["step"]=t.operation->step;row["minimum"]=t.minimum;row["maximum"]=t.maximum;
             if(t.feedback){

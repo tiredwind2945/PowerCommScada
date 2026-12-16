@@ -32,6 +32,7 @@ bool valid(const Entries &entries,const Targets &targets){
     for(const auto &t:targets.targets)byId.insert(t.targetId,t);
     QSet<QString> keys;
     QHash<QString,QString> wireBindings,pointBindings;
+    QHash<QString,bool> wireModes;
     for(const auto &entry:entries){
         const auto &r=entry.route;
         const auto t=byId.constFind(r.targetId);
@@ -58,19 +59,23 @@ bool valid(const Entries &entries,const Targets &targets){
         const auto point=r.upstreamId+"/"+r.upstreamPointId;
         const auto binding=point+"/"+t->equipmentId+"/"+t->pointId;
         const auto key=wire+"/"+controlActionName(r.action);
-        if(keys.contains(key)||(wireBindings.contains(wire)&&wireBindings.value(wire)!=binding)
+        if((wireModes.contains(wire)&&wireModes.value(wire)!=entry.directExecute)
+            ||keys.contains(key)||(wireBindings.contains(wire)&&wireBindings.value(wire)!=binding)
             ||(pointBindings.contains(point)&&pointBindings.value(point)!=wire))return false;
         keys.insert(key);wireBindings.insert(wire,binding);pointBindings.insert(point,wire);
+        wireModes.insert(wire,entry.directExecute);
     }
     return true;
 }
 QByteArray encode(const Entries &entries){
     QJsonArray a;
     for(const auto &x:entries){const auto &r=x.route;
-        a.append(QJsonObject{{"ca",int(x.commonAddress)},{"ioa",int(x.informationAddress)},
+        QJsonObject row{{"ca",int(x.commonAddress)},{"ioa",int(x.informationAddress)},
             {"project",r.projectId},{"revision",r.configRevision},{"sourceGeneration",r.sourceGeneration},
             {"enabled",r.enabled},{"peer",r.upstreamId},{"point",r.upstreamPointId},{"target",r.targetId},
-            {"unit",r.engineeringUnit},{"action",controlActionName(r.action)}});
+            {"unit",r.engineeringUnit},{"action",controlActionName(r.action)}};
+        if(x.directExecute)row["upstreamMode"]="direct";
+        a.append(row);
     }
     return QJsonDocument(a).toJson(QJsonDocument::Compact);
 }
@@ -84,9 +89,11 @@ std::optional<Entries> decode(const QByteArray &bytes){
         auto action=ControlAction::Open;
         const int ca=o["ca"].toInt(-1),ioa=o["ioa"].toInt(-1);
         if(ca<1||ca>65535||ioa<1||ioa>0xffffff||!parseControlAction(o["action"].toString(),&action))return {};
+        const auto mode=o.value("upstreamMode");
+        if(!mode.isUndefined()&&mode!=QJsonValue("direct"))return {};
         entries.append({{o["peer"].toString(),o["point"].toString(),action,o["project"].toString(),o["target"].toString(),
             o["revision"].toString(),o["sourceGeneration"].toString(),o["enabled"].toBool(),o["unit"].toString()},
-            quint16(ca),quint32(ioa)});
+            quint16(ca),quint32(ioa),!mode.isUndefined()});
     }
     if(encode(entries)!=bytes)return {}; // Exactly the expected fields and types.
     return entries;
@@ -271,6 +278,9 @@ ForwardControlRouteStore::Result ForwardControlRouteStore::publish(const Targets
         return {Status::Conflict,s->generation};
     const auto previous=decode(s->live),proposed=decode(s->draft);
     if(!previous||!proposed||targets.projectId!=d->project||!valid(*proposed,targets))return {Status::Invalid,generation};
+    if(policy!=PublicationPolicy::Local104OnActivation&&
+        std::any_of(proposed->cbegin(),proposed->cend(),[](const auto &row){return row.directExecute;}))
+        return {Status::Invalid,generation};
     const auto check=[&](QStringView project,const Entries &old,const Entries &next){
         return isControlIdentifier(actor)&&authorize&&authorize(actor,project,old,next);
     };

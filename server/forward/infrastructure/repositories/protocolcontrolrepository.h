@@ -39,6 +39,7 @@ public:
     ProtocolControlRepository &operator=(const ProtocolControlRepository &) = delete;
     bool initializeAndRecover(const QJsonObject &trustedLegacyContext = {});
     ProtocolJournalResult beginSelect(const ProtocolControlIntent &intent);
+    ProtocolJournalResult beginDirectExecute(const ProtocolControlIntent &intent);
     ProtocolJournalResult selected(QStringView project, QStringView command, quint64 version, quint64 requestId);
     ProtocolJournalResult beginExecute(QStringView project, QStringView command, quint64 version);
     ProtocolJournalResult finish(QStringView project, QStringView command, quint64 version,
@@ -54,6 +55,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> d;
+    ProtocolJournalResult begin(const ProtocolControlIntent &,ProtocolControlState);
     ProtocolJournalResult change(QStringView project, QStringView command, quint64 version,
         ProtocolControlState state, QString reason, quint64 requestId = 0);
 };

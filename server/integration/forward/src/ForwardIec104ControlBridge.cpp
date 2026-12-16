@@ -47,7 +47,13 @@ void ForwardIec104ControlBridge::onRequest(quint64 token,const ServerCommand &re
     try {if(m_resolve)binding=m_resolve(request);} catch(...) {}
     const auto existing=m_sessions.value(request.sessionId);
     const bool setpoint=request.typeId==50;
+#if defined(POWERCOMM_IEC104_EXTERNAL_DIRECT_V1)
+    const bool direct=request.directExecute;
+#else
+    const bool direct=false;
+#endif
     if(!binding||binding->authenticatedSession.isEmpty()||!control::isControlIdentifier(binding->upstreamPointId)
+        ||binding->directExecute!=direct||(direct&&request.stage!=CommandStage::Execute)
         ||(request.typeId!=45&&!setpoint)||(!existing.handle.isEmpty()&&existing.handle!=binding->authenticatedSession)){
         forget(request.sessionId);m_server->completeExternalSingleCommand(token,false);return;
     }
@@ -67,7 +73,19 @@ void ForwardIec104ControlBridge::onRequest(quint64 token,const ServerCommand &re
     const auto &handle=binding->authenticatedSession;
     const auto &point=binding->upstreamPointId;
     Decision result=Decision::Rejected;
-    switch(request.stage){
+    if(direct){
+        if(existing.handle.isEmpty()){
+            bool reused=false;
+            for(const auto &bound:m_sessions)if(bound.handle==handle){reused=true;break;}
+            if(!reused){
+                auto permit=m_server->claimExternalExecute(token,request.sessionId);
+                if(!permit||!permit())return;
+                m_sessions.insert(request.sessionId,{handle,token,0,permit});
+                result=m_coordinator.executeDirect(handle,point,action,now.addSecs(5),now,parameter,permit);
+                if(result==Decision::Rejected)forget(request.sessionId);
+            }
+        }
+    }else switch(request.stage){
     case CommandStage::Select:
         if(existing.handle.isEmpty()){
             bool reused=false;

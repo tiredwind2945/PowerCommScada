@@ -21,7 +21,7 @@ class ProtocolControlRepositoryTest:public QObject {
 private slots:
     void phasesRequireDurableUniqueIntent(){
         QTemporaryDir dir;ProtocolControlRepository repo(dir.filePath("journal.sqlite"));QVERIFY(repo.initializeAndRecover());
-        const auto i=intent();auto selectedIntent=repo.beginSelect(i);QVERIFY(selectedIntent.dispatchAllowed);QCOMPARE(selectedIntent.record->version,1ULL);
+        const auto i=intent();auto selectedIntent=repo.beginSelect(i);QCOMPARE(selectedIntent.outcome,ProtocolJournalOutcome::Applied);QVERIFY(selectedIntent.dispatchAllowed);QCOMPARE(selectedIntent.record->version,1ULL);
         QVERIFY(!repo.beginSelect(i).dispatchAllowed);auto changed=i;changed.command["close"]=false;QCOMPARE(repo.beginSelect(changed).outcome,ProtocolJournalOutcome::Conflict);
         QCOMPARE(repo.beginSelect(intent("cmd-2")).outcome,ProtocolJournalOutcome::Conflict);
         QVERIFY(!repo.beginExecute(i.projectId,i.commandId,1).dispatchAllowed);
@@ -32,6 +32,34 @@ private slots:
         QCOMPARE(repo.finish(i.projectId,i.commandId,3,ProtocolControlState::Rejected,"negative").outcome,ProtocolJournalOutcome::Invalid);
         auto done=repo.finish(i.projectId,i.commandId,3,ProtocolControlState::ProtocolCompleted,"confirmed");QCOMPARE(done.outcome,ProtocolJournalOutcome::Applied);QVERIFY(!done.dispatchAllowed);
         QVERIFY(!repo.beginSelect(i).dispatchAllowed);QVERIFY(repo.beginSelect(intent("cmd-2")).dispatchAllowed);
+    }
+    void directIntentIsDurableAndNeverReplayedAfterRestart(){
+        QTemporaryDir dir;const auto path=dir.filePath("direct.sqlite");
+        auto direct=intent();direct.projectId="local-project";
+        direct.command=QJsonObject{{"command",QJsonObject{{"projectId","local-project"},
+            {"target",QJsonObject{{"nodeId","local-node"},{"approvalRequired",false},
+                {"protocolControl",QJsonObject{{"selectBeforeExecute",false}}}}}}}};
+        {
+            ProtocolControlRepository repo(path);QVERIFY(repo.initializeAndRecover());
+            QCOMPARE(repo.beginSelect(direct).outcome,ProtocolJournalOutcome::Invalid);
+            QCOMPARE(repo.beginDirectExecute(intent()).outcome,ProtocolJournalOutcome::Invalid);
+            QVERIFY(sql(path,"CREATE TRIGGER reject_direct_audit BEFORE INSERT ON protocol_audit BEGIN SELECT RAISE(ABORT,'audit'); END"));
+            QVERIFY(!repo.beginDirectExecute(direct).dispatchAllowed);
+            QVERIFY(!repo.find(direct.projectId,direct.commandId).record);
+            QVERIFY(sql(path,"DROP TRIGGER reject_direct_audit"));
+            const auto recorded=repo.beginDirectExecute(direct);QVERIFY(recorded.dispatchAllowed);
+            QCOMPARE(recorded.record->state,ProtocolControlState::ExecuteIntent);
+            QCOMPARE(recorded.record->selectionRequestId,0ULL);
+            QVERIFY(!repo.beginDirectExecute(direct).dispatchAllowed);
+            QVERIFY(!repo.selected(direct.projectId,direct.commandId,1,7).dispatchAllowed);
+        }
+        ProtocolControlRepository recovered(path);QVERIFY(recovered.initializeAndRecover());
+        const auto old=recovered.find(direct.projectId,direct.commandId);QVERIFY(old.record);
+        QCOMPARE(old.record->state,ProtocolControlState::ResultUnknown);
+        QCOMPARE(old.record->selectionRequestId,0ULL);
+        QVERIFY(!recovered.beginDirectExecute(direct).dispatchAllowed);
+        direct.commandId="another";
+        QCOMPARE(recovered.beginDirectExecute(direct).outcome,ProtocolJournalOutcome::Conflict);
     }
     void auditFailureRollsBackBeforeDispatch(){
         QTemporaryDir dir;auto path=dir.filePath("journal.sqlite");ProtocolControlRepository repo(path);QVERIFY(repo.initializeAndRecover());

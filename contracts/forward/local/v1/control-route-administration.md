@@ -94,3 +94,14 @@ command. It returns the normal snapshot with the hot-reload receipt
 (`runtimeApplyState` and, when applicable, `runtimeApplyReason`). Retrying a
 generation that was already hot-loaded in the same acquisition activation
 does not replace or reinitialize its owner.
+
+### 104 上级下令模式（仅本机回环）
+
+路由可选 `upstreamMode: "direct"`；省略即「预置后执行」，保留既有路由、备份和摘要的规范编码。其他取值（含 `null`）无效。同一主站、公共地址、命令点号及命令类型的分合路由必须采用同一模式。授权的本机维护接口可随草稿保存该字段，包含此字段的草稿只能以既有 `local104OnActivation` 策略发布；该字段不向认证网关开放直控，不改变下游预置、设备联锁、点位匹配或反馈规则。处于编辑中的网页会保留已有字段，但不提供模式配置项。
+
+需要与 PowerCommFramework 配套构建（Core 1.6 / App 0.11，带 `POWERCOMM_IEC104_EXTERNAL_DIRECT_V1`）。含直控点的运行映射热加载时，104 监听保持，但上级会话必须重新连接；旧会话的待执行命令不能用于新映射。未勾选直控的地址不会回退到直控。下游已提交但没有可信结果时，按结果未知处理，不自动补发。
+
+### 104 下游设备执行模式（仅本机回环）
+
+通过既有授权控制点保存接口，可在 `target` 内传 `downstreamMode: "direct"` 或 `"selectBeforeExecute"`。省略时，新点默认预置，已有点保留原模式；读回只对直控点附加 `downstreamMode: "direct"`，界面无新增选项。正式控制目标的规范字段 `protocolControl.selectBeforeExecute` 始终是布尔值，并参与执行身份摘要；当前只有本机回环转发执行路径允许 `false`，不能借此改变托管协议、独立审批网关或联锁反馈策略。
+同一下游通道、公共地址、命令点号及命令类型的分合控制点必须同模式。下游直控需配套 App 的 `POWERCOMM_APP_IEC104_DIRECT_EXECUTE_V1`，上级下令模式与下游执行方式独立。下游直控发送前仍持久化执行意图，执行记录没有预置编号；失联或回执未知时保持原有资源锁定和人工核对语义。

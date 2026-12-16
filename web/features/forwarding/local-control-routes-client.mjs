@@ -16,10 +16,11 @@ const integer=(value,limit)=>Number.isInteger(value)&&value>0&&value<=limit;
 const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const keys=(value,names)=>record(value)&&Object.keys(value).length===names.length&&names.every(name=>Object.hasOwn(value,name));
 const routeKeys=['ca','ioa','peer','point','target','action','enabled','project','revision','sourceGeneration','unit'];
+const directRouteKeys=[...routeKeys,'upstreamMode'];
 const permissionKeys=['edit','publish','export','import','rollback'];
 
 export function validateControlRoute(route) {
-  return keys(route,routeKeys)&&integer(route.ca,65535)&&integer(route.ioa,16777215)&&identifier(route.peer)
+  return (keys(route,routeKeys)||keys(route,directRouteKeys)&&route.upstreamMode==='direct')&&integer(route.ca,65535)&&integer(route.ioa,16777215)&&identifier(route.peer)
     &&identifier(route.point)&&identifier(route.target)&&action(route.action)&&typeof route.enabled==='boolean'
     &&route.project==='local-project'&&identifier(route.revision)&&sourceVersion(route.sourceGeneration)
     &&text(route.unit,32)&&(route.action==='setpoint'?!!route.unit:!route.unit);
@@ -29,7 +30,7 @@ const targetValid=value=>record(value)&&identifier(value.targetId)&&identifier(v
   &&(value.action==='setpoint'?!!value.unit:!value.unit);
 const routeList=value=>Array.isArray(value)&&value.length<=maxControlRoutes&&value.every(validateControlRoute);
 export const sameControlRoutes=(left,right)=>routeList(left)&&routeList(right)&&left.length===right.length
-  &&left.every((item,index)=>routeKeys.every(key=>item[key]===right[index][key]));
+  &&left.every((item,index)=>directRouteKeys.every(key=>item[key]===right[index][key]));
 const permissions=value=>record(value)&&permissionKeys.every(key=>typeof value[key]==='boolean');
 export function checkedControlRouteSnapshot(value) {
   if(!record(value)||value.ok===false||value.schemaVersion!==1||typeof value.available!=='boolean'||value.active!==false
@@ -55,6 +56,7 @@ export function makeControlRoute(form,target,project='local-project') {
   const number=value=>typeof value==='number'?value:typeof value==='string'&&/^[0-9]+$/.test(value.trim())?Number(value):NaN;
   const route={ca:number(form.ca),ioa:number(form.ioa),peer:form.peer.trim(),point:form.point.trim(),target:target.targetId,
     action:target.action,enabled:form.enabled===true,project,revision:target.revision,sourceGeneration:target.sourceGeneration,unit:target.unit};
+  if(Object.hasOwn(form,'upstreamMode'))route.upstreamMode=form.upstreamMode;
   if(!validateControlRoute(route))throw Error('请核对主站和点位 ID、CA（1–65535）与 IOA（1–16777215）。');
   return route;
 }
@@ -68,10 +70,11 @@ export function controlRouteDraftIssue(routes,targets) {
     const wire=[route.peer,route.ca,route.ioa,route.action==='setpoint'?50:45].join('/');
     const point=`${route.peer}/${route.point}`;
     const binding=`${point}/${target.equipmentId}/${target.pointId}`;
+    const wireBinding=`${binding}/${route.upstreamMode??'select'}`;
     const unique=`${wire}/${route.action}`;
-    if(keysSet.has(unique)||byWire.has(wire)&&byWire.get(wire)!==binding||byPoint.has(point)&&byPoint.get(point)!==wire)
+    if(keysSet.has(unique)||byWire.has(wire)&&byWire.get(wire)!==wireBinding||byPoint.has(point)&&byPoint.get(point)!==wire)
       return `第 ${index+1} 条与其他路由的点位或地址绑定冲突。`;
-    keysSet.add(unique);byWire.set(wire,binding);byPoint.set(point,wire);
+    keysSet.add(unique);byWire.set(wire,wireBinding);byPoint.set(point,wire);
   }
   return '';
 }

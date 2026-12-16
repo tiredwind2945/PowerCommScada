@@ -196,18 +196,36 @@ public:
         }
         publishedSnapshot=ForwardControlRouteStore::encodeRows(published.published);
         QVector<ForwardControlRoute> enabled;
+        QHash<quint32,bool> wireModes;
+        QHash<QString,bool> deviceModes;
         for(const auto &entry:published.published){
             if(!entry.route.enabled)continue;
+            if(!relay&&entry.directExecute)return false;
             const auto target=std::find_if(targets.targets.cbegin(),targets.targets.cend(),
                 [&](const auto &t){return t.targetId==entry.route.targetId;});
             if(entry.route.upstreamId!=peer||target==targets.targets.cend()||target->sourceGeneration!=QString::number(generation)
                 ||target->approvalRequired==relay||!matches(runtime,*target)
                 ||(relay&&entry.commonAddress!=upstreamCa))return false;
+            const auto &p=*target->protocolControl;
+            const auto deviceKey=p.channelId+"/"+QString::number(p.commonAddress)+"/"+QString::number(p.ioa)
+                +(target->action==ControlAction::Setpoint?"/50":"/45");
+            if(deviceModes.contains(deviceKey)&&deviceModes.value(deviceKey)!=p.selectBeforeExecute)return false;
+            deviceModes.insert(deviceKey,p.selectBeforeExecute);
+            if(!p.selectBeforeExecute){
+                if(!relay)return false;
+#if !defined(POWERCOMM_APP_IEC104_DIRECT_EXECUTE_V1)
+                return false;
+#endif
+            }
             enabled.push_back(entry.route);
             if(relay){
                 const auto wireKey=keyFor(entry.route.action,entry.informationAddress);
                 if(relayPoints.contains(wireKey))return false;
-                relayPoints.insert(wireKey,entry.route.upstreamPointId);
+                const auto type=entry.route.action==ControlAction::Setpoint?50u:45u;
+                const auto addressKey=(type<<24)|entry.informationAddress;
+                if(wireModes.contains(addressKey)&&wireModes.value(addressKey)!=entry.directExecute)return false;
+                wireModes.insert(addressKey,entry.directExecute);
+                relayPoints.insert(wireKey,{entry.route.upstreamPointId,entry.directExecute});
             }
             targetIds.insert(target->targetId);
         }
@@ -312,12 +330,22 @@ private:
         bridge.reset();
         handles.clear();
         relaySessions.clear();
-        QList<quint32> discrete,analog;
+        QList<quint32> discrete,analog,directDiscrete,directAnalog;
         for(auto it=relayPoints.cbegin();it!=relayPoints.cend();++it){
-            auto &list=it.key()>>24==quint32(ControlAction::Setpoint)?analog:discrete;
+            const bool setpoint=it.key()>>24==quint32(ControlAction::Setpoint);
+            auto &list=setpoint?analog:discrete;
+            auto &direct=setpoint?directAnalog:directDiscrete;
             const auto ioa=it.key()&0xffffff;
             if(!list.contains(ioa))list.append(ioa);
+            if(it->directExecute&&!direct.contains(ioa))direct.append(ioa);
         }
+#if defined(POWERCOMM_IEC104_EXTERNAL_DIRECT_V1)
+        const auto configured=reload
+            ?server.reloadExternalControlCommandsWithModes(discrete,analog,directDiscrete,directAnalog,5000)
+            :server.configureExternalControlCommandsWithModes(discrete,analog,directDiscrete,directAnalog,5000);
+        if(!configured)return false;
+#else
+        if(!directDiscrete.isEmpty()||!directAnalog.isEmpty())return false;
         if(reload){
 #if defined(POWERCOMM_IEC104_CONTROL_HOT_RELOAD_V1)
             if(!server.reloadExternalControlCommands(discrete,analog,5000))return false;
@@ -325,20 +353,25 @@ private:
             return false;
 #endif
         }else if(!server.configureExternalControlCommands(discrete,analog,5000))return false;
+#endif
         relayServer=&server;
         bridge=std::make_unique<ForwardIec104ControlBridge>(server,*coordinator,
             [this](const Command &req)->std::optional<ForwardIec104ControlBridge::Binding>{
                 auto handle=handles.value(req.sessionId);
                 const auto action=req.typeId==50?ControlAction::Setpoint:
                     (req.value.toBool()?ControlAction::Close:ControlAction::Open);
-                const auto point=relayPoints.value(keyFor(action,req.ioa));
-                if(point.isEmpty()||!stillCurrent())return {};
-                // Existing active transports have no fresh STARTDT on hot reload.
-                // A new select creates a new correlation handle; execute cannot inherit one.
-                if(handle.isEmpty()&&req.stage==PowerComm::Iec104::CommandStage::Select)
-                    handle=bindSession(req.sessionId);
+                const auto found=relayPoints.constFind(keyFor(action,req.ioa));
+                if(found==relayPoints.cend()||!stillCurrent())return {};
+                // After hot reload only a fresh selection or an admitted direct
+                // exchange can establish correlation on an already active socket.
+                bool newExchange=req.stage==PowerComm::Iec104::CommandStage::Select;
+#if defined(POWERCOMM_IEC104_EXTERNAL_DIRECT_V1)
+                if(found->directExecute!=req.directExecute)return {};
+                newExchange|=req.directExecute&&req.stage==PowerComm::Iec104::CommandStage::Execute;
+#endif
+                if(handle.isEmpty()&&newExchange)handle=bindSession(req.sessionId);
                 if(handle.isEmpty())return {};
-                return ForwardIec104ControlBridge::Binding{handle,point};
+                return ForwardIec104ControlBridge::Binding{handle,found->point,found->directExecute};
             });
         connect(&server,&Server::sessionActiveChanged,this,[this](quint64 id,bool active){
             const auto old=handles.take(id);
@@ -388,7 +421,8 @@ private:
     bool revoked=false,relay=false,automatic=false;
     QString peer,upstreamChannel;
     quint16 upstreamCa=0;
-    QHash<quint32,QString> relayPoints;
+    struct RelayPoint { QString point; bool directExecute=false; };
+    QHash<quint32,RelayPoint> relayPoints;
     QHash<quint64,QString> handles;
     QHash<QString,ControlActor> relaySessions;
     Role requester,reviewer;

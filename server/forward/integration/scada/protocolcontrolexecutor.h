@@ -17,6 +17,7 @@ struct ProtocolExecutionRequest {
     int schemaVersion=1;
     quint8 typeId=45;
     QByteArray encodedValue;
+    bool directExecute=false;
 };
 struct ProtocolExecutionGrant {
     QByteArray digest;

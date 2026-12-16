@@ -41,9 +41,17 @@ function(powercomm_resolve_framework_app)
             message(FATAL_ERROR "IEC104 counter input requires Framework Core >= 1.5 and App >= 0.10 (external input API v1)")
         endif()
     else()
-        find_package(PowerCommApp 0.10 CONFIG REQUIRED COMPONENTS App)
+        # The installed Framework packages use same-minor compatibility.
+        # Prefer the direct-control SDK; keep pre-existing SBO SDK support.
+        find_package(PowerCommApp 0.11 CONFIG QUIET COMPONENTS App)
+        if(PowerCommApp_FOUND)
+            set(_core_data_version 1.6)
+        else()
+            find_package(PowerCommApp 0.10 CONFIG REQUIRED COMPONENTS App)
+            set(_core_data_version 1.5)
+        endif()
         # RCD inspection uses the separate public Data component.
-        find_package(PowerCommCore 1.5 CONFIG REQUIRED COMPONENTS Data)
+        find_package(PowerCommCore ${_core_data_version} CONFIG REQUIRED COMPONENTS Data)
     endif()
     # Runtime input retry is required even when partition publication is off:
     # Forward's diagnostics and the runtime must agree on the same public ABI.

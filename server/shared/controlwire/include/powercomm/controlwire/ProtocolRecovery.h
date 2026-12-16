@@ -24,6 +24,12 @@ inline bool recoveryIdentity(const QJsonObject &q){
 }
 inline bool validJournalQuery(const QJsonObject &q){return recoveryFields(q,recoveryIdentityFields())&&recoveryIdentity(q)&&q["messageType"]==QJsonValue("ProtocolControlJournalQuery");}
 inline QByteArray journalRecordDigest(const QJsonObject &record){return QCryptographicHash::hash(QJsonDocument(record).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();}
+inline bool localDirectCommand(const QJsonObject &command){
+    const auto target=command["target"].toObject();
+    return command["projectId"]==QJsonValue("local-project")&&target["nodeId"]==QJsonValue("local-node")
+        &&target["approvalRequired"]==QJsonValue(false)
+        &&target["protocolControl"].toObject()["selectBeforeExecute"]==QJsonValue(false);
+}
 inline std::optional<Execution> journalRecordExecution(const QJsonObject &record){
     if(!record["command"].isObject())return {};
     const auto routed=record["command"].toObject(),command=routed["command"].toObject();
@@ -37,7 +43,7 @@ inline std::optional<Execution> journalRecordExecution(const QJsonObject &record
     QJsonObject request{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId",e.projectId},{"commandId",e.commandId},
         {"nodeId",e.nodeId},{"instanceId","journal-evidence"},{"sessionEpoch",QString::number(e.sessionEpoch)},{"channelGeneration",QString::number(e.channelGeneration)},
         {"executionSha256",QString::fromLatin1(e.digest().toHex())},{"command",command}};
-    return requestExecution(request);
+    return requestExecution(request,true);
 }
 inline bool validJournalRecord(const QJsonObject &record){
     if(!recoveryFields(record,{"schemaVersion","projectId","commandId","targetKey","deadline","command","payloadBase64","payloadSha256","state","version","selectionRequestId","reasonCode",
@@ -57,6 +63,10 @@ inline bool validJournalRecord(const QJsonObject &record){
     bool okay=false;const auto selection=record["selectionRequestId"].toString().toULongLong(&okay);
     if(!okay||QString::number(selection)!=record["selectionRequestId"].toString())return false;
     const auto execution=journalRecordExecution(record);if(!execution)return false;
+    const auto state=record["state"].toString();
+    if(localDirectCommand(execution->command)){
+        if(selection||state=="select_intent"||state=="selected"||record["legacyUnmapped"].toBool())return false;
+    }else if((state=="selected"||state=="execute_intent"||state=="protocol_completed")&&!selection)return false;
     if(!record["legacyUnmapped"].toBool()&&(record["endpointKey"].toString().isEmpty()||record["equipmentKey"].toString().isEmpty()))return false;
     if(record["released"].toBool()){
         const auto at=QDateTime::fromString(record["releasedAt"].toString(),Qt::ISODateWithMs);

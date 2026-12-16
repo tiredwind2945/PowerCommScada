@@ -72,6 +72,14 @@ bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request,std::funct
         ||!request.sessionEpoch||!request.channelGeneration||request.ioa>0xffffff||request.intent.command.isEmpty()
         ||!request.intent.deadline.isValid()||request.intent.deadline<=QDateTime::currentDateTimeUtc()
         ||request.intent.deadline>QDateTime::currentDateTimeUtc().addSecs(300)){++m_rejected;return false;}
+    const QJsonValue mode=request.intent.command.value("target").toObject().value("protocolControl").toObject().value("selectBeforeExecute");
+    if(request.directExecute!=(mode.isBool()&&!mode.toBool())
+        ||(request.directExecute&&(!transportFence||!PowerComm::ControlWire::localDirectCommand(request.intent.command)))){
+        ++m_rejected;return false;
+    }
+#if !defined(POWERCOMM_APP_IEC104_DIRECT_EXECUTE_V1)
+    if(request.directExecute){++m_rejected;return false;}
+#endif
     if(request.schemaVersion==2){
         const auto wire=request.intent.command["wireValue"].toObject();
         const auto protocol=request.intent.command["target"].toObject()["protocolControl"].toObject();
@@ -88,7 +96,7 @@ bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request,std::funct
         request.configRevision,request.bindingId,request.sourceGeneration,request.sessionEpoch,request.channelGeneration,
         int(ca),int(request.ioa),request.close,request.intent.deadline,request.intent.command};
     const auto digest=execution.digest();if(digest.isEmpty()){++m_rejected;return false;}
-    QHostAddress remote(settings.remoteAddress);if(remote.isNull()){++m_rejected;return false;}
+    QHostAddress remote(settings.remoteAddress);if(remote.isNull()||(request.directExecute&&!remote.isLoopback())){++m_rejected;return false;}
     bool ipv4=false;const auto v4=remote.toIPv4Address(&ipv4);if(ipv4)remote=QHostAddress(v4);
     request.intent.endpointKey=PowerComm::ControlWire::protocolEndpointKey(remote.toString(),settings.port,ca,request.ioa);
     const auto equipment=request.intent.command["target"].toObject()["equipmentId"].toString();
@@ -100,10 +108,16 @@ bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request,std::funct
     if(!current()){++m_rejected;return false;}
     m_transportFence=std::move(transportFence);
     ++m_serial;m_active=true;m_finishing=false;m_abort.clear();m_record.reset();m_requestId={};m_authorizationDeadline={};
-    storage([intent=m_request.intent](auto &repo){return repo.beginSelect(intent);},[this](Result r){
+    storage([intent=m_request.intent,direct=m_request.directExecute](auto &repo){
+        return direct?repo.beginDirectExecute(intent):repo.beginSelect(intent);
+    },[this](Result r){
         if(r.outcome==ProtocolJournalOutcome::Existing&&r.record){complete(stateName(r.record->state),r.record->reason,true);return;}
         if(!r.dispatchAllowed){complete("rejected",r.outcome==ProtocolJournalOutcome::Conflict?"CONTROL_COMMAND_CONFLICT":"CONTROL_STORAGE_UNAVAILABLE",false);return;}
+#if defined(POWERCOMM_APP_IEC104_DIRECT_EXECUTE_V1)
+        requestAuthorization(m_request.directExecute?Phase::DirectExecute:Phase::Select);
+#else
         requestAuthorization(Phase::Select);
+#endif
     });return true;
 }
 QFuture<ProtocolJournalResult> ProtocolControlExecutor::queryJournal(QString project,QString command){
@@ -187,6 +201,7 @@ void ProtocolControlExecutor::outcome(const RequestOutcome &result){
         ||result.control->ioa!=m_request.ioa||result.control->close!=m_request.close||result.control->deadlineUtc!=m_request.intent.deadline
         ||result.control->expectedGeneration!=m_request.channelGeneration
         ||(m_phase==Phase::Select&&(result.control->selectionRequestId.value||result.effect!=EffectCertainty::NotApplied))
+        ||(m_request.directExecute&&result.control->selectionRequestId.value)
         ||(m_phase==Phase::Execute&&result.control->selectionRequestId.value!=m_record->selectionRequestId)) {fail("CONTROL_RECEIPT_MISMATCH");return;}
     if(!current()){fail("CONTROL_SOURCE_OR_DEADLINE_CHANGED");return;}
     if(result.disposition!=RequestDisposition::Succeeded||result.evidence!=CompletionEvidence::ProtocolConfirmed){fail("CONTROL_PROTOCOL_UNCONFIRMED");return;}

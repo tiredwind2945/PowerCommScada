@@ -241,7 +241,11 @@ ControlDispatchOutcome LocalForwardDownlink::enqueue(const ControlCommand &c){
     const auto gen=channelEpoch(d->runtime,c.target);
     if(!live||!gen)return ControlDispatchOutcome::NotSent;
     const auto &target=c.target;const auto &p=*target.protocolControl;
-    ProtocolExecutionRequest request;
+    if(!p.selectBeforeExecute&&d->policy!=Policy::LoopbackRelay)return ControlDispatchOutcome::NotSent;
+#if !defined(POWERCOMM_APP_IEC104_DIRECT_EXECUTE_V1)
+    if(!p.selectBeforeExecute)return ControlDispatchOutcome::NotSent;
+#endif
+    ProtocolExecutionRequest request;request.directExecute=!p.selectBeforeExecute;
     request.intent.projectId=c.projectId;request.intent.commandId=c.commandId;
     request.intent.deadline=c.deadlineUtc;request.intent.command=controlCommandToJson(c);
     request.nodeId=target.nodeId;request.configRevision=target.configRevision;request.bindingId=target.targetBindingId;

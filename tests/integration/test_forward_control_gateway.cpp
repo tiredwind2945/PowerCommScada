@@ -3,6 +3,8 @@
 #include "powercommscada/integration/forward/LocalForwardCoordinator.h"
 #include "repositories/localcontrolrepository.h"
 #include "repositories/forwardcontrolroutestore.h"
+#include "repositories/protocolcontrolrepository.h"
+#include <powercomm/controlwire/ProtocolRecovery.h>
 #include "forwardruntimehost.h"
 #include <powercomm/app/model/projectmodeljsoncodec.h>
 #include <QCryptographicHash>
@@ -371,13 +373,23 @@ void TestForwardControlGateway::throughProductProcess_data(){
     QTest::addColumn<bool>("analog");
     QTest::addColumn<bool>("plain");
     QTest::addColumn<bool>("standard");
-    QTest::newRow("TLS-TI45")<<false<<false<<false;
-    QTest::newRow("TLS-TI50")<<true<<false<<false;
+    QTest::addColumn<bool>("upstreamDirect");
+    QTest::addColumn<bool>("downstreamDirect");
+    QTest::newRow("TLS-TI45")<<false<<false<<false<<false<<false;
+    QTest::newRow("TLS-TI50")<<true<<false<<false<<false<<false;
 #if defined(SCADA_TEST_NATIVE_104) && defined(POWERCOMM_APP_IEC104_SERVER_SETUP_V1)
-    QTest::newRow("plain-TI45")<<false<<true<<false;
-    QTest::newRow("plain-TI50")<<true<<true<<false;
-    QTest::newRow("standard-TI45")<<false<<true<<true;
-    QTest::newRow("standard-TI50")<<true<<true<<true;
+    QTest::newRow("plain-TI45")<<false<<true<<false<<false<<false;
+    QTest::newRow("plain-TI50")<<true<<true<<false<<false<<false;
+    QTest::newRow("standard-TI45")<<false<<true<<true<<false<<false;
+    QTest::newRow("standard-TI50")<<true<<true<<true<<false<<false;
+#if defined(POWERCOMM_IEC104_EXTERNAL_DIRECT_V1) && defined(POWERCOMM_APP_IEC104_DIRECT_EXECUTE_V1)
+    QTest::newRow("standard-direct-SBO-TI45")<<false<<true<<true<<true<<false;
+    QTest::newRow("standard-direct-SBO-TI50")<<true<<true<<true<<true<<false;
+    QTest::newRow("standard-SBO-direct-TI45")<<false<<true<<true<<false<<true;
+    QTest::newRow("standard-SBO-direct-TI50")<<true<<true<<true<<false<<true;
+    QTest::newRow("standard-direct-direct-TI45")<<false<<true<<true<<true<<true;
+    QTest::newRow("standard-direct-direct-TI50")<<true<<true<<true<<true<<true;
+#endif
 #endif
 }
 void TestForwardControlGateway::throughProductProcess(){
@@ -387,6 +399,8 @@ void TestForwardControlGateway::throughProductProcess(){
     QFETCH(bool,analog);
     QFETCH(bool,plain);
     QFETCH(bool,standard);
+    QFETCH(bool,upstreamDirect);
+    QFETCH(bool,downstreamDirect);
     using namespace PowerComm::App;
     QTemporaryDir dir;QVERIFY(dir.isValid());
     if(!plain)for(const QString name:{"server","requester","reviewer"})QVERIFY(makeCertificate(dir.path(),name));
@@ -415,6 +429,23 @@ void TestForwardControlGateway::throughProductProcess(){
         device.setPointValue(31,PointType::YC,false,18.0f);
         device.setTypedCommandMapping(21,50,31,13,true,0);
     }else device.setTypedCommandMapping(21,45,30,1,true,0);
+    int directAccepted=0;
+    bool dropDirectReceipt=false;
+#ifdef POWERCOMM_IEC104_EXTERNAL_DIRECT_V1
+    if(downstreamDirect){
+        const QList<quint32> none{},one{21};
+        const auto single=analog?none:one, floating=analog?one:none;
+        QVERIFY(device.configureExternalControlCommandsWithModes(single,floating,single,floating));
+        connect(&device,&PowerComm::Iec104::Iec104Server::externalSingleCommandRequested,this,[&](quint64 token,const auto &request){
+            QCOMPARE(request.stage,PowerComm::Iec104::CommandStage::Execute);
+            QVERIFY(request.directExecute);
+            QCOMPARE(request.ioa,21u);
+            QCOMPARE(request.typeId,quint8(analog?50:45));
+            ++directAccepted;
+            if(!dropDirectReceipt)QVERIFY(device.completeExternalSingleCommand(token,true));
+        });
+    }
+#endif
     device.start("127.0.0.1",devicePort);
     QTRY_VERIFY(device.isRunning());
     QSignalSpy hardware(&device,&PowerComm::Iec104::Iec104Server::commandAppliedDetailed);
@@ -452,10 +483,11 @@ void TestForwardControlGateway::throughProductProcess(){
         QTcpServer webPort;QVERIFY(webPort.listen(QHostAddress::LocalHost,0));
         const auto port=QString::number(webPort.serverPort());webPort.close();
         args={"--instance","--business","forward","--data-dir",dir.path(),"--port",port,"--origin","http://127.0.0.1:"+port};
-        QProcess init;
+        QProcess init;init.setProcessChannelMode(QProcess::MergedChannels);
         auto initArgs=args;initArgs<<"--initialize-instance"<<"--initialize-only";
         init.start(QStringLiteral(SCADA_TEST_SERVER),initArgs);
-        QVERIFY2(init.waitForFinished(8000)&&init.exitCode()==0,init.readAllStandardError().constData());
+        const bool initialized=init.waitForFinished(12000)&&init.exitStatus()==QProcess::NormalExit&&init.exitCode()==0;
+        QVERIFY2(initialized,qPrintable(QString::number(init.exitCode())+" "+init.errorString()+" "+QString::fromUtf8(init.readAll())));
     }
     auto sha=QCryptographicHash::hash(bytes.value(),QCryptographicHash::Sha256).toHex();
     QString generation="7";
@@ -507,6 +539,7 @@ void TestForwardControlGateway::throughProductProcess(){
         QCOMPARE(before.status,200);
         QJsonObject row{{"targetId",""},{"channelId","channel-1"},{"pointId",analog?"analog-1":"point-1"},
             {"equipmentId","breaker"},{"action",analog?"setpoint":"close"},{"ioa",21}};
+        if(downstreamDirect)row["downstreamMode"]="direct";
         if(analog){
             row["minimum"]="16";row["maximum"]="30";row["step"]="0.5";row["feedbackPointId"]="feedback-1";
             row["tolerance"]="0.1";
@@ -520,6 +553,7 @@ void TestForwardControlGateway::throughProductProcess(){
         const auto envelope=QJsonDocument::fromJson(catalog.readAll()).object();
         QVERIFY(decodeControlTargetSet(encode(envelope["targets"].toObject()),&targets));
         QCOMPARE(targets.targets.first().targetId,targetId);
+        QCOMPARE(targets.targets.first().protocolControl->selectBeforeExecute,!downstreamDirect);
     }else{
         const QJsonObject catalog{{"schemaVersion",1},{"forwardGeneration",generation},
             {"forwardSha256",shaText},{"targets",QJsonDocument::fromJson(encodeControlTargetSet(targets)).object()}};
@@ -532,6 +566,7 @@ void TestForwardControlGateway::throughProductProcess(){
         targets.revisionId,generation,true,analog?QStringLiteral("degC"):QString{}},1,11}};
     const auto publish=[&](qint64 generation,bool enabled=true,bool activationIntent=false){
         auto rows=entries;if(!enabled)rows[0].route.enabled=false;
+        rows[0].directExecute=upstreamDirect&&activationIntent;
         if(standard){
             const auto expected=QString::number(generation);
             const auto draft=configure(Action::Stage,{{"routes",Store::encodeRows(rows)},{"expectedGeneration",expected},{"draftSha256",""}});
@@ -625,7 +660,7 @@ void TestForwardControlGateway::throughProductProcess(){
             return analog?client.sendSetpointCommand(11,22.5f,false):client.sendRemoteExecute(11,true);
         };
         QTest::qWait(50);
-        QVERIFY(execute()); // Direct execute must never reach the device.
+        QVERIFY(upstreamDirect?select(11):execute()); // The other mode must not reach the device.
         QTRY_COMPARE(replies.size(),1);
         QVERIFY(!replies.last().at(2).toBool());
         QCOMPARE(phases.size(),0);
@@ -634,31 +669,78 @@ void TestForwardControlGateway::throughProductProcess(){
         QTRY_COMPARE(replies.size(),1);
         QVERIFY(!replies.last().at(2).toBool());
         if(analog){
-            QVERIFY(select(11,31.0f)); // Out of range.
+            QVERIFY(upstreamDirect?client.sendSetpointCommand(11,31.0f,false):select(11,31.0f)); // Out of range.
             QTRY_COMPARE(replies.size(),2);
             QVERIFY(!replies.last().at(2).toBool());
             replies.removeLast();
         }
-        QVERIFY(select(11));
-        QTRY_COMPARE(replies.size(),2);
-        QVERIFY(replies.last().at(2).toBool());
-        QCOMPARE(phases.size(),0); // Select alone never writes to the device.
         LocalControlRepository reader(dir.filePath("control-journal.sqlite"),targets);
         QVERIFY(reader.openForArchiveRead());
+        if(!upstreamDirect){
+            QVERIFY(select(11));
+            QTRY_COMPARE(replies.size(),2);
+            QVERIFY(replies.last().at(2).toBool());
+            QCOMPARE(phases.size(),0); // Select alone never writes to the device.
+            const auto staged=reader.listCommands(u"local-project");
+            QVERIFY(staged&&staged.value().size()==1);
+            QCOMPARE(staged.value().first().status,ControlStatus::Ready);
+        }
+        QVERIFY(execute());
+        QTRY_COMPARE(replies.size(),upstreamDirect?2:3);
+        QVERIFY(replies.last().at(2).toBool());
+        if(downstreamDirect){
+            QTRY_COMPARE(directAccepted,1);
+            QCOMPARE(hardware.size(),0); // External fake device never fabricates feedback.
+            QCOMPARE(phases.size(),1);
+            QCOMPARE(phases.first().first().value<PowerComm::Iec104::ServerCommand>().stage,PowerComm::Iec104::CommandStage::Execute);
+        }else{
+            QTRY_COMPARE(hardware.size(),1);
+            QCOMPARE(phases.size(),2);
+        }
         const auto commands=reader.listCommands(u"local-project");
         QVERIFY(commands&&commands.value().size()==1);
         const auto command=commands.value().first();
-        QCOMPARE(command.status,ControlStatus::Ready); // No reviewer or approvals endpoint.
         QVERIFY(command.approver.actorId.isEmpty());
-        QVERIFY(execute());
-        QTRY_COMPARE(replies.size(),3);
-        QVERIFY(replies.last().at(2).toBool());
-        QTRY_COMPARE(hardware.size(),1);
-        QCOMPARE(phases.size(),2);
         if(analog)device.setPointValue(31,PointType::YC,false,22.5f,0,true);
         const auto read=[&]{return reader.findCommand(u"local-project",command.commandId);};
         QTRY_VERIFY(read()&&read().value()&&read().value()->status==ControlStatus::ProtocolCompleted);
         if(analog)QCOMPARE(read().value()->reasonCode,QStringLiteral("CONTROL_PROTOCOL_FEEDBACK_MATCHED"));
+        QString unknownId;
+        if(upstreamDirect&&downstreamDirect&&!analog){
+            dropDirectReceipt=true;
+            QVERIFY(execute());
+            QTRY_COMPARE(directAccepted,2);
+            QTRY_COMPARE_WITH_TIMEOUT(client.state(),Iec104Client::Disconnected,8000);
+            const auto after=reader.listCommands(u"local-project");QVERIFY(after&&after.value().size()==2);
+            const auto unknown=after.value().first();
+            QCOMPARE(unknown.status,ControlStatus::ResultUnknown);
+            unknownId=unknown.commandId;
+            client.connectTo("127.0.0.1",gatewayPort);
+            QTRY_COMPARE(client.state(),Iec104Client::Connected);
+            const auto previous=replies.size();
+            QVERIFY(execute());
+            QTRY_COMPARE(replies.size(),previous+1);
+            QVERIFY(!replies.last().at(2).toBool());
+            QCOMPARE(directAccepted,2);
+        }
+        if(upstreamDirect||downstreamDirect){
+            QVERIFY(stopProcess());
+            using namespace PowerCommForwarder::Infrastructure;
+            ProtocolControlRepository protocolJournal(dir.filePath("control-node.sqlite"));
+            QVERIFY(protocolJournal.initializeAndRecover());
+            const auto record=protocolJournal.find(u"local-project",command.commandId);
+            QVERIFY(record.record);
+            QCOMPARE(record.record->state,ProtocolControlState::ProtocolCompleted);
+            QCOMPARE(record.record->selectionRequestId==0,downstreamDirect);
+            QVERIFY(PowerComm::ControlWire::validJournalRecord(protocolControlRecordToJson(*record.record)));
+            if(!unknownId.isEmpty()){
+                const auto unknown=protocolJournal.find(u"local-project",unknownId);
+                QVERIFY(unknown.record);
+                QCOMPARE(unknown.record->state,ProtocolControlState::ResultUnknown);
+                QVERIFY(PowerComm::ControlWire::validJournalRecord(protocolControlRecordToJson(*unknown.record)));
+            }
+            return;
+        }
         QVERIFY(select(11));
         QTRY_COMPARE(replies.size(),4);
         QVERIFY(replies.last().at(2).toBool());

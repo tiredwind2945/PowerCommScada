@@ -11,6 +11,7 @@ struct ForwardControlRouteEntry {
     powercommscada::integration::forward_::ForwardControlRoute route;
     quint16 commonAddress=0;
     quint32 informationAddress=0;
+    bool directExecute=false; // Only the native loopback IEC104 ingress may use this mode.
 };
 
 class ForwardControlRouteStore final {

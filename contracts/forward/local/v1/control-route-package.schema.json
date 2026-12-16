@@ -25,6 +25,7 @@
           "point": {"$ref": "#/$defs/id"},
           "target": {"$ref": "#/$defs/id"},
           "unit": {"type": "string", "maxLength": 32},
+          "upstreamMode": {"const": "direct"},
           "action": {"enum": ["open", "close", "setpoint"]}
         }
       }

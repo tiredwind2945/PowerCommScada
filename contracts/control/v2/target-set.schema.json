@@ -719,7 +719,7 @@
           "maximum": 16777215
         },
         "selectBeforeExecute": {
-          "const": true
+          "type": "boolean"
         },
         "typeId": {
           "type": "integer",

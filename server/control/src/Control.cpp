@@ -128,9 +128,9 @@ bool readTarget(const QJsonValue &value, ControlTarget *target) {
         const auto p=object["protocolControl"].toObject();
         if(!object["protocolControl"].isObject()||!fields(p,{"schemaVersion","kind","channelId","commonAddress","ioa","close","selectBeforeExecute"})
             ||p["schemaVersion"]!=QJsonValue(1)||p["kind"]!=QJsonValue("iec104Single")||!p["channelId"].isString()
-            ||!p["close"].isBool()||p["selectBeforeExecute"]!=QJsonValue(true))return false;
+            ||!p["close"].isBool()||!p["selectBeforeExecute"].isBool())return false;
         for(const auto key:{"commonAddress","ioa"})if(!p[key].isDouble()||p[key].toDouble()!=p[key].toInt(-1))return false;
-        target->protocolControl=ControlProtocol{p["channelId"].toString(),p["commonAddress"].toInt(),p["ioa"].toInt(),p["close"].toBool()};
+        target->protocolControl=ControlProtocol{p["channelId"].toString(),p["commonAddress"].toInt(),p["ioa"].toInt(),p["close"].toBool(),{},p["selectBeforeExecute"].toBool()};
     }
     return validateControlTarget(*target);
 }
@@ -346,7 +346,7 @@ QJsonObject controlTargetToJson(const ControlTarget &target) {
         {"sourceGeneration",target.sourceGeneration},{"enabled",target.enabled},{"executionMode",target.executionMode}};
     if(target.protocolControl){const auto &p=*target.protocolControl;
         result["protocolControl"]=QJsonObject{{"schemaVersion",1},{"kind","iec104Single"},{"channelId",p.channelId},
-            {"commonAddress",p.commonAddress},{"ioa",p.ioa},{"close",p.close},{"selectBeforeExecute",true}};
+            {"commonAddress",p.commonAddress},{"ioa",p.ioa},{"close",p.close},{"selectBeforeExecute",p.selectBeforeExecute}};
     }
     if(!target.permissives.isEmpty()){QJsonArray values;
         for(const auto &p:target.permissives){

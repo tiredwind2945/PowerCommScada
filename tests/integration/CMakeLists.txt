@@ -352,7 +352,7 @@ if(TARGET powercommscada_forward_iec104_control)
     target_compile_definitions(powercommscada_forward_control_gateway_test PRIVATE SCADA_TEST_NATIVE_104)
 endif()
 add_test(NAME powercommscada_forward_control_gateway_test COMMAND powercommscada_forward_control_gateway_test)
-set_tests_properties(powercommscada_forward_control_gateway_test PROPERTIES TIMEOUT 65 LABELS "control;loopback;tls")
+set_tests_properties(powercommscada_forward_control_gateway_test PROPERTIES TIMEOUT 110 LABELS "control;loopback;tls")
 
 add_executable(powercommscada_local_control_recovery_test test_local_control_recovery.cpp)
 target_link_libraries(powercommscada_local_control_recovery_test PRIVATE

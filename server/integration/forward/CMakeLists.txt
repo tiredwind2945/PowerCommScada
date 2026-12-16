@@ -113,6 +113,10 @@ int main() {
     PowerComm::Iec104::Iec104Server server;
     const auto setup = manager.setCheckedIec104ServerSetup({}, {});
     const auto reload = manager.withRunningIec104Server({}, 0, {});
+#if defined(POWERCOMM_IEC104_EXTERNAL_DIRECT_V1)
+    if (server.configureExternalControlCommandsWithModes({}, {}, {}, {})
+        && server.reloadExternalControlCommandsWithModes({}, {}, {}, {})) return 1;
+#endif
     return !setup || bool(reload) || bool(server.claimExternalExecute(0, 0))
         || server.reloadExternalControlCommands({}, {});
 }

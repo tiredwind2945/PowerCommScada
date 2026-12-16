@@ -482,7 +482,7 @@
           "type": "boolean"
         },
         "selectBeforeExecute": {
-          "const": true
+          "type": "boolean"
         }
       }
     }

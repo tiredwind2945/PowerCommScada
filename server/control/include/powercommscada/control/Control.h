@@ -62,6 +62,7 @@ struct ControlProtocol {
     int ioa = 0;
     bool close = false;
     std::optional<ControlEncoding> encoding;
+    bool selectBeforeExecute=true;
 };
 struct ControlTarget {
     QString targetId;

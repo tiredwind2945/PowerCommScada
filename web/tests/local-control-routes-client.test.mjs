@@ -76,3 +76,13 @@ test('fails closed on missing CSRF, HTTP conflicts and uncertain commits without
   await assert.rejects((await client(404)).read(),/尚未提供该功能/);
   assert.equal(calls,5);
 });
+
+test('round-trips explicit direct mode without changing legacy route defaults',()=>{
+  const direct={...route,upstreamMode:'direct'};
+  assert.deepEqual(checkedControlRouteSnapshot({...snapshot,published:[direct]}).published,[direct]);
+  assert.equal(makeControlRoute(direct,target).upstreamMode,'direct');
+  assert.equal(sameControlRoutes([route],[direct]),false);
+  assert.throws(()=>makeControlRoute({...direct,upstreamMode:'select'},target));
+  const close={...target,targetId:'out-2',action:'close'};
+  assert.match(controlRouteDraftIssue([direct,makeControlRoute(input,close)],[target,close]),/冲突/);
+});

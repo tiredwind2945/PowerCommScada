@@ -104,21 +104,33 @@ void TestLocalForwardControlAdministration::httpRouteOperationsNeverActivate(){
     };
     const QJsonObject remote{{"targetId",""},{"channelId","c1"},{"pointId","p1"},{"equipmentId","device-1"},
         {"action","close"},{"ioa",70}};
-    const auto first=saveTarget(Action::TargetSave,body(blank),{{"target",remote}});
+    auto directRemote=remote;
+    directRemote["downstreamMode"]="unsupported";
+    QCOMPARE(saveTarget(Action::TargetSave,body(blank),{{"target",directRemote}}).status,422);
+    directRemote["downstreamMode"]="direct";
+    const auto first=saveTarget(Action::TargetSave,body(blank),{{"target",directRemote}});
     QCOMPARE(first.status,200);
     const auto t=body(first)["targets"].toArray().first().toObject();
     QCOMPARE(t["ioa"].toInt(),70);
+    QCOMPARE(t["downstreamMode"],QJsonValue("direct"));
+    auto oldClientEdit=remote;
+    oldClientEdit["targetId"]=t["targetId"];
+    const auto preserved=saveTarget(Action::TargetSave,body(first),{{"target",oldClientEdit}});
+    QCOMPARE(preserved.status,200);
+    QCOMPARE(body(preserved)["targets"].toArray().first().toObject()["downstreamMode"],QJsonValue("direct"));
     QVERIFY(t["editable"].toBool());
     QCOMPARE(saveTarget(Action::TargetSave,body(blank),{{"target",remote}}).status,409);
-    QCOMPARE(saveTarget(Action::TargetSave,body(first),{{"target",remote}}).status,422);
+    QCOMPARE(saveTarget(Action::TargetSave,body(preserved),{{"target",remote}}).status,422);
     QJsonObject adjustment{{"targetId",""},{"channelId","c1"},{"pointId","p2"},{"equipmentId","device-2"},
         {"action","setpoint"},{"ioa",71},{"minimum","16"},{"maximum","30"},{"step","0.5"},
         {"feedbackPointId","p2"},{"tolerance","0.1"}};
-    QCOMPARE(saveTarget(Action::TargetSave,body(first),{{"target",adjustment}}).status,422);
+    QCOMPARE(saveTarget(Action::TargetSave,body(preserved),{{"target",adjustment}}).status,422);
     adjustment["feedbackPointId"]="p3";
-    const auto second=saveTarget(Action::TargetSave,body(first),{{"target",adjustment}});
+    adjustment["downstreamMode"]="direct";
+    const auto second=saveTarget(Action::TargetSave,body(preserved),{{"target",adjustment}});
     QCOMPARE(second.status,200);
     QCOMPARE(body(second)["targets"].toArray().size(),2);
+    QCOMPARE(body(second)["targets"].toArray().last().toObject()["downstreamMode"],QJsonValue("direct"));
     const auto forForwarding=await(api.handle(get,Action::Read));
     QCOMPARE(forForwarding.status,200);
     QCOMPARE(body(forForwarding)["targets"].toArray().size(),2);
@@ -256,6 +268,19 @@ void TestLocalForwardControlAdministration::httpRouteOperationsNeverActivate(){
     const auto currentTargets=await(api.handle(get,Action::TargetRead));
     QCOMPARE(currentTargets.status,200);
     QCOMPARE(saveTarget(Action::TargetRemove,body(currentTargets),{{"targetId","close-1"}}).status,409);
+    auto direct=route;
+    direct["upstreamMode"]="unsupported";
+    QCOMPARE(send(Action::Stage,"2","",{{"routes",QJsonArray{direct}}}).status,422);
+    direct["upstreamMode"]="direct";
+    const auto directDraft=send(Action::Stage,"2","",{{"routes",QJsonArray{direct}}});
+    QCOMPARE(directDraft.status,200);
+    QCOMPARE(body(directDraft)["draft"].toArray().first().toObject(),direct);
+    const auto directDigest=body(directDraft)["draftSha256"].toString();
+    QCOMPARE(send(Action::Publish,"2",directDigest).status,422);
+    const auto directRelease=send(Action::Publish,"2",directDigest,{{"activationPolicy","local104OnActivation"}});
+    QCOMPARE(directRelease.status,200);
+    QCOMPARE(body(directRelease)["published"].toArray().first().toObject(),direct);
+    QCOMPARE(body(directRelease)["active"],QJsonValue(false));
     worker.stop();QVERIFY(auth.stop(&error));
 }
 QTEST_GUILESS_MAIN(TestLocalForwardControlAdministration)

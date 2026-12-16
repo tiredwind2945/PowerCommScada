@@ -18,6 +18,11 @@ public:
                     QStringView authenticatedOperationId={});
     Decision execute(QStringView session,QStringView point,control::ControlAction,const QDateTime &nowUtc,
                      control::ControlParameter parameter={});
+    // Native relay only: admit and execute in a single exchange. The gate must
+    // bind the one-shot transport claim and is checked again before dispatch.
+    Decision executeDirect(QStringView session,QStringView point,control::ControlAction,
+                           const QDateTime &deadlineUtc,const QDateTime &nowUtc,
+                           control::ControlParameter parameter,const std::function<bool()> &permit);
     Decision cancel(QStringView session,QStringView point,control::ControlAction,const QDateTime &nowUtc,
                     control::ControlParameter parameter={});
     // Called only by the authenticated downstream result path. Bind the exact

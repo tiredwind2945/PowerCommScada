@@ -27,7 +27,7 @@ name为1～80字符；unit至多32字符；step为空或正精确十进制；cho
 mode仅接受已发布的enum代码。全部数值以字符串保存，禁止经double比较整数边界。
 
 protocolControl schemaVersion=2、kind=iec104Typed，显式channelId/commonAddress/ioa、
-typeId(45～50)、selectBeforeExecute=true、valueSource(fixed/parameter/choice)、
+typeId(45～50)、selectBeforeExecute（布尔值；托管链路保持 true）、valueSource(fixed/parameter/choice)、
 value、scale、offset。工程值按精确十进制 value*scale+offset 转换后再检查协议范围：
 45为0/1、46/47为1/2、48为[-1,1]、49为int16、50为有限float32。
 fixed用于无参数动作，parameter用于设定值，choice用于模式。编码后的数值与工程值

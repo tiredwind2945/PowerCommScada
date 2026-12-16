@@ -63,6 +63,20 @@ Decision ForwardControlSession::execute(QStringView session,QStringView point,co
     if(notSent)m_operations.remove(session.toString());
     return notSent?Decision::Rejected:Decision::NoReply;
 }
+Decision ForwardControlSession::executeDirect(QStringView session,QStringView point,control::ControlAction action,
+    const QDateTime &deadline,const QDateTime &now,control::ControlParameter parameter,const std::function<bool()> &permit){
+    const auto allowed=[&]{try{return permit&&permit();}catch(...){return false;}};
+    if(!allowed())return Decision::NoReply;
+    // Reuse admission (journal, permissions, ranges, interlocks) without
+    // creating a protocol selection or granting any additional authority.
+    const auto admitted=select(session,point,action,deadline,now,parameter);
+    if(admitted!=Decision::Accepted)return admitted;
+    if(!allowed()){
+        abandon(session,QDateTime::currentDateTimeUtc());
+        return Decision::NoReply;
+    }
+    return execute(session,point,action,QDateTime::currentDateTimeUtc(),std::move(parameter));
+}
 Decision ForwardControlSession::cancel(QStringView session,QStringView point,control::ControlAction action,const QDateTime &now,
     control::ControlParameter parameter){
     const auto it=m_operations.constFind(session.toString());
