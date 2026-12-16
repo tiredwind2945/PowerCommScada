@@ -18,7 +18,7 @@ PowerCommSCADA 面向变电站采集转发、电力辅控和集控。三种业�
 
 ```mermaid
 flowchart LR
-    IED["现场设备 / IED"] -->|"IEC 104；纳管模式也支持 IEC 61850 MMS"| F["Forward：采集、映射、转发"]
+    IED["现场设备 / IED"] -->|"IEC 104 / IEC 61850 MMS"| F["Forward：采集、映射、转发"]
     F -->|"IEC 104 数据上送"| M["上级系统"]
     F -->|"纳管双向 TLS：点值、SOE、运行状态"| S["SCADA Server：工程、授权、运行数据"]
     S -->|"纳管双向 TLS：配置发布、已授权控制"| F

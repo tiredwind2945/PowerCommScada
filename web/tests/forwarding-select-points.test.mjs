@@ -200,3 +200,16 @@ test('平台跨页按服务端原件索引补齐顺序，索引只在通道第�
  const points=await readChannelBatchSources(client,{revisionRowVersion:'4',nodeId:'node-1',channelIds:['ch-1'],pointType:'signal',allTypesForOrder:true});
  assert.equal(points[100].sourceOrder,101);assert.equal(points[100].sourceFileName,'points.csv');assert.equal(calls[0].includeOriginalOrder,true);assert.equal(calls[1].includeOriginalOrder,undefined);
 });
+
+test('MMS sources use a distinct generated IEC 104 output, not a fabricated input IOA', () => {
+  const {destination,configuration}=fixture();
+  const signal={...point('mms',1),sourceSheet:'SCL',sourceSheetOrder:1,sourceOrder:1,
+    inputs:[{protocol:'iec61850',mmsType:'single_point',reference:'LD0/LLN0$ST$Mod$stVal',enabled:true,nodeId:'node-1',channelId:'mms-channel'}]};
+  const analog={...signal,id:'mms-a',type:'analog',sourceOrder:2,
+    inputs:[{...signal.inputs[0],mmsType:'analog',reference:'LD0/LLN0$MX$AnIn$mag$f'}]};
+  const added=addSelectedPoints(configuration,destination.destinationId,[point('a',51),signal,analog]);
+  assert.deepEqual(added.mappings.map(m=>[m.iec104Address.ioa,m.iec104Address.typeId]),[[51,1],[52,1],[53,13]]);
+  const {configuration:batch}=applyIec104ChannelBatch(configuration,destination.destinationId,{channelIds:['mms-channel'],points:[analog,signal],pointType:'',useSourceOrder:true,startIoa:100});
+  assert.deepEqual(batch.mappings.map(m=>[m.iec104Address.ioa,m.iec104Address.typeId]),[[100,1],[101,13]]);
+  assert.equal(signal.inputs[0].ioa,undefined);
+});

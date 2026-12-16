@@ -10,9 +10,9 @@ export function localChannelsForEngineering(configuration) {
     const count=counts.get(channel.id)||0;
     return {...newSource(),channelId:channel.id,name:channel.name,protocolId:channel.protocol,
       remoteAddress:channel.address||'',port:channel.port||0,commonAddress:channel.commonAddress||0,
-      stationTimeZone:channel.timeZone||'UTC',
+      stationTimeZone:channel.timeZone||'UTC',...(channel.protocol==='iec61850'?{mms:channel.mms}:{}),
       // This is only a presentation marker, never an uploaded file or stored configuration.
-      files:channel.sourceFile?[channel.sourceFile]:channel.pointTable?.file?[channel.pointTable.file]:count?[{fileId:`local-${channel.id}`,name:`已保存点表（${count} 点）`,format:'normalized',
+      files:channel.protocol==='iec61850'?[]:channel.sourceFile?[channel.sourceFile]:channel.pointTable?.file?[channel.pointTable.file]:count?[{fileId:`local-${channel.id}`,name:`已保存点表（${count} 点）`,format:'normalized',
         sha256:'',sheetName:'',headerRow:1,mapping:{},defaults:{},localNormalized:true}]:[]};
   });
 }

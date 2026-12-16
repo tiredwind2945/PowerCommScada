@@ -54,7 +54,7 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     }
     if ((action==Action::Read || action==Action::Directory || action==Action::Selection || action==Action::Preview || action==Action::Import) && successful)
         object.insert("configuration",reply.snapshot.configuration);
-    if (action==Action::Catalog && successful) object.insert("catalog",reply.catalog);
+    if ((action==Action::Catalog || action==Action::MmsModel) && successful) object.insert("catalog",reply.catalog);
     if ((action==Action::ReadMcpGrant || action==Action::SetMcpGrant) && successful)
         object.insert("grant",reply.catalog);
     if ((action==Action::Points || action==Action::Changes || action==Action::Events) && successful) {
@@ -69,7 +69,7 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     if (!successful) object.insert("requestId",context.requestId);
     auto response=HttpResponse::json(object,code); S::disableCaching(&response); return response;
 }
-bool isWrite(Action a) { return a==Action::SetMcpGrant || a==Action::DiscardDraft || a==Action::SaveDraft || a==Action::PublishDraft || a==Action::Rebuild || a==Action::Apply || a==Action::Retry || a==Action::Import || a==Action::Preview || a==Action::Restore; }
+bool isWrite(Action a) { return a==Action::SetMcpGrant || a==Action::DiscardDraft || a==Action::SaveDraft || a==Action::PublishDraft || a==Action::Rebuild || a==Action::Apply || a==Action::Retry || a==Action::Import || a==Action::MmsModel || a==Action::Preview || a==Action::Restore; }
 bool active(const identity::CurrentSessionResult &current) {
     if (!current.succeeded() || !current.evaluatedAtUtc.isValid() || current.evaluatedAtUtc.timeSpec()!=Qt::UTC) return false;
     const auto age=current.evaluatedAtUtc.msecsTo(QDateTime::currentDateTimeUtc());
@@ -117,8 +117,8 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
     }
     QJsonObject input; qint64 expectedGeneration=0; QStringList pointIds; QString epoch; quint64 after=0;
     integration::forward_::LocalForwardPointImportRequest pointRequest;
-    if (action==Action::SetMcpGrant || action==Action::DiscardDraft || action==Action::SaveDraft || action==Action::PublishDraft || action==Action::Rebuild || action==Action::Apply || action==Action::Retry || action==Action::Import) {
-        const auto maximum=action==Action::SetMcpGrant || action==Action::Rebuild ? 2048 : action==Action::Import
+    if (action==Action::SetMcpGrant || action==Action::DiscardDraft || action==Action::SaveDraft || action==Action::PublishDraft || action==Action::Rebuild || action==Action::Apply || action==Action::Retry || action==Action::Import || action==Action::MmsModel) {
+        const auto maximum=action==Action::SetMcpGrant || action==Action::Rebuild ? 2048 : action==Action::MmsModel ? 4*1024*1024 : action==Action::Import
             ? MaximumConfigurationBytes+((MaximumPointTableBytes+2)/3)*4+64*1024 : MaximumConfigurationBytes;
         QJsonParseError error;
         if (!S::contentTypeIsJson(request) || request.body.isEmpty() || request.body.size()>maximum) {
@@ -150,6 +150,12 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
                 &&std::all_of(hash.begin(),hash.end(),[](QChar c){return(c>='0'&&c<='9')||(c>='a'&&c<='f');});
         }
         if (action==Action::Retry) valid=valid && exactKeys(input,{"schemaVersion"});
+        if(action==Action::MmsModel) {
+            valid=valid && input["resource"].isObject() && (input.contains("mms")
+                ? exactKeys(input,{"schemaVersion","resource","channelId","mms"}) && input["channelId"].isString() && input["mms"].isObject()
+                : exactKeys(input,{"schemaVersion","resource","ied","accessPoint","report","offset"}) && input["ied"].isString()
+                    && input["accessPoint"].isString() && input["report"].isString());
+        }
         if (action==Action::Import && input.contains("file")) {
             valid=valid && exactKeys(input,{"schemaVersion","configuration","channelId","file"},{"reimport","resolutions"})
                 && input.value("configuration").isObject() && input.value("channelId").isString() && input.value("file").isObject()
@@ -278,6 +284,7 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         case Action::Status: pending=m_worker.inspect(); break;
         case Action::Apply: pending=m_worker.saveAndApply(input["configuration"].toObject(),expectedGeneration); break;
         case Action::Retry: pending=m_worker.reconcile(); break;
+        case Action::MmsModel: pending=m_worker.previewMmsModel(input);break;
         case Action::Import: pending=m_worker.parsePointTable(std::move(pointRequest)); break;
         case Action::Backup: pending=m_worker.exportBackup(); break;
         case Action::Preview: pending=m_worker.previewBackup(bytes); break;

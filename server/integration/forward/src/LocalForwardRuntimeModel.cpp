@@ -7,6 +7,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSet>
+#include <QHostAddress>
+#include "powercommscada/project/SclAcquisition.h"
 
 namespace powercommscada::integration::forward_ {
 namespace {
@@ -16,6 +18,70 @@ bool hasNumber(const QJsonObject &row, const char *key) { return row.value(key).
 QString bindingId(const QString &pointId) {
     return QStringLiteral("local-input-") + QString::fromLatin1(QCryptographicHash::hash(pointId.toUtf8(), QCryptographicHash::Sha256).toHex().left(40));
 }
+QByteArray decodeScl(const QJsonObject &resource) {
+    constexpr int limit=2*1024*1024;
+    if (resource.size()!=4 || resource["name"].toString().isEmpty() || resource["name"].toString().size()>255
+        || !resource["contentBase64"].isString() || resource["contentBase64"].toString().size()>((limit+2)/3)*4)
+        return {};
+    const auto encoded=resource["contentBase64"].toString().toLatin1();
+    const auto decoded=QByteArray::fromBase64Encoding(encoded,QByteArray::AbortOnBase64DecodingErrors);
+    if(!decoded || decoded.decoded.size()<16 || decoded.decoded.size()>limit || decoded.decoded.size()!=resource["bytes"].toInteger(-1)
+        || decoded.decoded.toBase64()!=encoded || QCryptographicHash::hash(decoded.decoded,QCryptographicHash::Sha256).toHex()!=resource["sha256"].toString().toLatin1())
+        return {};
+    return decoded.decoded;
+}
+project::SclAcquisitionSelection selection(const QString &id,QJsonObject options,const QJsonObject &resource) {
+    const auto bytes=decodeScl(resource);
+    const auto sha=options["sha256"].toString();
+    if(bytes.isEmpty() || sha!=resource["sha256"].toString())return {{},{},{},QStringLiteral("SCL 文件或摘要无效")};
+    auto original=resource;
+    original.remove("contentBase64");
+    original["packed"]=QString::fromLatin1(qCompress(bytes).toBase64());
+    return project::selectSclPoints({{"channelId",id},{"mms",options}},{{sha,original}});
+}
+QJsonObject localMmsPoint(const QString &id,const QJsonObject &point) {
+    const auto type=point["type"].toString(), key=point["key"].toString();
+    auto name=point["name"].toString().trimmed().left(200);
+    if(name.isEmpty())name=key.left(200);
+    return {{"id",point["id"]},{"channelId",id},{"name",name},{"type",type=="integer"?QString("analog"):type},
+        {"mmsReference",key},{"mmsType",type},{"enabled",true}};
+}
+}
+
+QJsonObject previewLocalMms(const QJsonObject &request,QString *error) {
+    const auto resource=request["resource"].toObject();
+    if(request.contains("mms")) {
+        const auto id=request["channelId"].toString();
+        if(id.isEmpty()||id.size()>128||!request["mms"].isObject()){*error=QStringLiteral("采集通道或模型选择无效");return {};}
+        const auto selected=selection(id,request["mms"].toObject(),resource);
+        *error=selected.error;
+        QJsonArray points;
+        int sourceOrder=0;
+        for(const auto &value:selected.points) {
+            auto point=localMmsPoint(id,value.toObject());
+            point["sourceOrder"]=++sourceOrder;point["sourceSheetOrder"]=1;point["sourceSheet"]="SCL";
+            points.append(point);
+        }
+        return {{"points",points}};
+    }
+    const auto offset=request.value("offset").toInteger(-1);
+    const auto ied=request["ied"].toString(), ap=request["accessPoint"].toString(), report=request["report"].toString();
+    if(offset<0||offset>100000||ied.size()>128||ap.size()>128||report.size()>1024){*error=QStringLiteral("模型目录请求无效");return {};}
+    const auto xml=decodeScl(resource);
+    if(xml.isEmpty()){*error=QStringLiteral("SCL 文件或摘要无效");return {};}
+    const auto catalog=project::inspectStationScl(xml,ied,ap);
+    *error=catalog.error;
+    QJsonArray page;
+    int total=0;
+    for(const auto &value:ied.isEmpty()?catalog.devices:catalog.points) {
+        if(!ied.isEmpty()&&!report.isEmpty()&&!value.toObject()["reports"].toArray().contains(report))continue;
+        if(total>=offset&&page.size()<100)page.append(value);
+        ++total;
+    }
+    QJsonObject result{{"offset",offset},{"total",total},{"sha256",resource["sha256"]},{"ied",ied},{"accessPoint",ap}};
+    if(ied.isEmpty())result["devices"]=page;
+    else {result["points"]=page;result["reports"]=catalog.reports;}
+    return result;
 }
 
 LocalForwardRuntimeModelResult buildLocalForwardRuntimeModel(const QJsonObject &configuration) {
@@ -24,10 +90,34 @@ LocalForwardRuntimeModelResult buildLocalForwardRuntimeModel(const QJsonObject &
     const auto config = checked.snapshot.configuration;
     RuntimeModelSource source; source.projectId = "local-project"; source.isolateChannelFailures = true;
     QHash<QString, bool> channels;
+    QSet<QString> mmsChannels;
+    QHash<QString,QJsonObject> mmsPoints;
     for (const auto &value : config.value("channels").toArray()) {
         const auto row = value.toObject();
         if(row.contains("pointTable")){
             QString error;if(!validateLocalForwardPointTable(row.value("id").toString(),row.value("pointTable").toObject(),&error))return fail(error);
+        }
+        if (row.value("protocol")=="iec61850") {
+            const QHostAddress remote(row["address"].toString());
+            if(!hasText(row,"name")||remote.isNull()||remote==QHostAddress::Any||remote==QHostAddress::AnyIPv4
+                ||remote==QHostAddress::AnyIPv6||remote.isMulticast()||row["port"].toInt()<1||row.contains("pointTable"))
+                return fail("MMS_ENDPOINT_INVALID");
+            const auto id=row["id"].toString();
+            const auto options=row["mms"].toObject();
+            const auto selected=selection(id,options,row["scl"].toObject());
+            if(!selected.error.isEmpty())return fail(selected.error);
+            RuntimeIec104ChannelSource channel;
+            channel.channelId=id; channel.nodeId="local-node"; channel.name=row["name"].toString(); channel.protocolId="iec61850";
+            channel.acquisitionRole=true; channel.enabled=row["enabled"].toBool(true); channel.configured=true;
+            channel.remoteAddress=remote.toString(); channel.port=quint16(row["port"].toInt());
+            channel.ied=options["ied"].toString(); channel.accessPoint=options["accessPoint"].toString();
+            channel.sclXml=selected.runtimeXml; channel.reports=selected.reports;
+            channels.insert(id,channel.enabled);mmsChannels.insert(id);source.channels.append(std::move(channel));
+            for(const auto &value:selected.points) {
+                auto m=value.toObject();m["channelId"]=id;m["bindingId"]=project::sclBindingId(m["id"].toString());
+                mmsPoints.insert(m["id"].toString(),m);
+            }
+            continue;
         }
         if (row.value("protocol") != "iec104" || !hasText(row,"name") || !hasText(row,"address")
             || !hasNumber(row,"port") || !hasNumber(row,"commonAddress")) return fail("LOCAL_CHANNEL_INVALID");
@@ -45,7 +135,9 @@ LocalForwardRuntimeModelResult buildLocalForwardRuntimeModel(const QJsonObject &
     }
     for (const auto &value : config.value("points").toArray()) {
         const auto row = value.toObject();
-        if (!hasText(row,"name") || !hasNumber(row,"address") || !hasNumber(row,"typeId")
+        const auto channelId = row.value("channelId").toString();
+        const bool mms=mmsChannels.contains(channelId);
+        if (!hasText(row,"name") || (!mms && (!hasNumber(row,"address") || !hasNumber(row,"typeId") || row.contains("mmsReference") || row.contains("mmsType")))
             || row.value("scale").toDouble(1.0) != 1.0 || row.value("offset").toDouble(0.0) != 0.0)
             return fail("LOCAL_POINT_INVALID");
         RuntimePointSource point; point.pointId = row.value("id").toString(); point.name = row.value("name").toString();
@@ -55,11 +147,17 @@ LocalForwardRuntimeModelResult buildLocalForwardRuntimeModel(const QJsonObject &
         else if (type == "analog") point.type = RuntimePointType::Analog;
         else if (type == "counter") point.type = RuntimePointType::Counter;
         else return fail("LOCAL_POINT_TYPE_UNSUPPORTED");
-        const auto channelId = row.value("channelId").toString();
-        point.inputs.append({bindingId(point.pointId), channelId, quint32(row.value("address").toInt()),
+        if (mms) {
+            const auto entry=mmsPoints.take(point.pointId);
+            if (entry.isEmpty() || entry["channelId"]!=channelId || entry["key"]!=row["mmsReference"] || entry["type"]!=row["mmsType"]
+                || localMmsPoint(channelId,entry)["type"]!=type || row.contains("address") || row.contains("typeId"))
+                return fail("MMS_POINT_INVALID");
+            if (channels.value(channelId) && row["enabled"].toBool(true))point.mmsInput=entry;
+        } else point.inputs.append({bindingId(point.pointId), channelId, quint32(row.value("address").toInt()),
             quint8(row.value("typeId").toInt()), row.value("enabled").toBool(true) && channels.value(channelId)});
         source.points.append(std::move(point));
     }
+    if(!mmsPoints.isEmpty())return fail("MMS_SELECTION_INCOMPLETE");
     QJsonArray destinations, mappings;
     QHash<QString, QString> destinationProtocols;
     QHash<QString, QString> destinationProfiles;

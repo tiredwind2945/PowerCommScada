@@ -119,6 +119,7 @@ int runLocalForwardMain(QCoreApplication &application) {
 #endif
     route("POST","apply",Action::Apply); route("POST","retry",Action::Retry);
     route("POST","rebuild",Action::Rebuild);
+    route("POST","iec61850/model",Action::MmsModel);
     route("POST","point-table/parse",Action::Import); route("GET","backup",Action::Backup);
     route("POST","backup/preview",Action::Preview); route("POST","backup/restore",Action::Restore);
     route("GET","points",Action::Points);

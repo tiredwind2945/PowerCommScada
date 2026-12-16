@@ -190,6 +190,14 @@ target_link_libraries(powercommforwarder_iec61850_fixture PRIVATE powercommforwa
 target_compile_definitions(powercommforwarder_iec61850_fixture PRIVATE
     FORWARDER_IEC61850_SCD="${CMAKE_CURRENT_SOURCE_DIR}/data/iec61850_minimal.scd")
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_EXECUTABLE)
+    add_test(NAME powercommforwarder_local_mms_http
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/local_forward_mms_http.py
+            $<TARGET_FILE:powercommscada-server> $<TARGET_FILE:powercommforwarder>
+            $<TARGET_FILE:powercommforwarder_iec61850_fixture>)
+    set_tests_properties(powercommforwarder_local_mms_http PROPERTIES TIMEOUT 75)
+endif()
+
 add_executable(powercommforwarder_iec61850_soe_tests iec61850_soe_tests.cpp)
 set_target_properties(powercommforwarder_iec61850_soe_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(powercommforwarder_iec61850_soe_tests PRIVATE powercommforwarder_scada Qt6::Test)

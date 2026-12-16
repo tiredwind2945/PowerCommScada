@@ -278,6 +278,7 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
     },
     status:()=>request('status'),
     retry:()=>request('retry',{method:'POST',json:{schemaVersion:1}}),
+    mmsModel:fields=>deadlineRequest(signal=>request('iec61850/model',{method:'POST',json:{...fields,schemaVersion:1},signal}),60000),
     parsePoints:fields=>request('point-table/parse',{method:'POST',json:{...fields,schemaVersion:1}}),
     backup:()=>request('backup'),
     previewBackup:archive=>request('backup/preview',{method:'POST',body:archive,contentType:'application/zip'}),

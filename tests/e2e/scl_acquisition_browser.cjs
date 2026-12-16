@@ -1,4 +1,4 @@
-// Exercise the public channel dialog in each managed business workspace.
+// Exercise the public channel dialog in the three business workspaces.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'), path=require('node:path'), os=require('node:os'), http=require('node:http');
 const root=path.resolve(__dirname,'../..');
@@ -13,7 +13,15 @@ async function main(){
     fs.writeFileSync(entry,`import React from ${JSON.stringify(path.join(root,'web/node_modules/react/index.js'))};
 import {createRoot} from ${JSON.stringify(path.join(root,'web/node_modules/react-dom/client.js'))};
 import {ProjectSetup} from ${JSON.stringify(path.join(root,'web/workspaces/engineering/ProjectSetup.jsx'))};
-createRoot(document.getElementById('root')).render(<ProjectSetup context={{business:location.search.slice(1),visible:true,project:{projectId:'project',name:'测试工程',status:'pending_activation',rowVersion:'1'},revisionId:'draft',actorUserId:'tester',epoch:1,csrfToken:'test'}}/>);`);
+import {Iec104ChannelSelection} from ${JSON.stringify(path.join(root,'web/features/forwarding/Iec104ChannelSelection.jsx'))};
+import {applyIec104ChannelBatch} from ${JSON.stringify(path.join(root,'web/features/forwarding/select-points.mjs'))};
+const selected={destinationId:'upstream',nodeId:'node',protocol:'iec104Server'};
+const sources=[{id:'mms-yx',name:'MMS 单点',type:'single_point',sourceStatus:'active',sourceOrder:1,sourceSheet:'SCL',sourceSheetOrder:1,
+  inputs:[{protocol:'iec61850',mmsType:'single_point',reference:'LD0/LLN0$ST$Mod$stVal',enabled:true,nodeId:'node',channelId:'mms'}]}];
+const client={sourcePage:async()=>({revisionRowVersion:'1',pageNumber:1,totalCount:1,totalPages:1,points:sources})};
+function Batch(){return <Iec104ChannelSelection selected={selected} mappings={[]} ranges={[]} channels={[{channelId:'mms',name:'MMS 采集通道',nodeId:'node'}]} client={client}
+  page={{revisionRowVersion:'1'}} editable onApply={options=>{window.fixtureMappings=applyIec104ChannelBatch({destinations:[selected],mappings:[],iec104Ranges:[]},selected.destinationId,options).configuration.mappings;return '';}}/>;}
+createRoot(document.getElementById('root')).render(location.search==='?mms-batch'?<Batch/>:<ProjectSetup context={{business:location.search.slice(1),localForward:location.search==='?forward',visible:true,project:{projectId:'project',name:'测试工程',status:'pending_activation',rowVersion:'1'},revisionId:'draft',actorUserId:'tester',epoch:1,csrfToken:'test'}}/>);`);
     await build({entryPoints:[entry],bundle:true,outfile:path.join(dir,'app.js'),format:'iife',platform:'browser',define:{'import.meta.glob':'testAssets'},banner:{js:'const testAssets=()=>({});'},loader:{'.css':'empty','.svg':'text','.html':'text','.png':'dataurl'},logLevel:'silent'});
     server=http.createServer((req,res)=>{res.setHeader('Content-Type',req.url==='/app.js'?'application/javascript':'text/html; charset=utf-8');if(req.url==='/app.js')res.end(fs.readFileSync(path.join(dir,'app.js')));else res.end('<meta charset="utf-8"><div id="root"></div><script src="/app.js"></script>');});
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -29,6 +37,17 @@ createRoot(document.getElementById('root')).render(<ProjectSetup context={{busin
       await page.route('**/api/**',async route=>{
         const req=route.request(),url=new URL(req.url());
         const send=body=>route.fulfill({json:{...common,...body}});
+        if(business==='forward'&&url.pathname.includes('/forward-local/v1/')){
+          const respond=body=>route.fulfill({json:{schemaVersion:1,ok:true,instanceId:'e2e-local',...body}});
+          if(url.pathname.endsWith('/directory'))return respond({generation:'1',sha256:'a'.repeat(64),configuration:{schemaVersion:1,channels:[],destinations:[],pointCounts:{},mappingCounts:{}}});
+          if(url.pathname.endsWith('/configuration'))return respond({generation:'1',sha256:'a'.repeat(64),configuration:{schemaVersion:1,channels:[],points:[],destinations:[],mappings:[]}});
+          if(url.pathname.endsWith('/drafts'))return respond({drafts:[]});
+          if(url.pathname.endsWith('/status'))return respond({generation:'1',runtimeState:'stopped'});
+          if(url.pathname.endsWith('/iec61850/model')){
+            const v=req.postDataJSON(), commonPage={sha256:v.resource.sha256,ied:v.ied,accessPoint:v.accessPoint,offset:0};
+            return respond({catalog:v.ied?{...commonPage,total:1,reports:[{key:report,dataset:'changes',buffered:true,indexed:true,instances}],points:[{key,name:'开关位置',reference:key,type:'double_point',reports:[report]}]}:{...commonPage,total:devices.length,devices}});
+          }
+        }
         if(url.pathname.endsWith('/engineering/setup')&&req.method()==='GET')return send({revisionId:'draft',revisionRowVersion:'1',setupRowVersion:'1',nodeIds:['node'],setup:{schemaVersion:1,projectId:'project',scheme:business,sources:[],drawings:[],resolutions:{}},pointCount:0,channelCount:0});
         if(url.pathname.endsWith('/scl-upload')){const v=req.postDataJSON();return send({uploadId:v.uploadId,fileId:v.fileId,sha256:v.sha256,nextOffset:v.totalBytes,complete:true});}
         if(url.pathname.endsWith('/scl-catalog')){
@@ -85,6 +104,14 @@ createRoot(document.getElementById('root')).render(<ProjectSetup context={{busin
       await page.getByText(/端口 8102/).waitFor();
       assert.deepEqual(errors,[]);await page.close();console.log('PASS '+business+' MMS channel editor');
     }
+    const forwarding=await browser.newPage({viewport:{width:1440,height:900}});
+    await forwarding.goto('http://127.0.0.1:'+server.address().port+'/?mms-batch');
+    await forwarding.getByRole('checkbox',{name:'MMS 采集通道'}).check();
+    await forwarding.getByRole('button',{name:'生成编号预览'}).click();
+    await forwarding.getByText('新增 1 点，已加入 0 点，不可转发 0 点').waitFor();
+    await forwarding.getByRole('button',{name:'应用到转发点表'}).click();
+    assert.deepEqual(await forwarding.evaluate(()=>window.fixtureMappings.map(row=>[row.sourcePointId,row.iec104Address.ioa,row.iec104Address.typeId])),[['mms-yx',1,1]]);
+    await forwarding.close();console.log('PASS MMS source in shared IEC 104 forwarding selection');
   } finally {if(browser)await browser.close();if(server)await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

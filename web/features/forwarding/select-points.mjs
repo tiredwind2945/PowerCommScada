@@ -11,6 +11,11 @@ export function nextIec104OutputIoa(mappings, destinationId, pointType = '') {
   return last + 1;
 }
 
+export function hasBatchSourceAddress(input) {
+  return input?.protocol==='iec61850'?typeof input.reference==='string'&&input.reference.length>0:
+    Number.isInteger(input?.ioa)&&input.ioa>=1&&input.ioa<=0xffffff;
+}
+
 // Plan only newly selected points; existing mappings and their IOAs never change.
 export function planIec104ChannelBatch({destination, mappings, ranges = [], channelIds, points, pointType, startIoa, useSourceOrder = false}) {
   if (destination?.protocol !== 'iec104Server' || !destination.nodeId) throw Error('请先选择 IEC 104 转发目标及执行节点。');
@@ -36,11 +41,11 @@ export function planIec104ChannelBatch({destination, mappings, ranges = [], chan
     if (pointType === 'signal' && !['single_point', 'double_point'].includes(point.type) || pointType === 'analog' && point.type !== 'analog') throw Error('采集点类型与选择范围不一致，请刷新后重试。');
     if (selected.has(point.id)) { alreadySelected++; continue; }
     const input = point.inputs.find(item => item.enabled);
-    if (point.sourceKind === 'calculated' || !sourceEligibility(point, destination.nodeId).eligible || !sourceCanRun(point, destination) || !Number.isInteger(input.ioa) || input.ioa < 1 || input.ioa > 0xffffff) { skipped++; continue; }
+    if (point.sourceKind === 'calculated' || !sourceEligibility(point, destination.nodeId).eligible || !sourceCanRun(point, destination) || !hasBatchSourceAddress(input)) { skipped++; continue; }
     if (!order.has(input.channelId)) throw Error('采集点的启用来源不属于所选通道，请刷新后重试。');
     candidates.push({point, input});
   }
-  candidates.sort((a, b) => order.get(a.input.channelId) - order.get(b.input.channelId) || (useSourceOrder ? a.point.sourceSheetOrder - b.point.sourceSheetOrder || a.point.sourceOrder - b.point.sourceOrder : a.input.ioa - b.input.ioa) || (a.point.id < b.point.id ? -1 : a.point.id > b.point.id ? 1 : 0));
+  candidates.sort((a, b) => order.get(a.input.channelId) - order.get(b.input.channelId) || (useSourceOrder ? a.point.sourceSheetOrder - b.point.sourceSheetOrder || a.point.sourceOrder - b.point.sourceOrder : (a.input.ioa??0) - (b.input.ioa??0)) || (a.point.id < b.point.id ? -1 : a.point.id > b.point.id ? 1 : 0));
   if (mappings.length + candidates.length > 200000 || existing.length + candidates.length > 200000) throw Error('所选点超过转发映射 200000 条上限。');
   if (candidates.length && startIoa + candidates.length - 1 > 0xffffff) throw Error('编号范围超过 IEC 104 地址上限。');
   const intervals = ranges.filter(range => range.destinationId === destination.destinationId).map(range => [range.firstOutputIoa, range.firstOutputIoa + range.lastInputIoa - range.firstInputIoa]).sort((a, b) => a[0] - b[0]);
@@ -109,6 +114,13 @@ export function addSelectedPoints(configuration, destinationId, points) {
   const addresses = new Map(existing.map(item => [destination.protocol === 'iec104Server' ? item.iec104Address.ioa : item.udpAddress?.monitorIndex, item.sourcePointId]));
   const added = [];
   let nextIndex = 1;
+  const sourceIoaMaximum=destination.protocol==='iec104Server'?
+    points.reduce((max,p)=>Math.max(max,p.inputs?.find(input=>input.enabled)?.ioa??0),0):0;
+  const existingMaximum=destination.protocol==='iec104Server'?
+    existing.reduce((max,m)=>Math.max(max,m.iec104Address.ioa),0):0;
+  const rangeMaximum=(configuration.iec104Ranges||[]).filter(r=>r.destinationId===destinationId)
+    .reduce((max,r)=>Math.max(max,r.firstOutputIoa+r.lastInputIoa-r.firstInputIoa),0);
+  let nextMmsIoa=Math.max(sourceIoaMaximum,existingMaximum,rangeMaximum)+1;
   for (const point of points) {
     if (selected.has(point.id)) continue;
     const eligibility = sourceEligibility(point, destination.nodeId);
@@ -116,7 +128,9 @@ export function addSelectedPoints(configuration, destinationId, points) {
     const mapping = createMapping(destination, point, existing.length + added.length);
     if (!mappingCanRun(mapping, destination)) throw Error(`${point.name}：当前协议不支持此点类型。`);
     if (destination.protocol === 'iec104Server') {
-      const ioa = point.inputs.find(input => input.enabled)?.ioa;
+      const input=point.inputs.find(input=>input.enabled);
+      const ioa=input?.protocol==='iec61850'?nextMmsIoa++:input?.ioa;
+      if(ioa>0xffffff)throw Error('转发点号已用尽。');
       if (!Number.isInteger(ioa) || ioa < 1) throw Error(`${point.name}：采集地址无效。`);
       if (addresses.has(ioa)) throw Error(`${point.name} 与 ${addresses.get(ioa)} 的输出 IOA ${ioa} 重复，请分别选择并调整输出地址。`);
       mapping.iec104Address.ioa = ioa;

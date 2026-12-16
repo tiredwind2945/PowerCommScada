@@ -1,3 +1,4 @@
+#include "powercommscada/integration/forward/LocalForwardRuntimeModel.h"
 #include "powercommscada/app/LocalForwardWorker.h"
 #include "application/LocalForwardConfigBackup.h"
 #include "powercommscada/integration/forward/LocalRuntimeClient.h"
@@ -225,6 +226,7 @@ public:
         for(const auto &entry:configuration.value("channels").toArray()){
             auto channel=entry.toObject();const auto table=channel.take("pointTable").toObject();
             if(includeSourceFiles&&!table.isEmpty()){channel["sourceFile"]=table.value("file");channel["sourceResolutions"]=table.value("resolutions");}
+            if(!includeSourceFiles) channel.remove("scl");
             channels.append(channel);
         }
         snapshot.configuration=QJsonObject{{"schemaVersion",1},
@@ -491,6 +493,15 @@ QFuture<Reply> LocalForwardWorker::saveAndApply(QJsonObject value,qint64 gen) { 
 QFuture<Reply> LocalForwardWorker::exportBackup() { return submit([](Worker &w){return w.exportBackup();}); }
 QFuture<Reply> LocalForwardWorker::previewBackup(QByteArray bytes) { return submit([bytes=std::move(bytes)](Worker &w){return w.preview(bytes);}); }
 QFuture<Reply> LocalForwardWorker::restore(QByteArray bytes,qint64 gen) { return submit([bytes=std::move(bytes),gen](Worker &w){return w.restore(bytes,gen);}); }
+QFuture<Reply> LocalForwardWorker::previewMmsModel(QJsonObject request) {
+    return submit([request=std::move(request)](Worker &) {
+        Reply reply;
+        reply.catalog=integration::forward_::previewLocalMms(request,&reply.detail);
+        reply.status=reply.detail.isEmpty()?Coordinator::Status::Ok:Coordinator::Status::Invalid;
+        reply.code=reply.detail.isEmpty()?"OK":"MMS_MODEL_INVALID";
+        return reply;
+    });
+}
 QFuture<Reply> LocalForwardWorker::parsePointTable(integration::forward_::LocalForwardPointImportRequest request) {
     return submit([request=std::move(request)](Worker &w){return w.parsePointTable(request);});
 }

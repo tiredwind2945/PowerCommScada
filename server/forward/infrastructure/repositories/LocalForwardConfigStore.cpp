@@ -29,8 +29,8 @@ constexpr qsizetype MaxRows = 1000000;
 const QStringList Names{"channels", "points", "destinations", "mappings"};
 const QStringList Tables{"channels", "points", "destinations", "mappings"};
 const QList<QSet<QString>> Fields{
-    {"id", "name", "enabled", "protocol", "address", "localAddress", "port", "commonAddress", "timeZone", "autoReconnect", "reconnectIntervalMs", "automaticGeneralInterrogation", "pointTable"},
-    {"id", "channelId", "name", "type", "address", "typeId", "unit", "scale", "offset", "enabled", "sourceOrder", "sourceSheet", "sourceSheetOrder"},
+    {"id", "name", "enabled", "protocol", "address", "localAddress", "port", "commonAddress", "timeZone", "autoReconnect", "reconnectIntervalMs", "automaticGeneralInterrogation", "pointTable", "mms", "scl"},
+    {"id", "channelId", "name", "type", "address", "typeId", "unit", "scale", "offset", "enabled", "sourceOrder", "sourceSheet", "sourceSheetOrder", "mmsReference", "mmsType"},
     {"id", "name", "enabled", "protocol", "address", "localAddress", "localPort", "port", "commonAddress", "timeZone", "intervalMs", "deadband", "sendMode", "maximumConnections", "independentSessions", "interrogationEnabled", "qualityLossPolicy", "defaultUnitId", "payloadProfileId", "maximumDatagramBytes", "batchWindowMs", "maximumPointsPerBatch", "ackMode", "ackTimeoutMs", "maximumRetries", "maximumPendingBatches", "stationId", "timestampZone", "missingSourceTime", "allowedClientAddresses"},
     {"id", "pointId", "destinationId", "enabled", "address", "type", "typeId", "operation", "scale", "offset", "unitId", "table", "valueEncoding", "registerCount", "wordOrder", "byteOrder", "key", "monitorIndex"}
 };
@@ -63,6 +63,11 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
                 if (!Fields[group].contains(it.key())) { *error = "unknown configuration field"; return false; }
                 const auto v = it.value();
                 const QString key = it.key();
+                if (key=="mms" || key=="scl") {
+                    if (group!=0 || row.value("protocol")!="iec61850" || !v.isObject()
+                        || serialize(v.toObject()).size()>3*1024*1024) {*error="invalid MMS resource";return false;}
+                    continue;
+                }
                 if(key=="pointTable"){
                     const auto table=v.toObject();
                     if(group!=0||!v.isObject()||table.size()!=4||table.value("schemaVersion")!=1
@@ -77,7 +82,7 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
                 }
                 const bool stringField = key == "id" || key == "channelId" || key == "pointId"
                     || key == "destinationId" || key == "name" || key == "protocol"
-                    || key == "type" || key == "unit" || key == "sourceSheet" || key == "timeZone" || key == "localAddress"
+                    || key == "mmsReference" || key == "mmsType" || key == "type" || key == "unit" || key == "sourceSheet" || key == "timeZone" || key == "localAddress"
                     || key == "sendMode" || key == "operation" || key == "qualityLossPolicy"
                     || key == "payloadProfileId" || key == "ackMode" || key == "timestampZone" || key == "missingSourceTime"
                     || key == "table" || key == "valueEncoding" || key == "wordOrder" || key == "byteOrder" || key == "key"

@@ -65,6 +65,7 @@ public:
     QFuture<Reply> exportBackup();
     QFuture<Reply> previewBackup(QByteArray archive);
     QFuture<Reply> restore(QByteArray archive, qint64 expectedGeneration);
+    QFuture<Reply> previewMmsModel(QJsonObject request);
     QFuture<Reply> parsePointTable(integration::forward_::LocalForwardPointImportRequest request);
     QFuture<Reply> readPoints(QStringList pointIds);
     QFuture<Reply> readChanges(QString streamEpoch,quint64 afterSequence);

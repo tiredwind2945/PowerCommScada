@@ -45,7 +45,7 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 
 `/api/forward-local/v1/realtime?pointId=...` 支持 WSS，同一订阅最多 256 点、进程最多 8 个订阅。首帧 `snapshot` 含点值、运行配置代次及摘要、流 epoch 和下一个序号；之后 `changes` 按源端内存队列顺序返回变化，未观测点的当前值为 `null`。进程/配置切换或有界队列发生覆盖时，先发送 `unavailable` 并重新捕获快照；慢客户端超过 512 KiB 排队上限时中止。队列最多 4096 项并有溢出计数，不保证跨进程重启续传。会话在每轮读取时重核，退出后连接关闭。
 
-该接口目前仅作为开发候选：采集模型仅支持 IEC 104，单点源端非默认倍率尚不支持；Modbus TCP、UDP 目标已有模型预检，真实端点覆盖仍不足。完整故障、长期稳定性、全部协议、安装及浏览器验收未完成。
+该接口目前仅作为开发候选：采集模型支持 IEC 104 与下述 IEC 61850 MMS，单点源端非默认倍率尚不支持；Modbus TCP、UDP 目标已有模型预检，真实端点覆盖仍不足。完整故障、长期稳定性、全部协议、安装及浏览器验收未完成。
 
 
 2026-11-25：正式采集保存的重新导入调用共享工程规划器，文件载荷另带 `reimport:true,resolutions`，成功或需核对时返回 `reimportReport`。来源基线随配置草稿、发布和配置 ZIP 保留。`GET drafts`、显式 `GET draft?draftId=...&includeConfiguration=true`、按 UUID/基础代次/摘要 `POST draft/discard` 及目录 `includeSourceFiles=true` 的边界见[配置契约](../../../configuration/v1/README.md)。它们沿用本机认证及写入屏障，不绕过运行进程核验。
@@ -70,3 +70,10 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 该入口只绑定本机回环，不透明转发明文 104，也没有生产启动或审批接口。
 
 The separate [loopback control runtime ingress](control-runtime-ingress.md) is opt-in; route publication alone never arms it.
+
+### IEC 61850 MMS 采集
+
+- 采集通道可以使用 `protocol: iec61850`。其中 `mms` 保存 SCL 摘要、IED、接入点、报告及实例、所选测点；`scl` 保存 `name`、`bytes`、`sha256`、`contentBase64`（单文件最多 2 MiB）。原件和选点随配置保存、备份、恢复；发布时重新从原件核验测点和报告。
+- MMS 测点使用稳定的 SCL 点位 ID、`mmsReference` 和 `mmsType`，不使用 IEC 104 的采集 IOA 或 TI。测点增删在共享的采集通道模型编辑器里完成。现有转发点维护页可选取单点遥信及短浮点遥测，输出地址独立编号，默认 IEC 104 TI 1 / TI 13。
+- `POST /api/forward-local/v1/iec61850/model` 要求会话及 CSRF。载荷包含 `schemaVersion: 1`、`resource`，以及 `channelId`、`mms`（选点预检）或 `ied`、`accessPoint`、`report`、`offset`（分页目录）。预检不修改配置或运行状态。
+- 范围仅为 MMS 报告采集和既有目标协议的映射，不含 GOOSE、SV、MMS 服务端转发或 MMS 控制。

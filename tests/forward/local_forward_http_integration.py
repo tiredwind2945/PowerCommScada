@@ -15,7 +15,6 @@ import tempfile
 import time
 import uuid
 from urllib.parse import urlencode
-import websocket
 
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORM = Path(os.environ.get('FORWARD_LOCAL_PLATFORM', ROOT / '.build/linux/server/app/powercommscada-server'))
@@ -72,6 +71,7 @@ def stop(process):
 
 
 def main():
+    import websocket
     platform = forward = device = udp = None
     with tempfile.TemporaryDirectory(prefix='forward-local-http-') as data:
         try:

@@ -30,7 +30,7 @@ export function createLocalPointClient({csrfToken,pointStage},fetchImpl) {
    pointStage.current.original??=base.configuration;
    pointStage.current.onChange(true);
  };
- const pointView=(point,generation)=>({id:point.id,name:point.name,type:point.type,unit:point.unit||'',sourceOrder:point.sourceOrder,sourceSheet:point.sourceSheet,rowVersion:generation,inputs:[{bindingId:point.id,channelId:point.channelId,ioa:point.address,typeId:point.typeId,enabled:point.enabled??true}],historyPolicy:null});
+ const pointView=(point,generation)=>({id:point.id,name:point.name,type:point.type,unit:point.unit||'',mmsReference:point.mmsReference,sourceOrder:point.sourceOrder,sourceSheet:point.sourceSheet,rowVersion:generation,inputs:point.mmsReference?[]:[{bindingId:point.id,channelId:point.channelId,ioa:point.address,typeId:point.typeId,enabled:point.enabled??true}],historyPolicy:null});
  async function page(_revision,{pageNumber=1,pageSize=50,channelId='',text='',kind='',measurementFamily=false,expectedRevisionRowVersion}={},signal){
    abort(signal);
    if(pointStage?.current?.candidate){

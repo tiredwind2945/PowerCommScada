@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {nextIec104OutputIoa, planIec104ChannelBatch, readChannelBatchSources} from './select-points.mjs';
+import {hasBatchSourceAddress, nextIec104OutputIoa, planIec104ChannelBatch, readChannelBatchSources} from './select-points.mjs';
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import {sourceEligibility, sourceCanRun} from './model.mjs';
 
@@ -61,7 +61,7 @@ export function Iec104ChannelSelection({selected, mappings, ranges, channels, cl
    return (sourcePoints||[]).filter(point=>(pointType==='signal'?['single_point','double_point'].includes(point.type):point.type==='analog')).map(point=>{
     const input=point.inputs?.find(item=>item.enabled&&order.has(item.channelId))||point.inputs?.find(item=>order.has(item.channelId));
     const existing=selectedMappings.get(point.id),candidate=planned.get(point.id);
-    const available=point.sourceKind!=='calculated'&&sourceEligibility(point,selected.nodeId).eligible&&sourceCanRun(point,selected)&&Number.isInteger(input?.ioa)&&input.ioa>=1&&input.ioa<=0xffffff;
+    const available=point.sourceKind!=='calculated'&&sourceEligibility(point,selected.nodeId).eligible&&sourceCanRun(point,selected)&&hasBatchSourceAddress(input);
     return {point,input,existing,candidate,status:existing?'已加入':(point.sourceOrder<Number(firstPoint)||(lastPoint.trim()&&point.sourceOrder>Number(lastPoint)))?'范围外':available?'可新增':'不可转发'};
    }).sort((a,b)=>(order.get(a.input?.channelId)??Infinity)-(order.get(b.input?.channelId)??Infinity)||((a.point.sourceSheetOrder??Infinity)-(b.point.sourceSheetOrder??Infinity)||(a.point.sourceOrder??Infinity)-(b.point.sourceOrder??Infinity))||(a.point.id<b.point.id?-1:a.point.id>b.point.id?1:0));
   },[sourcePoints,mappings,preview,selectedKey,selected,pointType,firstPoint,lastPoint]);
@@ -79,7 +79,7 @@ export function Iec104ChannelSelection({selected, mappings, ranges, channels, cl
     </aside>
     <section className="fps-bulk-main" aria-label="批量选择转发点">
       <div className="fps-bulk-title"><strong role="heading" aria-level="2">批量选择转发点</strong><button type="button" disabled={locked||chosen.size>0} title={chosen.size?'请先清除通道选择':''} onClick={onManual}>逐点选择</button></div>
-      <div className="fps-bulk-range"><span>每个所选通道的每张工作表</span><label>第 <input aria-label="起始点号" type="number" min="1" step="1" value={firstPoint} disabled={locked} onChange={event=>{invalidate();setFirstPoint(event.target.value);}}/> 号点</label><span>至</span><label>第 <input aria-label="结束点号" type="number" min="1" step="1" placeholder="末尾" value={lastPoint} disabled={locked} onChange={event=>{invalidate();setLastPoint(event.target.value);}}/> 号点</label></div>
+      <div className="fps-bulk-range"><span>每个所选通道的点表</span><label>第 <input aria-label="起始点号" type="number" min="1" step="1" value={firstPoint} disabled={locked} onChange={event=>{invalidate();setFirstPoint(event.target.value);}}/> 号点</label><span>至</span><label>第 <input aria-label="结束点号" type="number" min="1" step="1" placeholder="末尾" value={lastPoint} disabled={locked} onChange={event=>{invalidate();setLastPoint(event.target.value);}}/> 号点</label></div>
       <div className="fps-bulk-options fps-bulk-options--separate"><fieldset disabled={locked}><legend>点类型</legend><div className="fps-bulk-radios">{[['signal','遥信'],['analog','遥测']].map(([value,label])=><label key={value}><input type="radio" name="batch-point-type" checked={pointType===value} onChange={()=>{changeScope();setPointType(value);}}/>{label}</label>)}</div></fieldset>
         {customStart?<label className="fps-bulk-start"><span>{pointType==='signal'?'遥信':'遥测'}转发起始点号</span>
           <input aria-label={`${pointType==='signal'?'遥信':'遥测'}转发起始点号`} type="number" min="1" max="16777215" step="1" value={start} disabled={locked} onChange={event=>{const value=event.target.value;invalidate();setStarts(current=>({...current,[pointType]:value}));}}/></label>:
