@@ -176,3 +176,11 @@ npm --prefix web run verify:build
 - 当前业务和操作流程见[模块文档](docs/README.md)。产品设计要求见[需求基线](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)。
 - 服务边界和设计决定见[架构视图](docs/architecture/架构视图.md)、[持久化说明](server/persistence/README.md)和 [ADR 索引](docs/architecture/README.md)。
 - 现场设备、数据库、平台与容量的实际验收范围见[专项验证记录](docs/verification/README.md)。仓库协作规则见[AGENTS.md](AGENTS.md)。
+
+### 本机 IEC104 控制的 Framework 依赖
+
+需要本机 IEC104 控制的构建请设置 `-DPOWERCOMMSCADA_REQUIRE_NATIVE_104_BRIDGE=ON`。
+使用同一 Framework 修订生成的 Core 1.5.1 / App 0.10.1 或兼容后续 SDK，重新编译消费者。
+安装包方式通过设置空的 `POWERCOMMFRAMEWORK_SOURCE_DIR` 并指定 SDK 前缀启用；
+配置阶段会实际编译并链接所需接口。没有这些接口的旧 SDK 仍可构建，不会启用本机
+IEC104 控制入口；在明确要求本机入口的构建中则直接报错。

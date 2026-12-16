@@ -33,6 +33,13 @@ void ForwardIec104ControlBridge::forgetAll(){
     const auto ids=m_sessions.keys();
     for(const auto id:ids)forget(id);
 }
+std::function<bool()> ForwardIec104ControlBridge::dispatchPermit(QStringView session) const{
+    if(!m_server||!m_server->isRunning())return {};
+    for(const auto &state:m_sessions)
+        if(state.handle==session)return state.executePermit;
+    return {};
+}
+
 void ForwardIec104ControlBridge::onRequest(quint64 token,const ServerCommand &request){
     if(!m_server)return;
     const auto now=QDateTime::currentDateTimeUtc();
@@ -68,7 +75,7 @@ void ForwardIec104ControlBridge::onRequest(quint64 token,const ServerCommand &re
             if(!reused)result=m_coordinator.select(handle,point,action,now.addSecs(25),now,parameter);
         }
         if(result==Decision::Accepted){
-            m_sessions.insert(request.sessionId,{handle,0,token});
+            m_sessions.insert(request.sessionId,{handle,0,token,{}});
             QTimer::singleShot(31000,this,[this,id=request.sessionId,token]{
                 const auto current=m_sessions.value(id);
                 if(!current.token&&current.selectionToken==token)forget(id);
@@ -78,7 +85,15 @@ void ForwardIec104ControlBridge::onRequest(quint64 token,const ServerCommand &re
     case CommandStage::Execute:
     case CommandStage::Cancel:
         if(existing.handle==handle&&!existing.token){
-            m_sessions[request.sessionId].token=token;
+            auto &pending=m_sessions[request.sessionId];
+            if(request.stage==CommandStage::Execute){
+                pending.executePermit=m_server->claimExternalExecute(token,request.sessionId);
+                if(!pending.executePermit||!pending.executePermit()){
+                    forget(request.sessionId);
+                    return;
+                }
+            }
+            pending.token=token;
             result=request.stage==CommandStage::Execute
                 ?m_coordinator.execute(handle,point,action,now,parameter)
                 :m_coordinator.cancel(handle,point,action,now,parameter);

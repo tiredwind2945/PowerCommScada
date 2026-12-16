@@ -1,7 +1,7 @@
 #include "powercommscada/app/LocalForwardDownlink.h"
 #include "powercommscada/integration/forward/ForwardControlGateway.h"
 #include "api/localruntimeservice.h"
-#if defined(POWERCOMMSCADA_NATIVE_104_BRIDGE) && defined(POWERCOMM_APP_IEC104_SERVER_SETUP_V1)
+#if defined(POWERCOMMSCADA_NATIVE_104_BRIDGE) && defined(POWERCOMM_APP_IEC104_CHECKED_SERVER_SETUP_V1)
 #include "powercommscada/integration/forward/ForwardIec104ControlBridge.h"
 #define LOCAL_NATIVE_RELAY 1
 #endif
@@ -117,7 +117,7 @@ public:
           epoch(qMax(quint64(1),QRandomGenerator::system()->generate64())) {}
     ~ControlRuntime() override {
 #if defined(LOCAL_NATIVE_RELAY)
-        if(relay)runtime.channelManager()->setIec104ServerSetup({});
+        if(relaySetupRegistered)runtime.channelManager()->setCheckedIec104ServerSetup({}, {});
 #if defined(POWERCOMM_IEC104_CONTROL_HOT_RELOAD_V1)
         if(relayServer&&relayServer->isRunning())relayServer->reloadExternalControlCommands({}, {}, 5000);
 #endif
@@ -271,25 +271,29 @@ public:
 #if defined(LOCAL_NATIVE_RELAY)
                 else if(bridge)bridge->deliverReceipt(c.projectId,c.commandId,c.executionGeneration,status);
 #endif
-            },true,relay?LocalForwardDownlink::Policy::LoopbackRelay:LocalForwardDownlink::Policy::IndependentlyApproved);
+            },true,relay?LocalForwardDownlink::Policy::LoopbackRelay:LocalForwardDownlink::Policy::IndependentlyApproved,
+            [this](const auto &c)->std::function<bool()>{
+#if defined(LOCAL_NATIVE_RELAY)
+                if(bridge)return bridge->dispatchPermit(c.actor.sessionId);
+#else
+                Q_UNUSED(c);
+#endif
+                return {};
+            });
         if(!downlink->start(u"local-project",targets.revisionId,QString::number(generation),epoch))return false;
         if(!relay)return gateway->listen(tls,quint16(port));
 #if defined(LOCAL_NATIVE_RELAY)
-        if(reloadGeneration){
-#if defined(POWERCOMM_IEC104_CONTROL_HOT_RELOAD_V1)
-            const auto found=std::find_if(runtime.project().channels.cbegin(),runtime.project().channels.cend(),
-                [this](const auto &channel){return channel.id.value==upstreamChannel;});
-            if(found==runtime.project().channels.cend())return false;
-            auto *server=runtime.channelManager()->iec104ServerForReload(found->id);
-            if(!server||!setupRelay(*server,true))return false;
-#else
-            return false;
-#endif
-        }
-        runtime.channelManager()->setIec104ServerSetup([this](const ChannelDefinition &channel,auto &server){
-            if(channel.id.value==upstreamChannel)setupRelay(server);
+        auto *manager=runtime.channelManager();
+        const ChannelId channel{upstreamChannel};
+        relaySetupRegistered=bool(manager->setCheckedIec104ServerSetup(channel,[this](auto &server){
+            return relaySetupStatus(setupRelay(server));
+        }));
+        if(!relaySetupRegistered)return false;
+        if(!reloadGeneration)return true;
+        const auto liveChannel=manager->statistics(channel);
+        return liveChannel && manager->withRunningIec104Server(channel,liveChannel.value().generation,[this](auto &server){
+            return relaySetupStatus(setupRelay(server,true));
         });
-        return true;
 #else
         return false;
 #endif
@@ -300,6 +304,10 @@ private:
 #if defined(LOCAL_NATIVE_RELAY)
     using Server=PowerComm::Iec104::Iec104Server;
     using Command=PowerComm::Iec104::ServerCommand;
+    static AppStatus relaySetupStatus(bool ok){
+        return ok?AppStatus::success():AppStatus::failure({AppErrorCode::InvalidState,
+            QStringLiteral("IEC104 控制入口装配失败"),{}, {}});
+    }
     bool setupRelay(Server &server,bool reload=false){
         bridge.reset();
         handles.clear();
@@ -394,6 +402,7 @@ private:
     std::unique_ptr<ForwardControlAdmission> admission;
     std::unique_ptr<ForwardControlSession> coordinator;
 #if defined(LOCAL_NATIVE_RELAY)
+    bool relaySetupRegistered=false;
     QPointer<Server> relayServer;
     std::unique_ptr<ForwardIec104ControlBridge> bridge;
 #endif

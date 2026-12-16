@@ -112,6 +112,8 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
     auto phase=DevicePhase::Idle;
     bool loseExecutionReceipt=false;
     int sends=0;
+    ForwardIec104ControlBridge *controlBridge=nullptr;
+    std::function<bool()> wireFence;
     ControlRuntimeState runtime{"revision-1","7",19,true,true,true,false};
     runtime.supportsProtocol=true;
     runtime.supportsForwardFloatSetpoint=analog;
@@ -136,13 +138,19 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
         [&](const ControlCommand &c){
             ++sends;
             if(phase!=DevicePhase::Idle)return ControlDispatchOutcome::NotSent;
+            wireFence={};
+            for(const auto &handle:authenticatedSessions){
+                auto permit=controlBridge->dispatchPermit(handle);
+                if(permit&&permit()){wireFence=std::move(permit);break;}
+            }
+            if(!wireFence)return ControlDispatchOutcome::NotSent;
             bool submitted=false;
             if(analog){
                 const auto wire=encodeControlWireValue(*c.target.protocolControl->encoding,*c.target.operation,c.parameter.value);
                 if(!wire)return ControlDispatchOutcome::NotSent;
                 wireValue=wire->protocolValue.toFloat();
-                submitted=downstream.sendSetpointCommand(21,wireValue,true);
-            }else submitted=downstream.sendRemoteSelect(21,c.target.protocolControl->close);
+                submitted=downstream.sendTypedCommandGuarded(21,50,wireValue,true,wireFence);
+            }else submitted=downstream.sendTypedCommandGuarded(21,45,c.target.protocolControl->close,true,wireFence);
             if(!submitted)return ControlDispatchOutcome::NotSent;
             sent=c;phase=DevicePhase::Selecting;
             return ControlDispatchOutcome::Sent;
@@ -167,6 +175,7 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
                 return ForwardIec104ControlBridge::Binding{handle,entry.route.upstreamPointId};
         return {};
     });
+    controlBridge=&bridge;
     QSignalSpy active(&gateway,&Iec104Server::sessionActiveChanged);
     connect(&downstream,&Iec104Client::commandFinished,this,[&](quint8,quint32 ioa,bool ok,const QString &,bool sequenced){
         if(sequenced||ioa!=21||!sent||phase==DevicePhase::Idle)return;
@@ -174,7 +183,7 @@ void TestForwardControlLoopback::routeNeedsIndependentApprovalAndDownstreamRecei
         if(phase==DevicePhase::Selecting){
             phase=DevicePhase::Executing;
             QTimer::singleShot(0,&downstream,[&]{
-                QVERIFY(analog?downstream.sendSetpointCommand(21,wireValue,false):downstream.sendRemoteExecute(21,true));
+                QVERIFY(downstream.sendTypedCommandGuarded(21,analog?50:45,analog?wireValue:1.0,false,wireFence));
             });
             return; // A selection confirmation never completes execution.
         }

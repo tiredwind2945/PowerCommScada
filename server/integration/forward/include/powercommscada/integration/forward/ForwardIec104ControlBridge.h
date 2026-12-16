@@ -20,8 +20,13 @@ public:
     // Must be called only after authenticating the downstream execution source.
     ForwardControlSession::Decision deliverReceipt(QStringView project,QStringView commandId,
         quint64 executionGeneration,control::ControlStatus);
+    std::function<bool()> dispatchPermit(QStringView session) const;
 private:
-    struct Pending { QString handle; quint64 token=0, selectionToken=0; };
+    struct Pending {
+        QString handle;
+        quint64 token=0, selectionToken=0;
+        std::function<bool()> executePermit;
+    };
     void onRequest(quint64,const PowerComm::Iec104::ServerCommand &);
     void forget(quint64);
     void forgetAll();

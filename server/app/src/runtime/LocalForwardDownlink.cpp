@@ -49,6 +49,7 @@ struct LocalForwardDownlink::Impl{
     ControlService &service;
     ContextProvider current;
     Receipt receipt;
+    TransportGuard transportGuard;
     ManagedPointSource observations;
     ProtocolControlExecutor executor;
     QTimer feedbackCheck;
@@ -62,12 +63,13 @@ struct LocalForwardDownlink::Impl{
         Context context;
         quint64 channelGeneration=0;
         QByteArray digest;
+        std::function<bool()> transportFence;
     };
     std::optional<Pending> operation;
 
     Impl(ProjectRuntime &r,IControlRepository &j,ControlService &s,QString nodeJournal,
-         ContextProvider c,Receipt cb,bool armed,Policy policy)
-        :runtime(r),journal(j),service(s),current(std::move(c)),receipt(std::move(cb)),
+         ContextProvider c,Receipt cb,bool armed,Policy policy,TransportGuard guard)
+        :runtime(r),journal(j),service(s),current(std::move(c)),receipt(std::move(cb)),transportGuard(std::move(guard)),
          executor(&r,std::move(nodeJournal),
             [this](const auto &request,auto phase,const auto &digest){
                 const auto now=QDateTime::currentDateTimeUtc();
@@ -104,6 +106,10 @@ struct LocalForwardDownlink::Impl{
         const auto gen=channelEpoch(runtime,c.target);
         return live&&sameContext(*live,p.context)&&gen&&*gen==p.channelGeneration;
     }
+    bool transportAllows(const Pending &pending) const {
+        if (policy != Policy::LoopbackRelay) return true;
+        try { return pending.transportFence && pending.transportFence(); } catch (...) { return false; }
+    }
     bool authorized(const ProtocolExecutionRequest &request,const QByteArray &digest,const QDateTime &now){
         if(runtime.thread()!=QThread::currentThread())return false;
         if(!operation||operation->intent.commandId!=request.intent.commandId
@@ -111,12 +117,12 @@ struct LocalForwardDownlink::Impl{
             ||operation->intent.executionGeneration!=request.sessionEpoch
             ||operation->channelGeneration!=request.channelGeneration)return false;
         if(digest.size()!=32||operation->digest!=digest)return false;
-        return durable(*operation,now);
+        return durable(*operation,now)&&transportAllows(*operation);
     }
 };
 LocalForwardDownlink::LocalForwardDownlink(ProjectRuntime &r,IControlRepository &j,ControlService &s,QString nodeJournal,
-    ContextProvider provider,Receipt sink,bool enabled,Policy policy)
-    :d(std::make_unique<Impl>(r,j,s,std::move(nodeJournal),std::move(provider),std::move(sink),enabled,policy)){
+    ContextProvider provider,Receipt sink,bool enabled,Policy policy,TransportGuard guard)
+    :d(std::make_unique<Impl>(r,j,s,std::move(nodeJournal),std::move(provider),std::move(sink),enabled,policy,std::move(guard))){
     connect(&d->observations,&ManagedPointSource::invalidated,this,[this]{
         d->stream=QUuid::createUuid().toString(QUuid::WithoutBraces);
     });
@@ -254,14 +260,21 @@ ControlDispatchOutcome LocalForwardDownlink::enqueue(const ControlCommand &c){
         p.commonAddress,p.ioa,request.close,c.deadlineUtc,request.intent.command};
     const auto digest=identity.digest();
     if(digest.isEmpty())return ControlDispatchOutcome::NotSent;
-    d->operation=Impl::Pending{c,*live,*gen,digest};
+    std::function<bool()> fence;
+    if(d->policy==Policy::LoopbackRelay){
+        try { if(d->transportGuard)fence=d->transportGuard(c); } catch (...) {}
+    }
+    Impl::Pending pending{c,*live,*gen,digest,std::move(fence)};
+    if(!d->transportAllows(pending))return ControlDispatchOutcome::NotSent;
+    d->operation=std::move(pending);
     // Let ControlService commit Sent before the executor can act. Even if
     // that commit fails or the event loop is re-entered, both phase grants and
     // the last wire guard require the exact durable row and fresh authorization.
     QTimer::singleShot(0,this,[this,request=std::move(request)]() mutable {
         if(!d->operation||d->operation->intent.commandId!=request.intent.commandId)return;
         const auto now=QDateTime::currentDateTimeUtc();
-        if(d->durable(*d->operation,now)&&d->executor.submit(std::move(request)))return;
+        if(d->durable(*d->operation,now)&&d->transportAllows(*d->operation)
+            &&d->executor.submit(std::move(request),d->operation->transportFence))return;
         const auto previous=std::exchange(d->operation,std::nullopt)->intent;
         try{if(d->receipt)d->receipt(previous,ControlStatus::Rejected);}catch(...){}
         d->service.receipt(previous.projectId,previous.commandId,previous.executionGeneration,

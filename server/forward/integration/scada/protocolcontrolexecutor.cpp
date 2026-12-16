@@ -50,7 +50,7 @@ bool ProtocolControlExecutor::start(){
 }
 void ProtocolControlExecutor::stop(){
     if(QThread::currentThread()!=thread()||!m_started)return;
-    m_timer.stop();m_started=false;m_healthy=false;++m_serial;
+    m_timer.stop();m_started=false;m_healthy=false;++m_serial;m_transportFence={};
     if(m_watcher){m_watcher->disconnect(this);m_watcher->deleteLater();m_watcher=nullptr;}
     // Worker never waits for this thread. Draining only finishes persistence; no new sends.
     QMetaObject::invokeMethod(m_worker,[worker=m_worker]{worker->repository.reset();},Qt::BlockingQueuedConnection);
@@ -63,7 +63,7 @@ bool ProtocolControlExecutor::current() const {
     const auto stats=m_runtime->channelManager()->statistics({m_request.channelId});
     return stats&&stats.value().state==ChannelState::Running&&stats.value().generation==m_request.channelGeneration;
 }
-bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request){
+bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request,std::function<bool()> transportFence){
     if(QThread::currentThread()!=thread())return false;
     if(!m_started||!m_healthy||m_active||!m_runtime){++m_rejected;return false;}
     bool generationOkay=false;const auto generation=request.sourceGeneration.toULongLong(&generationOkay);
@@ -98,6 +98,7 @@ bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request){
     request.intent.targetKey=execution.targetKey();request.intent.command=execution.routedCommand();
     m_request=std::move(request);m_digest=digest;
     if(!current()){++m_rejected;return false;}
+    m_transportFence=std::move(transportFence);
     ++m_serial;m_active=true;m_finishing=false;m_abort.clear();m_record.reset();m_requestId={};m_authorizationDeadline={};
     storage([intent=m_request.intent](auto &repo){return repo.beginSelect(intent);},[this](Result r){
         if(r.outcome==ProtocolJournalOutcome::Existing&&r.record){complete(stateName(r.record->state),r.record->reason,true);return;}
@@ -161,10 +162,21 @@ void ProtocolControlExecutor::send(Phase phase,ProtocolExecutionGrant grant){
     command.phase=phase;command.expectedGeneration=m_request.channelGeneration;command.deadlineUtc=m_request.intent.deadline;
     if(phase==Phase::Execute)command.selectionRequestId={m_record->selectionRequestId};
     QPointer<ProtocolControlExecutor> self(this);const auto serial=m_serial;
-    auto submitted=m_runtime->control({m_request.channelId},command,[self,serial,grant](const auto &){
+    auto authorize=[self,serial,grant](const auto &){
         if(!self||!self->m_active||self->m_serial!=serial||!self->current()||grant.until<=QDateTime::currentDateTimeUtc())return false;
         try{return self->m_guard&&self->m_guard(self->m_request,grant);}catch(...){return false;}
-    });
+    };
+#if defined(POWERCOMM_APP_IEC104_CHECKED_SERVER_SETUP_V1)
+    const auto channel=ChannelId{m_request.channelId};
+    auto submitted=m_transportFence
+        ?m_runtime->controlWithTransportFence(channel,command,authorize,[fence=m_transportFence,until=grant.until]{
+            return QDateTime::currentDateTimeUtc()<until&&fence();
+        })
+        :m_runtime->control(channel,command,authorize);
+#else
+    if(m_transportFence){fail("CONTROL_TRANSPORT_FENCE_UNSUPPORTED");return;}
+    auto submitted=m_runtime->control({m_request.channelId},command,authorize);
+#endif
     if(!submitted){fail("CONTROL_PROTOCOL_NOT_SUBMITTED");return;}m_requestId=submitted.value();
 }
 void ProtocolControlExecutor::outcome(const RequestOutcome &result){
@@ -207,7 +219,7 @@ void ProtocolControlExecutor::fail(QString reason){
     });
 }
 void ProtocolControlExecutor::complete(QString state,QString reason,bool persisted){
-    m_active=false;m_finishing=false;m_authorizationDeadline={};m_requestId={};
+    m_active=false;m_finishing=false;m_transportFence={};m_authorizationDeadline={};m_requestId={};
     emit finished(m_request.intent.commandId,std::move(state),std::move(reason),persisted);
 }
 void ProtocolControlExecutor::check(){

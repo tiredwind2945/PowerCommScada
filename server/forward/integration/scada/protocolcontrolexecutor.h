@@ -36,7 +36,7 @@ public:
     bool start();
     bool setJournalContext(QString projectId,QString revisionId);
     void stop();
-    bool submit(ProtocolExecutionRequest request);
+    bool submit(ProtocolExecutionRequest request,std::function<bool()> transportFence={});
     QFuture<Infrastructure::ProtocolJournalResult> queryJournal(QString project,QString command);
     QFuture<Infrastructure::ProtocolJournalResult> releaseJournal(QJsonObject request,QDateTime grantUntil,
         std::shared_ptr<std::atomic_bool> current);
@@ -62,6 +62,7 @@ private:
     QString m_journalProject,m_journalRevision;
     Authorizer m_authorize;
     FinalGuard m_guard;
+    std::function<bool()> m_transportFence;
     bool m_enabled=false,m_started=false,m_healthy=false,m_active=false,m_storageBusy=false,m_finishing=false;
     quint64 m_serial=0,m_rejected=0;
     QThread m_thread;
