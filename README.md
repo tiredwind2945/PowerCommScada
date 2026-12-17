@@ -10,6 +10,12 @@ Standalone acquisition & forwarding · Substation auxiliary monitoring · Centra
 
 [Operating modes](#operating-modes) · [Protocols](#protocols) · [Capacity](#capacity-and-test-evidence) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Architecture Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Project guide](docs/PROJECT-GUIDE.md) · [Build](#preview-and-build)
 
+## 77-second demo
+
+[![Play the PowerCommSCADA demo](docs/demo/cover.webp)](docs/demo/powercommscada-demo.mp4)
+
+[Watch or download the demo](docs/demo/README.md): import one simulated point, publish its mapping, and verify the live change at an independent IEC 104 receiver. Then see the auxiliary station/floor views and the central HMI/reporting screens. English captions, no audio.
+
 ## Operating modes
 
 | Mode | What operators and engineers can do |
