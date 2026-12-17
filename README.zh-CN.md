@@ -10,11 +10,11 @@
 
 [业务模式](#业务模式) · [协议支持](#协议支持) · [点位规模](#点位规模与验证) · [界面展示](#界面展示) · [系统架构](#系统架构) · [架构 Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [项目导览](docs/PROJECT-GUIDE.zh-CN.md) · [预览与构建](#本地预览与构建)
 
-## 77 秒演示
+## 变电站辅控实录
 
-[![IEC 104 动图预览：点位从 0 变为 1，上级接收端独立核对](docs/demo/preview.gif)](docs/demo/README.md)
+[![PowerCommSCADA 辅控实录：站区鸟瞰、2.5D 楼层与事件回查](docs/demo/auxiliary-cover.zh-CN.webp)](docs/demo/README.md)
 
-[下载完整版与查看章节](docs/demo/README.md)：从导入一个模拟点、发布映射，到独立 IEC 104 接收端收到实时变位，再看辅控站区与楼层、集控接线图与报表。视频为英文字幕，附中文章节说明。
+61 秒真实录屏，来自运行中的辅控测试实例：从站区鸟瞰进入 2.5D 楼层定位设备，再查看分系统状态和模拟事件。[下载完整版 MP4](https://raw.githubusercontent.com/tiredwind2945/PowerCommScada/main/docs/demo/powercommscada-auxiliary-walkthrough.mp4) · [演示章节](docs/demo/README.md)
 
 ## 业务模式
 
