@@ -18,6 +18,14 @@ Watch the actual auxiliary interface move from the station overview into the sec
 
 [Full 61-second recording (MP4)](https://raw.githubusercontent.com/tiredwind2945/PowerCommScada/main/docs/demo/powercommscada-auxiliary-walkthrough.mp4) · [Chapter guide](docs/demo/README.md)
 
+## Standalone acquisition and forwarding demo
+
+Recorded in an isolated IEC 104 loopback test. Map acquisition address **1** to upstream address **101**, publish the configuration, and watch the simulated indication change from **0 to 1** in the live table. An independent upstream receiver confirmed the same change.
+
+![Standalone acquisition and forwarding screen recording showing point mapping, publication, and a live indication change](docs/demo/forward-preview.webp)
+
+[Full walkthrough and receiver evidence](docs/demo/iec104-loopback.md)
+
 ## Operating modes
 
 | Mode | What operators and engineers can do |

@@ -18,6 +18,14 @@
 
 [完整版录屏（61 秒 MP4）](https://raw.githubusercontent.com/tiredwind2945/PowerCommScada/main/docs/demo/powercommscada-auxiliary-walkthrough.mp4) · [演示章节](docs/demo/README.md)
 
+## 独立采集转发实录
+
+录自独立采集转发的 IEC 104 隔离回环环境。把采集点号 **1** 映射到上送点号 **101**，保存生效后，模拟遥信在实时点表里从 **0 变为 1**；独立上级接收端也核对到了同一次变位。
+
+![独立采集转发实录：点位映射、保存生效和实时变位](docs/demo/forward-preview.webp)
+
+[完整版与上级接收证据](docs/demo/iec104-loopback.md)
+
 ## 业务模式
 
 | 业务 | 用户能做什么 |
