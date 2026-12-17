@@ -1,65 +1,84 @@
 # PowerCommSCADA
 
-**中文** · [English](README.en.md)
+**English** · [简体中文](README.zh-CN.md)
 
-**面向电力场景的变电站 SCADA 软件。** 从 IEC 104 / IEC 61850 MMS 采集、点表维护和转发配置，到站区监控、图形组态、告警、历史和授权控制，覆盖工程配置与运行两个阶段。
+**A SCADA platform for power systems, from field data acquisition to operator screens.** Acquire data from field devices, map it to upstream systems, and use the same Web application to configure channels, monitor substations, or build a central-control HMI.
 
-`C++17 / Qt 6` · `React` · `IEC 60870-5-104` · `IEC 61850 MMS` · `MySQL / SQLite`
+**3 operating modes** · **IEC 104 + IEC 61850 MMS acquisition** · **200,000 points verified in an isolated forwarding test**
 
-[界面预览](#界面预览) · [工程亮点](#工程亮点) · [架构 Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [验证记录](#验证记录) · [本地预览与构建](#本地预览与构建)
+Standalone acquisition & forwarding · Substation auxiliary monitoring · Centralized monitoring & control
 
-## 界面预览
+[Operating modes](#operating-modes) · [Protocols](#protocols) · [Capacity](#capacity-and-test-evidence) · [Screenshots](#screenshots) · [Architecture Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Build](#preview-and-build)
 
-| 采集转发 · 实时点表 | 变电站辅控 · 站区总览 |
+## Operating modes
+
+| Mode | What operators and engineers can do |
 | --- | --- |
-| [![科技蓝实时点表：采集通道、点值与数据质量](docs/images/product/forward-realtime.png)](docs/images/product/forward-realtime.png) | [![变电站鸟瞰：设备区域、楼层入口与告警摘要](docs/images/product/auxiliary-birdseye.png)](docs/images/product/auxiliary-birdseye.png) |
-| 通过模拟 IEC 104 装置展示点值、质量与接收时间。 | 评审环境中按站区和楼层定位设备、查看状态。 |
+| **Standalone acquisition & forwarding** | Configure acquisition channels, import and maintain point tables, publish IEC 104 forwarding mappings, and check live values, quality, channel health, and events. Uses local SQLite; includes a bounded SOE journal, not the managed historian or reporting system. |
+| **Substation auxiliary monitoring** | Monitor station areas, floor plans, and auxiliary subsystems. Import point tables and PDF plans, match equipment to points, and review device status, alarms, trends, events, and reports. |
+| **Centralized monitoring & control** | Configure multi-station acquisition, build and publish HMI screens and electrical single-line diagrams, monitor alarms and trends, and run reports. Configured IEC 104 controls and setpoints use an authenticated workflow in the managed modes. |
 
-[楼层平面图](docs/images/product/auxiliary-floor-plan.png) · [分系统总览](docs/images/product/auxiliary-overview.png) · [安全防卫位置视图](docs/images/product/auxiliary-security-monitoring.png)
+The mode is selected at installation. All three reuse the same React acquisition and forwarding configuration pages. Auxiliary and central projects use MySQL and share history, reporting, and authorization services.
 
-## 三种业务，一套 Web
+[![Substation auxiliary monitoring overview with station areas and floor navigation](docs/images/product/auxiliary-birdseye.png)](docs/images/product/auxiliary-birdseye.png)
 
-| 业务 | 典型工作流 | 存储 |
+## Protocols
+
+| Direction | Supported scope |
+| --- | --- |
+| **Acquisition from devices** | IEC 60870-5-104 and IEC 61850 MMS in all three modes. MMS supports report subscriptions and polling. |
+| **Forwarding to upstream systems** | IEC 60870-5-104, including **IEC 61850 MMS → IEC 104**. Standalone forwarding has verified mappings for single- and double-point indications, analog measurements, and integrated totals. Native IEC 61850 forwarding is not implemented. |
+| **Additional outputs** | The managed forwarding API also defines read-only Modbus TCP Server and UDP Sender mappings. The EV8000-style auxiliary inspection link has isolated integration evidence; field interoperability is separate. [Forwarding contract](docs/interfaces/中心转发配置接口.md) · [Auxiliary inspection interface](docs/interfaces/辅控单点巡视接口.md) |
+| **Controls & setpoints** | Configured IEC 104 single commands and short-float setpoints; direct execution and select-before-operate were tested in isolation. In auxiliary and central modes, control originates from the authenticated application; the upstream plaintext IEC 104 interface remains data-only. [Control boundary and validation](docs/forward/acceptance/managed-iec104-control-ingress.md) |
+
+## Capacity and test evidence
+
+| Scope | Point count | What the number means |
+| --- | ---: | --- |
+| Standalone acquisition / forwarding | **200,000 + 200,000 mappings** | An isolated Linux run verified 40 simulated IEC 104 channels × 5,000 points, plus one IEC 104 output. An independent receiver checked all addresses, values and quality after restart and a simulated input-channel disconnect. Separate tests cover multi-channel import and burst backpressure. [Restart](docs/verification/独立转发20万点首值恢复-2026-12-17.md) · [Import](docs/verification/多通道20万点表导入与重导-2026-12-17.md) · [Backpressure](docs/verification/独立转发20万点变化率与背压-2026-12-17.md) |
+| Auxiliary / central project setup | **40,000 / 100,000 rows** | Point-table budgets for the respective quick-setup paths, not sustained runtime throughput. See the separate [100,000-point central IEC 104 experiment](docs/verification/集控十万点统一104出口与告警SOE联合故障验证-2026-11-04.md). |
+| Auxiliary / central historian | **50,000 selected points per project** | One point may have many samples. Isolated MySQL tests cover selection, writing, retention, and report reads; capacity is not a sample-rate or retention-duration guarantee. [Historian tests](docs/verification/辅控集控5万留史点-2026-12-17.md) · [Retention & reports](docs/verification/留史保留和报表联合验证-2026-12-17.md) |
+| IEC 104 command configuration | **2,048 command points / 8,192 forwarding mappings per project** | Configuration tier, not simultaneous commands or field authorization. [Capacity tests](docs/verification/控制点2048档容量-2026-12-17.md) |
+
+These are configuration limits or isolated test results, not field acceptance or a claim of 200,000 updates per second.
+
+## Screenshots
+
+Click a screenshot to open it at full size. Screens are from demonstration, review, or isolated test environments; the UI shown is Chinese.
+
+| Standalone · Live points | Auxiliary · Floor plan | Central · Single-line diagram |
 | --- | --- | --- |
-| **采集转发** | 配置采集通道 → 维护点表 → 配置上送映射 → 查看实时数据和通信异常 | SQLite |
-| **电力辅控** | 导入点表和 PDF 图纸 → 匹配设备并复核位置 → 在站区、楼层与子系统中监控设备和告警 | MySQL |
-| **集控** | 配置采集 → 组态画面和接线图 → 发布 → 查看实时、告警、趋势、SOE 和报表 | MySQL |
+| [![Live point table with channels, values, and data quality](docs/images/product/forward-realtime.png)](docs/images/product/forward-realtime.png) | [![Auxiliary monitoring on a building floor plan](docs/images/product/auxiliary-floor-plan.png)](docs/images/product/auxiliary-floor-plan.png) | [![Central monitoring rendering a 10 kV diagram template](docs/images/product/central-single-line.png)](docs/images/product/central-single-line.png) |
 
-安装时确定业务模式。采集转发、辅控和集控复用同一 React 应用外壳及点表维护组件；独立采集转发不承担 SCADA 业务告警和长期历史存储。
+[Open the full screenshot tour](docs/images/product/GALLERY.md) for shared point maintenance, forwarding configuration, auxiliary subsystems, central alarms and reports.
 
-## 工程亮点
+## Architecture
 
-- **把采集和转发从中心业务中拆开。** Forward 独立采集与转发；SCADA Server 提供工程配置、授权、实时订阅、告警和留史。纳管通信采用双向 TLS，站端协议与运行编排复用 PowerCommFramework。
-- **区分草稿、发布版本与节点实际运行版本。** 浏览器不直接访问设备或数据库。发布运行包按节点分配，运行状态需节点确认；点值保留来源、时标和品质，浏览器先读快照，再订阅增量。
-- **把协议回执和设备反馈分开。** 中心的认证入口支持已配置目标的 IEC 104 遥控与遥调，在隔离环境验证了预置后执行和直控。直控省去协议预置，仍保留授权、独立审批和独立反馈；结果不明时按原命令核查，不自动重发。**辅控、集控的上级明文 IEC 104 仍只用于收数，不接收控制命令。**
+Forward runs field acquisition and upstream forwarding separately from the SCADA Server. Managed deployments use mutual TLS between Forward and SCADA Server. The server owns engineering revisions, authorization and history; React uses HTTP and WebSocket rather than connecting to devices or databases. Published configuration is not treated as active until the target node confirms it.
 
 ```mermaid
 flowchart LR
-    Devices["设备 / IED"] -->|"IEC 104 / IEC 61850 MMS"| Forward["Forward：采集与转发"]
-    Forward -->|"IEC 104 数据"| Master["上级系统"]
-    Forward -->|"双向 TLS：点值与 SOE"| Center["SCADA Server"]
-    Center -->|"双向 TLS：发布配置 / 已授权命令"| Forward
-    Center <-->|"HTTP / WebSocket"| Web["React：三个业务工作区"]
-    Center --- MySQL[("纳管业务：MySQL")]
+    Devices["Field devices / IEDs"] -->|"IEC 104 or IEC 61850 MMS"| Forward["Forward"]
+    Forward -->|"IEC 104"| Upstream["Upstream SCADA"]
+    Forward <-->|"mTLS: configuration, telemetry, SOE"| Server["SCADA Server"]
+    Server <-->|"HTTP / WebSocket"| Web["Shared React Web UI"]
+    Server --- SQL[("MySQL · managed")]
+    Forward --- Local[("SQLite · standalone")]
 ```
 
-[架构视图](docs/architecture/架构视图.md) · [模块文档](docs/README.md) · [控制闭环与边界](docs/forward/acceptance/managed-iec104-control-ingress.md)
+**Stack:** C++17, Qt 6, PowerCommFramework, React, MySQL and SQLite.
+[Architecture Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Verification index](docs/verification/README.md) · [Test entry points](tests/README.md)
 
-## 验证记录
+## Preview and build
 
-- **20 万点重启专项。** 在单台 Linux 主机、模拟 IEC 104 来源和独立 MySQL 环境中，逐点核对接收端实际收到的 20 万个地址及其值和品质。专项分别记录采齐输入、出口模型就绪、对端收齐三个时刻，也保留失败轮次及优化对照。这里的点数是该夹具的试验规模，不是现场容量承诺。[试验条件与原始证据](docs/verification/20万点IEC104重启与高密度月报-2026-12-02.md)
-- **协议、发布和 UI 回归。** 仓库包含 IEC 104 / MMS 接入、发布与回退、授权控制、独立设备反馈和共享页面的测试与专项记录。现场验收、长稳和交付资格单独确认。[验收索引](docs/verification/README.md) · [测试入口](tests/README.md)
-
-## 本地预览与构建
-
-只想浏览界面，可启动独立开发预览。它不代表现场设备连接或控制授权：
+To browse the interface, start the standalone development preview. It does not grant device access or control permissions:
 
 ```sh
 npm --prefix web ci
 npm --prefix web run dev:preview
 ```
 
-原生构建需要 CMake 3.22+、C++17、Qt 6.10+、ZLIB、OpenSSL 3.x Crypto 和匹配的 PowerCommFramework。Web 依赖要求 Node.js 20.19+（20.x）或 22.12+。
+The native build requires CMake 3.22+, C++17, Qt 6.10+, ZLIB, OpenSSL 3.x Crypto, and a matching PowerCommFramework revision. The Web build uses Node.js 20.19+ (20.x) or 22.12+.
 
 ```sh
 cmake --preset linux
@@ -67,10 +86,10 @@ cmake --build --preset linux
 ctest --preset linux
 ```
 
-Framework 源码默认从同级目录查找，也可指定 `POWERCOMMFRAMEWORK_SOURCE_DIR`。本机原生 IEC 104 控制构建可设 `POWERCOMMSCADA_REQUIRE_NATIVE_104_BRIDGE=ON` 检查 SDK 接口；开发构建依赖和正式发布锁是不同的验收范围。[依赖锁](packaging/dependencies/README.md) · [安装与维护](packaging/product/ONE-CLICK.md)
+By default, the build looks for the Framework source in a sibling directory. Set `POWERCOMMFRAMEWORK_SOURCE_DIR` to override it. For native IEC 104 control, `POWERCOMMSCADA_REQUIRE_NATIVE_104_BRIDGE=ON` checks that the SDK exposes the required interfaces. Development build dependencies and the formal delivery lock have separate acceptance criteria. [Dependencies](packaging/dependencies/README.md) · [Installation and maintenance](packaging/product/ONE-CLICK.md)
 
-> 统一安装器适用于新实例，会清空指定实例目录。已有实例请按运维文档执行备份和原地更新。
+> The installer is for fresh instances and clears the specified instance directory. For existing instances, follow the backup and in-place update instructions.
 
 ---
 
-**作品集方向：工业软件、SCADA、边缘采集与实时数据系统。** [GitHub 主页](https://github.com/tiredwind2945)
+**Portfolio focus: industrial software, SCADA, edge acquisition, and real-time data systems.** [GitHub profile](https://github.com/tiredwind2945)
