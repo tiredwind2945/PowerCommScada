@@ -12,9 +12,11 @@ Standalone acquisition & forwarding · Substation auxiliary monitoring · Centra
 
 ## Substation auxiliary monitoring demo
 
-[![PowerCommSCADA recorded walkthrough: station overview, floor plans, and event history](docs/demo/auxiliary-cover.en.webp)](docs/demo/README.md)
+Watch the actual auxiliary interface move from the station overview into the second-floor 2.5D view and environmental monitoring. The preview loops below.
 
-A 61-second recording from the running auxiliary test instance: explore the station overview, find equipment on a 2.5D floor plan, and review simulated events. [Download the walkthrough (MP4)](https://raw.githubusercontent.com/tiredwind2945/PowerCommScada/main/docs/demo/powercommscada-auxiliary-walkthrough.mp4) · [Chapter guide](docs/demo/README.md)
+![Live auxiliary walkthrough preview: station overview, second-floor 2.5D view, environmental monitoring](docs/demo/auxiliary-preview.webp)
+
+[Full 61-second recording (MP4)](https://raw.githubusercontent.com/tiredwind2945/PowerCommScada/main/docs/demo/powercommscada-auxiliary-walkthrough.mp4) · [Chapter guide](docs/demo/README.md)
 
 ## Operating modes
 

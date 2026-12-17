@@ -12,9 +12,11 @@
 
 ## 变电站辅控实录
 
-[![PowerCommSCADA 辅控实录：站区鸟瞰、2.5D 楼层与事件回查](docs/demo/auxiliary-cover.zh-CN.webp)](docs/demo/README.md)
+从站区鸟瞰点进二层 2.5D 楼层，再打开环境监控。下方是辅控测试实例的真实录屏片段，会直接循环播放。
 
-61 秒真实录屏，来自运行中的辅控测试实例：从站区鸟瞰进入 2.5D 楼层定位设备，再查看分系统状态和模拟事件。[下载完整版 MP4](https://raw.githubusercontent.com/tiredwind2945/PowerCommScada/main/docs/demo/powercommscada-auxiliary-walkthrough.mp4) · [演示章节](docs/demo/README.md)
+![辅控实录动态预览：站区鸟瞰、二层 2.5D 楼层、环境监控](docs/demo/auxiliary-preview.webp)
+
+[完整版录屏（61 秒 MP4）](https://raw.githubusercontent.com/tiredwind2945/PowerCommScada/main/docs/demo/powercommscada-auxiliary-walkthrough.mp4) · [演示章节](docs/demo/README.md)
 
 ## 业务模式
 
