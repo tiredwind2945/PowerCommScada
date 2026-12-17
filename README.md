@@ -26,6 +26,14 @@ Recorded in an isolated IEC 104 loopback test. Map acquisition address **1** to 
 
 [Full walkthrough and receiver evidence](docs/demo/iec104-loopback.md)
 
+## Centralized monitoring and control demo
+
+Open a 10 kV single-line diagram in the graphical editor, bind the **101 QF** circuit-breaker symbol to a status point, and watch it change from **open to closed** in the runtime view.
+
+![Centralized monitoring screen recording: single-line editor, breaker binding, and simulated open-to-closed indication](docs/demo/central-preview.webp)
+
+Recorded using the actual web interface with isolated test services and simulated data. No field commands were issued. [Screen configuration guide](docs/modules/集控组态与报表.md)
+
 ## Operating modes
 
 | Mode | What operators and engineers can do |
