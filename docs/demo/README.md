@@ -1,6 +1,6 @@
 # PowerCommSCADA in 77 seconds
 
-[▶ Open the video](powercommscada-demo.mp4) · [Download MP4](https://raw.githubusercontent.com/tiredwind2945/PowerCommScada/main/docs/demo/powercommscada-demo.mp4) · [English project README](../../README.md) · [中文项目首页](../../README.zh-CN.md)
+[Video file on GitHub](powercommscada-demo.mp4) · [Download 77-second MP4](https://raw.githubusercontent.com/tiredwind2945/PowerCommScada/main/docs/demo/powercommscada-demo.mp4) · [English project README](../../README.md) · [中文项目首页](../../README.zh-CN.md)
 
 A silent, captioned walkthrough. The first part records the real Web UI, local services, and independent IEC 104 receiver in an isolated loopback run. The auxiliary and central sections are separate product screen examples, not the same live project. No field devices or control commands were used.
 

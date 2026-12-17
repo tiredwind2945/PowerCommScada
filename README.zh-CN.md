@@ -12,9 +12,9 @@
 
 ## 77 秒演示
 
-[![观看 PowerCommSCADA 演示](docs/demo/cover.webp)](docs/demo/powercommscada-demo.mp4)
+[![IEC 104 动图预览：点位从 0 变为 1，上级接收端独立核对](docs/demo/preview.gif)](docs/demo/README.md)
 
-[观看或下载演示](docs/demo/README.md)：从导入一个模拟点、发布映射，到独立 IEC 104 接收端收到实时变位，再看辅控站区与楼层、集控接线图与报表。视频为英文字幕，附中文章节说明。
+[下载完整版与查看章节](docs/demo/README.md)：从导入一个模拟点、发布映射，到独立 IEC 104 接收端收到实时变位，再看辅控站区与楼层、集控接线图与报表。视频为英文字幕，附中文章节说明。
 
 ## 业务模式
 

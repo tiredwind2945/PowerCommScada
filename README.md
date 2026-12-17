@@ -12,9 +12,9 @@ Standalone acquisition & forwarding · Substation auxiliary monitoring · Centra
 
 ## 77-second demo
 
-[![Play the PowerCommSCADA demo](docs/demo/cover.webp)](docs/demo/powercommscada-demo.mp4)
+[![Live IEC 104 preview: an indication changes from 0 to 1 and is verified by the receiver](docs/demo/preview.gif)](docs/demo/README.md)
 
-[Watch or download the demo](docs/demo/README.md): import one simulated point, publish its mapping, and verify the live change at an independent IEC 104 receiver. Then see the auxiliary station/floor views and the central HMI/reporting screens. English captions, no audio.
+[Full video and chapter guide](docs/demo/README.md): import one simulated point, publish its mapping, and verify the live change at an independent IEC 104 receiver. Then see the auxiliary station/floor views and the central HMI/reporting screens. English captions, no audio.
 
 ## Operating modes
 
