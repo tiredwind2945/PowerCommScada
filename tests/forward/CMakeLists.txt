@@ -196,6 +196,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_EXECUTABLE)
             $<TARGET_FILE:powercommscada-server> $<TARGET_FILE:powercommforwarder>
             $<TARGET_FILE:powercommforwarder_iec61850_fixture>)
     set_tests_properties(powercommforwarder_local_mms_http PROPERTIES TIMEOUT 75)
+    add_test(NAME powercommforwarder_local_first_values
+        COMMAND ${CMAKE_COMMAND} -E env
+            FORWARD_LOCAL_PLATFORM=$<TARGET_FILE:powercommscada-server>
+            FORWARD_LOCAL_FORWARD=$<TARGET_FILE:powercommforwarder>
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/local_forward_first_values.py
+            --points 1200 --per-channel 300 --deadline 45)
+    set_tests_properties(powercommforwarder_local_first_values PROPERTIES
+        TIMEOUT 120 LABELS "iec104;configuration;loopback")
     add_test(NAME powercommforwarder_local_control_capacity
         COMMAND ${CMAKE_COMMAND} -E env
             FORWARD_LOCAL_PLATFORM=$<TARGET_FILE:powercommscada-server>

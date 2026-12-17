@@ -251,7 +251,7 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
             && state() == "stopped") {
             m_activationOwner.reset();
             m_appliedControlGeneration=0;
-            // Local channels must not wait for another device's interrogation.
+            // Local channels share a bounded window, not a single GI slot.
             auto next = std::make_unique<ForwardRuntimeHost>(false); const auto loaded = next->load(m_candidate->model);
             if (loaded) {
                 auto *current = next.get();

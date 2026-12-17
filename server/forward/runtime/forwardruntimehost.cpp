@@ -26,10 +26,12 @@ using namespace PowerComm::App;
 
 ForwardRuntimeHost::ForwardRuntimeHost(bool serializeAutomaticGi)
 {
-    if (serializeAutomaticGi) m_runtime.channelManager()->setAutomaticGiAdmission([this] {
+    // Keep standalone sources independent of a single stalled peer, but
+    // do not admit 40 simultaneous initial snapshots into the input queue.
+    m_runtime.channelManager()->setAutomaticGiAdmission([this] {
         return m_runtime.inputDeliveryStatistics().pendingEvents == 0
             && m_runtime.pointStore()->pendingDeliveryCount() == 0;
-    });
+    }, serializeAutomaticGi ? 1 : 4);
 }
 
 namespace {
