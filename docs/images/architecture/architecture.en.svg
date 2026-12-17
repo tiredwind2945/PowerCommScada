@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="655" viewBox="0 0 1120 655" role="img" aria-labelledby="title desc" lang="en"><title id="title">System architecture</title><desc id="desc">Shared React Web uses either a standalone local Web service with SQLite or managed SCADA Server with MySQL. Both use the same Forward runtime and PowerCommFramework library.</desc><defs><marker id="blue" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#79c8ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="purple" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#b9a5ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="mint" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#6ce2c3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><g font-family="Inter, Noto Sans CJK SC, Noto Sans, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="1119" height="654" rx="23" fill="#0b1427" stroke="#334968"/>
+<text x="40" y="37" fill="#79c8ff" font-size="13" font-weight="700" text-anchor="start">POWERCOMMSCADA  /  01</text>
+<text x="40" y="76" fill="#f2f7ff" font-size="34" font-weight="700" text-anchor="start">System architecture</text>
+<text x="41" y="103" fill="#b1c2d9" font-size="16" font-weight="400" text-anchor="start">Three operating modes share one Web application and one Forward runtime.</text>
+<rect x="40" y="128" width="1040" height="93" rx="13" fill="#101d34" stroke="#79c8ff"/>
+<text x="64" y="160" fill="#f2f7ff" font-size="23" font-weight="700" text-anchor="start">Shared React Web</text>
+<text x="64" y="188" fill="#b1c2d9" font-size="15" font-weight="400" text-anchor="start">Same configuration pages and point maintenance</text>
+<rect x="548" y="166" width="154" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="625.0" y="186" fill="#79c8ff" font-size="13" font-weight="650" text-anchor="middle">Standalone</text>
+<rect x="709" y="166" width="157" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="787.5" y="186" fill="#b9a5ff" font-size="13" font-weight="650" text-anchor="middle">Auxiliary</text>
+<rect x="873" y="166" width="181" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="963.5" y="186" fill="#b9a5ff" font-size="13" font-weight="650" text-anchor="middle">Central control</text>
+<path d="M 560 221 V 251 H 284 V 272" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#blue)"/>
+<path d="M 560 251 H 836 V 272" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#purple)"/>
+<rect x="40" y="275" width="490" height="167" rx="13" fill="#101d34" stroke="#79c8ff"/>
+<rect x="590" y="275" width="490" height="167" rx="13" fill="#101d34" stroke="#b9a5ff"/>
+<text x="64" y="302" fill="#79c8ff" font-size="12" font-weight="700" text-anchor="start">STANDALONE MODE</text>
+<text x="614" y="302" fill="#b9a5ff" font-size="12" font-weight="700" text-anchor="start">MANAGED MODES</text>
+<text x="64" y="335" fill="#f2f7ff" font-size="24" font-weight="700" text-anchor="start">Local Web service</text>
+<text x="614" y="335" fill="#f2f7ff" font-size="24" font-weight="700" text-anchor="start">SCADA Server</text>
+<text x="64" y="363" fill="#b1c2d9" font-size="16" font-weight="400" text-anchor="start">Channel setup · Point mapping · Diagnostics</text>
+<text x="614" y="363" fill="#b1c2d9" font-size="16" font-weight="400" text-anchor="start">Project revisions · Authorization · Control</text>
+<text x="614" y="388" fill="#b1c2d9" font-size="16" font-weight="400" text-anchor="start">Live data · Alarms · History · Reports</text>
+<rect x="64" y="398" width="214" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="171.0" y="418" fill="#79c8ff" font-size="13" font-weight="650" text-anchor="middle">SQLite · local configuration</text>
+<rect x="614" y="398" width="214" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="721.0" y="418" fill="#b9a5ff" font-size="13" font-weight="650" text-anchor="middle">MySQL · managed projects</text>
+<path d="M 285 443 V 487" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#blue)"/>
+<path d="M 835 443 V 487" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#purple)"/>
+<text x="300" y="471" fill="#79c8ff" font-size="14" font-weight="650" text-anchor="start">Local runtime API</text>
+<text x="850" y="471" fill="#b9a5ff" font-size="14" font-weight="650" text-anchor="start">Managed node interface</text>
+<rect x="40" y="491" width="1040" height="114" rx="13" fill="#101d34" stroke="#6ce2c3"/>
+<text x="64" y="526" fill="#f2f7ff" font-size="24" font-weight="700" text-anchor="start">Forward runtime</text>
+<text x="64" y="552" fill="#b1c2d9" font-size="17" font-weight="400" text-anchor="start">Device acquisition → point mapping → upstream forwarding</text>
+<text x="64" y="580" fill="#b1c2d9" font-size="14" font-weight="400" text-anchor="start">Also owns active runtime state and local queues.</text>
+<rect x="801" y="522" width="253" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="927.5" y="542" fill="#6ce2c3" font-size="13" font-weight="650" text-anchor="middle">PowerCommFramework</text>
+<text x="928" y="575" fill="#b1c2d9" font-size="14" font-weight="450" text-anchor="middle">Protocol &amp; runtime library</text>
+<text x="40" y="632" fill="#b1c2d9" font-size="15" font-weight="400" text-anchor="start">A mode is selected at installation. The browser does not connect directly to devices or databases.</text>
+</g></svg>

@@ -8,7 +8,7 @@
 
 独立采集转发 · 变电站辅控 · 集中监控与控制
 
-[业务模式](#业务模式) · [协议支持](#协议支持) · [点位规模](#点位规模与验证) · [界面展示](#界面展示) · [架构 Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [项目导览](docs/PROJECT-GUIDE.zh-CN.md) · [预览与构建](#本地预览与构建)
+[业务模式](#业务模式) · [协议支持](#协议支持) · [点位规模](#点位规模与验证) · [界面展示](#界面展示) · [系统架构](#系统架构) · [架构 Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [项目导览](docs/PROJECT-GUIDE.zh-CN.md) · [预览与构建](#本地预览与构建)
 
 ## 业务模式
 
@@ -64,15 +64,13 @@
 
 Forward 独立负责采集和上送；纳管模式下，Forward 与 SCADA Server 通过双向 TLS 连接。SCADA Server 管理工程版本、授权与留史，React 通过 HTTP 和 WebSocket 访问服务，不直连设备或数据库。配置发布后，仍需目标节点确认实际生效。
 
-```mermaid
-flowchart LR
-    Devices["现场设备 / IED"] -->|"IEC 104 或 IEC 61850 MMS"| Forward["Forward"]
-    Forward -->|"IEC 104"| Upstream["上级 SCADA"]
-    Forward <-->|"mTLS：配置、点值、SOE"| Server["SCADA Server"]
-    Server <-->|"HTTP / WebSocket"| Web["统一 React Web 界面"]
-    Server --- SQL[("MySQL · 纳管")]
-    Forward --- Local[("SQLite · 独立")]
-```
+[![系统架构：共享 React Web、独立和纳管服务、Forward 节点](docs/images/architecture/architecture.zh-CN.webp)](docs/images/architecture/architecture.zh-CN.svg)
+
+### 网络链路与通信边界
+
+独立模式用 Unix 套接字做本机进程间通信；纳管模式由 Forward 主动向中心建立双向 TLS。浏览器通过 HTTP 和 WebSocket 访问，启用 Web TLS 时对应 HTTPS 和 WSS。纳管模式的上级明文 IEC 104 只上送数据，不接受下令。
+
+[![网络链路：独立模式的 Unix 套接字、纳管双向 TLS 与现场数据方向](docs/images/architecture/network.zh-CN.webp)](docs/images/architecture/network.zh-CN.svg)
 
 **技术栈：** C++17、Qt 6、PowerCommFramework、React、MySQL、SQLite。
 [架构 Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [验证索引](docs/verification/README.md) · [测试入口](tests/README.md)

@@ -8,7 +8,7 @@
 
 Standalone acquisition & forwarding · Substation auxiliary monitoring · Centralized monitoring & control
 
-[Operating modes](#operating-modes) · [Protocols](#protocols) · [Capacity](#capacity-and-test-evidence) · [Screenshots](#screenshots) · [Architecture Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Project guide](docs/PROJECT-GUIDE.md) · [Build](#preview-and-build)
+[Operating modes](#operating-modes) · [Protocols](#protocols) · [Capacity](#capacity-and-test-evidence) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Architecture Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Project guide](docs/PROJECT-GUIDE.md) · [Build](#preview-and-build)
 
 ## Operating modes
 
@@ -64,15 +64,13 @@ Click a screenshot to open it at full size. Screens are from demonstration, revi
 
 Forward runs field acquisition and upstream forwarding separately from the SCADA Server. Managed deployments use mutual TLS between Forward and SCADA Server. The server owns engineering revisions, authorization and history; React uses HTTP and WebSocket rather than connecting to devices or databases. Published configuration is not treated as active until the target node confirms it.
 
-```mermaid
-flowchart LR
-    Devices["Field devices / IEDs"] -->|"IEC 104 or IEC 61850 MMS"| Forward["Forward"]
-    Forward -->|"IEC 104"| Upstream["Upstream SCADA"]
-    Forward <-->|"mTLS: configuration, telemetry, SOE"| Server["SCADA Server"]
-    Server <-->|"HTTP / WebSocket"| Web["Shared React Web UI"]
-    Server --- SQL[("MySQL · managed")]
-    Forward --- Local[("SQLite · standalone")]
-```
+[![System architecture: shared React Web, local and managed services, and the Forward runtime](docs/images/architecture/architecture.en.webp)](docs/images/architecture/architecture.en.svg)
+
+### Network and communication paths
+
+Standalone uses local Unix-socket IPC. In managed modes, Forward initiates a mutually authenticated TLS session to the center. Browsers use HTTP and WebSocket; TLS-enabled Web deployments use HTTPS and WSS. The upstream plaintext IEC 104 interface in managed modes is data-only.
+
+[![Network links: standalone Unix socket, managed mutual TLS, and field protocol data paths](docs/images/architecture/network.en.webp)](docs/images/architecture/network.en.svg)
 
 **Stack:** C++17, Qt 6, PowerCommFramework, React, MySQL and SQLite.
 [Architecture Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Verification index](docs/verification/README.md) · [Test entry points](tests/README.md)

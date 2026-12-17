@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="655" viewBox="0 0 1120 655" role="img" aria-labelledby="title desc" lang="zh-CN"><title id="title">系统架构</title><desc id="desc">共享 React Web 通过独立模式的本机服务和 SQLite，或纳管模式的 SCADA Server 和 MySQL 运行。两者复用同一 Forward 运行实现和协议库。</desc><defs><marker id="blue" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#79c8ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="purple" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#b9a5ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="mint" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#6ce2c3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><g font-family="Inter, Noto Sans CJK SC, Noto Sans, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="1119" height="654" rx="23" fill="#0b1427" stroke="#334968"/>
+<text x="40" y="37" fill="#79c8ff" font-size="13" font-weight="700" text-anchor="start">POWERCOMMSCADA  /  01</text>
+<text x="40" y="76" fill="#f2f7ff" font-size="34" font-weight="700" text-anchor="start">系统架构</text>
+<text x="41" y="103" fill="#b1c2d9" font-size="16" font-weight="400" text-anchor="start">三种业务共用一套 Web 应用和一套 Forward 运行实现。</text>
+<rect x="40" y="128" width="1040" height="93" rx="13" fill="#101d34" stroke="#79c8ff"/>
+<text x="64" y="160" fill="#f2f7ff" font-size="23" font-weight="700" text-anchor="start">共享 React Web</text>
+<text x="64" y="188" fill="#b1c2d9" font-size="15" font-weight="400" text-anchor="start">统一配置页面和点位维护</text>
+<rect x="548" y="166" width="154" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="625.0" y="186" fill="#79c8ff" font-size="13" font-weight="650" text-anchor="middle">独立采集转发</text>
+<rect x="709" y="166" width="157" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="787.5" y="186" fill="#b9a5ff" font-size="13" font-weight="650" text-anchor="middle">变电站辅控</text>
+<rect x="873" y="166" width="181" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="963.5" y="186" fill="#b9a5ff" font-size="13" font-weight="650" text-anchor="middle">集控</text>
+<path d="M 560 221 V 251 H 284 V 272" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#blue)"/>
+<path d="M 560 251 H 836 V 272" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#purple)"/>
+<rect x="40" y="275" width="490" height="167" rx="13" fill="#101d34" stroke="#79c8ff"/>
+<rect x="590" y="275" width="490" height="167" rx="13" fill="#101d34" stroke="#b9a5ff"/>
+<text x="64" y="302" fill="#79c8ff" font-size="12" font-weight="700" text-anchor="start">独立业务</text>
+<text x="614" y="302" fill="#b9a5ff" font-size="12" font-weight="700" text-anchor="start">纳管业务 · 辅控与集控</text>
+<text x="64" y="335" fill="#f2f7ff" font-size="24" font-weight="700" text-anchor="start">本机 Web 服务</text>
+<text x="614" y="335" fill="#f2f7ff" font-size="24" font-weight="700" text-anchor="start">SCADA Server</text>
+<text x="64" y="363" fill="#b1c2d9" font-size="16" font-weight="400" text-anchor="start">通道配置 · 点位映射 · 运行诊断</text>
+<text x="614" y="363" fill="#b1c2d9" font-size="16" font-weight="400" text-anchor="start">工程修订 · 授权 · 控制</text>
+<text x="614" y="388" fill="#b1c2d9" font-size="16" font-weight="400" text-anchor="start">实时数据 · 告警 · 留史 · 报表</text>
+<rect x="64" y="398" width="214" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="171.0" y="418" fill="#79c8ff" font-size="13" font-weight="650" text-anchor="middle">SQLite · 本机配置</text>
+<rect x="614" y="398" width="214" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="721.0" y="418" fill="#b9a5ff" font-size="13" font-weight="650" text-anchor="middle">MySQL · 纳管工程</text>
+<path d="M 285 443 V 487" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#blue)"/>
+<path d="M 835 443 V 487" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#purple)"/>
+<text x="300" y="471" fill="#79c8ff" font-size="14" font-weight="650" text-anchor="start">本机运行接口</text>
+<text x="850" y="471" fill="#b9a5ff" font-size="14" font-weight="650" text-anchor="start">纳管节点接口</text>
+<rect x="40" y="491" width="1040" height="114" rx="13" fill="#101d34" stroke="#6ce2c3"/>
+<text x="64" y="526" fill="#f2f7ff" font-size="24" font-weight="700" text-anchor="start">Forward 运行节点</text>
+<text x="64" y="552" fill="#b1c2d9" font-size="17" font-weight="400" text-anchor="start">设备采集 → 点位映射 → 上级转发</text>
+<text x="64" y="580" fill="#b1c2d9" font-size="14" font-weight="400" text-anchor="start">负责实际运行状态和本机队列。</text>
+<rect x="801" y="522" width="253" height="29" rx="14" fill="#1b2b46" stroke="#334968"/>
+<text x="927.5" y="542" fill="#6ce2c3" font-size="13" font-weight="650" text-anchor="middle">PowerCommFramework</text>
+<text x="928" y="575" fill="#b1c2d9" font-size="14" font-weight="450" text-anchor="middle">协议与运行编排库</text>
+<text x="40" y="632" fill="#b1c2d9" font-size="15" font-weight="400" text-anchor="start">安装时选定业务模式。浏览器不直连现场设备或数据库。</text>
+</g></svg>
