@@ -87,15 +87,21 @@ export function createDataClient(context = {}, fetcher = globalThis.fetch) {
       const query = new URLSearchParams({projectId: context.projectId, points: JSON.stringify(references)});
       return validatePointSet(await request(`/api/v1/realtime/points/set?${queryString(query)}`, {signal}), context.projectId, references, activeRevisionId, points);
     },
-    async history(pointId, source, range, after, signal, limit = 100) {
+    async history(pointId, source, range, after, signal, limit = 100, newestFirst = false) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ScadaApiError(400, '历史单页预算须为1至100条。');
-      const fields = {projectId: context.projectId, pointId, ...rangeFields(range), limit: String(limit)};
+      const fields = {projectId: context.projectId, ...rangeFields(range), limit: String(limit),
+        ...(pointId ? {pointId} : {}), ...(newestFirst && source === 'events' ? {order:'desc'} : {})};
       if (after) for (const key of ['seconds', 'nanos', 'nodeId', 'instanceId', 'streamId', 'sessionEpoch', 'sourceKind', 'executionId', 'sequence']) if (key in after) fields[`after${key[0].toUpperCase()}${key.slice(1)}`] = String(after[key]);
       const body = await request(`/api/v1/history/${source === 'events' ? 'events' : 'points'}?${queryString(new URLSearchParams(fields))}`, {signal});
       checkRange(body, range);
       if (body.pointId !== pointId || !Array.isArray(body.samples) || body.samples.length > limit || typeof body.truncated !== 'boolean') fail('历史记录范围不匹配。');
       const samples = source === 'events' ? body.samples.map(sample => ({...sample, point: sample.event, sequence: sample.event?.sequence, configRevision: sample.event?.effectiveConfigRevision, inputSource: 'events'})) : body.samples.map(sample => {if (!validSample(sample, pointId) || sample.sourceKind !== 'calculated' && (!validId(sample.instanceId) || !validUnsigned(sample.sessionEpoch))) fail('历史记录类型或来源无效。');return normalizeHistorySample(sample);});
-      if (source === 'events' && samples.some(sample => !validSample(sample, pointId) || (sample.projectId !== context.projectId || sample.event.eventKind !== 'pointTransition' || !validId(sample.event.eventId)) )) fail('历史记录类型或来源无效。');
+      if (source === 'events' && (body.retainedFrom != null && !validTime(body.retainedFrom) || samples.some(sample => !validId(sample.event?.pointId) || !validSample(sample, pointId || sample.event.pointId)
+          || sample.pointName !== undefined && !text(sample.pointName,200)
+          || sample.pointUnit !== undefined && !text(sample.pointUnit,32)
+          || sample.pointStateSemantics !== undefined && (sample.pointStateSemantics?.origin !== 'manual'
+            || !validPointStateSemantics(sample.pointStateSemantics,{singlePoint:'single_point',doublePoint:'double_point',enumeration:'enumeration'}[sample.event.value.kind]))
+          || (sample.projectId !== context.projectId || sample.event.eventKind !== 'pointTransition' || !validId(sample.event.eventId) || sample.centerIngestedAt != null && !validTime(sample.centerIngestedAt)) ))) fail('历史记录类型或来源无效。');
       const next = body.nextAfter ?? null;
       if (!body.truncated && next !== null || body.truncated && !samples.length || next && (!validTime(next) || !validUnsigned(next.sequence) || (next.sourceKind === 'calculated' ? source === 'events' || !validId(next.executionId) : !validId(next.nodeId) || !validId(next.streamId) || source !== 'events' && (!validId(next.instanceId) || !validUnsigned(next.sessionEpoch))))) fail('历史分页游标无效。');
       if (samples.some(sample => instant(sample.point.receivedTime) < instant(range.from) || instant(sample.point.receivedTime) >= instant(range.through)) || next && (instant(next) < instant(range.from) || instant(next) >= instant(range.through) || after && JSON.stringify(next) === JSON.stringify(after))) fail('历史记录或游标超出时间范围。');

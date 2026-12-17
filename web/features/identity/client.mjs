@@ -1,5 +1,5 @@
 import {validateArchivedAudit} from './archived-audit.mjs';
-import {auditCategoryNames,auditLevelNames} from './audit-categories.mjs';
+import {auditCategoryNames,validAuditLevelFilter} from './audit-categories.mjs';
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId, validVersion, validUnsigned, validText, validatePassword, validatePage, validateMutation, entityPayload, recordId, collectionKey} from './model.mjs';
 const operations = {users: ['createUser', 'updateUser', 'user'], roles: ['createRole', 'updateRole', 'role'], bindings: ['createBinding', 'updateBinding', 'binding'], systems: ['createSystem', 'updateSystem', 'system']};
@@ -22,7 +22,7 @@ export function createIdentityClient(context, fetcher = globalThis.fetch) {
       if (['sessions', 'access'].includes(section) && !validId(filters.userId) || filters.userId && !validId(filters.userId)) throw new ScadaApiError(400, '账号范围无效。');
       if (section === 'users' && (filters.search !== undefined && !validText(filters.search, 128) || filters.userStatus && !['all', 'enabled', 'disabled', 'unassigned'].includes(filters.userStatus))) throw new ScadaApiError(400, '账号查询条件无效。');
       if (section === 'memberCandidate' && (!validText(filters.username, 128) || !filters.username.trim() || after)) throw new ScadaApiError(400, '请填写精确用户名；候选查询不支持分页。');
-      if(section==='audit'&&(filters.category!==undefined&&!Object.hasOwn(auditCategoryNames,filters.category)||filters.level!==undefined&&!Object.hasOwn(auditLevelNames,filters.level)))throw new ScadaApiError(400,'日志分类或等级无效。');
+      if(section==='audit'&&(filters.category!==undefined&&!Object.hasOwn(auditCategoryNames,filters.category)||filters.level!==undefined&&!validAuditLevelFilter(filters.level)))throw new ScadaApiError(400,'日志分类或等级无效。');
       if (section === 'audit' && filters.auditScope !== undefined && !['project', 'instance'].includes(filters.auditScope)) throw new ScadaApiError(400, '日志范围无效。');
       if (section === 'audit' && filters.order !== undefined && !['asc', 'desc'].includes(filters.order)) throw new ScadaApiError(400, '审计排序参数无效。');
       const query = new URLSearchParams({schemaVersion: '1', projectId: context.projectId, section, ...(section === 'memberCandidate' ? {} : {limit: String(limit), ...(after ? {after} : {})}), ...filters});

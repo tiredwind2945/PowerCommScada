@@ -204,6 +204,30 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_EXECUTABLE)
             --points 1200 --per-channel 300 --deadline 45)
     set_tests_properties(powercommforwarder_local_first_values PROPERTIES
         TIMEOUT 120 LABELS "iec104;configuration;loopback")
+    add_test(NAME powercommforwarder_local_soe_recovery
+        COMMAND ${CMAKE_COMMAND} -E env
+            FORWARD_LOCAL_PLATFORM=$<TARGET_FILE:powercommscada-server>
+            FORWARD_LOCAL_FORWARD=$<TARGET_FILE:powercommforwarder>
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/local_forward_soe_recovery.py
+            --per-source 1800 --require-gaps)
+    set_tests_properties(powercommforwarder_local_soe_recovery PROPERTIES
+        TIMEOUT 110 LABELS "iec104;soe;loopback")
+    add_test(NAME powercommforwarder_local_soe_mixed
+        COMMAND ${CMAKE_COMMAND} -E env
+            FORWARD_LOCAL_PLATFORM=$<TARGET_FILE:powercommscada-server>
+            FORWARD_LOCAL_FORWARD=$<TARGET_FILE:powercommforwarder>
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/local_forward_soe_recovery.py
+            --per-source 1800 --require-gaps --mixed)
+    set_tests_properties(powercommforwarder_local_soe_mixed PROPERTIES
+        TIMEOUT 110 LABELS "iec104;soe;loopback")
+    add_test(NAME powercommforwarder_local_soe_disk_restart
+        COMMAND ${CMAKE_COMMAND} -E env
+            FORWARD_LOCAL_PLATFORM=$<TARGET_FILE:powercommscada-server>
+            FORWARD_LOCAL_FORWARD=$<TARGET_FILE:powercommforwarder>
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/local_forward_soe_recovery.py
+            --per-source 1800 --require-gaps --mixed --restart)
+    set_tests_properties(powercommforwarder_local_soe_disk_restart PROPERTIES
+        TIMEOUT 160 LABELS "iec104;soe;loopback;recovery")
     add_test(NAME powercommforwarder_local_control_capacity
         COMMAND ${CMAKE_COMMAND} -E env
             FORWARD_LOCAL_PLATFORM=$<TARGET_FILE:powercommscada-server>

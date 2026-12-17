@@ -204,7 +204,7 @@ AdministrationResult IdentityAdministrationService::execute(AdministrationReques
         ||(request.operation==AdministrationOperation::PrepareArchivedAudit&&request.archivedEvidence.has_value()))
         :(!request.receiptAuditId.isEmpty()||request.archivedEvidence.has_value()))return {AdministrationOutcome::InvalidRequest};
     if ((!request.auditCategory.isEmpty()&&!audit::validAuditCategory(request.auditCategory))
-        ||(!request.auditLevel.isEmpty()&&!audit::validAuditLevel(request.auditLevel))
+        ||(!request.auditLevel.isEmpty()&&!audit::validOnlineAuditLevelFilter(request.auditLevel))
         ||(request.operation!=AdministrationOperation::ListAudit&&(!request.auditCategory.isEmpty()||!request.auditLevel.isEmpty())))
         return {AdministrationOutcome::InvalidRequest};
     if(request.operation!=AdministrationOperation::ListAudit&&(!request.auditSourceId.isEmpty()||!request.auditConfigRevision.isEmpty()))return {AdministrationOutcome::InvalidRequest};

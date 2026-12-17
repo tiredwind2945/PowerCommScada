@@ -504,7 +504,7 @@ private slots:
         QVERIFY2(stopped.ok,qPrintable(stopped.code));
         service.shutdown();
     }
-    void forwardProcessRestartsWithNoPersistedRuntimeState() {
+    void forwardProcessKeepsConfigurationEphemeralWithPersistentSoeCursor() {
         QTemporaryDir dir; QVERIFY(dir.isValid());
         QVERIFY(QFile::setPermissions(dir.path(),QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
         const auto path = dir.filePath("runtime.sock");
@@ -544,7 +544,9 @@ private slots:
             connection.close(); process.kill(); QVERIFY(process.waitForFinished(5000));
         }
         const auto files = QDir(dir.path()).entryList(QDir::Files|QDir::System|QDir::NoDotAndDotDot);
-        for (const auto &name : files) QVERIFY(!name.endsWith(".db") && !name.endsWith(".sqlite"));
+        QVERIFY(files.contains("runtime.sock.soe.sqlite"));
+        for (const auto &name : files)
+            QVERIFY2(name=="runtime.sock.soe.sqlite" || (!name.endsWith(".db") && !name.endsWith(".sqlite")),qPrintable(name));
     }
     void platformClientCommunicatesWithSeparateRuntimeProcess() {
         QTemporaryDir dir; QVERIFY(dir.isValid());
@@ -872,7 +874,147 @@ private slots:
         QTest::qWait(300); QCOMPARE(connection->state(),QAbstractSocket::ConnectedState); QVERIFY(!source.hasPendingConnections());
         restarted.stop(); process.kill(); QVERIFY(process.waitForFinished(5000));
     }
-    void localSoeBufferCapturesProtocolEventAndIsVolatile() {
+    void localSoeJournalEnforcesAgeCountAndByteLimits() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto file=dir.filePath("soe.sqlite");
+        std::atomic<qint64> now{1700000000000};
+        PowerCommForwarder::LocalSoeJournal::Limits limits;
+        limits.records=3; limits.payloadBytes=700; limits.retentionMs=1000;
+        const auto clock=[&now] { return now.load(); };
+        QString epoch;
+        {
+            PowerCommForwarder::LocalSoeJournal journal(limits,clock);
+            QVERIFY(journal.open(file)); epoch=journal.status().epoch;
+            for (int n=0;n<4;++n) {
+                journal.append("p1",{{"eventId",QString::number(n)}});
+                QTRY_COMPARE(journal.status().next,quint64(n+2));
+            }
+            QCOMPARE(journal.status().first,quint64(2));
+            QCOMPARE(journal.status().retained(),quint64(3));
+            journal.append("p1",{{"eventId","large1"},{"padding",QString(390,u'x')}});
+            QTRY_COMPARE(journal.status().next,quint64(6));
+            journal.append("p1",{{"eventId","large2"},{"padding",QString(390,u'x')}});
+            QTRY_COMPARE(journal.status().next,quint64(7));
+            QCOMPARE(journal.status().first,quint64(6)); // byte cap before count cap
+            journal.append("p1",{{"eventId","oversize"},{"padding",QString(8500,u'x')}});
+            QTRY_COMPARE(journal.status().rejected,quint64(1));
+            journal.close();
+        }
+        PowerCommForwarder::LocalSoeJournal restored(limits,clock);
+        QVERIFY(restored.open(file));
+        QCOMPARE(restored.status().epoch,epoch);
+        QCOMPARE(restored.status().first,quint64(6));
+        QCOMPARE(restored.status().rejected,quint64(1));
+        QVERIFY(!restored.status().pastUncleanShutdown);
+        PowerCommForwarder::LocalSoeJournal::Page page;
+        restored.read(epoch,0,[&](auto answer){page=std::move(answer);});
+        QTRY_COMPARE(page.code,QString("RESYNC_REQUIRED"));
+        page={}; restored.read(epoch,5,[&](auto answer){page=std::move(answer);});
+        QTRY_COMPARE(page.code,QString("OK"));
+        QCOMPARE(page.events.size(),1);
+        QCOMPARE(page.events[0].toObject()["current"].toObject()["eventId"],QJsonValue("large2"));
+        QCOMPARE(page.events[0].toObject()["sequence"],QJsonValue("6"));
+        now+=1001;
+        page={}; restored.read(epoch,5,[&](auto answer){page=std::move(answer);});
+        QTRY_COMPARE(page.code,QString("RESYNC_REQUIRED"));
+        QCOMPARE(page.status.first,quint64(7));
+        QCOMPARE(page.status.dropped,quint64(6));
+        QVERIFY(QFileInfo(file).size()<=PowerCommForwarder::LocalSoeJournal::DatabaseBytes);
+    }
+    void localSoeJournalRejectsStalePageAndDifferentHistory() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto file=dir.filePath("soe.sqlite");
+        std::atomic<qint64> now{1700000000000};
+        PowerCommForwarder::LocalSoeJournal::Limits limits;
+        limits.records=3;
+        const auto clock=[&now] { return now.load(); };
+        QString epoch;
+        {
+            PowerCommForwarder::LocalSoeJournal journal(limits,clock);
+            QVERIFY(journal.open(file)); epoch=journal.status().epoch;
+            const auto start=now.load();
+            for (int n=0;n<3;++n) {
+                now=start+n*10;
+                journal.append("p",{{"name",QString::number(n)}});
+                QTRY_COMPARE(journal.status().next,quint64(n+2));
+            }
+            PowerCommForwarder::LocalSoeJournal::Page page;
+            journal.read(epoch,0,[&](auto answer){page=std::move(answer);});
+            QTRY_COMPARE(page.code,QString("OK"));
+            QCOMPARE(page.status.oldestRetainedMs,start);
+            QCOMPARE(page.status.newestRetainedMs,start+20);
+            // A reader has handled only the first item of a prior page.
+            for (int n=3;n<5;++n) {
+                now=start+n*10;
+                journal.append("p",{{"name",QString::number(n)}});
+                QTRY_COMPARE(journal.status().next,quint64(n+2));
+            }
+            page={}; journal.read(epoch,1,[&](auto answer){page=std::move(answer);});
+            QTRY_COMPARE(page.code,QString("RESYNC_REQUIRED"));
+            QVERIFY(page.events.isEmpty());
+            QCOMPARE(page.status.oldestRetainedMs,start+20);
+            QCOMPARE(page.status.newestRetainedMs,start+40);
+        }
+        QVERIFY(QFile::remove(file));
+        PowerCommForwarder::LocalSoeJournal fresh(limits,clock);
+        QVERIFY(fresh.open(file));
+        QVERIFY(fresh.status().epoch!=epoch);
+        QCOMPARE(fresh.status().oldestRetainedMs,0);
+        PowerCommForwarder::LocalSoeJournal::Page page;
+        fresh.read(epoch,0,[&](auto answer){page=std::move(answer);});
+        QTRY_COMPARE(page.code,QString("RESYNC_REQUIRED"));
+    }
+    void localSoeJournalWriteFullKeepsCommittedPrefix() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto file=dir.filePath("soe.sqlite");
+        PowerCommForwarder::LocalSoeJournal::Limits limits;
+        limits.databasePages=7; // Real SQLite page exhaustion without filling the host disk.
+        const auto clock=[] { return qint64(1700000000000); };
+        quint64 committed=0;
+        QString epoch;
+        {
+            PowerCommForwarder::LocalSoeJournal journal(limits,clock);
+            QVERIFY(journal.open(file)); epoch=journal.status().epoch;
+            for (int n=0;n<10 && journal.status().ready;++n) {
+                const auto before=journal.status().next;
+                journal.append("p",{{"marker",QString::number(n)},{"padding",QString(6600,u'x')}});
+                QTRY_VERIFY(journal.status().next>before || !journal.status().ready);
+            }
+            QVERIFY(!journal.status().ready);
+            QCOMPARE(journal.status().rejected,quint64(1));
+            committed=journal.status().retained();
+            QVERIFY(committed>0);
+            PowerCommForwarder::LocalSoeJournal::Page page;
+            journal.read(epoch,0,[&](auto answer){page=std::move(answer);});
+            QCOMPARE(page.code,QString("SOE_STORAGE_UNAVAILABLE"));
+            QVERIFY(page.events.isEmpty());
+        }
+        limits.databasePages=16;
+        PowerCommForwarder::LocalSoeJournal recovered(limits,clock);
+        QVERIFY(recovered.open(file));
+        QCOMPARE(recovered.status().epoch,epoch);
+        QVERIFY(recovered.status().pastUncleanShutdown);
+        QCOMPARE(recovered.status().retained(),committed);
+        PowerCommForwarder::LocalSoeJournal::Page page;
+        recovered.read(epoch,0,[&](auto answer){page=std::move(answer);});
+        QTRY_COMPARE(page.code,QString("OK"));
+        QCOMPARE(quint64(page.events.size()),committed);
+        for (qsizetype n=0;n<page.events.size();++n)
+            QCOMPARE(page.events[n].toObject()["current"].toObject()["marker"],QJsonValue(QString::number(n)));
+    }
+    void localSoeJournalRefusesUnsafeFile() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        QFile other(dir.filePath("unrelated")); QVERIFY(other.open(QIODevice::WriteOnly));
+        QCOMPARE(other.write("untouched"),qint64(9)); other.close();
+#ifndef Q_OS_WIN
+        QVERIFY(QFile::link(other.fileName(),dir.filePath("unsafe.sqlite")));
+        PowerCommForwarder::LocalSoeJournal journal;
+        QVERIFY(!journal.open(dir.filePath("unsafe.sqlite")));
+        QVERIFY(!journal.status().ready);
+        QVERIFY(other.open(QIODevice::ReadOnly)); QCOMPARE(other.readAll(),QByteArray("untouched"));
+#endif
+    }
+    void localSoeBufferRecoversCommittedProtocolEvent() {
         using Coordinator=powercommscada::integration::forward_::LocalForwardCoordinator;
         QTemporaryDir dir,data; QVERIFY(dir.isValid()); QVERIFY(data.isValid());
         QTcpServer probe; if (!probe.listen(QHostAddress::LocalHost,0)) QSKIP("loopback unavailable");
@@ -901,8 +1043,14 @@ private slots:
         QCOMPARE(events.points[0].toObject()["current"].toObject()["eventKind"],QJsonValue("pointTransition"));
         process.kill(); QVERIFY(process.waitForFinished(5000));
         process.start(QStringLiteral(FORWARDER_EXECUTABLE),{"--local-runtime-socket",socket}); QVERIFY(process.waitForStarted(5000));
-        timer.restart(); do { QTest::qWait(50); status=coordinator.inspect(); } while (status.status==Coordinator::Status::Unknown && timer.elapsed()<5000);
-        QCOMPARE(status.soeRetained,quint64(0));
+        timer.restart(); do { QTest::qWait(50); status=coordinator.reconcile(); } while (status.status!=Coordinator::Status::Ok && timer.elapsed()<5000);
+        QCOMPARE(status.status,Coordinator::Status::Ok);
+        status=coordinator.inspect(); QCOMPARE(status.soeRetained,quint64(1));
+        QCOMPARE(status.soeEpoch,events.streamEpoch);
+        const auto reread=coordinator.readSoe(status.saved,status.soeEpoch,0);
+        QCOMPARE(reread.status.status,Coordinator::Status::Ok); QCOMPARE(reread.points,events.points);
+        const auto next=coordinator.readSoe(status.saved,status.soeEpoch,1);
+        QCOMPARE(next.status.status,Coordinator::Status::Ok); QVERIFY(next.points.isEmpty());
         process.kill(); QVERIFY(process.waitForFinished(5000)); device.stop();
     }
     void simulatedDeviceAndReceiverExchangeValues() {

@@ -28,7 +28,7 @@ export function auditOutcome(row) {
   if(row.action==='network.channel.observed'){const label=auditDetailText(row.details?.toState,'toState');return {label:label?`${label}（采样）`:'通道状态（采样）',tone:'event'};}
   if (row.action === 'forward.connection.observed') {
     const reason = row.context?.reasonCode;
-    if (reason === 'transport_disconnected' || reason === 'service_stopped') return {label: '连接断开', tone: 'warning'};
+    if (row.details?.phase==='disconnected' || reason === 'transport_disconnected' || reason === 'service_stopped') return {label: '连接断开', tone: 'warning'};
     return {label: auditReasonLabel(reason) === '—' ? '状态事件' : auditReasonLabel(reason), tone: 'event'};
   }
   if(row.action==='performance.http.window')return {label:'窗口汇总',tone:'event'};

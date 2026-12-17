@@ -33,9 +33,11 @@ bool generation(const QJsonValue &value,qint64 *out) {
 HttpResponse bad(const transport::HttpRequest &r, int status, const QString &code, const QString &message) {
     return S::publicError(r,status,code,message);
 }
-HttpResponse output(const transport::HttpRequest &context, Action action, const Reply &reply, const QString &instanceId,bool summaryPreview) {
+HttpResponse output(const transport::HttpRequest &context, Action action, const Reply &reply, const QString &instanceId,bool summaryPreview,quint64 after=0) {
     const bool successful=reply.status==Status::Ok;
-    const int code=successful ? 200 : reply.status==Status::Invalid ? 422 : reply.status==Status::Conflict ? 409 : 503;
+    const bool invalidEventCursor=action==Action::Events && reply.code=="RESYNC_REQUIRED";
+    const int code=successful ? 200 : reply.status==Status::Invalid ? 422
+        : reply.status==Status::Conflict || invalidEventCursor ? 409 : 503;
     if (successful && action==Action::Backup) {
         HttpResponse response; response.status=200; response.contentType="application/zip"; response.body=reply.archive;
         response.headers.push_back({"Content-Disposition","attachment; filename=forward-config.zip"}); S::disableCaching(&response); return response;
@@ -49,6 +51,10 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     if (action==Action::Import && !reply.pointFileCheck.isEmpty()) object.insert("check",reply.pointFileCheck);
     if (action==Action::Import && !reply.reimportReport.isEmpty()) object.insert("reimportReport",reply.reimportReport);
     if (!reply.detail.isEmpty()) object.insert("detail",reply.detail);
+    else if (invalidEventCursor)
+        object.insert("detail",QStringLiteral("续读位置已不在当前保留范围，或本机历史已重建。请从保留起点读取；未保留的旧记录无法从本站补回。"));
+    else if (reply.code=="SOE_STORAGE_UNAVAILABLE")
+        object.insert("detail",QStringLiteral("SOE 持久历史暂不可读。请检查本机存储状态；本次未推进游标。"));
     else if(reply.code=="LOCAL_RUNTIME_CONFIGURATION_BUDGET_EXCEEDED")
         object.insert("detail",QStringLiteral("运行配置超出 128 MiB，未保存。请减少测点或转发映射。"));
     else if(reply.code=="LOCAL_ACQUISITION_ARCHIVE_BUDGET_EXCEEDED")
@@ -83,11 +89,17 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
         object.insert("points",reply.points); object.insert("streamEpoch",reply.streamEpoch);
         object.insert("nextSequence",QString::number(reply.nextSequence));
         object.insert("droppedEvents",QString::number(reply.droppedEvents));
+        if (action==Action::Events) {
+            const auto resumeAfter=reply.points.isEmpty()?QString::number(after):reply.points.last().toObject()["sequence"].toString();
+            object.insert("resumeAfter",resumeAfter);
+            object.insert("hasMore",resumeAfter.toULongLong()<reply.nextSequence-1);
+        }
     }
     if (action==Action::Channels && successful) object.insert("channels",reply.points);
     if (action==Action::Status) object.insert("buffers",QJsonObject{{"soeRetained",QString::number(reply.soeRetained)},
         {"soeDropped",QString::number(reply.soeDropped)},{"soeRejected",QString::number(reply.soeRejected)},{"pointDropped",QString::number(reply.pointDropped)},
         {"soeEpoch",reply.soeEpoch},{"soeFirst",QString::number(reply.soeFirst)},{"soeNext",QString::number(reply.soeNext)}});
+    if (action==Action::Status && !reply.soeContinuity.isEmpty()) object.insert("soeContinuity",reply.soeContinuity);
     if (!successful) object.insert("requestId",context.requestId);
     auto response=HttpResponse::json(object,code); S::disableCaching(&response); return response;
 }
@@ -328,15 +340,15 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         case Action::SetMcpGrant: pending=m_worker.mcpGrant(input.value("enabled").toBool(),current.success->user.userId); break;
         case Action::Diagnostics: break;
         }
-        return pending.then(this,[this,context,action,summaryPreview,largeSlot,token=std::move(token)](const Reply &reply) mutable -> QFuture<HttpResponse> {
+        return pending.then(this,[this,context,action,summaryPreview,largeSlot,after,token=std::move(token)](const Reply &reply) mutable -> QFuture<HttpResponse> {
             auto checked=m_auth.submit(identity::CurrentSessionRequest{token,{},false}); S::wipe(token);
             if (!checked.accepted()) return S::ready(S::unavailableResponse(context,false));
-            return checked.result.then(this,[context,action,reply,summaryPreview,largeSlot,instanceId=m_instanceId](identity::CurrentSessionResult final) {
+            return checked.result.then(this,[context,action,reply,summaryPreview,largeSlot,after,instanceId=m_instanceId](identity::CurrentSessionResult final) {
                 if (!active(final)) return bad(context,final.outcome==identity::CurrentSessionOutcome::InvalidSession?401:503,
                     final.outcome==identity::CurrentSessionOutcome::InvalidSession?"AUTH_SESSION_INVALID":"AUTH_UNAVAILABLE",QStringLiteral("登录会话无效或认证暂不可用"));
                 if (mcpGrantAction(action) && !canManageMcp(final))
                     return bad(context,403,"MCP_GRANT_FORBIDDEN",QStringLiteral("当前账号无权管理 Codex 接入"));
-                return output(context,action,reply,instanceId,summaryPreview);
+                return output(context,action,reply,instanceId,summaryPreview,after);
             });
         }).unwrap();
     }).unwrap();

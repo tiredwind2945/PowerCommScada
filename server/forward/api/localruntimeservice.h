@@ -3,6 +3,7 @@
 #include "../runtime/forwardruntimehost.h"
 #include "../integration/scada/managedpointsource.h"
 #include "localpointjournal.h"
+#include "localsoejournal.h"
 #include <powercomm/forwardwire/LocalRuntimeConnection.h>
 #include <powercomm/forwardwire/LocalRuntimeModelTransfer.h>
 #include <QTimer>
@@ -43,8 +44,16 @@ private:
     bool m_outputFailure = false;
     Scada::ManagedPointSource m_pointSource;
     LocalPointJournal m_journal;
-    LocalPointJournal m_soeJournal;
-    quint64 m_soeRejected=0;
+    LocalSoeJournal m_soeJournal;
+    QHash<QString,QString> m_soeSources, m_soeDestinations;
+    QSet<QString> m_soeOnlineSources;
+    QHash<QString,QSet<quint64>> m_soeActiveReceivers;
+    struct SoeIncident { QString name; QDateTime interruptedAt, resumedAt; };
+    QHash<QString,SoeIncident> m_soeSourceIncidents, m_soeReceiverIncidents;
+    QString m_soeSourceGap, m_soeReceiverGap;
+    QJsonObject soeContinuity() const;
+    void attachSoeContinuity(ForwardRuntimeHost *);
+    QString statusDetail() const;
     void resetPointStream();
 };
 }

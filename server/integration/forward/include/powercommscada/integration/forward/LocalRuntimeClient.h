@@ -24,7 +24,7 @@ public:
         quint64 soeRetained=0, soeDropped=0, pointDropped=0, soeRejected=0;
         QString soeEpoch;
         quint64 soeFirst=0,soeNext=0;
-        QJsonObject controlContext;
+        QJsonObject controlContext, soeContinuity;
     };
     explicit LocalRuntimeClient(QString path);
     bool connectToRuntime(QString *error);

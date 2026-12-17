@@ -1,4 +1,4 @@
-import {auditCategoryNames,auditLevelNames,validAuditCategories} from './audit-categories.mjs';
+import {auditCategoryNames,auditLevelNames,validAuditCategories,validAuditLevelFilter,matchesAuditLevel} from './audit-categories.mjs';
 export const sections = Object.freeze({users: '用户账号', roles: '角色定义', bindings: '授权分配', systems: '系统主体', audit: '审计查询'});
 export const readActions = Object.freeze({users: 'listUsers', roles: 'listRoles', bindings: 'listBindings', systems: 'listSystems', audit: 'listAudit', permissions: 'listPermissions', sessions: 'listSessions', access: 'viewAccess', memberCandidate: 'lookupMemberCandidate'});
 export const scopeNames = Object.freeze({project: '整个工程', station: '站点', area: '区域', equipment: '设备', point: '逻辑点'});
@@ -48,7 +48,7 @@ export function validatePage(body, section, projectId, after = '', limit = 50, q
   const rows = body[collectionKey(section)];
   if (section === 'audit' && query.auditScope === 'instance' && Array.isArray(rows) && rows.some(row => row.projectId !== '')) return false;
   if (!Array.isArray(rows) || rows.length > limit || section === 'memberCandidate' && rows.length > 1 || rows.some(row => !validateRecord(section, row, projectId, query.userId))) return false;
-  if(section==='audit'&&rows.some(row=>query.category&&!row.categories?.includes(query.category)||query.level&&row.level!==query.level))return false;
+  if(section==='audit'&&rows.some(row=>query.category&&!row.categories?.includes(query.category)||query.level&&!matchesAuditLevel(row,query.level)))return false;
   if (section === 'memberCandidate' && body.targetUserId !== (rows[0]?.userId || '')) return false;
   const ids = rows.map(row => recordId(section, row));
   if (section === 'audit' && (!validUnsigned(body.throughAuditId) || (after && (!validUnsigned(after) || BigInt(after) > BigInt(body.throughAuditId))) || ids.some((id, index) => BigInt(id) > BigInt(body.throughAuditId) || (index > 0 && (query.order === 'desc' ? BigInt(id) >= BigInt(ids[index - 1]) : BigInt(id) <= BigInt(ids[index - 1]))) || (after && (query.order === 'desc' ? BigInt(id) >= BigInt(after) : BigInt(id) <= BigInt(after)))))) return false;
@@ -105,7 +105,7 @@ export function defaultAuditFilters(now = Date.now()) {
 }
 export function auditQuery(filters) {
   if (filters.auditScope && !['project', 'instance'].includes(filters.auditScope)) throw new Error('日志范围无效。');
-  if(filters.category&&!Object.hasOwn(auditCategoryNames,filters.category)||filters.level&&!Object.hasOwn(auditLevelNames,filters.level))throw new Error('日志分类或等级无效。');
+  if(filters.category&&!Object.hasOwn(auditCategoryNames,filters.category)||filters.level&&!validAuditLevelFilter(filters.level))throw new Error('日志分类或等级无效。');
   const fromUtc = toUtc(filters.from, filters.offset), untilUtc = toUtc(filters.until, filters.offset);
   if (fromUtc && untilUtc && Date.parse(fromUtc) >= Date.parse(untilUtc)) throw new Error('开始须早于结束。');
   for (const key of ['actorId', 'subjectId', 'relatedUserId', 'moduleId']) if (filters[key] && !validId(filters[key])) throw new Error('主体 ID 格式无效。');

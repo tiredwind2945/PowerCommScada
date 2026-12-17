@@ -1,6 +1,7 @@
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/integration/forward/EventBatch.h"
 #include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEventHistorySampleRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
@@ -70,7 +71,12 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
     std::atomic_bool failBefore{false},loseReceipt{true};std::atomic_int attempts{0};
     QMutex streamMutex;QString stream;
     // Destroy the thread-pool owner before the references captured by its tasks.
+    QVector<app::ForwardNodeConnectionObservation> connections;
     app::ForwardIngress ingress;
+    QVERIFY(ingress.setConnectionObserver([&](const QString &projectId,const QString &,
+        const QString &node,const app::ForwardNodeConnectionObservation &snapshot) {
+        if (projectId=="project-a" && node=="node-1") connections.append(snapshot);
+    }));
     ingress.setEventPersister([&](const QByteArray &payload)->std::optional<event::EventReceipt>{
         ++attempts;
         EventBatch decoded;if(!EventBatchCodec::decode(payload,&decoded))return std::nullopt;
@@ -193,8 +199,13 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
     QVERIFY(!ingress.activeSession(u"node-1")->welcome()->negotiatedCapabilities
         .contains(QStringLiteral("alarmRecoveryAnchorV1")));
     phase=QStringLiteral("offline snapshot recovery");
-    ingress.stop();emitRound(3);
+    QTRY_COMPARE_WITH_TIMEOUT(queueEvidence()->value("queued").toInt(),0,5000);
+    ingress.stop();
+    const auto offlineAt=QDateTime::currentDateTimeUtc();
+    emitRound(3);
+    QTRY_COMPARE_WITH_TIMEOUT(queueEvidence()->value("queued").toInt(),200,5000);
     QCOMPARE(stored(),400);
+    const auto resumeNotBefore=QDateTime::currentDateTimeUtc();
     QVERIFY(ingress.start(settings,{{"project-a","revision-1"}},&error,loader));
     QTRY_COMPARE_WITH_TIMEOUT(stored(),600,20000);
     QVERIFY(ingress.activeSession(u"node-1"));
@@ -204,6 +215,7 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
     QCOMPARE(ingress.failedAlarmAnchors(),quint64(0));
     QString id;{QMutexLocker lock(&streamMutex);id=stream;}
     QSet<QString> eventIds,observations;QHash<QString,int> pointCounts;QHash<quint32,int> roundCounts;
+    QVector<history::EventHistorySample> diagnosticSamples;
     quint64 expectedSequence=1,after=0;
     const auto expectedSeconds=QDateTime(QDate(2026,9,26),QTime(12,0,0),QTimeZone::UTC).toSecsSinceEpoch();
     for(;;) {
@@ -218,6 +230,7 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
             QCOMPARE(*event.bindingId,bindings.value(*event.pointId).bindingId);
             QCOMPARE(event.channelId,QStringLiteral("input"));
             QCOMPARE(event.effectiveConfigRevision,QStringLiteral("revision-1"));
+            if (*event.pointId=="point-1") diagnosticSamples.push_back({{"project-a","node-1",id},item.toObject()});
             QCOMPARE(event.kind,ForwardEventKind::PointTransition);
             QCOMPARE(event.origin,EventOrigin::Live);
             QVERIFY(event.sourceGeneration>0);
@@ -245,6 +258,21 @@ void EventDeliveryTest::durableEventsAcrossTlsLossAndProcessRestart() {
     QCOMPARE(pointCounts.size(),200);QCOMPARE(roundCounts.size(),3);
     for(int point=1;point<=200;++point)QCOMPARE(pointCounts.value(QStringLiteral("point-%1").arg(point)),3);
     for(quint32 nanos:{1000000u,2000000u,3000000u})QCOMPARE(roundCounts.value(nanos),200);
+    QCOMPARE(diagnosticSamples.size(),3);
+    auto history=MySqlEventHistorySampleRepository::connect(db,{});QVERIFY(history);
+    QVERIFY(history.value()->appendBatch(diagnosticSamples));
+    const auto audit=history.value()->query(u"project-a",u"point-1",
+        {offlineAt.toSecsSinceEpoch()-30,0},{QDateTime::currentDateTimeUtc().toSecsSinceEpoch()+1,0},10);
+    QVERIFY(audit);QCOMPARE(audit.value().size(),3);
+    const auto backfill=audit.value().last();
+    QVERIFY(backfill.centerIngestedAt);
+    const auto received=backfill.event["receivedTime"].toObject();
+    const auto receivedMs=received["seconds"].toString().toLongLong()*1000+received["nanos"].toInt()/1000000;
+    QVERIFY(receivedMs>=offlineAt.toMSecsSinceEpoch());
+    QVERIFY(receivedMs<resumeNotBefore.toMSecsSinceEpoch());
+    QVERIFY(backfill.centerIngestedAt->seconds*1000+backfill.centerIngestedAt->nanos/1000000>=resumeNotBefore.toMSecsSinceEpoch());
+    QVERIFY(connections.size()>=2);
+    qInfo()<<"Managed SOE ingress evidence: 200 offline events returned; one selected point's stored timestamps verified";
     phase=QStringLiteral("durable receipt drain");
     auto queued=[&] {const auto state=queueEvidence();return state ? state->value("queued").toInt() : -1;};
     QTRY_COMPARE_WITH_TIMEOUT(queued(),0,5000);

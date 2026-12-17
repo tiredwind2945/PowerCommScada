@@ -344,7 +344,8 @@ public:
     Reply from(const Coordinator::Result &r) {
         remember(r); Reply result{r.status,r.saved,r.runtimeState,r.code,r.detail,r.configurationSaved,{}};
         result.soeRetained=r.soeRetained; result.soeDropped=r.soeDropped; result.pointDropped=r.pointDropped;
-        result.soeEpoch=r.soeEpoch; result.soeFirst=r.soeFirst; result.soeNext=r.soeNext; result.soeRejected=r.soeRejected; return result;
+        result.soeEpoch=r.soeEpoch; result.soeFirst=r.soeFirst; result.soeNext=r.soeNext; result.soeRejected=r.soeRejected;
+        result.soeContinuity=r.soeContinuity; return result;
     }
     // The worker is the sole writer; the status path must not repeatedly
     // deserialize a 50k-point configuration while the browser is open.

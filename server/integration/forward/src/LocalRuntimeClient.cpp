@@ -63,7 +63,10 @@ LocalRuntimeClient::Result LocalRuntimeClient::request(QJsonObject body, int tim
     if (command=="readPoints" || command=="readChanges" || command=="readSoe") expected.unite({"points","streamEpoch","nextSequence","droppedEvents"});
     if (command=="readChannels") expected.insert("channels");
     if (command=="controlPreflight") expected.insert("controlContext");
-    if (command=="status") expected.unite({"soeRetained","soeDropped","pointDropped","soeRejected","soeEpoch","soeFirst","soeNext"});
+    if (command=="status") {
+        expected.unite({"soeRetained","soeDropped","pointDropped","soeRejected","soeEpoch","soeFirst","soeNext"});
+        if (message.contains("soeContinuity")) expected.insert("soeContinuity");
+    }
     const auto keys = message.keys(); const auto generationValue = message.value("generation");
     bool parsed = false; const auto gen = generationValue.toString().toLongLong(&parsed);
     static const QSet<QString> states{"stopped","starting","running","degraded","stopping","error"};
@@ -106,9 +109,29 @@ LocalRuntimeClient::Result LocalRuntimeClient::request(QJsonObject body, int tim
             || !parseCounter("pointDropped",&result.pointDropped) || !parseCounter("soeRejected",&result.soeRejected) || !parseCounter("soeFirst",&result.soeFirst)
             || !parseCounter("soeNext",&result.soeNext) || !message.value("soeEpoch").isString()
             || message.value("soeEpoch").toString().isEmpty() || message.value("soeEpoch").toString().size()>64
-            || result.soeRetained>4096 || !result.soeFirst || result.soeFirst>result.soeNext
+            || result.soeRetained>100000 || !result.soeFirst || result.soeFirst>result.soeNext
             || result.soeNext-result.soeFirst!=result.soeRetained) return uncertain("RESPONSE_INVALID");
         result.soeEpoch=message.value("soeEpoch").toString();
+        const auto continuity=message.value("soeContinuity");
+        if (!continuity.isUndefined()) {
+            const auto diagnostics=continuity.toObject();
+            const auto date=[](const QJsonValue &value) {
+                return value.isNull() || (value.isString() && value.toString().size()==24
+                    && value.toString().endsWith(u'Z') && QDateTime::fromString(value.toString(),Qt::ISODateWithMs).isValid());
+            };
+            if (diagnostics.size()!=5 || !diagnostics["storageReady"].isBool() || !diagnostics["uncleanShutdown"].isBool()
+                || !date(diagnostics["oldestRetainedAt"]) || !date(diagnostics["newestRetainedAt"])
+                || !diagnostics["channels"].isArray() || diagnostics["channels"].toArray().size()>200)
+                return uncertain("RESPONSE_INVALID");
+            for (const auto &item : diagnostics["channels"].toArray()) {
+                const auto row=item.toObject();
+                if (row.size()!=4 || (row["kind"]!="source" && row["kind"]!="receiver")
+                    || !row["name"].isString() || row["name"].toString().size()>80
+                    || !date(row["interruptedAt"]) || !date(row["resumedAt"]))
+                    return uncertain("RESPONSE_INVALID");
+            }
+            result.soeContinuity=diagnostics;
+        }
     }
     return result;
 }

@@ -30,6 +30,7 @@ public:
         QString soeEpoch;
         quint64 soeFirst=0,soeNext=0;
         quint64 soeRejected=0;
+        QJsonObject soeContinuity;
         QJsonObject catalog;
         QJsonObject draft;
         QJsonObject pointFileCheck;

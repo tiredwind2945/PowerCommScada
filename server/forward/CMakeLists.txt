@@ -183,9 +183,11 @@ powercomm_forward_library(powercommforwarder_transport
     api/localruntimeservice.h
     api/localpointjournal.cpp
     api/localpointjournal.h
+    api/localsoejournal.cpp
+    api/localsoejournal.h
 )
 target_link_libraries(powercommforwarder_transport PUBLIC
-    powercommforwarder_application powercomm_local_transport Qt6::Core Qt6::Network Qt6::WebSockets
+    powercommforwarder_application powercomm_local_transport Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Sql
 )
 
 # Preserve the consumer target while the implementation is modularized.

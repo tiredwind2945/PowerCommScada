@@ -95,7 +95,7 @@ bool parseRead(const transport::HttpRequest &http, AdministrationRequest *out) {
     out->relatedUserId=values.value(QStringLiteral("relatedUserId"));
     out->auditCategory=values.value(QStringLiteral("category"));out->auditLevel=values.value(QStringLiteral("level"));
     if((values.contains("category")&&!identity::audit::validAuditCategory(out->auditCategory))
-        ||(values.contains("level")&&!identity::audit::validAuditLevel(out->auditLevel)))return false;
+        ||(values.contains("level")&&!identity::audit::validOnlineAuditLevelFilter(out->auditLevel)))return false;
     out->auditScope=values.value(QStringLiteral("auditScope"),QStringLiteral("project"));
     if(out->auditScope!=u"project"&&out->auditScope!=u"instance")return false;
     if (!utc(values.value(QStringLiteral("fromUtc")),&out->fromUtc)

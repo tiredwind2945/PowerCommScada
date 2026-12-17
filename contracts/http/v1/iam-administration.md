@@ -71,3 +71,5 @@ CSV 对应增加中文分类和等级列，遵循当前筛选、同一分页水�
 `GET /api/v1/iam/audit-archive` 是既有权限字典 `audit.read` / `audit.instance.read` 的冷数据读取路径，仅定位当前数据库的准确归档回执，无新角色授权、导出权或公开路径输入。工程与实例边界独立，读取后再次授权；最终核验与 `audit.archive.read` 访问审计同事务，失败不回原文。准备/完成为内部类型化操作，不增加到 administration 的公开 section/operation。完整参数、响应及边界见[回执授权回查](../../audit/v1/archived-receipt-read.md)与[响应 schema](../../audit/v1/archived-receipt-read-response.schema.json)。
 
 协议事件的 sourceId 为同一源端启动、通道及运行代次的关联 UUID；configRevision 为原发生修订。两者均在 SQL LIMIT 前精确筛选，沿当前工程/实例读取或导出授权，不授予新权限。历史协议事件不更新当前运行状态，状态恢复不自动关闭根因问题。
+
+在线审计列表和 CSV 可用查询条件 `level=abnormal`（只看异常），由服务端在分页前匹配警示、错误及明确记录的节点断开。它不是输出等级，不写入查询审计详情的单一等级字段；查询操作仍留审计。不改变分类目录或离线归档查询。

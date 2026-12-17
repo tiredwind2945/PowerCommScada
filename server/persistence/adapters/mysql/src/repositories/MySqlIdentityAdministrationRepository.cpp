@@ -60,14 +60,17 @@ QString categoryPredicate(const QString &category,QVariantList *values) {
     return selected;
 }
 QString levelPredicate(const QString &level,QVariantList *values){
-    if(!identity::audit::validAuditLevel(level))fail(DbErrorCode::InvalidData,"IAM_AUDIT_LEVEL_INVALID");
+    if(!identity::audit::validOnlineAuditLevelFilter(level))fail(DbErrorCode::InvalidData,"IAM_AUDIT_LEVEL_INVALID");
     QStringList marks;
     for(const auto &action:identity::audit::auditWarningActions()){marks.push_back("?");values->push_back(action);}
     const auto warnings=QStringLiteral("action IN (")+marks.join(',')+')';
     // Same ordered rules as auditLevel(); only catalog-owned parameters enter SQL.
+    const auto classified=QStringLiteral("(CASE WHEN outcome='conflict' OR (outcome='failed' AND action<>'task.queue.rejected') THEN 'error' WHEN outcome='denied' OR ")
+        +warnings+QStringLiteral(" THEN 'warning' ELSE 'info' END)");
+    if (level==u"abnormal") return '('+classified+QStringLiteral("<>'info' OR (action='forward.connection.observed' AND "
+        "JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.phase'))='disconnected'))");
     values->push_back(level);
-    return QStringLiteral("(CASE WHEN outcome='conflict' OR (outcome='failed' AND action<>'task.queue.rejected') THEN 'error' WHEN outcome='denied' OR ")
-        +warnings+QStringLiteral(" THEN 'warning' ELSE 'info' END)=?");
+    return classified+QStringLiteral("=?");
 }
 QDateTime utc(const QVariant &value)
 { if (value.isNull()) return {}; auto time = value.toDateTime(); time.setTimeZone(QTimeZone::UTC); return time; }
@@ -247,7 +250,9 @@ public:
         if(request.operation==AdministrationOperation::ListAudit){
             details.insert(QStringLiteral("auditScope"),request.auditScope);
             if(!request.auditCategory.isEmpty())details.insert(QStringLiteral("logCategory"),request.auditCategory);
-            if(!request.auditLevel.isEmpty())details.insert(QStringLiteral("logLevel"),request.auditLevel);
+            // A shortcut spans multiple severities; the immutable audit's logLevel is a single severity.
+            if(identity::audit::validAuditLevel(request.auditLevel))
+                details.insert(QStringLiteral("logLevel"),request.auditLevel);
         }
         if (request.operation >= AdministrationOperation::CreateUser)
             details.insert(QStringLiteral("expectedRowVersion"),QString::number(request.expectedRowVersion));

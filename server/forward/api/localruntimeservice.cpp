@@ -3,6 +3,7 @@
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QSet>
 #include <QUuid>
 #include <cmath>
@@ -65,19 +66,131 @@ LocalRuntimeService::LocalRuntimeService(QObject *parent)
         QJsonObject projected; QString error;
         const auto eventId=QUuid::createUuid().toString(QUuid::WithoutBraces);
         if (binding==m_pointSource.bindings().cend() || !Scada::PointObservationProjector::projectSoe(
-                event,*binding,eventId,m_activeHash,m_soeJournal.nextSequence(),&projected,&error)) {
-            if (m_soeRejected<std::numeric_limits<quint64>::max()) ++m_soeRejected;
+                event,*binding,eventId,m_activeHash,1,&projected,&error)) {
+            m_soeJournal.reject();
             return;
         }
+        const auto channelName=m_soeSources.value(binding->channelId.value);
+        if (!channelName.isEmpty()) projected["channelName"]=channelName.left(80);
         m_soeJournal.append(event.current.pointId.value,projected);
     });
     connect(&m_pointSource,&Scada::ManagedPointSource::invalidated,this,[this] { resetPointStream(); });
 }
+void LocalRuntimeService::attachSoeContinuity(ForwardRuntimeHost *host) {
+    m_soeSources.clear(); m_soeDestinations.clear();
+    m_soeOnlineSources.clear(); m_soeActiveReceivers.clear();
+    m_soeSourceGap.clear(); m_soeReceiverGap.clear();
+    m_soeSourceIncidents.clear(); m_soeReceiverIncidents.clear();
+    const auto &project = host->runtime().project();
+    // Only IEC104 bindings that can actually carry timed binary events.
+    QSet<QString> sourceIds, destinationIds;
+    for (const auto &binding : project.bindings) {
+        const auto *address = std::get_if<Iec104Address>(&binding.address);
+        if (!binding.enabled || !address) continue;
+        const bool cp56Status = address->typeId==30 || address->typeId==31;
+        if (binding.mode==BindingMode::DataInput && (cp56Status || address->typeId==2 || address->typeId==4))
+            sourceIds.insert(binding.channelId.value);
+        if (binding.mode==BindingMode::DataOutput && cp56Status)
+            destinationIds.insert(binding.channelId.value);
+    }
+    for (const auto &channel : project.channels) {
+        if (!channel.enabled || channel.protocol!=ProtocolKind::Iec104) continue;
+        const auto &id = channel.id.value;
+        if (channel.role==ChannelRole::Client && sourceIds.contains(id))
+            m_soeSources.insert(id,channel.name);
+        if (channel.role==ChannelRole::Server && destinationIds.contains(id))
+            m_soeDestinations.insert(id,channel.name);
+    }
+    auto *manager = host->runtime().channelManager();
+    connect(manager,&ChannelManager::channelStateChanged,this,[this,host](const ChannelStateSnapshot &snapshot) {
+        if (m_runtime.get()!=host) return;
+        const auto &id = snapshot.channelId.value;
+        const auto source = m_soeSources.constFind(id);
+        if (source==m_soeSources.cend()) return;
+        if (snapshot.state==ChannelState::Running) {
+            m_soeOnlineSources.insert(id);
+            auto incident=m_soeSourceIncidents.find(id);
+            if (incident!=m_soeSourceIncidents.end() && !incident->resumedAt.isValid())
+                incident->resumedAt=snapshot.occurredAt.absoluteUtc;
+        } else if ((snapshot.state==ChannelState::Disconnected || snapshot.state==ChannelState::Error
+                    || snapshot.state==ChannelState::Stopped) && m_soeOnlineSources.remove(id)) {
+            m_soeSourceIncidents.insert(id,{source->left(80),snapshot.occurredAt.absoluteUtc,{}});
+            m_soeSourceGap=QStringLiteral("采集通道「%1」%2 中断：SOE 历史可能有缺口；总召只恢复现值，历史取决于装置补发。")
+                .arg(source->left(80),snapshot.occurredAt.absoluteUtc.toString(Qt::ISODateWithMs));
+        }
+    });
+    connect(manager,&ChannelManager::operationalEventOccurred,this,[this,host](const EndpointOperationalEvent &event) {
+        if (m_runtime.get()!=host) return;
+        const auto &id = event.channelId.value;
+        const auto destination=m_soeDestinations.constFind(id);
+        const auto *session=std::get_if<Iec104SessionEvent>(&event.payload);
+        if (destination==m_soeDestinations.cend() || !session) return;
+        if (session->state==Iec104SessionState::Active) {
+            auto &active=m_soeActiveReceivers[id];
+            if (active.contains(session->sessionId)) return;
+            active.insert(session->sessionId);
+            auto incident=m_soeReceiverIncidents.find(id);
+            if (incident!=m_soeReceiverIncidents.end() && !incident->resumedAt.isValid())
+                incident->resumedAt=event.occurredAt.absoluteUtc;
+        } else if (session->state==Iec104SessionState::Closed || session->state==Iec104SessionState::Inactive) {
+            auto active=m_soeActiveReceivers.find(id);
+            if (active==m_soeActiveReceivers.end() || !active->remove(session->sessionId)) return;
+            if (active->isEmpty()) m_soeActiveReceivers.erase(active);
+            m_soeReceiverIncidents.insert(id,{destination->left(80),event.occurredAt.absoluteUtc,{}});
+            m_soeReceiverGap=QStringLiteral("转发「%1」的上级接收端 %2 停止接收：IEC 104 重连不补发 SOE；可按游标查询本站仍保留的事件。")
+                .arg(destination->left(80),event.occurredAt.absoluteUtc.toString(Qt::ISODateWithMs));
+        }
+    });
+}
+QJsonObject LocalRuntimeService::soeContinuity() const {
+    const auto status=m_soeJournal.status();
+    const auto timestamp=[](const QDateTime &time) -> QJsonValue {
+        return time.isValid() ? QJsonValue(time.toUTC().toString(Qt::ISODateWithMs)) : QJsonValue(QJsonValue::Null);
+    };
+    QJsonArray channels;
+    const auto append=[&](const auto &incidents,const QString &kind) {
+        for (const auto &entry : incidents) {
+            if (channels.size()>=200) break;
+            channels.append(QJsonObject{{"kind",kind},{"name",entry.name},
+                {"interruptedAt",timestamp(entry.interruptedAt)},{"resumedAt",timestamp(entry.resumedAt)}});
+        }
+    };
+    append(m_soeSourceIncidents,"source");
+    append(m_soeReceiverIncidents,"receiver");
+    return {{"storageReady",status.ready},{"uncleanShutdown",status.pastUncleanShutdown},
+        {"oldestRetainedAt",timestamp(status.oldestRetainedMs>0
+            ? QDateTime::fromMSecsSinceEpoch(status.oldestRetainedMs,Qt::UTC) : QDateTime{})},
+        {"newestRetainedAt",timestamp(status.newestRetainedMs>0
+            ? QDateTime::fromMSecsSinceEpoch(status.newestRetainedMs,Qt::UTC) : QDateTime{})},
+        {"channels",channels}};
+}
+QString LocalRuntimeService::statusDetail() const {
+    QStringList parts;
+    const auto soe=m_soeJournal.status();
+    if (!soe.ready) parts.append(QStringLiteral("SOE 落盘不可用；不使用内存游标冒充持久历史。"));
+    if (soe.pastUncleanShutdown) parts.append(QStringLiteral("运行进程曾非正常退出；已落盘事件可续读，未提交尾部可能有缺口。"));
+    if (soe.rejected) parts.append(QStringLiteral("SOE 有 %1 条拒收记录，历史可能不完整。").arg(soe.rejected));
+    for (const auto &text : {m_soeSourceGap,m_soeReceiverGap,m_lastError})
+        if (!text.isEmpty()) parts.append(text);
+    return parts.join(QLatin1Char(' ')).left(512);
+}
 void LocalRuntimeService::resetPointStream() {
     m_journal.reset();
 }
-bool LocalRuntimeService::listen(const QString &path, QString *error) { return m_listener.listen(path,error); }
-void LocalRuntimeService::shutdown() { m_listener.close(); m_transfer.reset(); m_candidate.reset(); m_activationOwner.reset(); if (m_runtime) m_runtime->stop(); }
+bool LocalRuntimeService::listen(const QString &path, QString *error) {
+    if (!m_listener.listen(path,error)) return false;
+    // The socket lock also protects this instance's private, adjacent file.
+    // Disk failure is reported without preventing live acquisition/forwarding.
+    if (!m_soeJournal.open(path+".soe.sqlite")) qWarning("独立 SOE 持久历史不可用");
+    return true;
+}
+void LocalRuntimeService::shutdown() {
+    m_pointSource.detach();
+    m_transfer.reset(); m_candidate.reset(); m_activationOwner.reset();
+    if (m_runtime) m_runtime->stop();
+    m_soeJournal.close();
+    m_listener.close();
+}
 QString LocalRuntimeService::state() const {
     if (!m_runtime) return "stopped";
     if (m_outputFailure) return "error";
@@ -93,6 +206,24 @@ QString LocalRuntimeService::state() const {
 }
 void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonObject &message) {
     const auto type = message.value("type").toString(); bool ok = false; QString code = "INVALID_REQUEST";
+    if (type=="readSoe" && fields(message,{"streamEpoch","afterSequence"})) {
+        quint64 after=0;
+        if (message["streamEpoch"].isString() && unsignedInteger(message["afterSequence"],&after)) {
+            const QPointer<LocalRuntimeConnection> peer(connection);
+            const auto requestId=message["requestId"];
+            m_soeJournal.read(message["streamEpoch"].toString(),after,
+                [this,peer,requestId](LocalSoeJournal::Page page) {
+                    if (!peer) return;
+                    peer->send(QJsonObject{{"schemaVersion",1},{"type","result"},{"requestId",requestId},
+                        {"instanceId",m_instanceId},{"command","readSoe"},{"ok",page.code=="OK"},
+                        {"code",page.code},{"state",state()},{"generation",QString::number(m_activeGeneration)},
+                        {"configSha256",m_activeHash},{"error",QString()},
+                        {"points",page.events},{"streamEpoch",page.status.epoch},
+                        {"nextSequence",QString::number(page.status.next)},{"droppedEvents",QString::number(page.status.dropped)}});
+                });
+            return;
+        }
+    }
     QJsonArray points, channels; QJsonObject controlContext;
     if (type == "status" && fields(message,{})) { ok = true; code = "OK"; }
     else if(type=="controlPreflight"&&fields(message,{"generation","configSha256","channelId","pointId","bindingId","commonAddress"})){
@@ -182,12 +313,11 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
             code="OK";
         }
     }
-    else if ((type=="readChanges" || type=="readSoe") && fields(message,{"streamEpoch","afterSequence"})) {
+    else if (type=="readChanges" && fields(message,{"streamEpoch","afterSequence"})) {
         quint64 after=0;
         if (m_pointSource.needsResubscribe()) code="POINT_STREAM_UNAVAILABLE";
         else if (message.value("streamEpoch").isString() && unsignedInteger(message.value("afterSequence"),&after)) {
-            const auto &journal=type=="readSoe"?m_soeJournal:m_journal;
-            const auto result=journal.read(message.value("streamEpoch").toString(),after);
+            const auto result=m_journal.read(message.value("streamEpoch").toString(),after);
             if (!result.ok) code="RESYNC_REQUIRED";
             else { ok=true; code="OK"; points=result.events; }
         }
@@ -258,7 +388,7 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
                 loaded = next->runtime().enableStandaloneTelemetryBackpressure();
             if (loaded) {
                 auto *current = next.get();
-                m_pointSource.detach(); resetPointStream(); m_soeJournal.reset();
+                m_pointSource.detach(); resetPointStream();
                 bool hasInputs=false;
                 for (const auto &binding : current->runtime().project().bindings)
                     if (binding.enabled && binding.mode==BindingMode::DataInput) { hasInputs=true; break; }
@@ -273,7 +403,8 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
                         && current->runtime().inputDeliveryStatistics().overflows==0) m_lastError.clear();
                 });
                 connect(&current->runtime(),&ProjectRuntime::runtimeError,this,[this,current](const AppError &error) {
-                    if (m_runtime.get()==current && !m_outputFailure && error.context.value("telemetryGap").toBool())
+                    if (m_runtime.get()==current && !m_outputFailure
+                        && (error.context.value("telemetryGap").toBool() || error.context.value("mixedSnapshotGap").toBool()))
                         m_lastError=error.message.left(512);
                 });
                 connect(current->runtime().channelManager(), &ChannelManager::channelStateChanged, this,
@@ -319,6 +450,7 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
                 });
                 m_runtime = std::move(next); m_activeGeneration = gen; m_activeHash = QString::fromLatin1(m_candidate->configurationSha256);
                 m_lastError.clear(); m_outputFailure=false;
+                attachSoeContinuity(m_runtime.get());
                 m_candidate.reset();
                 if(m_activationHook){
                     try { m_activationOwner=m_activationHook(m_runtime->runtime(),gen,m_activeHash.toLatin1()); }
@@ -334,24 +466,32 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
     }
     QJsonObject response{{"schemaVersion",1},{"type","result"},{"requestId",message.value("requestId")},
         {"instanceId",m_instanceId},{"command",type},{"ok",ok},{"code",code},{"state",state()},
-        {"generation",QString::number(m_activeGeneration)},{"configSha256",m_activeHash},{"error",m_lastError}};
+        {"generation",QString::number(m_activeGeneration)},{"configSha256",m_activeHash},
+        {"error",type=="status"?statusDetail():m_lastError}};
     if (type=="readPoints") response.insert("points",points);
     if (type=="status") {
-        response.insert("soeRetained",QString::number(m_soeJournal.size()));
-        response.insert("soeDropped",QString::number(m_soeJournal.dropped()));
-        response.insert("soeRejected",QString::number(m_soeRejected));
+        const auto soe=m_soeJournal.status();
+        response.insert("soeContinuity",soeContinuity());
+        response.insert("soeRetained",QString::number(soe.retained()));
+        response.insert("soeDropped",QString::number(soe.dropped));
+        response.insert("soeRejected",QString::number(soe.rejected));
         response.insert("pointDropped",QString::number(m_journal.dropped()));
-        response.insert("soeEpoch",m_soeJournal.epoch());
-        response.insert("soeFirst",QString::number(m_soeJournal.firstSequence()));
-        response.insert("soeNext",QString::number(m_soeJournal.nextSequence()));
+        response.insert("soeEpoch",soe.epoch);
+        response.insert("soeFirst",QString::number(soe.first));
+        response.insert("soeNext",QString::number(soe.next));
     }
     if (type=="readChannels") response.insert("channels",channels);
     if (type=="controlPreflight") response.insert("controlContext",controlContext);
     if (type=="readPoints" || type=="readChanges" || type=="readSoe") {
         if (type!="readPoints") response.insert("points",points);
-        const auto &journal=type=="readSoe"?m_soeJournal:m_journal;
-        response.insert("streamEpoch",journal.epoch()); response.insert("nextSequence",QString::number(journal.nextSequence()));
-        response.insert("droppedEvents",QString::number(journal.dropped()));
+        if (type=="readSoe") {
+            const auto soe=m_soeJournal.status();
+            response.insert("streamEpoch",soe.epoch); response.insert("nextSequence",QString::number(soe.next));
+            response.insert("droppedEvents",QString::number(soe.dropped));
+        } else {
+            response.insert("streamEpoch",m_journal.epoch()); response.insert("nextSequence",QString::number(m_journal.nextSequence()));
+            response.insert("droppedEvents",QString::number(m_journal.dropped()));
+        }
     }
     connection->send(response);
 }

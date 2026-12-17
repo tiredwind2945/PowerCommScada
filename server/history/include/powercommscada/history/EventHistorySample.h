@@ -4,7 +4,16 @@
 #include <QJsonObject>
 namespace powercommscada::history {
 // Original event provenance; never a synthetic point-stream instance/session.
-struct EventHistorySample { event::EventStreamId stream; QJsonObject event; };
+struct EventHistorySample {
+    event::EventStreamId stream;
+    QJsonObject event;
+    // Read-only local ingress evidence, not part of the portable history record.
+    std::optional<realtime::UtcInstant> centerIngestedAt;
+    // Read-time display name from the event's exact configuration revision.
+    QString pointName;
+    QString pointUnit;
+    QJsonObject pointStateSemantics;
+};
 struct EventHistoryCursor {
     realtime::UtcInstant receivedTime;
     QString nodeId, streamId;

@@ -21,7 +21,11 @@
       "$ref": "realtime-point-response.schema.json#/$defs/id"
     },
     "pointId": {
-      "$ref": "realtime-point-response.schema.json#/$defs/id"
+      "description": "Empty for the authorized multi-point listing.",
+      "oneOf": [
+        {"const": ""},
+        {"$ref": "realtime-point-response.schema.json#/$defs/id"}
+      ]
     },
     "from": {
       "$ref": "realtime-point-response.schema.json#/$defs/time"
@@ -102,6 +106,24 @@
                     "const": "pointTransition"
                   }
                 }
+              }
+            ]
+          },
+          "pointName": {"type": "string", "maxLength": 200},
+          "pointUnit": {"type": "string", "maxLength": 32},
+          "pointStateSemantics": {
+            "allOf": [
+              {"$ref": "../../project/v1/single-point-state-semantics.schema.json"},
+              {"type": "object", "properties": {"origin": {"const": "manual"}}, "required": ["origin"]}
+            ]
+          },
+          "centerIngestedAt": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "realtime-point-response.schema.json#/$defs/time"
               }
             ]
           }

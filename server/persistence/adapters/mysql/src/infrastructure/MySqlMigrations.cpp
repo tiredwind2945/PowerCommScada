@@ -582,6 +582,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     if (!pointOrder) return DbResult<QVector<MigrationDefinition>>::failure(pointOrder.error());
     migrations.push_back(MigrationDefinition{67, QStringLiteral("0067-logical-point-maintenance-order"), MigrationPhase::Expand,
         {pointOrder.value()}, QStringLiteral("独立保存维护列表顺序，不改变采集地址或逻辑点标识"), true});
+    const auto liveSoe = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0068_soe_live_ingress_time.sql"));
+    if (!liveSoe) return DbResult<QVector<MigrationDefinition>>::failure(liveSoe.error());
+    migrations.push_back(MigrationDefinition{68, QStringLiteral("0068-soe-live-ingress-time"), MigrationPhase::Expand,
+        {liveSoe.value()}, QStringLiteral("保留真实 SOE 中心入站时间；旧记录和恢复包不补造入站时间"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

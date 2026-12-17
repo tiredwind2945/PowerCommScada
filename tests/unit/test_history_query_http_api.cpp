@@ -536,6 +536,7 @@ private slots:
     void actionsAndScopeCannotBeCombined();
     void pointsPreservePaginationSourceTimeAndTypedValue();
     void eventsPreservePaginationOriginalProvenanceAndDoublePoint();
+    void eventHistoryShowsIngressAndRejectsExpiredCursor();
     void trendSuccessPreservesTypedValues_data();
     void trendSuccessPreservesTypedValues();
     void readerExceptionCompletesAndReleasesCapacity_data();
@@ -956,6 +957,42 @@ void HistoryQueryHttpTest::eventsPreservePaginationOriginalProvenanceAndDoublePo
     QCOMPARE(json(next)["samples"].toArray().first().toObject()["event"].toObject()["sequence"].toString(), QStringLiteral("19"));
     QVERIFY(fixture.state->lastQuery->eventAfter.has_value());
     QVERIFY(!fixture.state->lastQuery->after.has_value());
+}
+
+void HistoryQueryHttpTest::eventHistoryShowsIngressAndRejectsExpiredCursor()
+{
+    Fixture fixture;
+    QVERIFY(fixture.auth.start());
+    fixture.api.setEventReader([](const app::HistoryQuery &query) {
+        auto event=eventSample(query,19);
+        event.centerIngestedAt=realtime::UtcInstant{14,125000};
+        return persistence::DbResult<QVector<history::EventHistorySample>>::success({event});
+    });
+    const auto fresh=read(fixture,Endpoint::Events);
+    QCOMPARE(fresh.status,200);
+    QCOMPARE(json(fresh)["samples"].toArray().first().toObject()["centerIngestedAt"].toObject()["seconds"],QJsonValue("14"));
+    QCOMPARE(json(fresh)["samples"].toArray().first().toObject()["centerIngestedAt"].toObject()["nanos"],QJsonValue(125000));
+
+    class Retained final : public history::IHistoryRetentionRepository {
+    public:
+        using Result=persistence::DbResult<QJsonObject>;
+        Result inspect(const history::HistoryRetentionKey &) override {
+            return Result::success({{"retainedFrom",QJsonObject{{"seconds","12"},{"nanos",0}}}});
+        }
+        Result configure(const history::HistoryRetentionKey &,quint64,bool,quint32,const history::HistoryRetentionAuthorizer &) override { return Result::success({}); }
+        Result prepare(const history::HistoryRetentionKey &,QString,quint64,const history::HistoryRetentionAuthorizer &) override { return Result::success({}); }
+        Result operation(QStringView,QStringView) override { return Result::success({}); }
+        Result execute(QStringView,QStringView,const history::HistoryRetentionAuthorizer &) override { return Result::success({}); }
+    };
+    fixture.api.setRetentionBackend([] {
+        return persistence::DbResult<std::unique_ptr<history::IHistoryRetentionRepository>>::success(std::make_unique<Retained>());
+    },{QStringLiteral("https://scada.example")});
+    auto input=request(*fixture.state,Endpoint::Events);
+    input.query+=QStringLiteral("&afterSeconds=11&afterNanos=140000000&afterNodeId=node-1&afterStreamId=events-1&afterSequence=18");
+    const auto expired=await(fixture.api.queryEvents(input));
+    QCOMPARE(expired.status,409);
+    QVERIFY(noSamples(expired));
+    QVERIFY(expired.body.contains("HISTORY_EVENT_CURSOR_EXPIRED"));
 }
 
 void HistoryQueryHttpTest::trendSuccessPreservesTypedValues_data()

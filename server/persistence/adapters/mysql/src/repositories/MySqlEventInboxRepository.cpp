@@ -90,7 +90,7 @@ DbResult<event::EventReceipt> MySqlEventInboxRepository::persist(const event::Ev
             if (!old.exec() || !old.next() || old.value(0).toByteArray() != bytes) return fail(DbErrorCode::Conflict);
         } else {
             QSqlQuery insert(db);insert.prepare(QStringLiteral("INSERT INTO event_inputs "
-                "(project_id,node_id,stream_id,sequence,event_id,event_bytes,retention_received_at) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))"));
+                "(project_id,node_id,stream_id,sequence,event_id,event_bytes,retention_received_at,live_ingested_at) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
             bind(insert);insert.addBindValue(QString::number(seq));insert.addBindValue(e.value("eventId").toString());insert.addBindValue(bytes);
             if (!insert.exec()) return fail();
             next = seq+1;

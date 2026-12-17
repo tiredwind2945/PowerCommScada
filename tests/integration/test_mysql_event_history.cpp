@@ -324,6 +324,14 @@ void EventHistoryPersistenceTest::realMySqlIdempotencyCheckpointsAndRestart() {
     selected=historyRepo->query(stream.projectId,u"point-1",from,through,1);QVERIFY(selected);QCOMPARE(selected.value().size(),1);
     history::EventHistoryCursor cursor{{1700000000,345000000},stream.nodeId,stream.streamId,1};
     selected=historyRepo->query(stream.projectId,u"point-1",from,through,10,cursor);QVERIFY(selected);QCOMPARE(selected.value().size(),2);QCOMPARE(selected.value()[0].event.value("sequence").toString(),QStringLiteral("2"));
+    QVERIFY(selected.value()[0].centerIngestedAt.has_value());
+    const auto firstIngress=*selected.value()[0].centerIngestedAt;
+    QVERIFY(firstIngress.seconds>from.seconds);
+    QVERIFY(inbox.value()->persist({stream.projectId,stream.nodeId,stream.streamId,{eventObject(2)}}));
+    const auto afterRetry=historyRepo->query(stream.projectId,u"point-1",from,through,10,cursor);
+    QVERIFY(afterRetry && afterRetry.value()[0].centerIngestedAt);
+    QCOMPARE(afterRetry.value()[0].centerIngestedAt->seconds,firstIngress.seconds);
+    QCOMPARE(afterRetry.value()[0].centerIngestedAt->nanos,firstIngress.nanos);
     selected=historyRepo->query(u"other-project",u"point-1",from,through,10);QVERIFY(selected);QVERIFY(selected.value().isEmpty());
     // Both export sources keep one real read-only RR connection across pages.
     auto snapshotEvents=MySqlEventHistorySampleRepository::connect(db,{});QVERIFY(snapshotEvents);

@@ -32,6 +32,8 @@ struct HistoryQuery
     qsizetype limit = 100;
     std::optional<history::HistorySampleCursor> after;
     std::optional<history::EventHistoryCursor> eventAfter;
+    bool newestFirst = false;
+    std::function<bool(QStringView)> canReadEventPoint;
 };
 
 /// 有界任务内在读取前和返回前重读当前会话与点范围授权。
@@ -90,7 +92,8 @@ private:
     QFuture<transport::HttpResponse> readAuthorized(const transport::HttpRequest &,
         QString projectId, QStringList pointIds, bool trend, ReadOperation operation, QString exportPermission = {},
         std::shared_ptr<identity::CurrentSessionResult> sessionSink = {},
-        std::shared_ptr<QHash<QString,QStringList>> calculatedClosures = {});
+        std::shared_ptr<QHash<QString,QStringList>> calculatedClosures = {},
+        std::shared_ptr<QStringList> listedEventPoints = {});
     identity::BoundedAuthenticationWorker &m_auth;
     Reader m_reader;
     EventReader m_eventReader;

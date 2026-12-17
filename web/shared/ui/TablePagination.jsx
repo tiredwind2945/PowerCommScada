@@ -2,7 +2,7 @@ import React, {useEffect,useState} from 'react';
 import {CaretLeft,CaretRight,CaretLineLeft,CaretLineRight} from '@phosphor-icons/react';
 import './table-pagination.css';
 
-export function TablePagination({pageNumber=1,pageSize=50,totalCount=null,totalPages=1,loading=false,disabled,onPage,onPageSize,label="表格分页",itemLabel="点",unknownText,hasNext,canLocateUncounted=false}) {
+export function TablePagination({pageNumber=1,pageSize=50,totalCount=null,totalPages=1,loading=false,disabled,onPage,onPageSize,label="表格分页",itemLabel="点",unknownText,hasNext,canLocateUncounted=false,cursorOnly=false}) {
   const [target,setTarget]=useState(''),[error,setError]=useState('');
   useEffect(()=>{setTarget('');setError('');},[pageNumber,pageSize,totalCount]);
   const known=Number.isSafeInteger(totalCount),count=known?totalCount:0,empty=known&&count===0;
@@ -22,11 +22,11 @@ export function TablePagination({pageNumber=1,pageSize=50,totalCount=null,totalP
         <button type="button" aria-label="上一页" title="上一页" disabled={disabled||pageNumber<=1||empty} onClick={()=>onPage(pageNumber-1)}><CaretLeft size={16}/></button>
         <span aria-live="polite">{known?`第 ${pageNumber} / ${totalPages} 页`:`第 ${pageNumber} 页`}</span>
         <button type="button" aria-label="下一页" title="下一页" disabled={disabled||empty||(known?pageNumber>=totalPages:!hasNext)} onClick={()=>onPage(pageNumber+1)}><CaretRight size={16}/></button>
-        <button type="button" className="pc-table-page-edge" aria-label="末页" title="末页" disabled={disabled||empty||(known?pageNumber>=totalPages:!canLocateUncounted)} onClick={()=>onPage('last')}><CaretLineRight size={16}/><span>末页</span></button>
+        {!cursorOnly&&<button type="button" className="pc-table-page-edge" aria-label="末页" title="末页" disabled={disabled||empty||(known?pageNumber>=totalPages:!canLocateUncounted)} onClick={()=>onPage('last')}><CaretLineRight size={16}/><span>末页</span></button>}
       </div>
-      <div className="pc-table-page-jump" role="group" aria-label="跳至指定页">
+      {!cursorOnly&&<div className="pc-table-page-jump" role="group" aria-label="跳至指定页">
         <span>跳至</span><input type="text" inputMode="numeric" pattern="[0-9]*" aria-label="跳转页码" aria-invalid={!!error} maxLength={10} placeholder="页码" value={target} disabled={disabled||empty||(!known&&!canLocateUncounted)} onChange={event=>{setTarget(event.target.value);setError('');}} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();jump();}}}/><span>页</span><button type="button" disabled={disabled||empty||(!known&&!canLocateUncounted)||!target.trim()} onClick={jump}>跳转</button>
-      </div>
+      </div>}
     </div>
     {error&&<p className="pc-table-page-error" role="alert">{error}</p>}
   </nav>;

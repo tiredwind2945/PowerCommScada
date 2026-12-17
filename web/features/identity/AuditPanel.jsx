@@ -1,14 +1,20 @@
-import {LogWorkspace} from './LogWorkspace.jsx';
+import {LogHeader,LogTimeFilters} from './LogTimeFilters.jsx';
+import {logTimeFields} from './log-time.mjs';
+import {firstLogPage,logPageRequest} from './log-pagination.mjs';
+import {LogPagination,LogWorkspace} from './LogWorkspace.jsx';
+import {SoeContinuitySummary,soeEventTime,soeValueText} from './SoeContinuitySummary.jsx';
 import {auditCategoryNames,auditLevelNames} from './audit-categories.mjs';
 import {protocolIncidentQuery} from './protocol-incidents.mjs';
 import {ProtocolIncidentSummary} from './ProtocolIncidentSummary.jsx';
 import {AuditPerformanceSummary} from './AuditPerformanceSummary.jsx';
 import React, {useEffect, useRef, useState} from 'react';
-import {ClipboardText,Pulse} from '@phosphor-icons/react';
+import {SoeTabs} from './SoeTabs.jsx';
+import {ManagedSoePanel} from './ManagedSoePanel.jsx';
 import {auditContextKeys, auditQuery, auditCsv, defaultAuditFilters, fromUtc, canAction} from './model.mjs';
 import {auditActions, auditActionLabel, outcomeNames, permissionLabel} from './labels.mjs';
 import {auditDisplayTime, auditReasonLabel, auditModuleLabel, auditOutcome, auditDetailText} from './audit-presentation.mjs';
 import {AuditRefresh, EmptyRows, Message} from './components.jsx';
+import {createDataClient} from '../data/client.mjs';
 import {createLocalForwardClient} from '../project/local-forward-client.mjs';
 
 const objectNames = {human_user: '用户账号', system: '系统主体', role: '角色', binding: '角色范围绑定', project: '工程', session: '登录会话', membership: '工程成员', equipment: '设备', alarm: '告警', publication_task: '发布任务', point: '逻辑点', node: '节点', channel: '通道', audit: '审计'};
@@ -20,54 +26,140 @@ function detailValue(value, key) {
   if (Array.isArray(value) && ['permissions', 'delegablePermissions', 'previousPermissions', 'previousDelegablePermissions'].includes(key)) return value.map(permissionLabel).join('、') || '无';
   return typeof value === 'string' || typeof value === 'number' ? String(value) : JSON.stringify(value);
 }
-export function AuditPanel({context, client, actions, onActions, onUnauthorized, initialQuery, onRelated, nameOf, onRefresh}) {
-  return context.localForward?<LocalAuditPanel context={context}/>:<ProjectAuditPanel context={context} client={client} actions={actions} onActions={onActions} onUnauthorized={onUnauthorized} initialQuery={initialQuery} onRelated={onRelated} nameOf={nameOf} onRefresh={onRefresh}/>;
+export function AuditPanel(props) {
+  const {context,actions}=props;
+  if(context.localForward)return <LocalAuditPanel context={context}/>;
+  return context.auditOnly&&['auxiliary','central'].includes(context.business)&&canAction(actions,'listAudit')
+    ? <ManagedLogs {...props}/> : <ProjectAuditPanel {...props}/>;
+}
+function ManagedLogs(props) {
+  const [tab,setTab]=useState('logs'),[sharedTime,setSharedTime]=useState(null);
+  const tabs=<SoeTabs tab={tab} onTab={setTab}/>;
+  return tab==='events'
+    ? <ManagedSoePanel key={props.context.activeRevisionId} context={props.context} audit={props.client} tabs={tabs} sharedTime={sharedTime} onTime={setSharedTime} onUnauthorized={props.onUnauthorized}/>
+    : <ProjectAuditPanel {...props} tabs={tabs} sharedTime={sharedTime} onTime={setSharedTime}/>;
+}
+
+function AbnormalLogSwitch({active,busy,onChange}) {
+  return <div className="pc-iam-actions pc-log-quick-filter" role="group" aria-label="日志查看模式">
+    <button type="button" className={active===false?'pc-iam-primary':undefined} aria-pressed={active===false}
+      disabled={busy} onClick={()=>onChange(false)}>全部</button>
+    <button type="button" className={active===true?'pc-iam-primary':undefined} aria-pressed={active===true}
+      disabled={busy} onClick={()=>onChange(true)}>只看异常</button>
+  </div>;
 }
 
 function LocalAuditPanel({context}) {
-  const [tab,setTab]=useState('logs'),[logs,setLogs]=useState(null),[events,setEvents]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+  const [tab,setTab]=useState('logs'),[logs,setLogs]=useState(null),[events,setEvents]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[health,setHealth]=useState(null),[logNumber,setLogNumber]=useState(1);
+  const [abnormal,setAbnormal]=useState(false);
   const client=useRef(null),alive=useRef(true),sequence=useRef(0);if(!client.current)client.current=createLocalForwardClient({csrfToken:context.csrfToken,isCurrent:()=>alive.current});
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;sequence.current++;};},[]);
-  async function load(){if(busy||!context.visible)return;const n=++sequence.current;setBusy(true);setMessage('');if(tab==='logs')setLogs(null);else setEvents(null);try{
+  async function load(paging=firstLogPage, tail=false){if(busy||!context.visible)return;const n=++sequence.current;setBusy(true);setMessage('');try{
+    const cursor=paging.cursor;
     let result;
     if(tab==='logs')result=await client.current.diagnostics();
-    else {const status=await client.current.status(),buffer=status.buffers;if(!buffer?.soeEpoch||!/^(0|[1-9][0-9]*)$/.test(buffer.soeFirst||''))throw Error('事件缓冲尚不可用。');const first=BigInt(buffer.soeFirst);result=await client.current.events(buffer.soeEpoch,String(first>0n?first-1n:0n));}
-    if(alive.current&&n===sequence.current){if(tab==='logs')setLogs(result);else setEvents(result);}
-  }catch(error){if(alive.current&&n===sequence.current){setMessage(error.message||'读取失败。');if(error.status===401)context.onSessionExpired?.();}}finally{if(alive.current&&n===sequence.current)setBusy(false);}}
-  useEffect(()=>{if(context.visible)void load();else {sequence.current++;setBusy(false);setLogs(null);setEvents(null);}},[context.visible,tab]);
-  const toolbar=<div className="pc-iam-toolbar pc-iam-local-audit-toolbar"><div className="pc-tabs" role="tablist" aria-label="日志类型"><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='logs'} onClick={()=>setTab('logs')}><ClipboardText aria-hidden="true"/>运行日志</button><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='events'} onClick={()=>setTab('events')}><Pulse aria-hidden="true"/>事件</button></div><div className="pc-iam-actions"><AuditRefresh label="刷新当前列表" disabled={busy} onRefresh={()=>void load()}/></div></div>;
-  const records=tab==='logs'?(logs?.entries||[]).map((entry,index)=>({
+    else {
+      const status=await client.current.status(),buffer=status.buffers;
+      if(alive.current&&n===sequence.current)setHealth({diagnostics:status.soeContinuity,buffers:buffer,runtimeDetail:status.detail});
+      if(!buffer?.soeEpoch||!/^[1-9][0-9]*$/.test(buffer.soeFirst||''))throw Error('事件历史暂不可用。');
+      const epoch=cursor?.epoch||buffer.soeEpoch, after=cursor?.after??String(BigInt(buffer.soeFirst)-1n);
+      const page=await client.current.events(epoch,after);
+      if(page.streamEpoch!==epoch||!/^(0|[1-9][0-9]*)$/.test(page.resumeAfter||'')||BigInt(page.resumeAfter)<BigInt(after))
+        throw Error('事件游标无法核验，未前进。');
+      if(page.droppedEvents!==buffer.soeDropped){
+        const latest=await client.current.status();
+        if(alive.current&&n===sequence.current)setHealth({diagnostics:latest.soeContinuity,buffers:latest.buffers,runtimeDetail:latest.detail});
+      }
+      if(tail&&!page.points.length){if(alive.current&&n===sequence.current)setMessage('暂无后续事件。');return;}
+      result={...page,paging};
+    }
+    if(alive.current&&n===sequence.current){if(tab==='logs'){setLogs(result);setLogNumber(1);}else setEvents(result);}
+  }catch(error){if(alive.current&&n===sequence.current){
+    setMessage(error.message||'读取失败。');
+    if(tab==='events'){
+      setEvents(null);setHealth(null);
+      if(['RESYNC_REQUIRED','SOE_STORAGE_UNAVAILABLE'].includes(error.code)){
+        try{
+          const updated=await client.current.status();
+          if(alive.current&&n===sequence.current)setHealth({diagnostics:updated.soeContinuity,buffers:updated.buffers,runtimeDetail:updated.detail});
+        }catch(refreshError){if(refreshError.status===401&&alive.current&&n===sequence.current)context.onSessionExpired?.();}
+      }
+    }
+    if(error.status===401)context.onSessionExpired?.();
+  }}finally{if(alive.current&&n===sequence.current)setBusy(false);}}
+  useEffect(()=>{if(context.visible)void load();else {sequence.current++;setBusy(false);setLogs(null);setEvents(null);setHealth(null);}},[context.visible,tab]);
+  const toolbar=<LogHeader tabs={<SoeTabs tab={tab} onTab={setTab} busy={busy}/>} busy={busy} onRefresh={()=>void load()}/>;
+  const logEntries=(logs?.entries||[]).filter(entry=>!abnormal||['warning','warn','error','critical','fatal'].includes(entry.level));
+  const records=tab==='logs'?logEntries.slice((logNumber-1)*50,logNumber*50).map((entry,index)=>({
     id:`log:${entry.time}:${index}`,time:auditDisplayTime(entry.time,'+08:00'),levelCode:entry.level,level:auditLevelNames[entry.level]||entry.level,source:entry.category||'—',content:entry.message,
     details:<dl><dt>记录时间</dt><dd>{entry.time}</dd><dt>来源</dt><dd>{entry.category||'—'}</dd></dl>,
-  })):(events?.points||[]).map((entry,index)=>({id:`event:${entry.sequence}:${index}`,time:null,level:null,source:'事件缓冲',content:`事件序号 ${entry.sequence}`,details:<pre>{JSON.stringify(entry,null,2)}</pre>}));
-  return <LogWorkspace toolbar={toolbar} notice={`仅显示本次进程运行期间的有界内存记录，重启后清空。${tab==='logs'&&logs?` 已丢弃 ${logs.dropped} 条。`:tab==='events'&&events?` 已丢弃 ${events.droppedEvents} 条。`:''}`} message={message} error records={records} busy={busy} loaded={tab==='logs'?!!logs:!!events}/>;
+  })):(events?.points||[]).map((entry,index)=>{
+    const event=entry.current||{}, reported=soeEventTime(event.sourceTime), received=soeEventTime(event.receivedTime);
+    return {id:`event:${entry.sequence}:${index}`,time:received,level:null,source:event.channelName||'本机事件历史',
+      content:soeValueText(event.value),
+      details:<dl><dt>本机接收时间</dt><dd>{received||'—'}</dd><dt>设备时标</dt><dd>{reported||'—'}</dd>
+        <dt>事件序号</dt><dd>{entry.sequence}</dd><dt>原始数据</dt><dd><details><summary>展开</summary><pre>{JSON.stringify(entry,null,2)}</pre></details></dd></dl>};
+  });
+  const notice=tab==='logs'? `仅显示本次进程运行期间的有界内存日志，重启后清空。${logs?` 已丢弃 ${logs.dropped} 条。`:''}`
+    : undefined;
+  const eventNext=events&&{epoch:events.streamEpoch,after:events.resumeAfter};
+  function changeEventPage(number, tail=false) {
+    const step=logPageRequest(events?.paging,number,events&&(events.hasMore||tail)?eventNext:null);
+    if(step)void load(step,tail);
+  }
+  const pagination=tab==='events'
+    ? events&&(records.length>0||events.hasMore||events.paging.number>1)&&<LogPagination cursorOnly label="事件分页" number={events?.paging.number||1}
+      count={records.length} busy={busy} hasNext={!!events?.hasMore} onPage={changeEventPage}/>
+    : logs&&<LogPagination label="运行日志分页" known number={logNumber} count={logEntries.length} busy={busy}
+      onPage={number=>setLogNumber(number==='last'?Math.max(1,Math.ceil(logEntries.length/50)):number)}/>;
+  const footer=tab==='events'&&(events||health?.buffers?.soeEpoch)?<div className="pc-iam-actions">
+    {events&&!events.hasMore&&<button type="button" disabled={busy} onClick={()=>changeEventPage(events.paging.number+1,true)}>读取后续事件</button>}
+    <button type="button" disabled={busy} onClick={()=>void load()}>从保留起点读取</button>
+  </div>:null;
+  const summary=tab==='events'&&health&&<SoeContinuitySummary {...health}/>;
+  return <LogWorkspace toolbar={toolbar} filters={tab==='logs'&&<AbnormalLogSwitch active={abnormal} busy={busy}
+    onChange={value=>{setAbnormal(value);setLogNumber(1);}}/>} notice={notice}
+    message={message||(!busy&&tab==='logs'&&logs&&abnormal&&!logEntries.length?'当前范围没有异常日志。':'')} error beforeTable={summary} records={records} busy={busy}
+    eventView={tab==='events'?'local':undefined} emptyText={events?'暂无事件记录。':'还没有读到事件，可以刷新再试。'}
+    loaded={tab==='logs'?!!logs:!!events} pagination={pagination} footer={footer}/>;
 }
 
-function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized, initialQuery, onRelated, nameOf, onRefresh}) {
-  const [filters, setFilters] = useState(() => ({...defaultAuditFilters(), auditScope: canAction(actions, 'listAudit') ? 'project' : 'instance', ...initialQuery, offset: '+08:00'}));
-  const [archived,setArchived]=useState(null);
+function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized, initialQuery, onRelated, nameOf, onRefresh, tabs, sharedTime, onTime}) {
+  const [time,setTime]=useState(()=>sharedTime||(initialQuery?{preset:'custom',from:initialQuery.from||'',until:initialQuery.until||''}:{preset:'24'}));
+  const [filters, setFilters] = useState(() => ({...defaultAuditFilters(), auditScope: canAction(actions, 'listAudit') ? 'project' : 'instance',
+    ...initialQuery, ...(tabs?logTimeFields(time):{}), offset: '+08:00'}));
+  const [archived,setArchived]=useState(null),[channelNames,setChannelNames]=useState(null);
+  const {visible,projectId,activeRevisionId}=context;
+  useEffect(()=>{
+    if(!visible||!tabs||!projectId||!activeRevisionId)return;
+    const c=new AbortController();
+    createDataClient({projectId,purpose:'history'}).channels({projectId,expectedActiveRevisionId:activeRevisionId,limit:100},c.signal)
+      .then(body=>{if(!c.signal.aborted)setChannelNames({projectId,revision:body.activeRevisionId,items:body.channels});},()=>{});
+    return ()=>c.abort();
+  },[visible,!!tabs,projectId,activeRevisionId]);
   const [page, setPage] = useState(null), [applied, setApplied] = useState(null), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState(false);
   const canRead = canAction(actions, filters.auditScope === 'instance' ? 'listInstanceAudit' : 'listAudit');
   const canExport = canAction(actions, filters.auditScope === 'instance' ? 'exportInstanceAudit' : 'exportAudit');
-  const controller = useRef(null), serial = useRef(0), callbacks = useRef({onActions, onUnauthorized}); callbacks.current = {onActions, onUnauthorized};
+  const controller = useRef(null), serial = useRef(0), appliedTime=useRef(time), callbacks = useRef({onActions, onUnauthorized}); callbacks.current = {onActions, onUnauthorized};
   useEffect(() => () => {serial.current++; controller.current?.abort();}, []);
   useEffect(() => {serial.current++;controller.current?.abort();setBusy(false);setPage(null);setApplied(null);setArchived(null);if(context.visible&&canRead)void load(false,undefined,true);}, [context.visible, client, canRead, filters.auditScope]);
   function begin() {setArchived(null);controller.current?.abort(); controller.current = new AbortController(); setBusy(true); setError(false); return ++serial.current;}
   function failure(value) {setPage(null); setApplied(null); setError(true); setMessage(value.message || '审计读取失败。'); if ([401, 403].includes(value.status)) callbacks.current.onUnauthorized?.(value);}
-  async function load(append = false, override, reset = false) {
-    if (busy && !reset || !canRead || append && page?.audit.length>=1000) return;
+  async function load(step, override, reset = false, markTime = null) {
+    if (busy && !reset || !canRead || step?.number>20) return;
     let query;
-    try {query = override || (append ? applied : auditQuery(filters));} catch (value) {setError(true); setMessage(value.message); return;}
+    try {query = override || (step ? applied : auditQuery(filters));} catch (value) {setError(true); setMessage(value.message); return;}
     const n = begin(), previous = page;
-    if (!append) setPage(null);
+    if (!step) setPage(null);
     setMessage('正在查询持久审计…');
     try {
-      const body = await client.list('audit', {...query, order: 'desc', ...(append ? {after: previous.nextAfter, throughAuditId: previous.throughAuditId} : {})}, controller.current.signal);
+      const body = await client.list('audit', {...query, order:'desc',
+        ...(step?{after:step.cursor||'',throughAuditId:previous.throughAuditId}:{})}, controller.current.signal);
       if (n !== serial.current) return;
-      const seen = new Set(append ? previous.audit.map(row => row.auditId) : []);
-      if (body.audit.some(row => seen.has(row.auditId))) throw new Error('审计分页重复，请重新查询。');
-      setPage({...body, audit: append ? [...previous.audit, ...body.audit] : body.audit}); setApplied(query); callbacks.current.onActions?.(body.availableActions);
-      setMessage(body.audit.length ? '' : '当前条件下没有匹配的持久审计记录。');
+      if(step&&body.throughAuditId!==previous.throughAuditId)throw new Error('日志查询范围已变化，请重新查询。');
+      if(!step&&tabs)appliedTime.current=markTime||(!override?time:null);
+      setPage({...body,paging:step||firstLogPage}); setApplied(query); callbacks.current.onActions?.(body.availableActions);
+      setMessage(body.audit.length ? '' : query.level==='abnormal'?'当前范围没有异常日志。':'当前条件下没有匹配的运行日志。');
     } catch (value) {if (n === serial.current) failure(value);}
     finally {if (n === serial.current) setBusy(false);}
   }
@@ -107,7 +199,12 @@ function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized,
       : ['scada-runtime', 'forward-runtime'].includes(row.actorId) ? '系统服务'
         : nameOf?.('users', row.actorId) || (row.actorId ? '已登记主体' : '未认证主体');
     const subjectList = {human_user: 'users', system: 'systems', role: 'roles'}[row.subjectType];
-    const subjectName = subjectList && nameOf?.(subjectList, row.subjectId);
+    const trustedChannel=channelNames?.projectId===row.projectId&&channelNames.revision===row.context?.configRevision
+      && row.subjectType==='channel' && row.details?.nodeId
+      && channelNames.items.find(channel=>channel.nodeId===row.details.nodeId&&channel.channelId===row.subjectId&&!channel.archived);
+    const subjectName = (subjectList && nameOf?.(subjectList, row.subjectId)) || (row.subjectId &&
+      (row.subjectType==='channel' ? trustedChannel?.name||`通道 ${row.subjectId}`
+        : row.subjectType==='node' ? `采集节点 ${row.subjectId}` : ''));
     const subjectType = row.moduleId === 'performance' ? 'HTTP 服务' : objectNames[row.subjectType] || row.subjectType || '—';
     const related = onRelated && subjectList && <button type="button" onClick={() => onRelated(row.subjectType, row.subjectId)}>核对当前对象</button>;
     const outcome = auditOutcome(row);
@@ -129,6 +226,7 @@ function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized,
       </dl>}
       {(incident || canReadOriginal) && <div className="pc-log-detail-actions">
         {incident && <button type="button" disabled={busy} onClick={() => {
+          setTime({preset:'all'});
           setFilters({...defaultAuditFilters(), from: '', until: '', offset: filters.offset, ...incident});
           void load(false, incident);
         }}>查看同次运行关联</button>}
@@ -163,8 +261,14 @@ function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized,
         <pre>{JSON.stringify(row.details, null, 2)}</pre>
       </details>
     </>;
-    const common = {id: row.auditId, time: auditDisplayTime(row.occurredAt, filters.offset), level: auditLevelNames[row.level] || row.level};
-    if (compact) return {...common, levelCode: row.level, source: action, details, content: <div className="pc-log-summary">{result}{subjectName && <span>{subjectName}</span>}</div>};
+    const levelCode=row.action==='forward.connection.observed'&&row.details?.phase==='disconnected'&&row.level==='info'?'warning':row.level;
+    const common = {id: row.auditId, time: auditDisplayTime(row.occurredAt, filters.offset), level: auditLevelNames[levelCode] || levelCode};
+    const connectionState=['network.channel.observed','network.channel.problem'].includes(row.action)
+      && auditDetailText(row.details?.toState,'toState');
+    if (compact) return {...common, levelCode, source: action, details, content: <div className="pc-log-summary">
+      {result}{subjectName && <span>{subjectName}</span>}
+      {connectionState && !outcome.label.startsWith(connectionState) && <span>{connectionState}（采样）</span>}
+    </div>};
     return {
       ...common,
       actor: <>{actorName}<details><summary>操作人标识</summary>{row.actorId || '—'}</details></>,
@@ -185,7 +289,31 @@ function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized,
     catch (err) {setError(true); setMessage(err.message);}
   }
 
-  const toolbar = <form className="pc-iam-audit-filter" aria-label="日志筛选" onSubmit={event => {event.preventDefault(); void load();}}>
+  function applySharedTime(next,base=filters,sync=true) {
+    const value={...base,...logTimeFields(next)};
+    try {
+      const query=auditQuery(value);setTime(next);setFilters(value);if(sync)onTime?.(next);
+      void load(false,query,false,next);
+    } catch(err) {setError(true);setMessage(err.message);}
+  }
+  function draftTime(key,value) {
+    setTime(current=>({preset:'custom',...(current.preset==='custom'?current:logTimeFields(current)),...(key?{[key]:value}:{})}));
+  }
+  function refreshList() {
+    if(!applied){void load();return;}
+    const last=appliedTime.current;
+    if(last&&last.preset!=='custom'&&last.preset!=='all'){
+      const fields=logTimeFields(last), bounds=auditQuery({...fields,offset:'+08:00'});
+      const query={...applied,fromUtc:bounds.fromUtc,untilUtc:bounds.untilUtc};
+      void load(false,query,false,last);
+    } else void load(false,applied,false,last);
+  }
+  const toolbar = <form className="pc-iam-audit-filter" aria-label="日志筛选" onSubmit={event => {
+    event.preventDefault();if(tabs)applySharedTime(time);else void load();
+  }}>
+    {tabs&&<AbnormalLogSwitch active={filters.level==='abnormal'?true:filters.level?null:false} busy={busy||!canRead} onChange={value=>{
+      applySharedTime(time,{...filters,level:value?'abnormal':''},false);
+    }}/>}
     <div className="pc-audit-criteria" role="group" aria-label="日志条件">
       {canAction(actions, 'listInstanceAudit') && <label>
         <span>日志范围</span>
@@ -203,12 +331,16 @@ function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized,
         <select aria-label={key === 'category' || key === 'level' ? `日志${label}` : undefined} value={filters[key] || ''} disabled={busy}
           onChange={event => setFilters(old => ({...old, [key]: event.target.value}))}>
           <option value="">全部{label}</option>
+          {key==='level'&&filters.level==='abnormal'&&<option value="abnormal">异常（快捷筛选）</option>}
           {key === 'action' && filters.action && !Object.hasOwn(names, filters.action) && <option value={filters.action}>{filters.action}</option>}
           {Object.entries(names).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
         </select>
       </label>)}
     </div>
-    <div className="pc-audit-query">
+    {tabs?<LogTimeFilters value={time} busy={busy||!canRead} onPreset={preset=>applySharedTime({preset})}
+      onDraft={draftTime} onClear={()=>applySharedTime({preset:'all'},{...defaultAuditFilters(),auditScope:filters.auditScope})}
+      actions={<button className="pc-iam-primary" type="submit" disabled={busy||!canRead}>查询</button>}/>
+    :<div className="pc-audit-query">
       <div className="pc-audit-dates" role="group" aria-label="查询时间">
         {[['from', '开始时间'], ['until', '结束时间（不含）']].map(([key, label]) => <label key={key}>
           <span>{label}</span>
@@ -221,7 +353,7 @@ function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized,
         <button type="button" disabled={busy} onClick={() => applyTimeRange(0)}>不限时间</button>
       </div>
       <button className="pc-iam-primary" type="submit" disabled={busy}>查询</button>
-    </div>
+    </div>}
     <details className="pc-iam-filter-advanced">
       <summary>更多筛选</summary>
       <div className="pc-iam-fields">
@@ -234,19 +366,24 @@ function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized,
   </form>;
   const beforeTable=<>
     {applied?.relatedUserId && <p className="pc-iam-note">关联账号 {nameOf?.('users', applied.relatedUserId) || applied.relatedUserId}：包括其作为操作人、直接用户对象或持久详情中主体 / 目标的记录。不会按当前角色绑定反推历史影响。</p>}
-    {(page || canExport || onRefresh) && <div className="pc-audit-results-toolbar">
-      {page && <p className="pc-iam-muted">已读取 {page.audit.length} 条{page.nextAfter ? '，尚有下一页' : ''} · {range} · 最新记录在前 · {filters.offset === 'Z' ? 'UTC' : '北京时间'}</p>}
-      {(canExport || onRefresh) && <div className="pc-iam-actions" role="group" aria-label="日志结果操作">
+    {(page || canExport || (!tabs&&onRefresh)) && <div className="pc-audit-results-toolbar">
+      {page && <p className="pc-iam-muted">{range} · 最新记录在前 · {filters.offset === 'Z' ? 'UTC' : '北京时间'}</p>}
+      {(canExport || (!tabs&&onRefresh)) && <div className="pc-iam-actions" role="group" aria-label="日志结果操作">
         {canExport && <button type="button" disabled={busy || !page || !applied} onClick={() => void exportRows()}>导出 CSV</button>}
-        {onRefresh && <AuditRefresh disabled={busy} onRefresh={onRefresh}/>}
+        {!tabs&&onRefresh && <AuditRefresh disabled={busy} onRefresh={onRefresh}/>}
       </div>}
     </div>}
     {page && applied?.category==='performance' && <AuditPerformanceSummary rows={page.audit} offset={filters.offset}/>}
     {page&&applied?.moduleId==='integration.forward.protocol'&&applied.sourceId&&<ProtocolIncidentSummary rows={page.audit} sourceId={applied.sourceId} hasMore={!!page.nextAfter} offset={filters.offset}/>}
     </>;
-  const footer=<>{page?.nextAfter && page.audit.length>=1000 && <Message>已达到本次读取 1000 条上限，请缩小筛选范围后继续。</Message>}{page?.nextAfter && page.audit.length<1000 && <button className="pc-iam-more" type="button" disabled={busy} onClick={() => void load(true)}>加载下一页（50 条）</button>}</>;
-  if (compact) return <LogWorkspace toolbar={toolbar} message={message} error={error} beforeTable={beforeTable}
-    notice="持久审计记录；查询范围、读取权限和留存状态由服务端核验。" busy={busy} loaded={!!page} footer={footer}
+  const paging=page?.paging;
+  const pagination=<LogPagination label="运行日志分页" number={paging?.number||1} count={page?.audit.length||0}
+    hasNext={!!page?.nextAfter&&(paging?.number||1)<20} busy={busy||!page} onPage={number=>{
+      const step=logPageRequest(paging,number,page?.nextAfter);if(step)void load(step);
+    }}/>;
+  const footer=page?.nextAfter&&paging?.number>=20&&<Message>已达到本次查询 1000 条范围，请缩小筛选条件。</Message>;
+  if (compact) return <LogWorkspace toolbar={tabs?<LogHeader tabs={tabs} busy={busy||!canRead} onRefresh={refreshList}/>:null} filters={toolbar} message={message} error={error} beforeTable={beforeTable}
+    busy={busy} loaded={!!page} pagination={pagination} footer={footer}
     records={records}/>;
-  return <section className="pc-iam-audit-panel pc-module-page" aria-label="审计查询"><header className="pc-module-header"><h2>日志与事件</h2>{toolbar}</header><div className="pc-module-body pc-module-body--inset">{message&&<Message error={error}>{message}</Message>}{beforeTable}<div className="pc-iam-table-wrap"><table><caption className="pc-iam-sr-only">持久审计记录</caption><thead><tr>{[filters.offset === 'Z' ? '时间（UTC）' : '时间（北京）', '操作人', '动作 / 模块', '对象', '执行结果 / 事件', '详情'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead><tbody>{records.map(record=><tr key={record.id}>{['time','actor','action','subject','outcome','details'].map(key=><td key={key}>{record[key]}</td>)}</tr>)}{!page?.audit.length && <EmptyRows columns={6} busy={busy} loaded={!!page}/>}</tbody></table></div>{footer}</div></section>;
+  return <section className="pc-iam-audit-panel pc-module-page" aria-label="审计查询"><header className="pc-module-header"><h2>日志与事件</h2>{toolbar}</header><div className="pc-module-body pc-module-body--inset">{message&&<Message error={error}>{message}</Message>}{beforeTable}<div className="pc-iam-table-wrap"><table><caption className="pc-iam-sr-only">持久审计记录</caption><thead><tr>{[filters.offset === 'Z' ? '时间（UTC）' : '时间（北京）', '操作人', '动作 / 模块', '对象', '执行结果 / 事件', '详情'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead><tbody>{records.map(record=><tr key={record.id}>{['time','actor','action','subject','outcome','details'].map(key=><td key={key}>{record[key]}</td>)}</tr>)}{!page?.audit.length && <EmptyRows columns={6} busy={busy} loaded={!!page}/>}</tbody></table></div>{pagination}{footer}</div></section>;
 }

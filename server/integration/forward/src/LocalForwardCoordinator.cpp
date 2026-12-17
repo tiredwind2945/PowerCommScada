@@ -77,13 +77,13 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::inspect() {
 }
 LocalForwardCoordinator::Result LocalForwardCoordinator::inspectSnapshot(const Snapshot &snapshot) {
     const auto runtime = runtimeStatus();
-    if (!runtime.ok) return {runtimeFailure(runtime),snapshot,runtime.state,runtime.code,true,runtime.error,runtime.soeRetained,runtime.soeDropped,runtime.pointDropped,runtime.soeEpoch,runtime.soeFirst,runtime.soeNext,runtime.soeRejected};
+    if (!runtime.ok) return {runtimeFailure(runtime),snapshot,runtime.state,runtime.code,true,runtime.error,runtime.soeRetained,runtime.soeDropped,runtime.pointDropped,runtime.soeEpoch,runtime.soeFirst,runtime.soeNext,runtime.soeRejected,runtime.generation,runtime.configSha256,runtime.soeContinuity};
     const bool blank = snapshot.generation == 0 && runtime.generation == 0 && runtime.state == "stopped";
     if (!blank && (runtime.generation != snapshot.generation || runtime.configSha256.toLatin1() != snapshot.sha256))
-        return {Status::RuntimeError,snapshot,runtime.state,"RUNTIME_MISMATCH",true,runtime.error,runtime.soeRetained,runtime.soeDropped,runtime.pointDropped,runtime.soeEpoch,runtime.soeFirst,runtime.soeNext,runtime.soeRejected,runtime.generation,runtime.configSha256};
+        return {Status::RuntimeError,snapshot,runtime.state,"RUNTIME_MISMATCH",true,runtime.error,runtime.soeRetained,runtime.soeDropped,runtime.pointDropped,runtime.soeEpoch,runtime.soeFirst,runtime.soeNext,runtime.soeRejected,runtime.generation,runtime.configSha256,runtime.soeContinuity};
     if (runtime.state == "error" || (runtime.state == "stopped" && hasEnabledChannels(snapshot.configuration)))
-        return {Status::RuntimeError,snapshot,runtime.state,"SAVED_NOT_RUNNING",true,runtime.error,runtime.soeRetained,runtime.soeDropped,runtime.pointDropped,runtime.soeEpoch,runtime.soeFirst,runtime.soeNext,runtime.soeRejected,runtime.generation,runtime.configSha256};
-    return {Status::Ok,snapshot,runtime.state,"OK",true,runtime.error,runtime.soeRetained,runtime.soeDropped,runtime.pointDropped,runtime.soeEpoch,runtime.soeFirst,runtime.soeNext,runtime.soeRejected,runtime.generation,runtime.configSha256};
+        return {Status::RuntimeError,snapshot,runtime.state,"SAVED_NOT_RUNNING",true,runtime.error,runtime.soeRetained,runtime.soeDropped,runtime.pointDropped,runtime.soeEpoch,runtime.soeFirst,runtime.soeNext,runtime.soeRejected,runtime.generation,runtime.configSha256,runtime.soeContinuity};
+    return {Status::Ok,snapshot,runtime.state,"OK",true,runtime.error,runtime.soeRetained,runtime.soeDropped,runtime.pointDropped,runtime.soeEpoch,runtime.soeFirst,runtime.soeNext,runtime.soeRejected,runtime.generation,runtime.configSha256,runtime.soeContinuity};
 }
 LocalForwardCoordinator::PointReadResult LocalForwardCoordinator::readPoints(const Snapshot &saved,const QStringList &ids) {
     const auto runtime=runtimeStatus();

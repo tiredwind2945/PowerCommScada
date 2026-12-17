@@ -82,3 +82,18 @@ The separate [loopback control runtime ingress](control-runtime-ingress.md) is o
 
 规范化配置 JSON 最大 128 MiB；不改变点数、映射数及运行模型的独立上限。写入请求预留 64 KiB 给 HTTP JSON 外层，请求与配置正文分别核验；ZIP v1 仍为固定两个 STORE 条目，外层最多再用 4 KiB。超过 16 MiB 的写入与备份导出同一时间只接纳一个。草稿总量最多 256 MiB / 16 条，仍只清理已发布或失败草稿。跨过旧版本 64 MiB 上限后，不得用旧二进制直接回滚读取，须保留旧版本可读的配置备份。
 备份预检支持请求头 `X-Forward-Backup-Preview: summary`：完整校验后返回 `sha256` 与 `counts`（channels、points、destinations、mappings），不回传点表，另附通道与目标各前 100 条的名称、地址及端口以供核对。未带该请求头时仍返回 V1 的完整 `configuration`。预检不修改 SQLite 或运行配置。
+
+### 本机 SOE 历史与缺口诊断
+
+授权管理员读取 `GET /api/forward-local/v1/status` 时，可得到可选对象 `soeContinuity`。本机私有
+运行连接的 `status` 结果使用同名可选字段；旧节点省略字段时表示未提供诊断，不表示无缺口。
+对象包含 `storageReady`、`uncleanShutdown`（布尔值）、`oldestRetainedAt` 与 `newestRetainedAt`
+（UTC ISO 8601 落盘时间或 null）、`channels`（最多 200 条近期链路异常）。链路条目含
+`kind`（`source` 或 `receiver`）、`name`、`interruptedAt`、`resumedAt`（尚未观察到恢复则为 null）；
+每通道最多保留当前运行配置下最近一次中断。转发侧恢复只表示该通道有新会话进入传输态，不确认是同一主站。
+不包含会话 ID、端点地址或凭据，也不承诺跨运行代次保留链路诊断。历史淘汰和拒收数量沿用 `buffers`。
+
+`GET /api/forward-local/v1/events?epoch=…&after=…` 用 `resumeAfter` 继续按提交顺序读取，不使用高水位
+跳页。当前历史位置已淘汰、超过尾部或日志标识改变时返回 HTTP 409 / `RESYNC_REQUIRED`；
+存储不可读返回 HTTP 503 / `SOE_STORAGE_UNAVAILABLE`，均不推进游标。本机保留窗口不是装置端
+事件完整性证明，也不代表 IEC 104 断线后会自动补发。

@@ -103,6 +103,8 @@ HistoryQueryHttpApi::EventReader createMySqlEventHistoryReader(
             QStringLiteral("EVENT_HISTORY_UNAVAILABLE"), true});
         auto repository = persistence::mysql::MySqlEventHistorySampleRepository::connect(conn.config, conn.password);
         if (!repository) return Result::failure(repository.error());
+        if (query.newestFirst) return repository.value()->queryNewest(query.projectId, query.pointId, query.from,
+            query.through, query.limit, query.eventAfter, query.canReadEventPoint);
         return repository.value()->query(query.projectId, query.pointId, query.from,
             query.through, query.limit, query.eventAfter);
     };

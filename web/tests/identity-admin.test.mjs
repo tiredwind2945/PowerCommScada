@@ -400,3 +400,15 @@ test('instance audit uses explicit scope and rejects project rows and invalid sc
   await assert.rejects(client.list('users',{auditScope:'instance'}),/筛选/);
   assert.equal(permissionLabel('audit.instance.read'),'查询系统与安全日志');
 });
+
+test('abnormal audit mode sends the query and accepts only warning, error or explicitly disconnected rows',async()=>{
+  const row={...audit(),level:'warning',categories:['operation']};
+  const rows=[row,{...row,auditId:'902',action:'forward.connection.observed',level:'info',details:{phase:'disconnected'}}];
+  const client=createIdentityClient({projectId},async url=>{
+    assert.equal(new URL(url,'https://scada.example').searchParams.get('level'),'abnormal');
+    return response(page('audit',rows));
+  });
+  assert.equal((await client.list('audit',{level:'abnormal'})).audit.length,2);
+  rows[1].details={phase:'connected'};
+  await assert.rejects(client.list('audit',{level:'abnormal'}),/未通过校验/);
+});

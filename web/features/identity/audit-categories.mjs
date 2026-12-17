@@ -1,6 +1,10 @@
 // IDs are checked against the server's versioned catalog by the contract tests.
 export const auditCategoryNames=Object.freeze({operation:'操作',event:'事件',security:'权限与安全',performance:'性能',network:'网络与协议',system:'系统与服务'});
 export const auditLevelNames=Object.freeze({info:'信息',warning:'警示',error:'错误'});
+export const validAuditLevelFilter=value=>value==='abnormal'||Object.hasOwn(auditLevelNames,value);
+export const matchesAuditLevel=(row,level)=>level==='abnormal'
+  ? ['warning','error'].includes(row.level)||row.action==='forward.connection.observed'&&row.details?.phase==='disconnected'
+  : row.level===level;
 export const validAuditCategories=value=>Array.isArray(value)&&value.length>0&&value.length<=6&&new Set(value).size===value.length&&value.every(key=>Object.hasOwn(auditCategoryNames,key));
 export function performanceWindows(rows){
   const fields=['meanDurationMs','maxDurationMs','p50UpperMs','p95UpperMs','p99UpperMs','windowDurationMs'];

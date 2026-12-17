@@ -293,7 +293,15 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime,
                 emit rawObserved(event);
                 if(!self||generation!=m_attachmentGeneration||!m_valid)return;
             }
-            // An SOE also carries the latest point state. Project a copy for the
+            if (event.historicalOnly) {
+                // Preserve the shared Store cursor and raw SOE, without feeding
+                // a stale current value to monitoring or control feedback.
+                ProjectedPointObservation observation;
+                observation.m_event = event;
+                emit projectedObserved(observation);
+                return;
+            }
+            // A current SOE also carries the latest point state. Project a copy for the
             // current-value stream; the independent SOE subscriber retains the
             // original event and its durable identity.
             PointStoreEvent current = event;
