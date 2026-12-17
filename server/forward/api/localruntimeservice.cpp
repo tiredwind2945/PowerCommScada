@@ -252,7 +252,10 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
             m_activationOwner.reset();
             m_appliedControlGeneration=0;
             // Local channels share a bounded window, not a single GI slot.
-            auto next = std::make_unique<ForwardRuntimeHost>(false); const auto loaded = next->load(m_candidate->model);
+            auto next = std::make_unique<ForwardRuntimeHost>(false);
+            auto loaded = next->load(m_candidate->model);
+            if (loaded && qEnvironmentVariableIntValue("POWERCOMM_IEC104_BATCH_OUTPUT") != 1)
+                loaded = next->runtime().enableStandaloneTelemetryBackpressure();
             if (loaded) {
                 auto *current = next.get();
                 m_pointSource.detach(); resetPointStream(); m_soeJournal.reset();
@@ -266,7 +269,12 @@ void LocalRuntimeService::handle(LocalRuntimeConnection *connection,const QJsonO
                 connect(&current->runtime(),&ProjectRuntime::stateChanged,this,[this,current](ProjectRuntimeState state,const AppError &error) {
                     if (m_runtime.get() != current) return;
                     if (state == ProjectRuntimeState::Error) m_lastError = error.message.left(512);
-                    else if (state == ProjectRuntimeState::Running && !m_outputFailure) m_lastError.clear();
+                    else if (state == ProjectRuntimeState::Running && !m_outputFailure
+                        && current->runtime().inputDeliveryStatistics().overflows==0) m_lastError.clear();
+                });
+                connect(&current->runtime(),&ProjectRuntime::runtimeError,this,[this,current](const AppError &error) {
+                    if (m_runtime.get()==current && !m_outputFailure && error.context.value("telemetryGap").toBool())
+                        m_lastError=error.message.left(512);
                 });
                 connect(current->runtime().channelManager(), &ChannelManager::channelStateChanged, this,
                     [this,current,gen](const ChannelStateSnapshot &snapshot) {
