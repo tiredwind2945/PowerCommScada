@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="625" viewBox="0 0 1120 625" role="img" aria-labelledby="title desc" lang="zh-CN"><title id="title">一个点位如何走完整个系统</title><desc id="desc">以母线电压为例：导入点表、绑定逻辑点、配置并发布，运行后供网页、上级系统和纳管留史报表使用。</desc><defs><marker id="blue" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#79c8ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="purple" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#b9a5ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="mint" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#6ce2c3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="amber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#ffcb84" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="line" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#334968" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><g font-family="Inter, Noto Sans CJK SC, Noto Sans, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="1119" height="624" rx="23" fill="#0b1427" stroke="#334968"/>
+<text x="40" y="36" font-size="13" fill="#79c8ff" font-weight="700" text-anchor="start">POWERCOMMSCADA  /  03</text>
+<text x="40" y="76" font-size="34" fill="#f2f7ff" font-weight="700" text-anchor="start">一个点位如何走完整个系统</text>
+<text x="41" y="103" font-size="16" fill="#b1c2d9" font-weight="400" text-anchor="start">一个现场测量量、一个逻辑点，服务多个业务用途。</text>
+<rect x="40" y="130" width="318" height="124" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="58" y="155" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">01  /  输入</text>
+<text x="58" y="185" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">导入点表</text>
+<text x="58" y="211" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">按采集通道导入</text>
+<text x="58" y="233" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">核对点型、单位、地址</text>
+<rect x="401" y="130" width="318" height="124" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="419" y="155" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">02  /  身份</text>
+<text x="419" y="185" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">建立来源绑定</text>
+<text x="419" y="211" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">建立稳定的逻辑点 ID</text>
+<text x="419" y="233" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">绑定采集通道及地址</text>
+<rect x="762" y="130" width="318" height="124" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="780" y="155" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">03  /  配置</text>
+<text x="780" y="185" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">配置映射并发布</text>
+<text x="780" y="211" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">单独配置上送地址</text>
+<text x="780" y="233" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">核实实际运行版本</text>
+<path d="M 360 191 H 392" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<path d="M 721 191 H 753" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<path d="M 921 256 V 285 H 560 V 307" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<rect x="40" y="311" width="1040" height="65" rx="14" fill="#152640" stroke="#6ce2c3"/>
+<text x="62" y="338" font-size="22" fill="#f2f7ff" font-weight="700" text-anchor="start">Forward 收到实际采集样本</text>
+<text x="62" y="361" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">例：母线电压 10.21 kV，同时携带来源、时标和品质</text>
+<path d="M 560 377 V 400 H 199 V 423" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<path d="M 560 400 V 423" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<path d="M 560 400 H 921 V 423" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)"/>
+<rect x="40" y="427" width="318" height="126" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="58" y="452" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">01  /  网页</text>
+<text x="58" y="482" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">实时点表</text>
+<text x="58" y="508" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">查看点值与品质</text>
+<text x="58" y="530" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">先读快照，再订阅增量</text>
+<rect x="401" y="427" width="318" height="126" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="419" y="452" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">02  /  上级</text>
+<text x="419" y="482" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">IEC 104 转发</text>
+<text x="419" y="508" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">按已配置映射转发</text>
+<text x="419" y="530" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">在上级接收端核对</text>
+<rect x="762" y="427" width="318" height="126" rx="14" fill="#101d34" stroke="#b9a5ff"/>
+<text x="780" y="452" font-size="12" fill="#b9a5ff" font-weight="700" text-anchor="start">03  /  辅控与集控</text>
+<text x="780" y="482" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">留史与报表</text>
+<text x="780" y="508" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">按策略记录选定点位</text>
+<text x="780" y="530" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">供后续趋势和报表查询</text>
+<text x="40" y="590" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">表格序号和上送地址都不是逻辑点身份。</text>
+</g></svg>

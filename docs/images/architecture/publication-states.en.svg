@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" role="img" aria-labelledby="title desc" lang="en"><title id="title">Saved, published, active, and receiving</title><desc id="desc">Draft saved, project revision published, runtime active, first values verified, with lookup of the original operation if status is unknown.</desc><defs><marker id="blue" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#79c8ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="purple" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#b9a5ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="mint" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#6ce2c3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="amber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#ffcb84" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="line" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#334968" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><g font-family="Inter, Noto Sans CJK SC, Noto Sans, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="1119" height="539" rx="23" fill="#0b1427" stroke="#334968"/>
+<text x="40" y="36" font-size="13" fill="#79c8ff" font-weight="700" text-anchor="start">POWERCOMMSCADA  /  04</text>
+<text x="40" y="76" font-size="34" fill="#f2f7ff" font-weight="700" text-anchor="start">Saved, published, active, and receiving</text>
+<text x="41" y="103" font-size="16" fill="#b1c2d9" font-weight="400" text-anchor="start">One Web action can start publication; each step has its own evidence.</text>
+<rect x="40" y="154" width="242" height="150" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="58" y="179" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">01 / SAVED</text>
+<text x="58" y="209" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Draft saved</text>
+<text x="58" y="235" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Edits validated and stored</text>
+<text x="58" y="257" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Running version unchanged</text>
+<rect x="306" y="154" width="242" height="150" rx="14" fill="#101d34" stroke="#b9a5ff"/>
+<text x="324" y="179" font-size="12" fill="#b9a5ff" font-weight="700" text-anchor="start">02 / PUBLISHED</text>
+<text x="324" y="209" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Revision published</text>
+<text x="324" y="235" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Candidate passed checks</text>
+<text x="324" y="257" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Node may not yet be active</text>
+<rect x="572" y="154" width="242" height="150" rx="14" fill="#101d34" stroke="#b9a5ff"/>
+<text x="590" y="179" font-size="12" fill="#b9a5ff" font-weight="700" text-anchor="start">03 / ACTIVE</text>
+<text x="590" y="209" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Runtime active</text>
+<text x="590" y="235" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Target reports active version</text>
+<text x="590" y="257" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">First values may still be due</text>
+<rect x="838" y="154" width="242" height="150" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="856" y="179" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">04 / FIRST VALUES</text>
+<text x="856" y="209" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">First values verified</text>
+<text x="856" y="235" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Check value, time and quality</text>
+<text x="856" y="257" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">For forwarding, verify receipt</text>
+<path d="M 284 225 H 301" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)"/>
+<path d="M 550 225 H 567" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)"/>
+<path d="M 816 225 H 833" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<path d="M 427 305 V 341 H 560 V 369" fill="none" stroke="#ffcb84" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6"/>
+<path d="M 693 305 V 341 H 560 V 369" fill="none" stroke="#ffcb84" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#amber)" stroke-dasharray="6 6"/>
+<rect x="40" y="373" width="1040" height="60" rx="10" fill="#152640" stroke="#334968"/>
+<text x="57" y="397" font-size="14" fill="#ffcb84" font-weight="700" text-anchor="start">If the result is unknown</text>
+<text x="57" y="419" font-size="15" fill="#f2f7ff" font-weight="400" text-anchor="start">Look up the original publication operation and actual node status. Do not submit the change again blindly.</text>
+<rect x="40" y="451" width="1040" height="60" rx="10" fill="#152640" stroke="#334968"/>
+<text x="57" y="475" font-size="14" fill="#6ce2c3" font-weight="700" text-anchor="start">Configuration is not a command</text>
+<text x="57" y="497" font-size="15" fill="#f2f7ff" font-weight="400" text-anchor="start">Activating a runtime bundle neither issues a device command nor proves a device response.</text>
+</g></svg>

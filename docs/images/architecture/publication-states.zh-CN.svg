@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" role="img" aria-labelledby="title desc" lang="zh-CN"><title id="title">从草稿到实际出数</title><desc id="desc">草稿、已发布、节点生效和首值就绪分别核对。结果未知先查原操作回执和节点，不重复提交。</desc><defs><marker id="blue" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#79c8ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="purple" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#b9a5ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="mint" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#6ce2c3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="amber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#ffcb84" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="line" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#334968" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><g font-family="Inter, Noto Sans CJK SC, Noto Sans, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="1119" height="539" rx="23" fill="#0b1427" stroke="#334968"/>
+<text x="40" y="36" font-size="13" fill="#79c8ff" font-weight="700" text-anchor="start">POWERCOMMSCADA  /  04</text>
+<text x="40" y="76" font-size="34" fill="#f2f7ff" font-weight="700" text-anchor="start">从草稿到实际出数</text>
+<text x="41" y="103" font-size="16" fill="#b1c2d9" font-weight="400" text-anchor="start">「保存并生效」可编排发布，但每一步都有自己的证据。</text>
+<rect x="40" y="154" width="242" height="150" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="58" y="179" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">01 / 草稿已保存</text>
+<text x="58" y="209" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">保存草稿</text>
+<text x="58" y="235" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">本次修改已校验并落库</text>
+<text x="58" y="257" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">不代表运行配置改变</text>
+<rect x="306" y="154" width="242" height="150" rx="14" fill="#101d34" stroke="#b9a5ff"/>
+<text x="324" y="179" font-size="12" fill="#b9a5ff" font-weight="700" text-anchor="start">02 / 工程已发布</text>
+<text x="324" y="209" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">工程已发布</text>
+<text x="324" y="235" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">候选配置通过发布校验</text>
+<text x="324" y="257" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">目标节点不一定已装载</text>
+<rect x="572" y="154" width="242" height="150" rx="14" fill="#101d34" stroke="#b9a5ff"/>
+<text x="590" y="179" font-size="12" fill="#b9a5ff" font-weight="700" text-anchor="start">03 / 节点已生效</text>
+<text x="590" y="209" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">运行已生效</text>
+<text x="590" y="235" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">目标报告实际运行版本</text>
+<text x="590" y="257" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">首值可能尚未到齐</text>
+<rect x="838" y="154" width="242" height="150" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="856" y="179" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">04 / 首值已核实</text>
+<text x="856" y="209" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">核对首值</text>
+<text x="856" y="235" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">核对值、时标与品质</text>
+<text x="856" y="257" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">如需转发，再核对上级实收</text>
+<path d="M 284 225 H 301" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)"/>
+<path d="M 550 225 H 567" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)"/>
+<path d="M 816 225 H 833" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<path d="M 427 305 V 341 H 560 V 369" fill="none" stroke="#ffcb84" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6"/>
+<path d="M 693 305 V 341 H 560 V 369" fill="none" stroke="#ffcb84" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#amber)" stroke-dasharray="6 6"/>
+<rect x="40" y="373" width="1040" height="60" rx="10" fill="#152640" stroke="#334968"/>
+<text x="57" y="397" font-size="14" fill="#ffcb84" font-weight="700" text-anchor="start">如果结果未知</text>
+<text x="57" y="419" font-size="15" fill="#f2f7ff" font-weight="400" text-anchor="start">先查原发布任务和节点实际状态，不盲目重复提交。</text>
+<rect x="40" y="451" width="1040" height="60" rx="10" fill="#152640" stroke="#334968"/>
+<text x="57" y="475" font-size="14" fill="#6ce2c3" font-weight="700" text-anchor="start">保存配置不等于下令</text>
+<text x="57" y="497" font-size="15" fill="#f2f7ff" font-weight="400" text-anchor="start">装载配置不会下发设备命令，也不能证明现场已经响应。</text>
+</g></svg>

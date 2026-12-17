@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="662" viewBox="0 0 1120 662" role="img" aria-labelledby="title desc" lang="en"><title id="title">SOE after an acquisition-link outage</title><desc id="desc">An acquisition link drops; reconnect and general interrogation can restore present values. Only real events accepted and retained appear in history. If buffered events are absent, the gap remains unknown.</desc><defs><marker id="blue" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#79c8ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="purple" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#b9a5ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="mint" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#6ce2c3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="amber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#ffcb84" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="line" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#334968" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><g font-family="Inter, Noto Sans CJK SC, Noto Sans, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="1119" height="661" rx="23" fill="#0b1427" stroke="#334968"/>
+<text x="40" y="36" font-size="13" fill="#79c8ff" font-weight="700" text-anchor="start">POWERCOMMSCADA  /  05</text>
+<text x="40" y="76" font-size="34" fill="#f2f7ff" font-weight="700" text-anchor="start">SOE after an acquisition-link outage</text>
+<text x="41" y="103" font-size="16" fill="#b1c2d9" font-weight="400" text-anchor="start">Restoring the connection, the current value, and past events are different outcomes.</text>
+<path d="M 65 150 H 1054" fill="none" stroke="#334968" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#line)"/>
+<circle cx="126" cy="150" r="6" fill="#6ce2c3"/>
+<text x="126" y="133" font-size="15" fill="#6ce2c3" font-weight="700" text-anchor="middle">Collecting</text>
+<circle cx="392" cy="150" r="6" fill="#ffcb84"/>
+<text x="392" y="133" font-size="15" fill="#ffcb84" font-weight="700" text-anchor="middle">Link down</text>
+<circle cx="700" cy="150" r="6" fill="#79c8ff"/>
+<text x="700" y="133" font-size="15" fill="#79c8ff" font-weight="700" text-anchor="middle">Reconnected</text>
+<circle cx="981" cy="150" r="6" fill="#6ce2c3"/>
+<text x="981" y="133" font-size="15" fill="#6ce2c3" font-weight="700" text-anchor="middle">Evidence available</text>
+<rect x="40" y="182" width="1040" height="139" rx="14" fill="#101d34" stroke="#334968"/>
+<text x="59" y="208" font-size="13" fill="#79c8ff" font-weight="700" text-anchor="start">CURRENT VALUE</text>
+<rect x="59" y="226" width="271" height="72" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="77" y="251" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">01 / BEFORE OUTAGE</text>
+<text x="77" y="281" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Last valid value</text>
+<rect x="373" y="226" width="271" height="72" rx="14" fill="#101d34" stroke="#ffcb84"/>
+<text x="391" y="251" font-size="12" fill="#ffcb84" font-weight="700" text-anchor="start">02 / WHILE DISCONNECTED</text>
+<text x="391" y="281" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Stale / awaiting sync</text>
+<rect x="687" y="226" width="373" height="72" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="705" y="251" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">03 / AFTER RECONNECT</text>
+<text x="705" y="281" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">GI can restore current values</text>
+<path d="M 331 263 H 366" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<path d="M 645 263 H 680" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<rect x="40" y="341" width="1040" height="218" rx="14" fill="#101d34" stroke="#334968"/>
+<text x="59" y="367" font-size="13" fill="#b9a5ff" font-weight="700" text-anchor="start">TIMED EVENT HISTORY (SOE)</text>
+<rect x="59" y="386" width="271" height="104" rx="14" fill="#101d34" stroke="#ffcb84"/>
+<text x="77" y="411" font-size="12" fill="#ffcb84" font-weight="700" text-anchor="start">WINDOW / OUTAGE</text>
+<text x="77" y="441" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Possible event gap</text>
+<text x="77" y="467" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">The device may buffer events</text>
+<rect x="373" y="386" width="271" height="104" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="391" y="411" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">IF REPLAY ARRIVES</text>
+<text x="391" y="441" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Retain received events</text>
+<text x="391" y="467" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Keep source and receive times</text>
+<rect x="687" y="386" width="373" height="104" rx="14" fill="#101d34" stroke="#b9a5ff"/>
+<text x="705" y="411" font-size="12" fill="#b9a5ff" font-weight="700" text-anchor="start">IF NO REPLAY EVIDENCE</text>
+<text x="705" y="441" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Leave the gap unknown</text>
+<text x="705" y="467" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Do not infer events from current values</text>
+<path d="M 331 438 H 365" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<path d="M 194 491 V 512 H 873 V 494" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)" stroke-dasharray="6 6"/>
+<text x="59" y="545" font-size="14" fill="#b1c2d9" font-weight="400" text-anchor="start">Old replay is historical; do not treat it as newer live data.</text>
+<rect x="40" y="577" width="1040" height="60" rx="10" fill="#152640" stroke="#334968"/>
+<text x="57" y="601" font-size="14" fill="#ffcb84" font-weight="700" text-anchor="start">RECONNECT ≠ COMPLETE RECOVERY</text>
+<text x="57" y="623" font-size="15" fill="#f2f7ff" font-weight="400" text-anchor="start">General interrogation can restore present values. Confirm replay from events actually received and retained.</text>
+</g></svg>

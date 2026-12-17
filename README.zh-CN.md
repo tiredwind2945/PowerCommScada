@@ -56,6 +56,10 @@
 
 **按通道导入并校验点表 → 维护点位和转发映射 → 发布 → 核实运行版本与实收点值。** 辅控增加设备匹配和 PDF 楼层定位；集控增加 HMI 组态和接线图发布。
 
+下图用一个母线电压点串起这条流程。
+
+[![点位全流程：点表导入、来源绑定、发布后用于实时显示、转发和纳管留史](docs/images/architecture/point-flow.zh-CN.webp)](docs/images/architecture/point-flow.zh-CN.svg)
+
 - **运行查看：** 查看实时值、品质、通道诊断、日志和带时标事件；辅控和集控还支持告警、历史趋势和 Excel 报表。
 - **工程运维：** 版本化发布、原操作回执、配置与实例备份、Linux 原地更新。协议回执、设备反馈、事件补传分别核查。
 - **继续阅读：** [完整项目导览](docs/PROJECT-GUIDE.zh-CN.md) · [模块说明](docs/README.md) · [版本化接口](contracts/README.md) · [Linux 部署](packaging/product/ONE-CLICK.md)。

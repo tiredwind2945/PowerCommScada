@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="625" viewBox="0 0 1120 625" role="img" aria-labelledby="title desc" lang="en"><title id="title">From point table to operations</title><desc id="desc">Example: bus voltage proceeds from import and identity to mapping and publication, then to live display, upstream forwarding, and managed history.</desc><defs><marker id="blue" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#79c8ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="purple" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#b9a5ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="mint" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#6ce2c3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="amber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#ffcb84" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="line" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#334968" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><g font-family="Inter, Noto Sans CJK SC, Noto Sans, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="1119" height="624" rx="23" fill="#0b1427" stroke="#334968"/>
+<text x="40" y="36" font-size="13" fill="#79c8ff" font-weight="700" text-anchor="start">POWERCOMMSCADA  /  03</text>
+<text x="40" y="76" font-size="34" fill="#f2f7ff" font-weight="700" text-anchor="start">From point table to operations</text>
+<text x="41" y="103" font-size="16" fill="#b1c2d9" font-weight="400" text-anchor="start">One field measurement, one logical point, multiple consumers.</text>
+<rect x="40" y="130" width="318" height="124" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="58" y="155" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">01  /  INPUT</text>
+<text x="58" y="185" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Import point table</text>
+<text x="58" y="211" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Per acquisition channel</text>
+<text x="58" y="233" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Check type, unit and address</text>
+<rect x="401" y="130" width="318" height="124" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="419" y="155" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">02  /  IDENTITY</text>
+<text x="419" y="185" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Bind the source</text>
+<text x="419" y="211" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Stable logical point ID</text>
+<text x="419" y="233" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Bind channel and address</text>
+<rect x="762" y="130" width="318" height="124" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="780" y="155" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">03  /  CONFIGURATION</text>
+<text x="780" y="185" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Map and publish</text>
+<text x="780" y="211" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Set a separate output address</text>
+<text x="780" y="233" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Verify the running revision</text>
+<path d="M 360 191 H 392" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<path d="M 721 191 H 753" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<path d="M 921 256 V 285 H 560 V 307" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<rect x="40" y="311" width="1040" height="65" rx="14" fill="#152640" stroke="#6ce2c3"/>
+<text x="62" y="338" font-size="22" fill="#f2f7ff" font-weight="700" text-anchor="start">Forward receives a device sample</text>
+<text x="62" y="361" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Example: bus voltage 10.21 kV, with source, timestamp and quality</text>
+<path d="M 560 377 V 400 H 199 V 423" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<path d="M 560 400 V 423" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<path d="M 560 400 H 921 V 423" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)"/>
+<rect x="40" y="427" width="318" height="126" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="58" y="452" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">01  /  WEB</text>
+<text x="58" y="482" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">Live point table</text>
+<text x="58" y="508" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">See value and quality</text>
+<text x="58" y="530" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Snapshot, then live changes</text>
+<rect x="401" y="427" width="318" height="126" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="419" y="452" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">02  /  UPSTREAM</text>
+<text x="419" y="482" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">IEC 104 forwarding</text>
+<text x="419" y="508" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Send on the configured mapping</text>
+<text x="419" y="530" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Verify at the receiving system</text>
+<rect x="762" y="427" width="318" height="126" rx="14" fill="#101d34" stroke="#b9a5ff"/>
+<text x="780" y="452" font-size="12" fill="#b9a5ff" font-weight="700" text-anchor="start">03  /  MANAGED MODES</text>
+<text x="780" y="482" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">History and reports</text>
+<text x="780" y="508" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Retain explicitly selected points</text>
+<text x="780" y="530" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Read trends and reports later</text>
+<text x="40" y="590" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">Spreadsheet row numbers and forwarding addresses are not logical point identities.</text>
+</g></svg>

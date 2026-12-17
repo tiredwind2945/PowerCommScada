@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="662" viewBox="0 0 1120 662" role="img" aria-labelledby="title desc" lang="zh-CN"><title id="title">采集链路断线后的 SOE 恢复</title><desc id="desc">采集链路中断后，总召可以恢复现值。只有实际补收到并留存的事件才属于已知历史；未收到的事件仍是未知缺口。</desc><defs><marker id="blue" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#79c8ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="purple" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#b9a5ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="mint" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#6ce2c3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="amber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#ffcb84" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker><marker id="line" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#334968" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><g font-family="Inter, Noto Sans CJK SC, Noto Sans, Arial, sans-serif">
+<rect x="0.5" y="0.5" width="1119" height="661" rx="23" fill="#0b1427" stroke="#334968"/>
+<text x="40" y="36" font-size="13" fill="#79c8ff" font-weight="700" text-anchor="start">POWERCOMMSCADA  /  05</text>
+<text x="40" y="76" font-size="34" fill="#f2f7ff" font-weight="700" text-anchor="start">采集链路断线后的 SOE 恢复</text>
+<text x="41" y="103" font-size="16" fill="#b1c2d9" font-weight="400" text-anchor="start">通信重连、现值恢复、历史事件补传，是三件不同的事。</text>
+<path d="M 65 150 H 1054" fill="none" stroke="#334968" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#line)"/>
+<circle cx="126" cy="150" r="6" fill="#6ce2c3"/>
+<text x="126" y="133" font-size="15" fill="#6ce2c3" font-weight="700" text-anchor="middle">正常采集</text>
+<circle cx="392" cy="150" r="6" fill="#ffcb84"/>
+<text x="392" y="133" font-size="15" fill="#ffcb84" font-weight="700" text-anchor="middle">链路中断</text>
+<circle cx="700" cy="150" r="6" fill="#79c8ff"/>
+<text x="700" y="133" font-size="15" fill="#79c8ff" font-weight="700" text-anchor="middle">链路重连</text>
+<circle cx="981" cy="150" r="6" fill="#6ce2c3"/>
+<text x="981" y="133" font-size="15" fill="#6ce2c3" font-weight="700" text-anchor="middle">按证据判断</text>
+<rect x="40" y="182" width="1040" height="139" rx="14" fill="#101d34" stroke="#334968"/>
+<text x="59" y="208" font-size="13" fill="#79c8ff" font-weight="700" text-anchor="start">现值路径</text>
+<rect x="59" y="226" width="271" height="72" rx="14" fill="#101d34" stroke="#79c8ff"/>
+<text x="77" y="251" font-size="12" fill="#79c8ff" font-weight="700" text-anchor="start">01 / 断线前</text>
+<text x="77" y="281" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">最后一条有效值</text>
+<rect x="373" y="226" width="271" height="72" rx="14" fill="#101d34" stroke="#ffcb84"/>
+<text x="391" y="251" font-size="12" fill="#ffcb84" font-weight="700" text-anchor="start">02 / 断线中</text>
+<text x="391" y="281" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">陈旧 / 待同步</text>
+<rect x="687" y="226" width="373" height="72" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="705" y="251" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">03 / 重连后</text>
+<text x="705" y="281" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">总召可恢复现值</text>
+<path d="M 331 263 H 366" fill="none" stroke="#79c8ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<path d="M 645 263 H 680" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<rect x="40" y="341" width="1040" height="218" rx="14" fill="#101d34" stroke="#334968"/>
+<text x="59" y="367" font-size="13" fill="#b9a5ff" font-weight="700" text-anchor="start">带时标事件历史（SOE）</text>
+<rect x="59" y="386" width="271" height="104" rx="14" fill="#101d34" stroke="#ffcb84"/>
+<text x="77" y="411" font-size="12" fill="#ffcb84" font-weight="700" text-anchor="start">窗口 / 断线期间</text>
+<text x="77" y="441" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">历史可能有缺口</text>
+<text x="77" y="467" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">装置可能缓存了部分事件</text>
+<rect x="373" y="386" width="271" height="104" rx="14" fill="#101d34" stroke="#6ce2c3"/>
+<text x="391" y="411" font-size="12" fill="#6ce2c3" font-weight="700" text-anchor="start">如果装置实际补发</text>
+<text x="391" y="441" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">留存实收事件</text>
+<text x="391" y="467" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">保留设备时标与接收时间</text>
+<rect x="687" y="386" width="373" height="104" rx="14" fill="#101d34" stroke="#b9a5ff"/>
+<text x="705" y="411" font-size="12" fill="#b9a5ff" font-weight="700" text-anchor="start">如果没有补传证据</text>
+<text x="705" y="441" font-size="21" fill="#f2f7ff" font-weight="700" text-anchor="start">缺口仍为未知</text>
+<text x="705" y="467" font-size="15" fill="#b1c2d9" font-weight="400" text-anchor="start">不从现值推造历史变位</text>
+<path d="M 331 438 H 365" fill="none" stroke="#6ce2c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mint)"/>
+<path d="M 194 491 V 512 H 873 V 494" fill="none" stroke="#b9a5ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#purple)" stroke-dasharray="6 6"/>
+<text x="59" y="545" font-size="14" fill="#b1c2d9" font-weight="400" text-anchor="start">旧事件按历史处理，不冒充更新的现值。</text>
+<rect x="40" y="577" width="1040" height="60" rx="10" fill="#152640" stroke="#334968"/>
+<text x="57" y="601" font-size="14" fill="#ffcb84" font-weight="700" text-anchor="start">重连 ≠ 全量补齐</text>
+<text x="57" y="623" font-size="15" fill="#f2f7ff" font-weight="400" text-anchor="start">总召只能恢复现值，只有实际留存的补传事件才是相应证据。</text>
+</g></svg>

@@ -56,6 +56,10 @@ Click a screenshot to open it at full size. Screens are from demonstration, revi
 
 **Import and validate point tables → maintain points and forwarding mappings → publish → verify the active version and live values.** Auxiliary adds equipment matching and PDF floor-plan placement; central adds HMI authoring and single-line diagram publishing.
 
+The example below follows a bus-voltage measurement through the shared workflow.
+
+[![Workflow chart: point-table import, source binding, and publication, then live display, IEC 104 forwarding, and managed history](docs/images/architecture/point-flow.en.webp)](docs/images/architecture/point-flow.en.svg)
+
 - **Operate:** live values and quality, channel diagnostics, logs and time-stamped events. Auxiliary and central add alarms, historical trends, and Excel reports.
 - **Maintain:** versioned publishing, operation receipts, configuration and instance backups, and in-place Linux updates. Protocol acknowledgments, equipment feedback, and event recovery remain distinct.
 - **Start here:** [step-by-step project guide](docs/PROJECT-GUIDE.md) · [module documentation](docs/README.md) · [versioned interfaces](contracts/README.md) · [Linux deployment](packaging/product/ONE-CLICK.md).
