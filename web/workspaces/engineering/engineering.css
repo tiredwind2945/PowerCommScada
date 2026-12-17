@@ -396,6 +396,34 @@ dialog.eg-dialog-drawer { inset: 0 0 0 auto; width: min(460px, 100vw); height: 1
 .eg-dialog-body > :last-child { margin-bottom: 0; }
 #engineering-error-message { white-space: pre-line; overflow-wrap: anywhere; }
 .eg-dialog-footer { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; width: 100%; min-height: 0; margin: 0; padding: 16px 24px; border-top: 1px solid var(--pc-theme-line,#e5eaf1); background: var(--pc-theme-surface,#ffffff); color: var(--pc-theme-muted,#617087); font-size: 13px; letter-spacing: 0; }
+/* Keep the reviewed changes scrollable without moving the decision controls. */
+dialog.eg-dialog.publication-impact-dialog {
+  box-sizing: border-box;
+  width: min(640px, calc(100vw - 32px));
+  overflow: hidden;
+}
+dialog.eg-dialog.publication-impact-dialog[open] { display: flex; flex-direction: column; }
+.publication-impact-dialog > :is(.eg-dialog-header, .eg-dialog-footer) { flex: none; }
+.publication-impact-dialog > .eg-dialog-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.publication-impact-dialog .eg-dialog-body > p { margin: 0 0 12px; color: var(--pc-theme-muted,#617087); }
+.publication-impact-dialog .eg-dialog-body > ul {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--pc-theme-line,#e5eaf1);
+  border-radius: 5px;
+  background: var(--pc-theme-surface-subtle,#f8fafc);
+}
+.publication-impact-dialog .eg-dialog-body > ul > li { padding: 9px 12px; }
+.publication-impact-dialog .eg-dialog-body > ul > li + li { border-top: 1px solid var(--pc-theme-line,#e5eaf1); }
+.publication-impact-dialog .eg-dialog-body li ul { margin: 6px 0 0; padding-inline-start: 1.25em; color: var(--pc-theme-muted,#617087); }
+.publication-impact-dialog .eg-dialog-body > :last-child { margin-bottom: 0; }
+.publication-impact-dialog > .eg-dialog-footer { box-sizing: border-box; }
 .eg-dialog .eg-data-table { min-width: 580px; }
 .eg-dialog .eg-form-grid { margin-top: 0; }
 

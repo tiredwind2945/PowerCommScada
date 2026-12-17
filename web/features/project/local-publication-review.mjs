@@ -1,3 +1,4 @@
+import {openPublicationReview} from './publication-review-dialog.mjs';
 import {createLocalControlRequest} from '../forwarding/local-control-http.mjs';
 import {localControlTargetsEndpoint} from '../points/local-control-point-stage.mjs';
 
@@ -40,33 +41,27 @@ export async function reviewLocalPublication(before,after,document=globalThis.do
     if(reply?.schemaVersion===1&&Array.isArray(reply.reviewReferences)&&reply.reviewReferences.length<=256)
       catalog=reply;
   }catch{/* A review permission or connection error is not proof of no dependencies. */}
-  const dialog=document.createElement('dialog');
-  dialog.className='eg-dialog publication-impact-dialog';
-  dialog.setAttribute('aria-labelledby','local-publication-title');
-  const add=(tag,value,parent=dialog)=>{const node=document.createElement(tag);node.textContent=value;parent.append(node);return node;};
-  add('h2','确认生效范围').id='local-publication-title';
-  add('p','只有确认后才会应用以下变更，现有通道可能重连。');
-  const list=add('ul','');
-  for(const row of impact)add('li',`${row.label}：新增 ${row.added}，修改 ${row.changed}，删除 ${row.removed}${row.readdressed?`（其中改地址 ${row.readdressed}）`:''}`,list);
-  if(catalog?.reviewReferences.length){
-    const references=catalog.reviewReferences;
-    const affected=localControlPublicationImpact(before,after,references);
-    add('p',`本次会生成新的运行配置版本。已有 ${references.length} 条遥控遥调点的绑定需要复核，不能沿用旧版本。`);
-    if(affected.length){
-      add('p',`其中 ${affected.length} 条的关联点或通道参数有变化：`);
-      const examples=add('ul','');
-      for(const row of affected.slice(0,8))add('li',`${row.name} · 设备命令点号 ${row.ioa}`,examples);
-      if(affected.length>8)add('li',`另有 ${affected.length-8} 条。`,examples);
+  const accepted=await openPublicationReview(document,{
+    title:'确认生效范围',
+    intro:'确认后将应用以下变更，现有通道可能重连。',
+    cancelValue:'stay',
+    renderBody(add){
+      const list=add('ul','');
+      for(const row of impact)add('li',`${row.label}：${[['新增',row.added],['修改',row.changed],['删除',row.removed]].filter(([,count])=>count).map(([label,count])=>label+' '+count).join('、')}${row.readdressed?`（其中改地址 ${row.readdressed}）`:''}`,list);
+      if(catalog?.reviewReferences.length){
+        const references=catalog.reviewReferences;
+        const affected=localControlPublicationImpact(before,after,references);
+        add('p',`本次会生成新的运行配置版本。已有 ${references.length} 条遥控遥调点的绑定需要复核，不能沿用旧版本。`);
+        if(affected.length){
+          add('p',`其中 ${affected.length} 条的关联点或通道参数有变化：`);
+          const examples=add('ul','');
+          for(const row of affected.slice(0,8))add('li',`${row.name} · 设备命令点号 ${row.ioa}`,examples);
+          if(affected.length>8)add('li',`另有 ${affected.length-8} 条。`,examples);
+        }
+      }else if(!catalog||catalog.stale){
+        add('p','无法完整核对遥控遥调依赖。若已配置控制点，请先核对关联点和运行版本，再决定是否生效。');
+      }
     }
-  }else if(!catalog||catalog.stale){
-    add('p','无法完整核对遥控遥调依赖。若已配置控制点，请先核对关联点和运行版本，再决定是否生效。');
-  }
-  const form=add('form','');form.method='dialog';form.className='eg-dialog-footer';
-  const stay=add('button','返回编辑',form);stay.value='stay';stay.className='eg-button';stay.autofocus=true;
-  const apply=add('button','确认并生效',form);apply.value='apply';apply.className='eg-button primary';
-  document.body.append(dialog);
-  if(!await new Promise(resolve=>{
-    dialog.addEventListener('close',()=>{dialog.remove();resolve(dialog.returnValue==='apply');},{once:true});
-    dialog.showModal();
-  }))throw new DOMException('本次未生效，修改仍保留。','AbortError');
+  });
+  if(!accepted)throw new DOMException('本次未生效，修改仍保留。','AbortError');
 }
