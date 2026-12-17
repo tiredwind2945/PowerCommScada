@@ -8,7 +8,7 @@
 
 独立采集转发 · 变电站辅控 · 集中监控与控制
 
-[业务模式](#业务模式) · [协议支持](#协议支持) · [点位规模](#点位规模与验证) · [界面展示](#界面展示) · [架构 Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [预览与构建](#本地预览与构建)
+[业务模式](#业务模式) · [协议支持](#协议支持) · [点位规模](#点位规模与验证) · [界面展示](#界面展示) · [架构 Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [项目导览](docs/PROJECT-GUIDE.zh-CN.md) · [预览与构建](#本地预览与构建)
 
 ## 业务模式
 
@@ -35,7 +35,7 @@
 
 | 范围 | 规模 | 数字代表什么 |
 | --- | ---: | --- |
-| 独立采集转发 | **20 万采集点 + 20 万条映射** | 隔离 Linux 环境用 40 条模拟 IEC 104 通道，每通道 5,000 点，接一个 IEC 104 出口。独立接收端核对重启及一路模拟断线恢复后的地址、值和品质。另有多通道导入及突发背压试验。[首值与重连](docs/verification/独立转发20万点首值恢复-2026-12-17.md) · [点表导入](docs/verification/多通道20万点表导入与重导-2026-12-17.md) · [变化率与背压](docs/verification/独立转发20万点变化率与背压-2026-12-17.md) |
+| 独立采集转发 | **20 万采集点 + 20 万条映射** | 隔离 Linux 环境用 40 条模拟 IEC 104 通道，每通道 5,000 点，接一个 IEC 104 出口。独立接收端核对重启及一路模拟断线恢复后的地址、值和品质。另有多通道导入及突发背压试验。[首值与重连](docs/verification/独立转发20万点首值恢复-2026-12-17.md) · [点表导入](docs/verification/多通道20万点表导入与重导-2026-12-17.md) · [变化率与背压](docs/verification/独立转发突发过载隔离与保序-2026-12-17.md) |
 | 辅控 / 集控快捷建工程 | **4 万 / 10 万行** | 对应快捷建工程的点表行数预算，不是持续吞吐。集控另有 [10 万点 IEC 104 专项试验记录](docs/verification/集控十万点统一104出口与告警SOE联合故障验证-2026-11-04.md)。 |
 | 辅控 / 集控留史 | **每工程 5 万个选定留史点** | 每点可以写入多条历史样本。已在隔离 MySQL 中验证选点、写入、清理与报表读取；这不是样本写入速率或保留期限。[留史专项](docs/verification/辅控集控5万留史点-2026-12-17.md) · [保留与报表](docs/verification/留史保留和报表联合验证-2026-12-17.md) |
 | IEC 104 命令配置 | **每工程 2,048 个命令点 / 8,192 条转发映射** | 是配置档位，不是并发命令数，也不代表已取得现场操作授权。[专项验证](docs/verification/控制点2048档容量-2026-12-17.md) |
@@ -51,6 +51,14 @@
 | [![实时点表：采集通道、点值和品质](docs/images/product/forward-realtime.png)](docs/images/product/forward-realtime.png) | [![辅控楼层平面图上的监控设备](docs/images/product/auxiliary-floor-plan.png)](docs/images/product/auxiliary-floor-plan.png) | [![集控运行页渲染 10 kV 接线图模板](docs/images/product/central-single-line.png)](docs/images/product/central-single-line.png) |
 
 [打开完整界面图册](docs/images/product/GALLERY.zh-CN.md)：公共点位维护、转发配置、辅控分系统、集控告警与报表。
+
+## 从建工程到投运
+
+**按通道导入并校验点表 → 维护点位和转发映射 → 发布 → 核实运行版本与实收点值。** 辅控增加设备匹配和 PDF 楼层定位；集控增加 HMI 组态和接线图发布。
+
+- **运行查看：** 查看实时值、品质、通道诊断、日志和带时标事件；辅控和集控还支持告警、历史趋势和 Excel 报表。
+- **工程运维：** 版本化发布、原操作回执、配置与实例备份、Linux 原地更新。协议回执、设备反馈、事件补传分别核查。
+- **继续阅读：** [完整项目导览](docs/PROJECT-GUIDE.zh-CN.md) · [模块说明](docs/README.md) · [版本化接口](contracts/README.md) · [Linux 部署](packaging/product/ONE-CLICK.md)。
 
 ## 系统架构
 

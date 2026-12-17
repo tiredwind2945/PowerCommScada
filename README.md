@@ -8,7 +8,7 @@
 
 Standalone acquisition & forwarding · Substation auxiliary monitoring · Centralized monitoring & control
 
-[Operating modes](#operating-modes) · [Protocols](#protocols) · [Capacity](#capacity-and-test-evidence) · [Screenshots](#screenshots) · [Architecture Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Build](#preview-and-build)
+[Operating modes](#operating-modes) · [Protocols](#protocols) · [Capacity](#capacity-and-test-evidence) · [Screenshots](#screenshots) · [Architecture Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Project guide](docs/PROJECT-GUIDE.md) · [Build](#preview-and-build)
 
 ## Operating modes
 
@@ -35,7 +35,7 @@ The mode is selected at installation. All three reuse the same React acquisition
 
 | Scope | Point count | What the number means |
 | --- | ---: | --- |
-| Standalone acquisition / forwarding | **200,000 + 200,000 mappings** | An isolated Linux run verified 40 simulated IEC 104 channels × 5,000 points, plus one IEC 104 output. An independent receiver checked all addresses, values and quality after restart and a simulated input-channel disconnect. Separate tests cover multi-channel import and burst backpressure. [Restart](docs/verification/独立转发20万点首值恢复-2026-12-17.md) · [Import](docs/verification/多通道20万点表导入与重导-2026-12-17.md) · [Backpressure](docs/verification/独立转发20万点变化率与背压-2026-12-17.md) |
+| Standalone acquisition / forwarding | **200,000 + 200,000 mappings** | An isolated Linux run verified 40 simulated IEC 104 channels × 5,000 points, plus one IEC 104 output. An independent receiver checked all addresses, values and quality after restart and a simulated input-channel disconnect. Separate tests cover multi-channel import and burst backpressure. [Restart](docs/verification/独立转发20万点首值恢复-2026-12-17.md) · [Import](docs/verification/多通道20万点表导入与重导-2026-12-17.md) · [Backpressure](docs/verification/独立转发突发过载隔离与保序-2026-12-17.md) |
 | Auxiliary / central project setup | **40,000 / 100,000 rows** | Point-table budgets for the respective quick-setup paths, not sustained runtime throughput. See the separate [100,000-point central IEC 104 experiment](docs/verification/集控十万点统一104出口与告警SOE联合故障验证-2026-11-04.md). |
 | Auxiliary / central historian | **50,000 selected points per project** | One point may have many samples. Isolated MySQL tests cover selection, writing, retention, and report reads; capacity is not a sample-rate or retention-duration guarantee. [Historian tests](docs/verification/辅控集控5万留史点-2026-12-17.md) · [Retention & reports](docs/verification/留史保留和报表联合验证-2026-12-17.md) |
 | IEC 104 command configuration | **2,048 command points / 8,192 forwarding mappings per project** | Configuration tier, not simultaneous commands or field authorization. [Capacity tests](docs/verification/控制点2048档容量-2026-12-17.md) |
@@ -51,6 +51,14 @@ Click a screenshot to open it at full size. Screens are from demonstration, revi
 | [![Live point table with channels, values, and data quality](docs/images/product/forward-realtime.png)](docs/images/product/forward-realtime.png) | [![Auxiliary monitoring on a building floor plan](docs/images/product/auxiliary-floor-plan.png)](docs/images/product/auxiliary-floor-plan.png) | [![Central monitoring rendering a 10 kV diagram template](docs/images/product/central-single-line.png)](docs/images/product/central-single-line.png) |
 
 [Open the full screenshot tour](docs/images/product/GALLERY.md) for shared point maintenance, forwarding configuration, auxiliary subsystems, central alarms and reports.
+
+## How a project goes live
+
+**Import and validate point tables → maintain points and forwarding mappings → publish → verify the active version and live values.** Auxiliary adds equipment matching and PDF floor-plan placement; central adds HMI authoring and single-line diagram publishing.
+
+- **Operate:** live values and quality, channel diagnostics, logs and time-stamped events. Auxiliary and central add alarms, historical trends, and Excel reports.
+- **Maintain:** versioned publishing, operation receipts, configuration and instance backups, and in-place Linux updates. Protocol acknowledgments, equipment feedback, and event recovery remain distinct.
+- **Start here:** [step-by-step project guide](docs/PROJECT-GUIDE.md) · [module documentation](docs/README.md) · [versioned interfaces](contracts/README.md) · [Linux deployment](packaging/product/ONE-CLICK.md).
 
 ## Architecture
 
