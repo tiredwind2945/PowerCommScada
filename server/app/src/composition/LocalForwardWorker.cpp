@@ -382,6 +382,12 @@ public:
     Reply preview(const QByteArray &bytes) {
         const auto backup=Backup::read(bytes);
         if (!backup.ok()) return {Coordinator::Status::Invalid,{}, {},backup.error,{},false,{}};
+        for(const auto &entry:backup.configuration.value("channels").toArray()){
+            const auto channel=entry.toObject();
+            QString error;
+            if(channel.contains("pointTable")&&!integration::forward_::validateLocalForwardPointTable(channel.value("id").toString(),channel.value("pointTable").toObject(),&error))
+                return {Coordinator::Status::Invalid,{}, {},"SOURCE_BASELINE_INVALID",error,false,{}};
+        }
         Reply result; result.status=Coordinator::Status::Ok; result.code="OK";
         result.snapshot.configuration=backup.configuration; result.snapshot.sha256=backup.sha256; return result;
     }

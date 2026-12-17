@@ -14,7 +14,11 @@ namespace PowerCommForwarder {
 // must run on the thread that opened the connection.
 class LocalForwardConfigStore final {
 public:
-    static constexpr qsizetype MaximumConfigurationBytes = 128 * 1024 * 1024;
+    static constexpr qsizetype MaximumRuntimeConfigurationBytes = 128 * 1024 * 1024;
+    static constexpr qsizetype MaximumAcquisitionArchiveBytes = 64 * 1024 * 1024;
+    static constexpr qsizetype MaximumConfigurationBytes = MaximumRuntimeConfigurationBytes + MaximumAcquisitionArchiveBytes;
+    // Cap the expanded contents of each channel's compact merge baseline.
+    static constexpr qsizetype MaximumChannelBaselineBytes = 32 * 1024 * 1024;
     static constexpr qint64 MaximumDraftBytes = 2 * qint64(MaximumConfigurationBytes);
     struct Snapshot {
         QJsonObject configuration;

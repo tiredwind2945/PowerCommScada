@@ -4,6 +4,8 @@
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QSet>
+#include <QtEndian>
+#include <zlib.h>
 
 namespace powercommscada::integration::forward_ {
 namespace {
@@ -42,13 +44,53 @@ QString address(const LogicalPoint &point) {
 QString address(const QJsonObject &point) {
     return QString::number(point.value("address").toInt())+":"+QString::number(point.value("typeId").toInt());
 }
+using LocalStore=PowerCommForwarder::LocalForwardConfigStore;
+QJsonObject unpackGenerated(const QJsonObject &table) {
+    if(table.value("schemaVersion")==1)return table.value("generated").toObject();
+    if(table.value("schemaVersion")!=2)return {};
+    const auto packed=table.value("generated").toObject();
+    const auto size=packed["bytes"].toInteger(-1);
+    const auto encoded=packed["packed"].toString().toLatin1();
+    const auto sha=packed["sha256"].toString().toLatin1();
+    if(packed.size()!=3||size<1||size>LocalStore::MaximumChannelBaselineBytes||sha.size()!=64
+       ||encoded.isEmpty()||encoded.size()>((size+2)/3)*4)return {};
+    const auto compressed=QByteArray::fromBase64Encoding(encoded,QByteArray::AbortOnBase64DecodingErrors);
+    if(!compressed||compressed.decoded.size()<=4||compressed.decoded.toBase64()!=encoded
+       ||qFromBigEndian<quint32>(compressed.decoded.constData())!=quint32(size))return {};
+    QByteArray bytes(size,Qt::Uninitialized);
+    uLongf written=size;uLong consumed=compressed.decoded.size()-4;
+    if(uncompress2(reinterpret_cast<Bytef*>(bytes.data()),&written,
+        reinterpret_cast<const Bytef*>(compressed.decoded.constData()+4),&consumed)!=Z_OK
+       ||written!=uLong(size)||consumed!=uLong(compressed.decoded.size()-4)
+       ||QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()!=sha)return {};
+    QJsonParseError error;
+    const auto doc=QJsonDocument::fromJson(bytes,&error);
+    return error.error==QJsonParseError::NoError?doc.object():QJsonObject{};
 }
 
-bool validateLocalForwardPointTable(QStringView channelId,const QJsonObject &table,QString *error) {
-    if(table.size()!=4||table.value("schemaVersion")!=1||!table.value("file").isObject()||!table.value("generated").isObject()||!table.value("resolutions").isObject()){
+QJsonObject encodeTable(const QJsonObject &file,const QJsonObject &generated,const QJsonObject &resolutions){
+    QJsonObject table{{"schemaVersion",1},{"file",file},{"generated",generated},{"resolutions",resolutions}};
+    const auto bytes=QJsonDocument(generated).toJson(QJsonDocument::Compact);
+    if(bytes.size()<256*1024||bytes.size()>LocalStore::MaximumChannelBaselineBytes)return table;
+    const auto packed=qCompress(bytes,6).toBase64();
+    if(packed.isEmpty()||packed.size()+128>=bytes.size())return table;
+    table["schemaVersion"]=2;
+    table["generated"]=QJsonObject{{"bytes",bytes.size()},
+        {"packed",QString::fromLatin1(packed)},
+        {"sha256",QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())}};
+    return table;
+}
+
+}
+
+namespace {
+bool readLocalForwardPointTable(QStringView channelId,const QJsonObject &table,QString *error,QJsonObject *unpacked=nullptr) {
+    const auto version=table.value("schemaVersion");
+    if(table.size()!=4||(version!=1&&version!=2)||!table.value("file").isObject()||!table.value("generated").isObject()||!table.value("resolutions").isObject()){
         if(error)*error="LOCAL_SOURCE_BASELINE_INVALID";return false;
     }
-    const auto generated=table.value("generated").toObject();
+    const auto generated=unpackGenerated(table);
+    if(generated.isEmpty()){if(error)*error="LOCAL_SOURCE_BASELINE_INVALID";return false;}
     // The complete engineering validator checks original bytes, digest, source
     // identities, point baselines and their reference closure. No second parser.
     const auto state=snapshot({{"id",channelId.toString()}},table.value("file").toObject(),generated,table.value("resolutions").toObject());
@@ -63,7 +105,12 @@ bool validateLocalForwardPointTable(QStringView channelId,const QJsonObject &tab
             ||origin.toObject().value("fileId")!=table.value("file").toObject().value("fileId")){
             if(error)*error="LOCAL_SOURCE_BASELINE_SCOPE_INVALID";return false;
         }
+    if(unpacked)*unpacked=generated;
     return true;
+}
+}
+bool validateLocalForwardPointTable(QStringView channelId,const QJsonObject &table,QString *error) {
+    return readLocalForwardPointTable(channelId,table,error);
 }
 
 LocalForwardPointImportResult reimportLocalForwardPoints(const LocalForwardPointImportRequest &request) {
@@ -76,10 +123,11 @@ LocalForwardPointImportResult reimportLocalForwardPoints(const LocalForwardPoint
     for(const auto &value:base.snapshot.configuration.value("points").toArray())
         if(value.toObject().value("channelId")==request.channelId)currentRows.append(value);
     const auto table=channel.value("pointTable").toObject();QString error;
-    if(channel.contains("pointTable")&&!validateLocalForwardPointTable(request.channelId,table,&error))return rejected("SOURCE_BASELINE_INVALID",error);
+    QJsonObject previousGenerated;
+    if(channel.contains("pointTable")&&!readLocalForwardPointTable(request.channelId,table,&error,&previousGenerated))return rejected("SOURCE_BASELINE_INVALID",error);
     if(!table.isEmpty()&&request.file.value("fileId")!=table.value("file").toObject().value("fileId"))
         return rejected("SOURCE_FILE_ID_CHANGED",QStringLiteral("更换点表须保留原文件身份，请重新读取通道后替换"));
-    auto state=snapshot(channel,request.file,table.value("generated").toObject(),request.resolutions);
+    auto state=snapshot(channel,request.file,previousGenerated,request.resolutions);
     QHash<QString,QJsonObject> oldRows;
     for(const auto &value:currentRows){
         const auto row=value.toObject();LogicalPoint point;point.projectId="local-project";point.revisionId="local-import";
@@ -148,7 +196,7 @@ LocalForwardPointImportResult reimportLocalForwardPoints(const LocalForwardPoint
     for(const auto &entry:config.value("mappings").toArray()){
         const auto id=entry.toObject().value("pointId").toString();if(oldRows.contains(id)&&!retained.contains(id))return rejected("DRAFT_POINT_REFERENCED",QStringLiteral("点位仍有关联的转发映射，原配置保持"));
     }
-    const QJsonObject nextTable{{"schemaVersion",1},{"file",request.file},{"generated",generated},{"resolutions",request.resolutions}};
+    const auto nextTable=encodeTable(request.file,generated,request.resolutions);
     if(!validateLocalForwardPointTable(request.channelId,nextTable,&error))return rejected("SOURCE_BASELINE_INVALID",error);
     auto channels=config.value("channels").toArray();for(int i=0;i<channels.size();++i)if(channels[i].toObject().value("id")==request.channelId){auto row=channels[i].toObject();row["pointTable"]=nextTable;channels[i]=row;}
     config["channels"]=channels;config["points"]=points;

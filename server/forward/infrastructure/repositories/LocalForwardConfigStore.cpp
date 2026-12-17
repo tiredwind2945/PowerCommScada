@@ -40,11 +40,11 @@ bool execute(QSqlDatabase &db, const QString &sql) { QSqlQuery q(db); return q.e
 QByteArray serialize(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
 // Feed the same compact, key-ordered JSON bytes that Qt emits, without
 // materializing a second full encoded copy just for the byte budget or SHA.
-QByteArray digest(const QJsonObject &object) {
+QByteArray digest(const QJsonObject &object, QString *error = nullptr) {
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    qsizetype bytes=0;
+    qsizetype bytes=0, archiveBytes=0, legacyArchiveBytes=0;
     const auto add=[&](QByteArrayView chunk) {
-        if(chunk.size()>MaxBytes-bytes)return false;
+        if(chunk.size()>MaxBytes-bytes){if(error)*error="LOCAL_CONFIGURATION_BUDGET_EXCEEDED";return false;}
         bytes+=chunk.size();hash.addData(chunk);return true;
     };
     if(!add("{"))return {};
@@ -53,12 +53,32 @@ QByteArray digest(const QJsonObject &object) {
         bool first=true;
         for(const auto &value:object.value(key).toArray()) {
             if(!first&&!add(","))return {};
-            if(!add(serialize(value.toObject())))return {};
+            auto row=value.toObject();
+            const auto encoded=serialize(row);
+            if(QByteArrayView(key)=="channels" && row.contains("pointTable")) {
+                const auto source=row.take("pointTable").toObject();
+                const auto size=encoded.size()-serialize(row).size();
+                archiveBytes+=size;
+                if(source.value("schemaVersion")==1)legacyArchiveBytes+=size;
+            }
+            if(!add(encoded))return {};
             first=false;
         }
         if(!add("],"))return {};
     }
     if(!add(R"("schemaVersion":1})"))return {};
+    if(bytes-archiveBytes>LocalForwardConfigStore::MaximumRuntimeConfigurationBytes) {
+        if(error)*error="LOCAL_RUNTIME_CONFIGURATION_BUDGET_EXCEEDED";
+        return {};
+    }
+    // Continue accepting legacy snapshots that already fitted the original
+    // envelope; readers must not change their durable digests on upgrade.
+    if(archiveBytes>LocalForwardConfigStore::MaximumAcquisitionArchiveBytes &&
+       (bytes>LocalForwardConfigStore::MaximumRuntimeConfigurationBytes ||
+        archiveBytes-legacyArchiveBytes>LocalForwardConfigStore::MaximumAcquisitionArchiveBytes)) {
+        if(error)*error="LOCAL_ACQUISITION_ARCHIVE_BUDGET_EXCEEDED";
+        return {};
+    }
     return hash.result().toHex();
 }
 
@@ -93,9 +113,21 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
                 }
                 if(key=="pointTable"){
                     const auto table=v.toObject();
-                    if(group!=0||!v.isObject()||table.size()!=4||table.value("schemaVersion")!=1
+                    const auto version=table.value("schemaVersion");
+                    if(group!=0||!v.isObject()||table.size()!=4||(version!=1&&version!=2)
                         ||!table.value("file").isObject()||!table.value("generated").isObject()||!table.value("resolutions").isObject()
                         ||serialize(table).size()>MaxBytes){*error="invalid acquisition source baseline";return false;}
+                    if(version==2){
+                        const auto packed=table.value("generated").toObject();
+                        const auto size=packed["bytes"].toInteger(-1);
+                        const auto encoded=packed["packed"];
+                        const auto sha=packed["sha256"].toString().toLatin1();
+                        if(packed.size()!=3||size<1||size>LocalForwardConfigStore::MaximumChannelBaselineBytes
+                            ||!encoded.isString()||encoded.toString().isEmpty()
+                            ||encoded.toString().size()>((size+2)/3)*4
+                            ||sha.size()!=64||QByteArray::fromHex(sha).toHex()!=sha){
+                            *error="invalid compressed acquisition source baseline";return false;}
+                    }
                     continue;
                 }
                 if (key == "allowedClientAddresses") {
@@ -197,8 +229,8 @@ LocalForwardConfigStore::~LocalForwardConfigStore() = default;
 LocalForwardConfigStore::Result LocalForwardConfigStore::validate(const QJsonObject &configuration) {
     QJsonObject normalized; QString error;
     if (!normalize(configuration, &normalized, &error)) return failure(Status::Invalid, error);
-    const auto hash=digest(normalized);
-    if(hash.isEmpty())return failure(Status::Invalid,"configuration exceeds size limit");
+    const auto hash=digest(normalized,&error);
+    if(hash.isEmpty())return failure(Status::Invalid,error);
     return {Status::Ok, {normalized, hash, 0}, {}};
 }
 
@@ -344,8 +376,8 @@ LocalForwardConfigStore::Result LocalForwardConfigStore::replace(
     if (!normalize(configuration, &normalized, &error) || expectedGeneration < 0) return failure(Status::Invalid, error);
     auto current = read(); if (!current.ok()) return current;
     if (current.snapshot.generation != expectedGeneration) return failure(Status::Conflict, "configuration generation changed");
-    const auto hash = digest(normalized);
-    if(hash.isEmpty())return failure(Status::Invalid,"configuration exceeds size limit");
+    const auto hash = digest(normalized,&error);
+    if(hash.isEmpty())return failure(Status::Invalid,error);
     if (rebuild && (!validDraftId(draftId) || std::any_of(Names.begin(), Names.end(),
           [&](const auto &name){return !normalized.value(name).toArray().isEmpty();})))
         return failure(Status::Invalid, "REBUILD_CONFIGURATION_INVALID");
@@ -478,7 +510,8 @@ std::optional<QJsonObject> LocalForwardConfigStore::mcpReceipt(const QString &id
 LocalForwardConfigStore::DraftResult LocalForwardConfigStore::saveDraft(const QString &id, const QJsonObject &configuration, qint64 base, const McpSave *mcp) {
     if (!d->onOwner() || !d->db.isOpen()) return {Status::Unavailable,{},"DRAFT_STORAGE_UNAVAILABLE"};
     const auto candidate=validate(configuration);
-    if (!validDraftId(id) || base<0 || !candidate.ok()) return {Status::Invalid,{},"DRAFT_INVALID"};
+    if (!validDraftId(id) || base<0) return {Status::Invalid,{},"DRAFT_INVALID"};
+    if (!candidate.ok()) return {Status::Invalid,{},candidate.error.startsWith("LOCAL_")?candidate.error:"DRAFT_INVALID"};
     if (mcp && candidate.snapshot.sha256!=mcp->sha256) return {Status::Conflict,{},"PLAN_DIGEST_CHANGED"};
     const auto existing=readDraft(id,false);
     if (existing.ok()) {

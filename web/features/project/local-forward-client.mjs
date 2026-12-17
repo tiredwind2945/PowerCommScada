@@ -3,7 +3,7 @@ import {createConfigurationLifecycle} from './configuration-lifecycle.mjs';
 // In-memory adapter for the original engineering and runtime views.  The
 // server owns draft persistence, publication and the current configuration.
 const base = '/api/forward-local/v1/';
-export const MAXIMUM_LOCAL_BACKUP_BYTES=128*1024*1024+4096;
+export const MAXIMUM_LOCAL_BACKUP_BYTES=192*1024*1024+4096;
 const backupKeys=['channels','points','destinations','mappings'];
 function backupPreview(reply) {
   if(!/^[a-f0-9]{64}$/.test(reply?.sha256||''))throw Error('备份摘要无法核验。');

@@ -7,11 +7,11 @@ const channel={id:'c1',name:'A',enabled:true,protocol:'iec104',address:'192.0.2.
 const point={id:'p1',channelId:'c1',name:'P',type:'single_point',address:1,typeId:1,enabled:true};
 const cfg={schemaVersion:1,channels:[channel],points:[point],destinations:[{id:'d1'}],mappings:[{id:'m1',pointId:'p1',destinationId:'d1'}]};
 const response=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
-function fixture(parsed=[point]) {
+function fixture(parsed=[point],configuration=cfg) {
  const calls=[];let draft;
  const fetchImpl=async(url,options)=>{calls.push({url,options});
-  if(url.includes('/directory'))return response({schemaVersion:1,ok:true,generation:'7',sha256:'a'.repeat(64),configuration:{schemaVersion:1,channels:cfg.channels,destinations:cfg.destinations,pointCounts:{c1:1},mappingCounts:{d1:1}}});
-  if(url.endsWith('/configuration'))return response({schemaVersion:1,ok:true,generation:'7',sha256:'a'.repeat(64),configuration:cfg});
+  if(url.includes('/directory'))return response({schemaVersion:1,ok:true,generation:'7',sha256:'a'.repeat(64),configuration:{schemaVersion:1,channels:configuration.channels,destinations:configuration.destinations,pointCounts:Object.fromEntries(configuration.channels.map(c=>[c.id,configuration.points.filter(p=>p.channelId===c.id).length])),mappingCounts:{d1:1}}});
+  if(url.endsWith('/configuration'))return response({schemaVersion:1,ok:true,generation:'7',sha256:'a'.repeat(64),configuration});
   if(url.endsWith('/point-table/parse')){const body=JSON.parse(options.body);return response({schemaVersion:1,ok:true,check:{schemaVersion:'1',fileId:body.file.fileId,sha256:body.file.sha256,channelId:body.channelId,valid:true,generationEligible:false,issueCount:0,issues:[],warnings:[],files:[{fileId:body.file.fileId,channelId:body.channelId}]},configuration:{...body.configuration,points:parsed}});}
   if(url.endsWith('/draft')){const body=JSON.parse(options.body);draft={draftId:body.draftId,baseGeneration:body.expectedGeneration,sha256:'b'.repeat(64),state:'draft',publishedGeneration:null};return response({schemaVersion:1,ok:true,draft});}
   if(url.includes('/draft?'))return response({schemaVersion:1,ok:true,draft});
@@ -88,4 +88,27 @@ test('the acquisition editor can persist its draft without applying configuratio
  assert.equal(calls.some(call=>call.url.endsWith('/publish')||call.url.endsWith('/apply')||call.url.endsWith('/status')),false);
  const receipt=await client.publishDraft(draft);assert.equal(receipt.generation,'8');
  assert.equal(calls.filter(call=>call.url.endsWith('/publish')).length,1);
+});
+
+test('a replacement parses only the changed channel and keeps the other points, originals and mappings',async()=>{
+ const original=file(),otherFile={...file(),fileId:'f2',sha256:'c'.repeat(64),name:'b.csv'};
+ const table=f=>({schemaVersion:2,file:f,generated:{bytes:1000,sha256:'a'.repeat(64),packed:'eA=='},resolutions:{}});
+ const second={...channel,id:'c2',name:'B',pointTable:table(otherFile)};
+ const otherPoint={...point,id:'p2',channelId:'c2'};
+ const all={...cfg,channels:[{...channel,pointTable:table(original)},second],points:[point,otherPoint],
+  mappings:[...cfg.mappings,{id:'m2',pointId:'p2',destinationId:'d1'}]};
+ const {client,calls}=fixture([{...point,name:'更新后的点'}],all);
+ const result=await client.read();
+ result.setup.sources[0].files=[{...original,sha256:'e'.repeat(64),contentBase64:'eQ=='}];
+ await client.saveDraft(result.setup);
+ const parse=calls.filter(call=>call.url.endsWith('/point-table/parse')).map(call=>JSON.parse(call.options.body));
+ assert.equal(parse.length,1);
+ assert.equal(parse[0].channelId,'c1');assert.deepEqual(parse[0].configuration.points,[point]);
+ assert.deepEqual(parse[0].configuration.mappings,cfg.mappings);
+ assert.equal(parse[0].configuration.channels.length,1);
+ const saved=JSON.parse(calls.find(call=>call.url.endsWith('/draft')).options.body).configuration;
+ assert.deepEqual(saved.channels.find(c=>c.id==='c2'),second);
+ assert.deepEqual(saved.points.find(p=>p.id==='p2'),otherPoint);
+ assert.equal(saved.points.find(p=>p.id==='p1').name,'更新后的点');
+ assert.deepEqual(saved.mappings,all.mappings);
 });

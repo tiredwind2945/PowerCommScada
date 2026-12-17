@@ -6,6 +6,11 @@ import {localChannelsForEngineering} from './local-forward-projection.mjs';
 import {emptySetup} from './setup-client.mjs';
 import {reviewLocalPublication} from './local-publication-review.mjs';
 
+const canonicalObject = value => Array.isArray(value)?value.map(canonicalObject):
+  value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalObject(value[key])])):value;
+const same = (a,b) => a===b||JSON.stringify(canonicalObject(a))===JSON.stringify(canonicalObject(b));
+const baselineChannelFields=['id','name','enabled','protocol','address','port','commonAddress','timeZone'];
+
 // Bridges the existing acquisition editor to the local configuration contract.
 // Server drafts retain source baselines and the common planner owns merging.
 export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=>true,onRecovery=()=>{},reviewApply=false}={}) {
@@ -89,9 +94,24 @@ export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=
       if(file.localNormalized){
         if(file.sheetName||file.headerRow!==1||file.autoRecognize===false||file.ioaStart!==undefined||file.dataEndRow!==undefined||Object.keys(file.mapping||{}).length||Object.keys(file.defaults||{}).length)throw Error('原始点表未保存，修改导入设置请重新选择点表。');
       }else{
-        const parsed=await local.parsePoints({configuration:candidate,channelId:source.channelId,file,reimport:true,resolutions:setup.resolutions||{}});
-        if(!parsed.configuration||!Array.isArray(parsed.configuration.points))throw Error('重新导入结果无法核验。');
-        candidate=parsed.configuration;
+        const id=source.channelId,channel=channelRows.get(id),old=previous.get(id),resolutions=setup.resolutions||{};
+        if(old?.pointTable&&same(file,old.pointTable.file)&&same(resolutions,old.pointTable.resolutions)
+          &&baselineChannelFields.every(key=>same(channel[key],old[key])))continue;
+        // The planner only merges one channel. Include its references, not the
+        // other channels' data; the final draft still passes full validation.
+        const points=candidate.points.filter(point=>point.channelId===id);
+        const pointIds=new Set(points.map(point=>point.id));
+        const mappings=candidate.mappings.filter(mapping=>pointIds.has(mapping.pointId));
+        const destinationIds=new Set(mappings.map(mapping=>mapping.destinationId));
+        const scoped={schemaVersion:1,channels:[channel],points,mappings,
+          destinations:candidate.destinations.filter(destination=>destinationIds.has(destination.id))};
+        const parsed=(await local.parsePoints({configuration:scoped,channelId:id,file,reimport:true,resolutions})).configuration;
+        const returnedIds=new Set(Array.isArray(parsed?.points)?parsed.points.map(point=>point?.id):[]);
+        if(!Array.isArray(parsed?.channels)||parsed.channels.length!==1||parsed.channels[0]?.id!==id||!Array.isArray(parsed.points)
+          ||returnedIds.size!==parsed.points.length||parsed.points.some(point=>point?.channelId!==id||!point.id)
+          ||mappings.some(mapping=>!returnedIds.has(mapping.pointId)))throw Error('重新导入结果无法核验。');
+        candidate={...candidate,channels:candidate.channels.map(row=>row.id===id?parsed.channels[0]:row),
+          points:[...candidate.points.filter(point=>point.channelId!==id),...parsed.points]};
       }
     }
     if(mmsPoints.size){

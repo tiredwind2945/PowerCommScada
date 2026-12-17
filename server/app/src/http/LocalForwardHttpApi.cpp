@@ -49,6 +49,12 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     if (action==Action::Import && !reply.pointFileCheck.isEmpty()) object.insert("check",reply.pointFileCheck);
     if (action==Action::Import && !reply.reimportReport.isEmpty()) object.insert("reimportReport",reply.reimportReport);
     if (!reply.detail.isEmpty()) object.insert("detail",reply.detail);
+    else if(reply.code=="LOCAL_RUNTIME_CONFIGURATION_BUDGET_EXCEEDED")
+        object.insert("detail",QStringLiteral("运行配置超出 128 MiB，未保存。请减少测点或转发映射。"));
+    else if(reply.code=="LOCAL_ACQUISITION_ARCHIVE_BUDGET_EXCEEDED")
+        object.insert("detail",QStringLiteral("点表原件和重导资料超出 64 MiB，未保存。请检查文件中无关的工作表或大附件。"));
+    else if(reply.code=="LOCAL_CONFIGURATION_BUDGET_EXCEEDED")
+        object.insert("detail",QStringLiteral("运行配置和点表资料合计超出 192 MiB，未保存。"));
     if (action!=Action::ReadDraft && !reply.snapshot.sha256.isEmpty()) {
         object.insert("generation",QString::number(reply.snapshot.generation));
         object.insert("sha256",QString::fromLatin1(reply.snapshot.sha256));

@@ -27,6 +27,10 @@
 
 本机采集通道可携带可选 `pointTable:{schemaVersion:1,file,generated,resolutions}`，直接保存工程文件、来源基线和处理选择。配置格式版本及 SQLite 表版本保持，原草稿/配置 ZIP 自动保留此资料；旧配置没有此字段时继续读取为 normalized 来源。替换旧点表必须先逐项匹配并明确确认建立来源，不按行号或地址猜测改名；不一致时拒绝。`point-table/parse` 的共享文件载荷可带 `reimport:true,resolutions:{...}`，委托工程规划器三方合并，返回 `reimportReport`；不会保存或发布。
 
+大规模 IEC 104 点表：容量按工程累计，多通道仍各自导入（单份不超过 2 MiB、10,000 数据行）。大来源基线可写为 `pointTable.schemaVersion=2`，`file` 和 `resolutions` 原样保留，`generated` 保存 `{bytes,packed,sha256}`。`packed` 为 Base64 编码的 Qt zlib 数据，`bytes` 是原 JSON 大小；读取须核对规范 Base64、压缩头、精确解压长度、完整输入、SHA-256、工程语义及通道/文件归属。每通道压缩基线展开上限 32 MiB。旧版基线可继续使用且摘要不变，新基线不可回退给只认识 v1 的程序。
+
+本机运行配置的规范 JSON 仍限 128 MiB（不计 IEC 104 点表来源）；独立的 IEC 104 原件与重导资料预算 64 MiB，总配置 192 MiB。原先整体不超过 128 MiB 的历史配置仍兼容。SQLite 和 ZIP 顶层格式未变。本机采集页只重新解析发生变动的通道，发送该通道的点和映射引用，保留其他通道原件、点 ID 和转发映射；合并结果仍整体校验并使用既有配置代次提交。
+
 `GET directory` 去除来源基线和原文件；`includeSourceFiles=true` 仅对采集编辑返回 `sourceFile` / `sourceResolutions`，仍不传逐点基线。浏览器在首次写入前持久保存原标识，跨标签 Web Lock 保护同一实例/工程；刷新只查原回执，未知发布不重发。恢复入口可显式继续发布已保存草稿、恢复编辑或丢弃已知未发布草稿；恢复编辑先核对基础版本，再按原摘要取回候选，保留候选中的点和转发关系。恢复编辑期间原草稿继续保留，只有替换草稿确认保存后才按原摘要清理；恢复编辑后刷新仍可重新找回原草稿。内存中的未保存输入不自动保存。
 
 本机 Codex MCP 保存的草稿额外返回 `source: "codexMcp"`。只有持久操作回执与草稿 ID 对应时才标记来源。发布仍使用同一不可变草稿和明确的网页确认。见 [MCP v1](../forward/mcp/v1/README.md)。
