@@ -9,18 +9,16 @@ persistence::DbResult<qsizetype> HistoryBatchProcessor::processEvidence(
     using Result=persistence::DbResult<qsizetype>;
     if(!repository||plan.evidence.changes.isEmpty()||plan.evidence.changes.size()>1024)
         return Result::failure({persistence::DbErrorCode::InvalidData,{},"HISTORY_COVERAGE_INVALID",false});
-    auto candidate=m_selector;QVector<HistorySample> records;
+    HistoryRecordSelector::Pending pending;QVector<HistorySample> records;
     for(const auto &step:plan.steps){
         if(step.baseline||step.samples.updates.isEmpty())continue;
-        HistoryRecordSelector next;
-        const auto selection=candidate.prepareBatch(step.samples,policies,&next);
+        const auto selection=m_selector.stageBatch(step.samples,policies,pending);
         if(selection.decision!=HistoryRecordDecision::Record&&selection.decision!=HistoryRecordDecision::Skip)
             return Result::failure({selection.decision==HistoryRecordDecision::CapacityExceeded?persistence::DbErrorCode::CapacityExceeded:persistence::DbErrorCode::InvalidData,{},"HISTORY_SELECTION_INVALID",false});
         for(const auto index:selection.recordIndices){const auto &u=step.samples.updates[index];records.append({step.samples.identity,step.samples.sessionEpoch,u.sequence,u.point});}
-        candidate=std::move(next);
     }
     if(!records.isEmpty()){const auto result=repository->appendBatch(records);if(!result)return Result::failure(result.error());}
-    m_selector=std::move(candidate);return Result::success(records.size());
+    m_selector.apply(std::move(pending));return Result::success(records.size());
 }
 
 persistence::DbResult<qsizetype> HistoryBatchProcessor::process(
@@ -40,8 +38,9 @@ persistence::DbResult<qsizetype> HistoryBatchProcessor::process(
         return Result::failure({persistence::DbErrorCode::Unavailable,
             QStringLiteral("历史样本仓储未装配"),
             QStringLiteral("HISTORY_REPOSITORY_MISSING"), false});
-    HistoryRecordSelector candidate;
-    const auto selection = m_selector.prepareBatch(batch, policies, &candidate);
+    // Only copy states touched by this batch; install after durable append.
+    HistoryRecordSelector::Pending pending;
+    const auto selection = m_selector.stageBatch(batch, policies, pending);
     if (selection.decision != HistoryRecordDecision::Record
         && selection.decision != HistoryRecordDecision::Skip)
         return Result::failure({
@@ -61,7 +60,7 @@ persistence::DbResult<qsizetype> HistoryBatchProcessor::process(
         const auto saved = repository->appendBatch(records);
         if (!saved) return Result::failure(saved.error());
     }
-    m_selector = std::move(candidate);
+    m_selector.apply(std::move(pending));
     return Result::success(records.size());
 }
 

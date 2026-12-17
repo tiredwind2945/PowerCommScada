@@ -221,8 +221,10 @@ function ReportWorkspace({context}){
    {!['queued','running','deleted'].includes(task.state)&&<button type="button" disabled={busy} onClick={()=>setConfirmDelete(true)}>删除此报表</button>}
   </details>
   {task.errorCode&&<p role="alert">{errors[task.errorCode]||task.errorCode}。</p>}
-  {task.kind==='statistics'&&task.state==='completed'&&task.algorithmVersion==='central-report-v1'&&
-   <p>此报表使用旧版统计口径。重新生成可查看按分段修正的格数和证据。</p>}
+  {task.kind!=='alarms'&&task.state==='completed'&&task.algorithmVersion!=='central-report-v3'&&
+   <p>{task.kind==='statistics'&&task.algorithmVersion==='central-report-v1'
+    ?'此报表保留旧版统计口径。重新生成可查看修正后的格数和历史清理影响。'
+    :'此报表保留生成时的结果。重新生成可查看当前历史保留范围和清理影响。'}</p>}
   {['queued','running'].includes(task.state)&&<button type="button" disabled={busy} onClick={()=>action(async valid=>{
    const result=await client.change(task.operationId,'cancel');
    if(valid()){setTask(result);setRefresh(x=>x+1);}

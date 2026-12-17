@@ -6,6 +6,9 @@
 #include <limits>
 namespace powercommscada::persistence::mysql {
 using namespace event_storage;
+// Match the backup/recovery contract for history. Alarm recovery retains its
+// independently sized state and advances it through its own transaction.
+constexpr qsizetype MaximumHistoryCheckpointBytes = 8 * 1024 * 1024;
 class MySqlEventConsumerRepository::Impl : public Connection {};
 MySqlEventConsumerRepository::MySqlEventConsumerRepository(std::unique_ptr<Impl> p) : m_impl(std::move(p)) {}
 MySqlEventConsumerRepository::~MySqlEventConsumerRepository() = default;
@@ -71,7 +74,7 @@ DbResult<event::EventConsumerPage> MySqlEventConsumerRepository::loadPage(
         const auto next=proof["nextSequence"].toString().toULongLong();if(next<lower||next>high)return fail(retention_task::error(DbErrorCode::InvalidData,"EVENT_RETAINED_CONSUMER_INVALID"));const auto bytes=QByteArray::fromBase64(proof["checkpointBase64"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);const auto version=result.checkpoint.rowVersion+1;QSqlQuery restore(db);restore.prepare("INSERT INTO event_consumer_checkpoints(project_id,node_id,stream_id,consumer_id,next_sequence,row_version,state_bytes) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE next_sequence=VALUES(next_sequence),row_version=VALUES(row_version),state_bytes=VALUES(state_bytes)");bindStream(restore,s);restore.addBindValue(consumerId.toString());restore.addBindValue(QString::number(next));restore.addBindValue(QString::number(version));restore.addBindValue(bytes.isNull()?QByteArray(""):bytes);if(!restore.exec())return fail(sqlError(restore.lastError()));result.checkpoint.nextSequence=next;result.checkpoint.rowVersion=version;result.checkpoint.stateBytes=bytes;
     }
     if (!high || !result.checkpoint.nextSequence || result.checkpoint.nextSequence>high
-        || result.checkpoint.stateBytes.size()>MaximumStateBytes) return fail(error(DbErrorCode::InvalidData));
+        || result.checkpoint.stateBytes.size()>(consumerId==u"history-events-v1"?MaximumHistoryCheckpointBytes:MaximumStateBytes)) return fail(error(DbErrorCode::InvalidData));
     QSqlQuery events(db);
     events.prepare(QStringLiteral("SELECT sequence,event_id,event_bytes FROM event_inputs WHERE project_id=? AND node_id=? AND stream_id=? "
         "AND sequence>=? AND sequence<? ORDER BY sequence LIMIT ?"));
@@ -104,8 +107,8 @@ DbResult<event::EventConsumerCheckpoint> MySqlEventConsumerRepository::commit(
     // Alarm recovery advances its checkpoint only with immutable recovery
     // records in IAlarmRecoveryRepository's transaction.
     if (!stream(expected.stream) || expected.consumerId != u"history-events-v1" || !expected.nextSequence || nextSequence<expected.nextSequence
-        || expected.rowVersion==std::numeric_limits<quint64>::max() || stateBytes.size()>MaximumStateBytes
-        || expected.stateBytes.size()>MaximumStateBytes || (!expected.rowVersion && (expected.nextSequence!=1 || !expected.stateBytes.isEmpty())))
+        || expected.rowVersion==std::numeric_limits<quint64>::max() || stateBytes.size()>MaximumHistoryCheckpointBytes
+        || expected.stateBytes.size()>MaximumHistoryCheckpointBytes || (!expected.rowVersion && (expected.nextSequence!=1 || !expected.stateBytes.isEmpty())))
         return R::failure(error(DbErrorCode::InvalidData));
     auto &db=m_impl->db;if(!db.transaction()) return R::failure(error());
     auto fail=[&](DbError e){db.rollback();return R::failure(std::move(e));};

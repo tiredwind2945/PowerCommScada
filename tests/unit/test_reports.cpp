@@ -53,6 +53,45 @@ private slots:
  report::Request r{"p","op","hourly",QDate(2024,2,29),QDate(2024,2,29),{"p1"},5};auto start=report::midnight(r.fromDate);QJsonArray rows;report::Reducer reducer(r,{{"pointId","p1"},{"historyEnabled",false},{"retainedFrom",QString::number(start+1)}},QDateTime::fromSecsSinceEpoch(start+1800,Qt::UTC),[&](auto row){rows.append(row);return true;});QVERIFY(reducer.finish());QCOMPARE(rows.size(),1);QCOMPARE(rows[0].toObject()["status"].toString(),QString("retainedGap"));
  rows={};r.kind="statistics";report::Reducer empty(r,{{"pointId","p1"},{"historyEnabled",false}},QDateTime::fromSecsSinceEpoch(start+1800,Qt::UTC),[&](auto row){rows.append(row);return true;});QVERIFY(empty.finish());QCOMPARE(rows.size(),2);for(auto v:rows){QCOMPARE(v.toObject()["expectedSlots"].toInt(),1);QCOMPARE(v.toObject()["validSlots"].toInt(),0);}
  }
+ void retentionCoverageAtSubsecondAndInMixedStatistics(){
+  const QDate day(2026,11,1);const auto start=report::midnight(day);
+  const auto now=QDateTime::fromSecsSinceEpoch(start+7200,Qt::UTC);
+  const QJsonObject point{{"pointId","p1"},{"historyEnabled",true},{"retainedFrom",QString::number(start)},{"retainedNanos",250000000}};
+  const auto val=[](QString n){return QJsonObject{{"kind","int64"},{"value",n}};};
+  for(const QString kind:QStringList{"hourly","statistics"}){
+   QJsonArray rows;
+   report::Reducer reducer({"p","op",kind,day,day,{"p1"},5},point,now,[&](auto row){rows.append(row);return true;});
+   // A stale source must not provide values, evidence or an extreme under the floor.
+   QVERIFY(reducer.consume({start,0,val("99"),{{"discarded",true}},"s",true}));
+   QVERIFY(reducer.consume({start,250000000,val("2"),{},"s",true}));
+   QVERIFY(reducer.consume({start+3600,0,val("3"),{},"s",true}));
+   QVERIFY(reducer.finish());
+   auto gap=rows[0].toObject();
+   QCOMPARE(gap["status"].toString(),QString("retainedGap"));
+   QCOMPARE(gap["retainedFrom"].toString(),QString("2026-11-01 00:00:00.250000000"));
+   if(kind=="hourly"){
+    QVERIFY(gap["value"].isNull());QVERIFY(!gap.contains("evidence"));
+    QCOMPARE(rows[1].toObject()["status"].toString(),QString("valid"));
+   }else{
+    int retained=0,valid=0,expected=0;
+    for(auto item:rows){const auto row=item.toObject();if(row["date"]!="total")continue;
+     retained+=row["retainedSlots"].toInt();valid+=row["validSlots"].toInt();expected+=row["expectedSlots"].toInt();
+     if(row["validSlots"].toInt())QCOMPARE(report::valueText(row["maximum"]),QString("3"));
+    }
+    QCOMPARE(retained,1);QCOMPARE(valid,1);QCOMPARE(expected,3);
+   }
+  }
+  for(const int nanos:{0,250000000}){
+   QJsonArray rows;
+   const QJsonObject window{{"retainedFrom",QString::number(start-180)},{"retainedNanos",nanos}};
+   report::Reducer r({"p","op","statistics",day,day,{"p1"},5},window,now,[&](auto row){rows.append(row);return true;});
+   QVERIFY(r.finish());QCOMPARE(rows.size(),2);
+   for(auto item:rows){const auto row=item.toObject();
+    QCOMPARE(row["status"].toString(),QString("partialRetainedGap"));
+    QCOMPARE(row["retainedSlots"].toInt(),1);QCOMPARE(row["expectedSlots"].toInt(),3);
+   }
+  }
+ }
  void workbookAndRegistry(){auto result=report::workbook({{"schemaVersion",1}},QJsonArray{QJsonObject{{"pointId","p1"},{"name","=1+1 中文"},{"value",QJsonObject{{"kind","uint64"},{"value","18446744073709551615"}}},{"status","valid"}}});QVERIFY(result.startsWith("PK"));QVERIFY(report::workbook({},QJsonArray{QJsonObject{{"name",QString(32768,'x')}}}).isEmpty());auto dest=qEnvironmentVariable("POWERCOMMSCADA_REPORT_TEST_XLSX");if(!dest.isEmpty()){QFile f(dest);QVERIFY(f.open(QIODevice::WriteOnly));QCOMPARE(f.write(result),result.size());}project::PackageParticipantRegistry registry;QString error;QVERIFY2(project::registerProductionPackageParticipants(&registry,&error),qPrintable(error));}
 };
 QTEST_GUILESS_MAIN(ReportsTest)

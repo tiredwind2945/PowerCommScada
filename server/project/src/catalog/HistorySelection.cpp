@@ -50,7 +50,7 @@ bool resolveHistorySelection(QStringView projectId, QStringView revisionId,
         selected.manuallySelected = true;
     }
     if (result.size() > history::MaximumHistoryPoints)
-        return fail(u"选择记录历史的点数超过 10000", error);
+        return fail(QStringLiteral("选择记录历史的点数超过 %1").arg(history::MaximumHistoryPoints), error);
     *selection = std::move(result);
     if (error) error->clear();
     return true;
@@ -87,7 +87,7 @@ bool addScreenHistoryPoints(QStringView projectId, QStringView revisionId,
         }
         policies.insert(it.key(), policy);
         if (policies.size() > history::MaximumHistoryPoints)
-            return fail(u"选择记录历史的点数超过 10000", error);
+            return fail(QStringLiteral("选择记录历史的点数超过 %1").arg(history::MaximumHistoryPoints), error);
     }
     *result = std::move(policies);
     if (error) error->clear();

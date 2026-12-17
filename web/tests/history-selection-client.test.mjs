@@ -22,3 +22,23 @@ test('rejects mismatched scope, duplicate references, and invalid save receipts'
   await assert.rejects(client.load('r'));await assert.rejects(client.load('r'));
   await assert.rejects(client.save('r','1','op',[{pointId:'a',historyPolicy:policy}]));
 });
+
+test('reads 50,000 selected points and sends the complete replacement as one operation',async()=>{
+  const selected=Array.from({length:50000},(_,i)=>({pointId:`point-${i}`,type:'analog',name:`点 ${i}`,historyPolicy:policy,screenIds:[]}));
+  const changes=[...selected.map(p=>({pointId:p.pointId,historyPolicy:null})),
+    ...selected.map((_,i)=>({pointId:`next-${String(i).padStart(58,'0')}`,historyPolicy:policy}))];
+  const snapshot={schemaVersion:1,projectId:'p',revisionId:'r',revisionRowVersion:'4',selected,screenReferences:[]};
+  let overflow=false,writes=0;
+  const client=createHistorySelectionClient({projectId:'p',csrfToken:'token'},async(_,options)=>{
+    if(options.method!=='PUT')return response({...snapshot,selected:overflow?[...selected,{...selected[0],pointId:'extra'}]:selected});
+    writes++;
+    assert.equal(JSON.parse(options.body).changes.length,100000);
+    assert.ok(options.body.length>4*1024*1024);
+    return response({schemaVersion:1,projectId:'p',revisionId:'r',operationId:'full',revisionRowVersion:'5',requestSha256:'b'.repeat(64),replayed:false});
+  });
+  assert.equal((await client.load('r')).selected.length,50000);
+  await client.save('r','4','full',changes);
+  await assert.rejects(client.save('r','4','full',[...changes,{pointId:'extra',historyPolicy:null}]));
+  overflow=true;await assert.rejects(client.load('r'));
+  assert.equal(writes,1);
+});

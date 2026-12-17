@@ -13,9 +13,11 @@ namespace powercommscada::history {
 /// 应按有界数据分区分别实例化；仅收到新观测时才可能触发周期/最长间隔判定。
 enum class HistoryInputSource { Realtime, Events };
 
-/// Central applies this limit to configured history points; auxiliary applies
-/// it to all published points. Forward does not capture history.
-inline constexpr qsizetype MaximumHistoryPoints = 10000;
+/// Both SCADA businesses count explicitly selected history policies. This is
+/// a configuration budget, not an ingest-rate or query limit.
+inline constexpr qsizetype MaximumHistoryPoints = 50000;
+inline constexpr qsizetype MaximumHistorySelectionChanges = 2 * MaximumHistoryPoints;
+inline constexpr qsizetype MaximumHistorySelectionWriteBytes = 32 * 1024 * 1024;
 inline bool historyRecordingSupported(qsizetype publishedPointCount)
 { return publishedPointCount <= MaximumHistoryPoints; }
 
@@ -65,7 +67,7 @@ class HistoryRecordSelector final
 {
 public:
     static constexpr qsizetype MaximumTrackedPoints = 4096;
-    static constexpr qsizetype MaximumConfiguredTrackedPoints = 10000;
+    static constexpr qsizetype MaximumConfiguredTrackedPoints = MaximumHistoryPoints;
     static constexpr quint64 MaximumIntervalMillis = 30ULL * 24 * 60 * 60 * 1000;
 
     explicit HistoryRecordSelector(qsizetype maximumTrackedPoints = MaximumTrackedPoints)
@@ -92,7 +94,19 @@ private:
         quint64 observedSequence = 0;
         realtime::PointState recordedPoint;
     };
-    QHash<QString, State> m_states;
+    using States = QHash<QString, State>;
+    struct Pending {
+        States states;
+        qsizetype newPoints = 0;
+    };
+    friend class HistoryBatchProcessor;
+    HistoryRecordDecision observeInto(States &states, const States *baseline, qsizetype *newPoints,
+        const realtime::PointPartitionIdentity &, quint64, const realtime::PointState &,
+        const HistoryRecordPolicy &) const;
+    HistoryRecordBatchSelection stageBatch(const realtime::PointPartitionBatch &,
+        const QHash<QString, HistoryRecordPolicy> &, Pending &) const;
+    void apply(Pending &&);
+    States m_states;
     qsizetype m_maximumTrackedPoints;
 };
 

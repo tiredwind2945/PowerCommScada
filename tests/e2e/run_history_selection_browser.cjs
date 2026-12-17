@@ -17,6 +17,9 @@ createRoot(document.getElementById('root')).render(direct?<ScadaAcquisition cont
     {pointId:'b',name:'遥信',type:'single_point',unit:'',rowVersion:'1',iec104Inputs:[],historyPolicy:null},
     {pointId:'c',name:'已选点',type:'single_point',unit:'',rowVersion:'1',iec104Inputs:[],historyPolicy:policy}];
   for(let i=0;i<48;i++)points.push({pointId:`d${String(i).padStart(2,'0')}`,name:`备用${i}`,type:'single_point',unit:'',rowVersion:'1',iec104Inputs:[],historyPolicy:null});
+  const atCapacity=process.env.HISTORY_50K==='1';
+  if(atCapacity)for(let i=0;i<49999;i++)points.push({pointId:`load-${String(i).padStart(5,'0')}`,name:`合成点 ${i}`,
+    type:'single_point',unit:'',rowVersion:'1',iec104Inputs:[],historyPolicy:policy});
   let revision=4, writes=0, receipt=null, failAfterCommit=false;
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',args:['--no-sandbox']});
   try{
@@ -45,12 +48,27 @@ createRoot(document.getElementById('root')).render(direct?<ScadaAcquisition cont
       return route.fulfill({status:404,json:{message:'unexpected fixture request'}});
     });
     await page.goto('http://localhost/');
+    if(atCapacity){
+      await page.getByText('已选择 50000 / 50000 个点',{exact:false}).waitFor();
+      await page.getByText('查看已选择点（50000）',{exact:true}).click();
+      await page.getByText('第 1 / 500 页',{exact:true}).waitFor();
+      assert.equal(await page.getByRole('button',{name:'移除',exact:true}).count(),100);
+      await page.locator('details').getByRole('button',{name:'下一页',exact:true}).click();
+      await page.getByText('第 2 / 500 页',{exact:true}).waitFor();
+      assert.equal(await page.getByRole('button',{name:'移除',exact:true}).count(),100);
+      await page.getByRole('checkbox',{name:'留史 电压'}).click();
+      await page.getByText(/最多 50000 个，请先移除其他点/).waitFor();
+      assert.equal(writes,0);
+      assert.deepEqual(errors,[]);
+      console.log('PASS 50000 selected points, bounded rendering and over-limit edit rejection');
+      return;
+    }
     if(process.env.HISTORY_STANDALONE==='1'){
       await page.getByRole('heading',{name:'历史数据'}).waitFor();
       assert.equal(await page.getByRole('button',{name:'返回点表'}).count(),0);
       assert.equal(await page.getByText('点位维护',{exact:false}).count(),0);
     }
-    await page.getByText('已选择 1 / 10000 个点',{exact:false}).waitFor();
+    await page.getByText('已选择 1 / 50000 个点',{exact:false}).waitFor();
     assert.equal(await page.getByLabel('留史 电压').isChecked(),false);
     await page.getByLabel('画面或接线图').selectOption('main');
     await page.getByRole('button',{name:'添加该画面的全部点'}).click();
@@ -61,7 +79,7 @@ createRoot(document.getElementById('root')).render(direct?<ScadaAcquisition cont
     await page.getByRole('button',{name:'返回第一页'}).click();
     assert.equal(await page.getByLabel('留史 电压').isChecked(),true);
     await page.getByRole('button',{name:/保存留史选择/}).click();
-    await page.getByText('已选择 4 / 10000 个点',{exact:false}).waitFor();
+    await page.getByText('已选择 4 / 50000 个点',{exact:false}).waitFor();
     assert.equal(writes,1);assert.equal(points[0].historyPolicy.periodicMillis,60000);assert.equal(points[2].historyPolicy.periodicMillis,120000);
     failAfterCommit=true;
     await page.getByLabel('留史 遥信').uncheck();
@@ -69,7 +87,7 @@ createRoot(document.getElementById('root')).render(direct?<ScadaAcquisition cont
     await page.getByRole('button',{name:'按原操作号核查'}).waitFor();
     await page.reload();await page.getByRole('button',{name:'按原操作号核查'}).waitFor();
     await page.getByRole('button',{name:'按原操作号核查'}).click();
-    await page.getByText('已选择 3 / 10000 个点',{exact:false}).waitFor();
+    await page.getByText('已选择 3 / 50000 个点',{exact:false}).waitFor();
     assert.equal(writes,2);assert.deepEqual(errors,[]);
     console.log('PASS history selection screen shortcut, atomic save, reload and receipt recovery');
   }finally{await browser.close();}

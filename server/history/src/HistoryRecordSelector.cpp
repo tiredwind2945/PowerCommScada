@@ -150,16 +150,29 @@ HistoryRecordDecision HistoryRecordSelector::observe(
     const realtime::PointPartitionIdentity &identity, quint64 sequence,
     const realtime::PointState &point, const HistoryRecordPolicy &policy)
 {
+    return observeInto(m_states, nullptr, nullptr, identity, sequence, point, policy);
+}
+
+HistoryRecordDecision HistoryRecordSelector::observeInto(
+    States &states, const States *baseline, qsizetype *newPoints,
+    const realtime::PointPartitionIdentity &identity, quint64 sequence,
+    const realtime::PointState &point, const HistoryRecordPolicy &policy) const
+{
     if (!validId(identity.projectId) || !validId(identity.nodeId)
         || !validId(identity.instanceId) || !validId(identity.configRevision)
         || !validId(identity.streamId) || !validPoint(point)
         || !validPolicy(policy)) return HistoryRecordDecision::Invalid;
     const QString key = identity.projectId + QChar{0x1f} + point.pointId;
-    auto it = m_states.find(key);
-    if (it == m_states.end()) {
-        if (m_states.size() >= m_maximumTrackedPoints)
+    auto it = states.find(key);
+    if (it == states.end() && baseline) {
+        const auto prior = baseline->constFind(key);
+        if (prior != baseline->constEnd()) it = states.insert(key, prior.value());
+    }
+    if (it == states.end()) {
+        if ((baseline ? baseline->size() + *newPoints : states.size()) >= m_maximumTrackedPoints)
             return HistoryRecordDecision::CapacityExceeded;
-        m_states.insert(key, State{identity, sequence, point});
+        states.insert(key, State{identity, sequence, point});
+        if (newPoints) ++*newPoints;
         return HistoryRecordDecision::Record;
     }
     State &state = it.value();
@@ -181,9 +194,22 @@ HistoryRecordBatchSelection HistoryRecordSelector::prepareBatch(
     const QHash<QString, HistoryRecordPolicy> &policies,
     HistoryRecordSelector *prepared) const
 {
-    HistoryRecordBatchSelection result;
-    if (!prepared || prepared == this) return result;
+    if (!prepared || prepared == this) return {};
     prepared->clear();
+    Pending pending;
+    const auto result = stageBatch(batch, policies, pending);
+    if (result.decision == HistoryRecordDecision::Record || result.decision == HistoryRecordDecision::Skip) {
+        *prepared = *this;
+        prepared->apply(std::move(pending));
+    }
+    return result;
+}
+
+HistoryRecordBatchSelection HistoryRecordSelector::stageBatch(
+    const realtime::PointPartitionBatch &batch,
+    const QHash<QString, HistoryRecordPolicy> &policies, Pending &pending) const
+{
+    HistoryRecordBatchSelection result;
     if (batch.sessionEpoch == 0 || batch.updates.isEmpty()
         || batch.updates.size() > 1024
         || !validId(batch.identity.projectId) || !validId(batch.identity.nodeId)
@@ -191,7 +217,6 @@ HistoryRecordBatchSelection HistoryRecordSelector::prepareBatch(
         || !validId(batch.identity.configRevision)
         || !validId(batch.identity.streamId))
         return result;
-    HistoryRecordSelector candidate = *this;
     quint64 previous = 0;
     bool first = true;
     for (qsizetype index = 0; index < batch.updates.size(); ++index) {
@@ -207,8 +232,8 @@ HistoryRecordBatchSelection HistoryRecordSelector::prepareBatch(
         const auto policy = policies.constFind(update.point.pointId);
         if (policy == policies.cend()
             || policy->inputSource != HistoryInputSource::Realtime) continue;
-        const auto decision = candidate.observe(batch.identity, update.sequence,
-                                                update.point, policy.value());
+        const auto decision = observeInto(pending.states, &m_states, &pending.newPoints,
+                                          batch.identity, update.sequence, update.point, policy.value());
         if (decision == HistoryRecordDecision::Record)
             result.recordIndices.push_back(index);
         else if (decision != HistoryRecordDecision::Skip) {
@@ -217,10 +242,15 @@ HistoryRecordBatchSelection HistoryRecordSelector::prepareBatch(
             return result;
         }
     }
-    *prepared = std::move(candidate);
     result.decision = result.recordIndices.isEmpty()
         ? HistoryRecordDecision::Skip : HistoryRecordDecision::Record;
     return result;
+}
+
+void HistoryRecordSelector::apply(Pending &&pending)
+{
+    for (auto it = pending.states.begin(); it != pending.states.end(); ++it)
+        m_states.insert(it.key(), std::move(it.value()));
 }
 
 }  // namespace powercommscada::history

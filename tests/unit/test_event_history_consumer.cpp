@@ -119,7 +119,7 @@ private slots:
     void retryAfterTargetCommitDoesNotDuplicateAndRestoresSelectionBaseline();
     void retainsInputOnTargetFailureAndUnknownRevision();
     void realtimeAndEventPoliciesAreMutuallyExclusive();
-    void tenThousandEventsKeepConstantCheckpointAndPreserveDuplicates();
+    void fiftyThousandEventsKeepConstantCheckpointAndPreserveDuplicates();
     void legacyCheckpointAdvancesAndCanBeBackedUp();
     void pollExceptionsDoNotDisableRecoveryOrStopping();
     void workerFactoryOwnsResourcesAcrossPollsAndReleasesThemOnStop();
@@ -168,17 +168,23 @@ void TestEventHistoryConsumer::retryAfterTargetCommitDoesNotDuplicateAndRestores
     QCOMPARE(samples.saved.value("event-4"), eventAt(4,QStringLiteral("on")));
     QVERIFY(samples.saved.contains("event-3"));
 }
-void TestEventHistoryConsumer::tenThousandEventsKeepConstantCheckpointAndPreserveDuplicates() {
+void TestEventHistoryConsumer::fiftyThousandEventsKeepConstantCheckpointAndPreserveDuplicates() {
     Checkpoints cp;Samples samples;
-    for(int i=1;i<=10000;++i){auto event=eventAt(i);event["pointId"]=QStringLiteral("point-%1").arg(i);cp.inputs.append(event);}
     app::EventHistoryConsumer consumer(cp,samples,app::EventHistoryConsumer::SelectedPolicyLoader{
         [](QStringView,QStringView,QStringView,const QStringList &ids)->std::optional<QHash<QString,history::HistoryRecordPolicy>>{
             QHash<QString,history::HistoryRecordPolicy> result;history::HistoryRecordPolicy policy;policy.inputSource=history::HistoryInputSource::Events;for(const auto &id:ids)result.insert(id,policy);return result;}});
-    for(int i=0;i<100;++i){const auto result=consumer.process(cp.checkpoint.stream);QVERIFY(result);QCOMPARE(result.value().recorded,qsizetype(100));}
-    QCOMPARE(samples.saved.size(),10000);QCOMPARE(cp.checkpoint.nextSequence,quint64(10001));
+    for(int first=1;first<=50000;first+=100){
+        cp.inputs={};
+        for(int i=first;i<first+100;++i){
+            auto event=eventAt(i);event["pointId"]=QStringLiteral("point-%1").arg(i);cp.inputs.append(event);
+        }
+        const auto result=consumer.process(cp.checkpoint.stream);
+        QVERIFY(result);QCOMPARE(result.value().recorded,qsizetype(100));
+    }
+    QCOMPARE(samples.saved.size(),50000);QCOMPARE(cp.checkpoint.nextSequence,quint64(50001));
     QCOMPARE(cp.checkpoint.stateBytes,integration::forward_::eventHistoryCheckpoint());
-    cp.inputs.append(eventAt(10001));const auto duplicate=consumer.process(cp.checkpoint.stream);QVERIFY(duplicate);QCOMPARE(duplicate.value().recorded,qsizetype(1));
-    QCOMPARE(samples.saved.size(),10001);
+    cp.inputs={eventAt(50001)};const auto duplicate=consumer.process(cp.checkpoint.stream);QVERIFY(duplicate);QCOMPARE(duplicate.value().recorded,qsizetype(1));
+    QCOMPARE(samples.saved.size(),50001);
 }
 void TestEventHistoryConsumer::legacyCheckpointAdvancesAndCanBeBackedUp() {
     Checkpoints cp;Samples samples;cp.checkpoint.nextSequence=2;cp.checkpoint.rowVersion=1;

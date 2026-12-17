@@ -1,6 +1,11 @@
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validateHistoryPolicy} from '../../shared/point-ui/model.mjs';
 
+// Mirrors the server's bounded edit and selected-point budgets.
+export const maxHistoryPoints=50000;
+const maxHistoryChanges=2*maxHistoryPoints;
+const maxHistoryWriteBytes=32*1024*1024;
+
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 const validVersion = value => typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) < 18446744073709551615n;
 const types = new Set(['single_point','double_point','analog','counter','enumeration','text']);
@@ -15,7 +20,7 @@ export function createHistorySelectionClient({projectId, csrfToken}, fetcher = g
     async load(revisionId, signal) {
       if (!validId(revisionId)) throw Error('草稿标识无效。');
       const body = await request('/api/v1/history/selection?' + new URLSearchParams({projectId,revisionId}), {signal});
-      if (!checkScope(body,revisionId) || !validVersion(body.revisionRowVersion) || !Array.isArray(body.selected) || body.selected.length > 10000 ||
+      if (!checkScope(body,revisionId) || !validVersion(body.revisionRowVersion) || !Array.isArray(body.selected) || body.selected.length > maxHistoryPoints ||
           !Array.isArray(body.screenReferences) || body.screenReferences.length > 128000) throw invalid();
       const selected = new Set(), references = new Set();
       for (const point of body.selected) {
@@ -30,10 +35,10 @@ export function createHistorySelectionClient({projectId, csrfToken}, fetcher = g
       return body;
     },
     async save(revisionId, revisionRowVersion, operationId, changes, signal) {
-      if (!validId(revisionId) || !validVersion(revisionRowVersion) || !validId(operationId) || !Array.isArray(changes) || !changes.length || changes.length > 20000 ||
+      if (!validId(revisionId) || !validVersion(revisionRowVersion) || !validId(operationId) || !Array.isArray(changes) || !changes.length || changes.length > maxHistoryChanges ||
           new Set(changes.map(item=>item.pointId)).size !== changes.length || changes.some(item=>!validId(item.pointId))) throw Error('留史选点请求无效。');
       const body = JSON.stringify({schemaVersion:1,projectId,revisionId,operationId,expectedRevisionRowVersion:revisionRowVersion,changes});
-      if (new TextEncoder().encode(body).length > 4 * 1024 * 1024) throw Error('本次选点变更超过保存大小限制。');
+      if (new TextEncoder().encode(body).length > maxHistoryWriteBytes) throw Error('本次选点变更超过保存大小限制。');
       const result = await request('/api/v1/history/selection',{method:'PUT',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body});
       if (!checkScope(result,revisionId) || result.operationId !== operationId || result.revisionRowVersion !== String(BigInt(revisionRowVersion)+1n) ||
           !/^[a-f0-9]{64}$/.test(result.requestSha256) || typeof result.replayed !== 'boolean') throw invalid();

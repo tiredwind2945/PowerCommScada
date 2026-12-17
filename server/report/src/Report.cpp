@@ -42,12 +42,22 @@ struct Reducer::Impl {
   QString segment;
   QJsonValue unit;
   Number sum;
-  int expected=0,valid=0,numeric=0;
+  int expected=0,valid=0,numeric=0,retained=0;
   std::optional<Sample> min,max;
   QJsonArray hours;
  };
  std::map<std::pair<QString,int>,Stat> stats;
- Impl(Request r,QJsonObject p,QDateTime now,std::function<bool(const QJsonObject &)> e):request(r),point(p),writeRow(e),from(midnight(r.fromDate)),end(midnight(r.throughDate.addDays(1))),next(from),cutoff(std::min(end,now.toSecsSinceEpoch()+1)){}
+ std::optional<std::pair<qint64,quint32>> retentionStart;
+ QString retentionLabel;
+ Impl(Request r,QJsonObject p,QDateTime now,std::function<bool(const QJsonObject &)> e):request(r),point(p),writeRow(e),from(midnight(r.fromDate)),end(midnight(r.throughDate.addDays(1))),next(from),cutoff(std::min(end,now.toSecsSinceEpoch()+1)){
+  if(point.contains("retainedFrom")){
+   retentionStart.emplace(point["retainedFrom"].toString().toLongLong(),quint32(point["retainedNanos"].toInt()));
+   retentionLabel=localTime(retentionStart->first,retentionStart->second);
+  }
+ }
+ bool cleared(qint64 seconds,quint32 nanos=0) const {
+  return retentionStart && std::pair{seconds,nanos}<*retentionStart;
+ }
  QString date(qint64 t){return localTime(t).left(10);}
  QJsonObject base(QString type){return {{"type",type},{"pointId",point["pointId"]},{"name",point["name"]},{"unit",point["unit"]}};}
  QString segmentLabel() const {return latest?QString::number(segmentIndex)+":"+segment:QString{};}
@@ -72,9 +82,12 @@ struct Reducer::Impl {
    row["evidence"]=sample.sourceEvidence();
    row["segment"]=segmentLabel();
   }
-  if(point.contains("retainedFrom")){
-   const auto retainedFrom=point["retainedFrom"].toString().toLongLong();
-   if(retainedFrom>t||(latest&&retainedFrom==t&&point["retainedNanos"].toInt()>0))reason="retainedGap";
+  // The window is inclusive at t and at its tolerance floor. If it
+  // overlaps deleted history and has no surviving candidate, do not
+  // attribute the incomplete data to a collection failure.
+  if(cleared(t)||(!latest&&cleared(t-request.toleranceMinutes*60))){
+   reason="retainedGap";
+   row["retainedFrom"]=retentionLabel;
   }
   if(reason=="valid")row["value"]=latest->value;
   row["status"]=reason;
@@ -85,6 +98,7 @@ struct Reducer::Impl {
   day.hours.append(row);
   ++day.expected;
   ++total.expected;
+  if(reason=="retainedGap"){++day.retained;++total.retained;}
   if(reason=="valid"){
    const auto value=number(latest->value);
    for(auto *result:{&day,&total}){
@@ -99,6 +113,8 @@ Reducer::Reducer(Request r,QJsonObject p,QDateTime now,std::function<bool(const 
 Reducer::~Reducer()=default;
 bool Reducer::consume(const Sample &s){auto &x=*m;if(!x.okay)return false;
  if(x.latest&&(s.seconds<x.latest->seconds||(s.seconds==x.latest->seconds&&s.nanos<x.latest->nanos)))return x.okay=false;
+ // Neither extrema nor sample evidence may use values below the frozen floor.
+ if(x.cleared(s.seconds,s.nanos))return true;
  while(x.next<x.cutoff&&(x.next<s.seconds||(x.next==s.seconds&&s.nanos>0))){if(!x.grid(x.next))return x.okay=false;x.next+=3600;}
  if(x.stats.size()>MaximumRows)return x.okay=false;
  if(x.segment!=s.segment){x.segment=s.segment;++x.segmentIndex;}x.latest=s;
@@ -129,8 +145,11 @@ bool Reducer::finish(){
   row["unit"]=result.unit;
   row["validSlots"]=result.valid;
   row["expectedSlots"]=result.expected;
+  row["retainedSlots"]=result.retained;
+  if(result.retained)row["retainedFrom"]=x.retentionLabel;
   row["mean"]=result.numeric?QJsonValue(mean(result.sum,result.numeric)):QJsonValue(QJsonValue::Null);
   row["status"]=result.numeric?"valid":result.valid?"nonNumeric":
+      result.retained==result.expected&&result.retained?"retainedGap":result.retained?"partialRetainedGap":
       result.segment.isEmpty()&&!x.point["historyEnabled"].toBool(true)?"historyDisabled":"missing";
   row["minimum"]=result.min?QJsonValue(result.min->value):QJsonValue(QJsonValue::Null);
   row["maximum"]=result.max?QJsonValue(result.max->value):QJsonValue(QJsonValue::Null);

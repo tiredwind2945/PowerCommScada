@@ -45,18 +45,18 @@ private slots:
 
 void TestHistoryRecordSelector::acceptsExplicitBoundedCapacity()
 {
-    history::HistoryRecordSelector selector(10000);
+    history::HistoryRecordSelector selector(50000);
     auto sample = point();
     const auto stream = identity();
     const history::HistoryRecordPolicy policy;
-    for (int i = 0; i < 10000; ++i) {
+    for (int i = 0; i < 50000; ++i) {
         sample.pointId = QStringLiteral("point-%1").arg(i);
         QCOMPARE(selector.observe(stream, 0, sample, policy), history::HistoryRecordDecision::Record);
     }
-    QCOMPARE(selector.trackedPoints(), qsizetype(10000));
+    QCOMPARE(selector.trackedPoints(), qsizetype(50000));
     sample.pointId = QStringLiteral("overflow");
     QCOMPARE(selector.observe(stream, 0, sample, policy), history::HistoryRecordDecision::CapacityExceeded);
-    history::HistoryRecordSelector invalid(10001);
+    history::HistoryRecordSelector invalid(50001);
     QCOMPARE(invalid.observe(stream, 0, sample, policy), history::HistoryRecordDecision::CapacityExceeded);
 
     history::HistoryRecordSelector expanded(5000);

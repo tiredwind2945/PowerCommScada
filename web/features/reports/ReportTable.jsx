@@ -5,7 +5,7 @@ import {reportValue} from './client.mjs';
 
 const statuses={
  valid:'有效',missing:'缺数',expired:'前值已超时',badQuality:'质量不合格',historyDisabled:'未启用历史',
- retainedGap:'历史已清理',live:'实时事件',replay:'恢复补发',activated:'告警发生',recovered:'告警恢复',
+ retainedGap:'历史已清理',partialRetainedGap:'部分历史已清理',live:'实时事件',replay:'恢复补发',activated:'告警发生',recovered:'告警恢复',
  acknowledged:'告警确认',recoveryGap:'恢复缺口',runtime:'既有运行记录',nonNumeric:'非数值量，不计算均值',
 };
 const statusLabel=value=>statuses[value]||value||'—';
@@ -14,6 +14,8 @@ function Evidence({row,kind,printing}){
  const counts=new Map();
  for(const hour of row.evidence?.hours||[])counts.set(hour.status,(counts.get(hour.status)||0)+1);
  const body=<>
+  {row.retainedFrom&&<small>历史保留起点 {row.retainedFrom}</small>}
+  {row.type==='soe'&&row.status==='retainedGap'&&row.evidence?.gapThrough&&<small>清理影响区间：{row.time} 至 {row.evidence.gapThrough}（不含终点）</small>}
   {row.sampleTime&&<small>取值时间 {row.sampleTime}</small>}
   {row.segment&&<small>分段 {row.segment}</small>}
   {row.configRevision&&<small>原修订 {row.configRevision}</small>}
@@ -49,7 +51,7 @@ const columns={
   ['均值',row=>reading(row.mean,row.unit)],
   ['最小值',row=><>{reading(row.minimum,row.unit)}{row.minimumTime&&<small>{row.minimumTime}</small>}</>],
   ['最大值',row=><>{reading(row.maximum,row.unit)}{row.maximumTime&&<small>{row.maximumTime}</small>}</>],
-  ['有效 / 预期格数',row=><>{row.validSlots??0} / {row.expectedSlots??0}{row.status!=='valid'&&<small>{statusLabel(row.status)}</small>}</>],
+  ['有效 / 预期格数',row=><>{row.validSlots??0} / {row.expectedSlots??0}{row.retainedSlots>0&&<small>清理影响 {row.retainedSlots} 格</small>}{row.status!=='valid'&&<small>{statusLabel(row.status)}</small>}</>],
  ],
  alarms:[
   ['告警点位 / 规则',row=><>{row.name||row.pointId}{(row.evidence?.rule?.ruleId||row.evidence?.ruleId)&&<small>{row.evidence?.rule?.ruleId||row.evidence?.ruleId}</small>}</>],
@@ -63,7 +65,7 @@ const columns={
   ['接收时间',row=>row.time],
   ['点位',row=>row.name||row.pointId],
   ['事件值',row=>reading(row.value,row.unit)],
-  ['事件来源',row=>statusLabel(row.origin||row.status)],
+  ['事件来源 / 状态',row=>statusLabel(row.origin||row.status)],
  ],
 };
 

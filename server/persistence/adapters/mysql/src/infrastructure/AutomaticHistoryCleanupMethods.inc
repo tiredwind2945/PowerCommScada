@@ -3,6 +3,10 @@
 namespace {
 namespace hs = history_retention_storage;
 constexpr int AutomaticPointBudget = 16;
+// A partial prefix used to wait for the next full point sweep. Revisit it
+// immediately, but yield at each persisted row quantum so one hot point
+// cannot hold the cursor indefinitely. No safety or per-batch limit changes.
+constexpr quint64 AutomaticHotPointQuantumRows = 16000;
 
 bool automaticQuery(QSqlQuery &query, const QString &sql, const QVariantList &values = {})
 {
@@ -107,7 +111,7 @@ Result MySqlRetentionTaskRepository::automaticCleanup(QStringView batchId, bool 
     QSqlQuery settings(db);
     if (!automaticQuery(settings, QStringLiteral(
         "SELECT a.revision_id,a.authorized_by,a.retention_days,a.cursor_point_id,a.last_success_at, "
-        "a.last_batch_id,(a.next_eligible_at>UTC_TIMESTAMP(6)),UTC_TIMESTAMP(6) "
+        "a.last_batch_id,(a.next_eligible_at>UTC_TIMESTAMP(6)),UTC_TIMESTAMP(6),a.deleted_rows "
         "FROM history_automatic_cleanup a JOIN project_revisions r "
         "ON r.revision_id=a.revision_id AND r.project_id=a.project_id "
         "WHERE a.project_id=? AND a.enabled=1 AND r.revision_status='published' AND r.revision_id=? FOR UPDATE"),
@@ -123,6 +127,7 @@ Result MySqlRetentionTaskRepository::automaticCleanup(QStringView batchId, bool 
     const bool tooEarly = settings.value(6).toBool();
     auto now = settings.value(7).toDateTime();
     now.setTimeZone(QTimeZone::UTC);
+    const auto deletedBeforeBatch = settings.value(8).toULongLong();
     settings.finish();
     auto report = status("idle");
     report["lastSuccessAt"] = lastSuccess.isValid() ? lastSuccess.toString(Qt::ISODateWithMs) : QString{};
@@ -220,15 +225,23 @@ Result MySqlRetentionTaskRepository::automaticCleanup(QStringView batchId, bool 
             blocker = pins.value().isEmpty() ? producer.value().first() : pins.value().first();
             continue;
         }
-        if (count < rows.size()) recordOverdue(rows[count].received);
+        const bool remaining = count < rows.size();
+        if (remaining) recordOverdue(rows[count].received);
         rows.resize(count);
         const auto committed = finishDerived(db,key,head.value().rowVersion,through,rows,days);
         if (!committed) return fail(committed.error());
         proof.addData(cursor.toUtf8());
         proof.addData(QByteArrayView("\n",1));
         proof.addData(hs::digest(rows).toLatin1());
+        const auto beforePoint = deletedBeforeBatch + quint64(deleted);
         deleted += count;
         totalBytes += bytes;
+        if (remaining) {
+            const auto afterPoint = deletedBeforeBatch + quint64(deleted);
+            if (beforePoint / AutomaticHotPointQuantumRows == afterPoint / AutomaticHotPointQuantumRows)
+                cursor = previousCursor;
+            break;
+        }
     }
 
     if (deleted) {

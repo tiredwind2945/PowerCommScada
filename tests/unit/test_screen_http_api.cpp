@@ -502,6 +502,30 @@ private slots:
         QCOMPARE(json(selected)["selected"].toArray().first().toObject()["pointId"].toString(),QString("point-1"));
         QCOMPARE(wait(h.api.historySelection(request)).status,409);
     }
+    void historySelectionAdmitsFiftyThousandPointsOnBothProfiles() {
+        for(const auto &scheme:{QStringLiteral("central"),QStringLiteral("auxiliary")}){
+            Harness h(scheme==u"central");
+            auto grant=binding("screen.edit",identity::ScopeType::Project,"project-1");
+            grant.permissions.unite({"project.edit","point.edit","point.read"});
+            h.state->authorization.bindings.append(grant);
+            QJsonArray changes;
+            const auto policy=QJsonDocument::fromJson(project::encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})).object();
+            for(int i=0;i<50000;++i){
+                const auto id=QStringLiteral("point-%1").arg(i,58,10,QChar('0'));
+                h.state->historyReferenceTypes.insert(id,project::LogicalPointType::Analog);
+                changes.append(QJsonObject{{"pointId",id},{"historyPolicy",policy}});
+            }
+            auto request=h.request(true);
+            request.body=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project-1"},
+                {"revisionId","revision-draft"},{"operationId","history-50k"},{"expectedRevisionRowVersion","4"},
+                {"changes",changes}}).toJson(QJsonDocument::Compact);
+            QVERIFY(request.body.size()>4*1024*1024);
+            QCOMPARE(wait(h.api.historySelection(request)).status,200);
+            const auto read=wait(h.api.historySelection(h.request()));
+            QCOMPARE(read.status,200);
+            QCOMPARE(json(read)["selected"].toArray().size(),50000);
+        }
+    }
     void historySelectionRejectsRevokedAuthorizationAndUnknownResult() {
         Harness h;
         auto grant=binding("screen.edit",identity::ScopeType::Project,"project-1");

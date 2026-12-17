@@ -49,9 +49,11 @@ private slots:
     void backupParticipantsPreserveEventsAndResetConsumers();
     void retentionCodecPreservesBoundaryAndQuarantinesAuthority();
     void realMySqlIdempotencyCheckpointsAndRestart();
+    // The raw-producer fault fixture intentionally leaves a global unsealed
+    // watermark. Verify automatic cleanup before installing that blocker.
+    void realMySqlAutomaticHistoryCleanup();
     void realMySqlPersistentRawCleanupAndProducer();
     void realMySqlRateLimitCapsChunksAndPersistsResumeFence();
-    void realMySqlAutomaticHistoryCleanup();
     void realMySqlRetentionCommitUnknownUsesOriginalChunk();
     void realMySqlProducerBatchEnqueueCommitUnknown();
     void realMySqlProducerBatchRetireCommitUnknown();
@@ -184,7 +186,8 @@ void EventHistoryPersistenceTest::realMySqlAutomaticHistoryCleanup()
     if (mode.isEmpty()) {
         batch=repo.value()->automaticCleanup(u"automatic-committed");
         QVERIFY2(batch,batch?"":qPrintable(batch.error().diagnosticCode));
-        QCOMPARE(batch.value().value("deleted").toInt(),2);
+        QVERIFY2(batch.value().value("deleted").toInt()==2,
+                 QJsonDocument(batch.value()).toJson(QJsonDocument::Compact).constData());
     } else {
         auto faultConfig=config;
         faultConfig.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_RETENTION_PROXY_PORT"));

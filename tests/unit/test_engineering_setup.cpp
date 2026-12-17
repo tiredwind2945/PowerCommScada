@@ -468,10 +468,10 @@ private slots:
         }
     }
     void historySwitchSurvivesSummaryBackupAndDoesNotOverwritePolicies() {
-        QCOMPARE(history::MaximumHistoryPoints,qsizetype(10000));
+        QCOMPARE(history::MaximumHistoryPoints,qsizetype(50000));
         QVERIFY(history::historyRecordingSupported(0));
-        QVERIFY(history::historyRecordingSupported(10000));
-        QVERIFY(!history::historyRecordingSupported(10001));
+        QVERIFY(history::historyRecordingSupported(50000));
+        QVERIFY(!history::historyRecordingSupported(50001));
         QVERIFY(!emptyEngineeringSetup(u"project-1",u"forward").contains("historyRecordingEnabled"));
         QVERIFY(!emptyEngineeringSetup(u"project-1",u"auxiliary").contains("historyRecordingEnabled"));
         QVERIFY(!emptyEngineeringSetup(u"project-1",u"central").contains("historyRecordingEnabled"));

@@ -708,16 +708,31 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         QVERIFY(!points.value()->find(u"history-draft", u"point-1").value()->historyPolicy);
         const QString digits = QStringLiteral("(SELECT 0 n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)");
         const QString fill = QStringLiteral("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,iec104_inputs,history_policy,row_version,created_at,updated_at) "
-            "SELECT 'history-draft',CONCAT('capacity-',a.n,b.n,c.n,d.n),'single_point','容量点','','[]',p.history_policy,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) "
-            "FROM %1 a CROSS JOIN %1 b CROSS JOIN %1 c CROSS JOIN %1 d CROSS JOIN logical_points p "
-            "WHERE p.revision_id='history-draft' AND p.point_id='point-unbound' LIMIT 9999").arg(digits);
+            "SELECT 'history-draft',CONCAT('capacity-',a.n,b.n,c.n,d.n,e.n),'single_point','容量点','','[]',NULL,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) "
+            "FROM %1 a CROSS JOIN %1 b CROSS JOIN %1 c CROSS JOIN %1 d CROSS JOIN %1 e CROSS JOIN logical_points p "
+            "WHERE p.revision_id='history-draft' AND p.point_id='point-unbound' LIMIT 49999").arg(digits);
         QVERIFY2(query.exec(fill), qPrintable(query.lastError().text()));
+        changes.clear();
+        QVERIFY(query.exec("SELECT point_id FROM logical_points WHERE revision_id='history-draft' AND point_id LIKE 'capacity-%'"));
+        while(query.next()) changes.insert(query.value(0).toString(),history::HistoryRecordPolicy{});
+        QCOMPARE(changes.size(),49999); query.finish();
+        changes.insert("point-unbound",history::HistoryRecordPolicy{});
+        QElapsedTimer fullEdit;fullEdit.start();
+        const auto full=write(3,changes,[]{return true;},"history-full-50000");
+        QVERIFY2(full,full?"":qPrintable(full.error().diagnosticCode));
+        QCOMPARE(full.value().operation.revisionRowVersion,quint64(4));
+        qInfo("50000-point atomic selection: %lld ms",fullEdit.elapsed());
+        const auto fullReplay=write(3,changes,[]{return true;},"history-full-50000");
+        QVERIFY(fullReplay&&fullReplay.value().replayed);
+        const auto fullRead=points.value()->previewStoredHistorySelection(u"catalog-project",u"history-draft");
+        QVERIFY2(fullRead,fullRead?"":qPrintable(fullRead.error().diagnosticCode));
+        QCOMPARE(fullRead.value().points.size(),50000);
         changes.clear(); changes.insert("point-1", history::HistoryRecordPolicy{});
-        const auto overflow = write(3, changes, [] { return true; });
+        const auto overflow = write(4, changes, [] { return true; });
         QVERIFY(!overflow); QCOMPARE(overflow.error().code, DbErrorCode::CapacityExceeded);
         QVERIFY(!points.value()->find(u"history-draft", u"point-1").value()->historyPolicy);
         QVERIFY(query.exec("SELECT row_version FROM project_revisions WHERE revision_id='history-draft'"));
-        QVERIFY(query.next()); QCOMPARE(query.value(0).toULongLong(), quint64(3)); query.finish();
+        QVERIFY(query.next()); QCOMPARE(query.value(0).toULongLong(), quint64(4)); query.finish();
         // Even an independently edited draft cannot bypass the publication
         // gate by using the old per-point editing API.
         QVERIFY(query.exec("UPDATE logical_points a JOIN logical_points b ON b.revision_id=a.revision_id AND b.point_id='point-unbound' SET a.history_policy=b.history_policy WHERE a.revision_id='history-draft' AND a.point_id='point-1'"));
@@ -726,9 +741,9 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         auto invalidLegacy=revisions.value()->loadDraftRuntimeModelSource(u"history-draft");QVERIFY(!invalidLegacy);QCOMPARE(invalidLegacy.error().diagnosticCode,QString("HISTORY_SELECTION_POINT_LIMIT"));
         QVERIFY(query.exec("UPDATE logical_points SET history_policy=NULL WHERE revision_id='history-draft' AND point_id='point-1'"));
         changes.insert("point-unbound", std::nullopt);
-        const auto replacement = write(3, changes, [] { return true; });
+        const auto replacement = write(4, changes, [] { return true; });
         QVERIFY2(replacement, replacement ? "" : qPrintable(replacement.error().diagnosticCode));
-        QCOMPARE(replacement.value().operation.revisionRowVersion, quint64(4));
+        QCOMPARE(replacement.value().operation.revisionRowVersion, quint64(5));
         QVERIFY(points.value()->find(u"history-draft", u"point-1").value()->historyPolicy);
         QVERIFY(!points.value()->find(u"history-draft", u"point-unbound").value()->historyPolicy);
         changes.clear();
@@ -736,23 +751,23 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         while (query.next()) changes.insert(query.value(0).toString(), std::nullopt);
         QCOMPARE(changes.size(), 3000); query.finish();
         QElapsedTimer writeTimer; writeTimer.start();
-        const auto bulk = write(4, changes, [] { return true; });
-        QVERIFY2(bulk, bulk ? "" : qPrintable(bulk.error().diagnosticCode)); QCOMPARE(bulk.value().operation.revisionRowVersion, quint64(5));
+        const auto bulk = write(5, changes, [] { return true; });
+        QVERIFY2(bulk, bulk ? "" : qPrintable(bulk.error().diagnosticCode)); QCOMPARE(bulk.value().operation.revisionRowVersion, quint64(6));
         qInfo("3000-point atomic history policy update: %lld ms", writeTimer.elapsed());
         QVERIFY(query.exec("SELECT COUNT(*) FROM logical_points WHERE revision_id='history-draft' AND history_policy IS NOT NULL"));
-        QVERIFY(query.next()); QCOMPARE(query.value(0).toInt(), 7000); query.finish();
+        QVERIFY(query.next()); QCOMPARE(query.value(0).toInt(), 47000); query.finish();
         auto auxiliarySetup=setup;auxiliarySetup["scheme"]="auxiliary";
         query.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id='history-draft'");
         query.addBindValue(QJsonDocument(auxiliarySetup).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
         changes={{"point-unbound",history::HistoryRecordPolicy{}}};
-        QVERIFY(!write(5,changes,[]{return false;}));
-        const auto auxiliaryWrite=write(5,changes,[]{return true;},"auxiliary-history-select");
+        QVERIFY(!write(6,changes,[]{return false;}));
+        const auto auxiliaryWrite=write(6,changes,[]{return true;},"auxiliary-history-select");
         QVERIFY2(auxiliaryWrite,auxiliaryWrite?"":qPrintable(auxiliaryWrite.error().diagnosticCode));
-        QCOMPARE(auxiliaryWrite.value().operation.revisionRowVersion,quint64(6));
+        QCOMPARE(auxiliaryWrite.value().operation.revisionRowVersion,quint64(7));
         QVERIFY(points.value()->find(u"history-draft",u"point-unbound").value()->historyPolicy);
         QVERIFY(points.value()->find(u"history-draft",u"point-1").value()->historyPolicy);
-        const auto auxiliaryReplay=write(5,changes,[]{return true;},"auxiliary-history-select");
-        QVERIFY(auxiliaryReplay);QCOMPARE(auxiliaryReplay.value().operation.revisionRowVersion,quint64(6));
+        const auto auxiliaryReplay=write(6,changes,[]{return true;},"auxiliary-history-select");
+        QVERIFY(auxiliaryReplay);QCOMPARE(auxiliaryReplay.value().operation.revisionRowVersion,quint64(7));
         QVERIFY(query.exec("DELETE FROM project_engineering_operations WHERE revision_id='history-draft'"));
         QVERIFY(query.exec("DELETE FROM project_engineering_setups WHERE revision_id='history-draft'"));
         QVERIFY(query.exec("DELETE FROM logical_points WHERE revision_id='history-draft'"));
@@ -772,14 +787,15 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         query.prepare("UPDATE logical_points SET history_policy=? WHERE revision_id='revision-live' AND point_id='point-1'");
         query.addBindValue(QString::fromUtf8(project::encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})));QVERIFY(query.exec());
         auto setup=project::emptyEngineeringSetup(u"catalog-project",u"auxiliary");
+        setup["historyRecordingEnabled"]=true;
         for(const auto &scheme:{QString("forward"),QString("auxiliary"),QString("central")}) {
             auto missing=project::emptyEngineeringSetup(u"catalog-project",scheme);missing.remove("historyRecordingEnabled");
             query.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES('revision-live',1,?) ON DUPLICATE KEY UPDATE setup_json=VALUES(setup_json)");
             query.addBindValue(QJsonDocument(missing).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
-            const auto setting=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(setting);QCOMPARE(setting.value(),scheme!="forward");
+            const auto setting=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(setting);QCOMPARE(setting.value(),scheme=="central");
             const auto projected=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(projected);
             for(const auto &point:projected.value().points)if(point.pointId==u"point-1")
-                QCOMPARE(point.historyRecording,scheme=="forward"?QString("unsupported"):QString("realtime"));
+                QCOMPARE(point.historyRecording,scheme=="forward"?QString("unsupported"):scheme=="central"?QString("realtime"):QString("disabled"));
         }
         // Central selected points feed both the realtime and SOE consumers,
         // regardless of the legacy inputSource marker in the saved policy.
@@ -831,8 +847,7 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         query.finish();fixture.close();
     }
     QSqlDatabase::removeDatabase(QStringLiteral("runtime-history-switch-fixture"));
-    // Temporary architecture limit: above 10000 points the revision reports no
-    // history capability and capture stays off even with an explicit switch.
+    // History budget counts selected policies, not total published points.
     {
         const QString name=QStringLiteral("runtime-history-limit-fixture");
         auto fixture=QSqlDatabase::addDatabase("QMYSQL",name);
@@ -857,9 +872,9 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         bool found=false;for(const auto &point:projected.value().points)if(point.pointId==u"point-1"){found=true;QVERIFY(point.historyRecording!=QString("unsupported"));}QVERIFY(found);
         // Preview reads a large revision independently of the existing capture gate.
         // This is a repository-only capacity check, not a publication or write test.
-        for (int start=0; start<49999; start+=1000) {
+        for (int start=0; start<50000; start+=1000) {
             QString statement=QStringLiteral("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at) VALUES");
-            const int end=qMin(49999,start+1000);
+            const int end=qMin(50000,start+1000);
             for(int i=start;i<end;++i)statement+=QStringLiteral("%1('revision-live','scale-point-%2','analog','scale','V',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))").arg(i==start?"":",").arg(i,5,10,QChar('0'));
             QVERIFY2(query.exec(statement),qPrintable(query.lastError().text()));
         }
@@ -892,24 +907,24 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         QVERIFY2(historyCatalog,historyCatalog?"":qPrintable(historyCatalog.error().diagnosticCode));
         QVERIFY(historyCatalog.value().points.size()>=60000);
         qInfo("60000-point history metadata snapshot: %lld ms",historyTimer.elapsed());
-        query.prepare("UPDATE logical_points SET history_policy=? WHERE revision_id='revision-live' AND point_id>='scale-point-03000' AND point_id<='scale-point-09998'");
+        query.prepare("UPDATE logical_points SET history_policy=? WHERE revision_id='revision-live' AND point_id>='scale-point-03000' AND point_id<='scale-point-49998'");
         query.addBindValue(QString::fromUtf8(project::encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})));QVERIFY(query.exec());
         const auto selectedLimit=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(selectedLimit&&selectedLimit.value());
-        query.prepare("UPDATE logical_points SET history_policy=? WHERE revision_id='revision-live' AND point_id='scale-point-09999'");
+        query.prepare("UPDATE logical_points SET history_policy=? WHERE revision_id='revision-live' AND point_id='scale-point-49999'");
         query.addBindValue(QString::fromUtf8(project::encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})));QVERIFY(query.exec());
         const auto selectedOver=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(selectedOver&&!selectedOver.value());
-        QVERIFY(query.exec("UPDATE logical_points SET history_policy=NULL WHERE revision_id='revision-live' AND point_id>='scale-point-03000' AND point_id<='scale-point-09999'"));
+        QVERIFY(query.exec("UPDATE logical_points SET history_policy=NULL WHERE revision_id='revision-live' AND point_id>='scale-point-03000' AND point_id<='scale-point-49999'"));
         query.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id='revision-live'");
         query.addBindValue(QJsonDocument(setup).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
         const auto tail=points.value()->searchInChannel(u"revision-live",{}, {},u"scale-point-49998",100);
         QVERIFY(tail);QCOMPARE(tail.value().size(),1);QCOMPARE(tail.value().first().pointId,QStringLiteral("scale-point-49998"));
         const auto literal=points.value()->searchInChannel(u"revision-live",{}, {},u"scale-point-%",100);
         QVERIFY(literal);QVERIFY(literal.value().isEmpty());
-        for (int i=3000;i<10000;++i) chosen.insert(QStringLiteral("scale-point-%1").arg(i,5,10,QChar('0')),{});
+        for (int i=3000;i<50000;++i) chosen.insert(QStringLiteral("scale-point-%1").arg(i,5,10,QChar('0')),{});
         const auto atLimit=points.value()->previewHistorySelection(u"catalog-project",u"revision-live",chosen);
         QVERIFY2(atLimit,atLimit?"":qPrintable(atLimit.error().userMessage));
-        QCOMPARE(atLimit.value().points.size(),10000);
-        chosen.insert(QStringLiteral("scale-point-10000"),{});
+        QCOMPARE(atLimit.value().points.size(),50000);
+        chosen.insert(QStringLiteral("point-1"),{});
         QVERIFY(!points.value()->previewHistorySelection(u"catalog-project",u"revision-live",chosen));
         QVERIFY(query.exec("DELETE FROM logical_points WHERE revision_id='revision-live' AND point_id LIKE 'scale-point-%'"));
         QVERIFY(query.exec(QStringLiteral("DELETE FROM logical_points WHERE revision_id='revision-live' AND point_id='limit-point-%1'").arg(inserted-1)));

@@ -55,7 +55,7 @@ std::optional<ScreenRequest> parseRequest(const transport::HttpRequest &request,
     ScreenRequest result;
     if (historySelection && save) {
         if (!request.query.isEmpty() || !contentTypeIsJson(request) || request.body.isEmpty()
-            || request.body.size() > 4 * 1024 * 1024) return std::nullopt;
+            || request.body.size() > history::MaximumHistorySelectionWriteBytes) return std::nullopt;
         QJsonParseError parseError;
         const auto document = QJsonDocument::fromJson(request.body, &parseError);
         if (parseError.error != QJsonParseError::NoError || !document.isObject()) return std::nullopt;
@@ -71,7 +71,7 @@ std::optional<ScreenRequest> parseRequest(const transport::HttpRequest &request,
             || version != QString::number(result.expectedRevision) || !validId(result.projectId)
             || !validId(result.revisionId) || !validId(result.operationId) || !object.value("changes").isArray()) return std::nullopt;
         const auto changes = object.value("changes").toArray();
-        if (changes.isEmpty() || changes.size() > 2 * history::MaximumHistoryPoints) return std::nullopt;
+        if (changes.isEmpty() || changes.size() > history::MaximumHistorySelectionChanges) return std::nullopt;
         for (const auto &value : changes) {
             if (!value.isObject()) return std::nullopt;
             const auto entry = value.toObject(); const auto pointId = entry.value("pointId").toString();
@@ -624,7 +624,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                         if (stored.error().code == persistence::DbErrorCode::CommitResultUnknown)
                             return screenError(context, 503, QStringLiteral("HISTORY_SELECTION_RESULT_UNKNOWN"), QStringLiteral("保存结果未知，请按原操作号核查，不要重复提交"));
                         if (stored.error().code == persistence::DbErrorCode::CapacityExceeded)
-                            return screenError(context, 422, QStringLiteral("HISTORY_SELECTION_POINT_LIMIT"), QStringLiteral("留史点数超过 10000，请调整选择"));
+                            return screenError(context, 422, QStringLiteral("HISTORY_SELECTION_POINT_LIMIT"), QStringLiteral("留史点数超过 %1，请调整选择").arg(history::MaximumHistoryPoints));
                         return storageError(context, stored.error());
                     }
                     const auto &receipt = stored.value().operation;
@@ -642,7 +642,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                 const auto preview = backend->historySelection(query.projectId, query.revisionId);
                 if (!preview) {
                     if (preview.error().diagnosticCode == u"HISTORY_SELECTION_POINT_LIMIT")
-                        return screenError(context, 422, QStringLiteral("HISTORY_SELECTION_POINT_LIMIT"), QStringLiteral("草稿中已有的留史点超过 10000，请先在点位维护中减少选择"));
+                        return screenError(context, 422, QStringLiteral("HISTORY_SELECTION_POINT_LIMIT"), QStringLiteral("草稿中已有的留史点超过 %1，请先在点位维护中减少选择").arg(history::MaximumHistoryPoints));
                     return storageError(context, preview.error());
                 }
                 if (preview.value().projectId != query.projectId || preview.value().revisionId != query.revisionId

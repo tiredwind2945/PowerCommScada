@@ -767,7 +767,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
             count.prepare(QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?"));
             count.addBindValue(revisionId.toString()); count.addBindValue(history::MaximumHistoryPoints);
             if (!count.exec()) return fail(sqlError(QStringLiteral("无法核对留史点数量"),count.lastError(),QStringLiteral("HISTORY_SELECTION_COUNT_FAILED")));
-            if (count.next()) return fail(simpleError(DbErrorCode::CapacityExceeded,QStringLiteral("留史点超过 10000，请减少选择后再发布"),QStringLiteral("HISTORY_SELECTION_POINT_LIMIT")));
+            if (count.next()) return fail(simpleError(DbErrorCode::CapacityExceeded,QStringLiteral("留史点超过 %1，请减少选择后再发布").arg(history::MaximumHistoryPoints),QStringLiteral("HISTORY_SELECTION_POINT_LIMIT")));
             if (count.lastError().isValid()) return fail(sqlError(QStringLiteral("读取留史点数量时连接中断"),count.lastError(),QStringLiteral("HISTORY_SELECTION_COUNT_FAILED")));
         }
     }

@@ -367,7 +367,7 @@ DbResult<project::EngineeringWriteResult> MySqlLogicalPointRepository::updateHis
     if (!screens::isScreenIdentifier(projectId) || !screens::isScreenIdentifier(revisionId)
         || !expectedRevisionRowVersion || expectedRevisionRowVersion == std::numeric_limits<quint64>::max()
         || !screens::isScreenIdentifier(context.operationId) || !screens::isScreenIdentifier(context.actorUserId)
-        || changes.isEmpty() || changes.size() > 2 * history::MaximumHistoryPoints || !context.authorize)
+        || changes.isEmpty() || changes.size() > history::MaximumHistorySelectionChanges || !context.authorize)
         return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("历史选点修改参数无效"),
                                      QStringLiteral("HISTORY_SELECTION_WRITE_INVALID")));
     QByteArray canonical;
@@ -440,39 +440,74 @@ DbResult<project::EngineeringWriteResult> MySqlLogicalPointRepository::updateHis
         return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("当前业务不支持留史点选择或工程设置无效"), QStringLiteral("HISTORY_SELECTION_SETUP_INVALID")));
     const quint64 setupVersion = setup.value(0).toULongLong(); setup.finish();
     QDeadlineTimer deadline(30000);
-    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+    // Keep one CAS/audit transaction, but avoid a read and write round trip per
+    // point. Short chunks bound query buffers, even for a complete replacement.
+    constexpr qsizetype chunkSize = 512;
+    for (auto cursor = changes.cbegin(); cursor != changes.cend();) {
         if (deadline.hasExpired()) return Result::failure(error(DbErrorCode::Timeout, QStringLiteral("历史选点保存超时"),
                                                                  QStringLiteral("HISTORY_SELECTION_TIMEOUT")));
-        if (!screens::isScreenIdentifier(it.key()))
-            return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("历史点位身份无效"),
-                                         QStringLiteral("HISTORY_SELECTION_POINT_INVALID")));
-        const auto found = find(revisionId, it.key());
-        if (!found) return Result::failure(found.error());
-        if (!found.value()) return Result::failure(error(DbErrorCode::NotFound, QStringLiteral("历史点位不存在"),
-                                                          QStringLiteral("HISTORY_SELECTION_POINT_NOT_FOUND")));
-        auto point = *found.value();
-        point.historyPolicy = it.value();
-        QString validation;
-        if (!project::validateLogicalPoint(point, &validation) || point.rowVersion == std::numeric_limits<quint64>::max())
-            return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("历史策略无效：%1").arg(validation),
-                                         QStringLiteral("HISTORY_SELECTION_POLICY_INVALID")));
+        QStringList ids;
+        for (; cursor != changes.cend() && ids.size() < chunkSize; ++cursor) ids.append(cursor.key());
+        QSqlQuery read(m_impl->database);
+        const QString placeholders = QStringList(ids.size(), QStringLiteral("?")).join(u',');
+        if (!read.prepare(QStringLiteral(
+            "SELECT ?, p.revision_id, p.point_id, p.point_type, p.point_name, p.unit, p.row_version, "
+            "p.created_at, p.updated_at, p.iec104_inputs, p.history_policy, "
+            "CASE WHEN OCTET_LENGTH(p.state_semantics)<=1024 THEN p.state_semantics END, "
+            "OCTET_LENGTH(p.state_semantics) FROM logical_points p WHERE p.revision_id=? AND p.point_id IN (%1) "
+            "ORDER BY p.point_id FOR UPDATE").arg(placeholders)))
+            return Result::failure(sqlError(QStringLiteral("无法准备历史点读取"), read.lastError(),
+                                            QStringLiteral("HISTORY_SELECTION_READ_FAILED")));
+        read.addBindValue(projectId.toString());
+        read.addBindValue(revisionId.toString());
+        for (const auto &id : ids) read.addBindValue(id);
+        if (!read.exec()) return Result::failure(sqlError(QStringLiteral("无法读取历史点"), read.lastError(),
+                                                         QStringLiteral("HISTORY_SELECTION_READ_FAILED")));
+        QJsonArray rows;
+        while (read.next()) {
+            auto found = readPointRow(read);
+            if (!found) return Result::failure(found.error());
+            auto point = found.takeValue();
+            const auto change = changes.constFind(point.pointId);
+            if (change == changes.cend()) return Result::failure(error(DbErrorCode::InvalidData,
+                QStringLiteral("历史点位身份不匹配"), QStringLiteral("HISTORY_SELECTION_POINT_INVALID")));
+            point.historyPolicy = change.value();
+            QString validation;
+            if (!project::validateLogicalPoint(point, &validation) || point.rowVersion == std::numeric_limits<quint64>::max())
+                return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("历史策略无效：%1").arg(validation),
+                                             QStringLiteral("HISTORY_SELECTION_POLICY_INVALID")));
+            const auto policy = point.historyPolicy ? QJsonValue(QJsonDocument::fromJson(
+                project::encodeHistoryRecordPolicy(*point.historyPolicy)).object()) : QJsonValue(QJsonValue::Null);
+            rows.append(QJsonObject{{"id",point.pointId},{"version",QString::number(point.rowVersion)},{"policy",policy}});
+        }
+        if (read.lastError().isValid()) return Result::failure(sqlError(QStringLiteral("读取历史点中断"), read.lastError(),
+                                                                        QStringLiteral("HISTORY_SELECTION_READ_FAILED")));
+        read.finish();
+        if (rows.size() != ids.size()) return Result::failure(error(DbErrorCode::NotFound, QStringLiteral("历史点位不存在"),
+                                                                    QStringLiteral("HISTORY_SELECTION_POINT_NOT_FOUND")));
         QSqlQuery update(m_impl->database);
-        update.prepare(QStringLiteral("UPDATE logical_points SET history_policy=?,row_version=row_version+1,"
-                                      "updated_at=UTC_TIMESTAMP(6) WHERE revision_id=? AND point_id=? AND row_version=?"));
-        update.addBindValue(point.historyPolicy ? QVariant(QString::fromUtf8(project::encodeHistoryRecordPolicy(*point.historyPolicy))) : QVariant{});
-        update.addBindValue(revisionId.toString()); update.addBindValue(it.key());
-        update.addBindValue(QVariant::fromValue(point.rowVersion));
+        if (!update.prepare(QStringLiteral(
+            "UPDATE JSON_TABLE(?, '$[*]' COLUMNS(pid VARCHAR(64) PATH '$.id' ERROR ON EMPTY ERROR ON ERROR,"
+            "version BIGINT UNSIGNED PATH '$.version' ERROR ON EMPTY ERROR ON ERROR,"
+            "policy JSON PATH '$.policy' ERROR ON EMPTY ERROR ON ERROR)) j "
+            "STRAIGHT_JOIN logical_points p ON p.revision_id=? AND "
+            "p.point_id=CONVERT(j.pid USING ascii) COLLATE ascii_bin AND p.row_version=j.version "
+            "SET p.history_policy=j.policy,p.row_version=p.row_version+1,p.updated_at=UTC_TIMESTAMP(6)")))
+            return Result::failure(sqlError(QStringLiteral("无法准备历史策略批量保存"), update.lastError(),
+                                            QStringLiteral("HISTORY_SELECTION_UPDATE_FAILED")));
+        update.addBindValue(QString::fromUtf8(QJsonDocument(rows).toJson(QJsonDocument::Compact)));
+        update.addBindValue(revisionId.toString());
         if (!update.exec()) return Result::failure(sqlError(QStringLiteral("无法保存历史策略"), update.lastError(),
                                                             QStringLiteral("HISTORY_SELECTION_UPDATE_FAILED")));
-        if (update.numRowsAffected() != 1) return Result::failure(error(DbErrorCode::Conflict, QStringLiteral("点位版本已变化"),
-                                                                         QStringLiteral("POINT_ROW_VERSION_CONFLICT")));
+        if (update.numRowsAffected() != rows.size()) return Result::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("点位版本已变化"), QStringLiteral("POINT_ROW_VERSION_CONFLICT")));
     }
     QSqlQuery count(m_impl->database);
     count.prepare(QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?"));
     count.addBindValue(revisionId.toString()); count.addBindValue(history::MaximumHistoryPoints);
     if (!count.exec()) return Result::failure(sqlError(QStringLiteral("无法核对历史点数"), count.lastError(),
                                                         QStringLiteral("HISTORY_SELECTION_COUNT_FAILED")));
-    if (count.next()) return Result::failure(error(DbErrorCode::CapacityExceeded, QStringLiteral("留史点超过 10000"),
+    if (count.next()) return Result::failure(error(DbErrorCode::CapacityExceeded, QStringLiteral("留史点超过 %1").arg(history::MaximumHistoryPoints),
                                                     QStringLiteral("HISTORY_SELECTION_POINT_LIMIT")));
     if (count.lastError().isValid()) return Result::failure(sqlError(QStringLiteral("无法读取历史点数"), count.lastError(),
                                                                       QStringLiteral("HISTORY_SELECTION_COUNT_FAILED")));
@@ -564,7 +599,7 @@ MySqlLogicalPointRepository::loadHistorySelection(
             allPoints.append(point);
             if (fromStoredPolicies && point.historyPolicy) {
                 if (selectedPolicies.size() >= history::MaximumHistoryPoints)
-                    return Result::failure(error(DbErrorCode::CapacityExceeded, QStringLiteral("已配置历史的点数超过 10000"),
+                    return Result::failure(error(DbErrorCode::CapacityExceeded, QStringLiteral("已配置历史的点数超过 %1").arg(history::MaximumHistoryPoints),
                                                  QStringLiteral("HISTORY_SELECTION_POINT_LIMIT")));
                 selectedPolicies.insert(point.pointId, *point.historyPolicy);
             }

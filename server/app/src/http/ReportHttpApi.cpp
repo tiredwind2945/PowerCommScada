@@ -84,7 +84,11 @@ void ReportHttpApi::generate(QJsonObject task,QString token){
  QJsonObject request;for(auto k:{"schemaVersion","projectId","operationId","kind","fromDate","throughDate","pointIds","toleranceMinutes"})request[k]=task[k];report::Request spec;if(!report::parseRequest(request,&spec)){fail("REPORT_INVALID");return;}
  QVector<identity::ScopeGraphStamp> stamps;if(!m_scope.capture(project,stamps)){fail("REPORT_SCOPE_UNAVAILABLE");return;}
  auto source=repository();if(!source||!source.value()->beginSnapshot()){fail("REPORT_SNAPSHOT_UNAVAILABLE");return;}auto frozen=source.value()->freeze(spec);if(!frozen){fail("REPORT_SOURCE_UNAVAILABLE");return;}if(frozen.value()["revisionId"]!=task["frozen"].toObject()["revisionId"]){fail("REPORT_REVISION_CHANGED");return;}
- const auto generated=QDateTime::currentDateTimeUtc();task["frozen"]=frozen.value();task["generatedAt"]=generated.toString(Qt::ISODateWithMs);task["partialPeriod"]=generated.toSecsSinceEpoch()<report::midnight(spec.throughDate.addDays(1));QJsonObject details{{"frozen",frozen.value()},{"generatedAt",task["generatedAt"]},{"partialPeriod",task["partialPeriod"]}};
+ const auto generated=QDateTime::currentDateTimeUtc();task["frozen"]=frozen.value();task["generatedAt"]=generated.toString(Qt::ISODateWithMs);task["partialPeriod"]=generated.toSecsSinceEpoch()<report::midnight(spec.throughDate.addDays(1));
+ // Queued records from an older binary (if admitted before execution)
+ // must be stamped with the algorithm that actually calculates the result.
+ task["algorithmVersion"]=spec.kind=="alarms"?"central-report-v1":"central-report-v3";
+ QJsonObject details{{"algorithmVersion",task["algorithmVersion"]},{"frozen",frozen.value()},{"generatedAt",task["generatedAt"]},{"partialPeriod",task["partialPeriod"]}};
  if(!out.transition(project,op,actor,"running",details))return;QJsonArray chunk,all;int chunkIndex=0,total=0;qint64 resultBytes=0;QJsonObject closures=frozen.value()["closures"].toObject();
  auto checkpoint=[&]{if(m_stopping||deadline.hasExpired()||!m_scope.current(stamps))return false;auto t=out.task(project,op,actor);if(!t||t.value()["state"]!="running")return false;task["closures"]=closures;return allowed(current(token),task,false);};
  auto closure=[&](QString point,QJsonObject evidence){QSet<QString> ids;collect(evidence,ids);for(auto v:closures[point].toArray())ids.insert(v.toString());if(ids.size()>256)return false;auto list=ids.values();std::sort(list.begin(),list.end());closures[point]=QJsonArray::fromStringList(list);return true;};
@@ -102,12 +106,35 @@ void ReportHttpApi::generate(QJsonObject task,QString token){
    }else if(!closure(id,sample.evidence))return false;
    return reducer.consume(sample);
   };
+  // SOE has its own retention policy. Emit a coverage marker, not a
+  // fabricated event, even if every requested event has been removed.
+  if(spec.kind=="soe"&&point.contains("retainedFrom")){
+   const auto start=report::midnight(spec.fromDate);
+   const auto through=std::min(std::pair{point["retainedFrom"].toString().toLongLong(),quint32(point["retainedNanos"].toInt())},
+    std::min(std::pair{report::midnight(spec.throughDate.addDays(1)),quint32(0)},
+             std::pair{generated.toSecsSinceEpoch(),quint32(generated.time().msec()*1000000+1)}));
+   if(through>std::pair{start,quint32(0)}&&
+      !writeRow({{"type","soe"},{"pointId",id},{"name",point["name"]},{"unit",point["unit"]},
+                 {"time",report::localTime(start)},{"status","retainedGap"},
+                 {"retainedFrom",report::localTime(point["retainedFrom"].toString().toLongLong(),point["retainedNanos"].toInt())},
+                 {"evidence",QJsonObject{{"gapFrom",report::localTime(start)},
+                                         {"gapThrough",report::localTime(through.first,through.second)}}}})){
+    fail(deadline.hasExpired()?"REPORT_TIME_BUDGET":"REPORT_RESULT_BUDGET");return;
+   }
+  }
   auto result=source.value()->scan(spec,id,generated.toSecsSinceEpoch(),consumeSample,[&](const QJsonObject &event){auto row=event;row["name"]=point["name"];row["unit"]=point["unit"];return closure(id,row["evidence"].toObject())&&writeRow(row);},checkpoint,quint32(generated.time().msec())*1000000+1,Repo::EvidenceMode::Deferred);
   if(!result){fail(deadline.hasExpired()?"REPORT_TIME_BUDGET":result.error().diagnosticCode);return;}if((spec.kind=="hourly"||spec.kind=="statistics")&&!reducer.finish()){fail("REPORT_RESULT_BUDGET");return;}
  }
  if(!flush()||!checkpoint()){fail(deadline.hasExpired()?"REPORT_TIME_BUDGET":"REPORT_CANCELLED_OR_REVOKED");return;}task["closures"]=closures;task["rowCount"]=total;
- const auto checkedWorkbook=report::workbook(task,all);if(checkedWorkbook.isEmpty()||checkedWorkbook.size()>report::MaximumFileBytes-4096){fail("REPORT_FILE_BUDGET");return;}if(!checkpoint()){fail("REPORT_CANCELLED_OR_REVOKED");return;}
- (void)out.transition(project,op,actor,"completed",{{"rowCount",total},{"closures",closures},{"scannedRows",QString::number(source.value()->scannedRows())},{"readBytes",QString::number(source.value()->scannedBytes())},{"elapsedMillis",QString::number(120000-deadline.remainingTime())}});
+ const auto scannedRows=source.value()->scannedRows(),readBytes=source.value()->scannedBytes();
+ // The rows and authorization closure are frozen. Release the MySQL
+ // snapshot/retention pin before compressing the workbook.
+ source.takeValue().reset();
+ const auto checkedWorkbook=report::workbook(task,all);
+ if(deadline.hasExpired()){fail("REPORT_TIME_BUDGET");return;}
+ if(checkedWorkbook.isEmpty()||checkedWorkbook.size()>report::MaximumFileBytes-4096){fail("REPORT_FILE_BUDGET");return;}
+ if(!checkpoint()){fail(deadline.hasExpired()?"REPORT_TIME_BUDGET":"REPORT_CANCELLED_OR_REVOKED");return;}
+ (void)out.transition(project,op,actor,"completed",{{"rowCount",total},{"closures",closures},{"scannedRows",QString::number(scannedRows)},{"readBytes",QString::number(readBytes)},{"elapsedMillis",QString::number(120000-deadline.remainingTime())}});
  }catch(...){fail("REPORT_EXECUTION_INTERRUPTED");}
 }
 }

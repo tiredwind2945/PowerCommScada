@@ -32,7 +32,10 @@ createRoot(document.getElementById('root')).render(<ScadaAcquisition context={co
       if (url.pathname === '/api/v1/draft-points/list') {
         const term = (url.searchParams.get('text') || '').toLowerCase();
         const visible = rows.filter(point => !term || point.pointId.toLowerCase().includes(term) || point.name.toLowerCase().includes(term));
-        return route.fulfill({json: {schemaVersion: '1', projectId: 'project', revisionId: 'draft', revisionRowVersion: String(revision), points: visible, nextAfterPointId: null}});
+        const pageSize=Number(url.searchParams.get('limit')||50);
+        const numbered=url.searchParams.has('page');
+        return route.fulfill({json: {schemaVersion: '1', projectId: 'project', revisionId: 'draft', revisionRowVersion: String(revision), points: visible, nextAfterPointId: null,
+          ...(numbered?{pageNumber:1,pageSize,totalCount:visible.length,totalPages:1,afterPointId:null}:{})}});
       }
       if (url.pathname === '/api/v1/draft-points' && request.method() === 'PUT') {
         const body = request.postDataJSON(); assert.equal(body.expectedRevisionRowVersion, String(revision));
@@ -67,7 +70,7 @@ createRoot(document.getElementById('root')).render(<ScadaAcquisition context={co
     await page.waitForFunction(() => document.querySelectorAll('tbody tr').length === 3);
     await page.getByLabel('选择本页筛选点位').check();
     await page.getByRole('button', {name: /批量设置历史/}).click();
-    await page.getByText(/集控最多选择 10000 个留史点/).waitFor();
+    await page.getByText(/最多选择 50000 个留史点/).waitFor();
     await page.getByRole('button', {name: '保存选中点位历史'}).click();
     await page.getByLabel('批量设置历史').waitFor({state: 'detached'});
     assert.deepEqual(writes, ['p-a', 'p-b']);
