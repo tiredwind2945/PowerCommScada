@@ -1,0 +1,429 @@
+{
+  "schemaVersion": 1,
+  "kind": "stationTemplate",
+  "schemes": [
+    {
+      "templateId": "double",
+      "version": 2,
+      "bays": [
+        {
+          "kind": "bus",
+          "version": 1,
+          "section": 0,
+          "spares": 0,
+          "number": "",
+          "nodes": [
+            {
+              "role": "bus",
+              "voltageV": 110000,
+              "ref": 1
+            }
+          ],
+          "devices": []
+        },
+        {
+          "kind": "bus",
+          "version": 1,
+          "section": 1,
+          "spares": 0,
+          "number": "",
+          "nodes": [
+            {
+              "role": "bus",
+              "voltageV": 110000,
+              "ref": 2
+            }
+          ],
+          "devices": []
+        },
+        {
+          "kind": "tie",
+          "version": 1,
+          "section": 0,
+          "spares": 0,
+          "number": "",
+          "nodes": [],
+          "devices": [
+            {
+              "role": "breaker",
+              "kind": "breaker",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "incoming",
+          "version": 1,
+          "section": 0,
+          "spares": 0,
+          "number": "",
+          "nodes": [
+            {
+              "role": "source",
+              "voltageV": 110000,
+              "ref": 3
+            }
+          ],
+          "devices": [
+            {
+              "role": "breaker",
+              "kind": "breaker",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "transformer",
+          "version": 1,
+          "section": 0,
+          "spares": 0,
+          "number": "",
+          "nodes": [
+            {
+              "role": "medium",
+              "voltageV": 35000,
+              "ref": 4
+            },
+            {
+              "role": "low",
+              "voltageV": 10000,
+              "ref": 5
+            }
+          ],
+          "devices": [
+            {
+              "role": "transformer",
+              "kind": "threeWindingTransformer",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "pt",
+          "version": 1,
+          "section": 0,
+          "spares": 0,
+          "number": "",
+          "nodes": [
+            {
+              "role": "tap",
+              "voltageV": 110000,
+              "ref": 6
+            }
+          ],
+          "devices": [
+            {
+              "role": "fuse",
+              "kind": "fuse",
+              "points": []
+            },
+            {
+              "role": "pt",
+              "kind": "voltageTransformer",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "earth",
+          "version": 1,
+          "section": 0,
+          "spares": 0,
+          "number": "",
+          "nodes": [],
+          "devices": [
+            {
+              "role": "earth",
+              "kind": "earthingSwitch",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "feeder",
+          "version": 2,
+          "section": 0,
+          "spares": 0,
+          "number": "101",
+          "nodes": [
+            {
+              "role": "middle",
+              "voltageV": 110000,
+              "ref": 7
+            },
+            {
+              "role": "end",
+              "voltageV": 110000,
+              "ref": 8
+            },
+            {
+              "role": "tail",
+              "voltageV": 110000,
+              "ref": 9
+            }
+          ],
+          "devices": [
+            {
+              "role": "isolator",
+              "kind": "disconnector",
+              "points": []
+            },
+            {
+              "role": "selectorB",
+              "kind": "disconnector",
+              "points": []
+            },
+            {
+              "role": "breaker",
+              "kind": "breaker",
+              "points": [
+                "position",
+                "current"
+              ]
+            },
+            {
+              "role": "lineIsolator",
+              "kind": "disconnector",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "feeder",
+          "version": 2,
+          "section": 0,
+          "spares": 0,
+          "number": "102",
+          "nodes": [
+            {
+              "role": "middle",
+              "voltageV": 110000,
+              "ref": 10
+            },
+            {
+              "role": "end",
+              "voltageV": 110000,
+              "ref": 11
+            },
+            {
+              "role": "tail",
+              "voltageV": 110000,
+              "ref": 12
+            }
+          ],
+          "devices": [
+            {
+              "role": "isolator",
+              "kind": "disconnector",
+              "points": []
+            },
+            {
+              "role": "selectorB",
+              "kind": "disconnector",
+              "points": []
+            },
+            {
+              "role": "breaker",
+              "kind": "breaker",
+              "points": [
+                "position",
+                "current"
+              ]
+            },
+            {
+              "role": "lineIsolator",
+              "kind": "disconnector",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "feeder",
+          "version": 2,
+          "section": 0,
+          "spares": 0,
+          "number": "103",
+          "nodes": [
+            {
+              "role": "middle",
+              "voltageV": 110000,
+              "ref": 13
+            },
+            {
+              "role": "end",
+              "voltageV": 110000,
+              "ref": 14
+            },
+            {
+              "role": "tail",
+              "voltageV": 110000,
+              "ref": 15
+            }
+          ],
+          "devices": [
+            {
+              "role": "isolator",
+              "kind": "disconnector",
+              "points": []
+            },
+            {
+              "role": "selectorB",
+              "kind": "disconnector",
+              "points": []
+            },
+            {
+              "role": "breaker",
+              "kind": "breaker",
+              "points": [
+                "position",
+                "current"
+              ]
+            },
+            {
+              "role": "lineIsolator",
+              "kind": "disconnector",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "feeder",
+          "version": 2,
+          "section": 0,
+          "spares": 0,
+          "number": "104",
+          "nodes": [
+            {
+              "role": "middle",
+              "voltageV": 110000,
+              "ref": 16
+            },
+            {
+              "role": "end",
+              "voltageV": 110000,
+              "ref": 17
+            },
+            {
+              "role": "tail",
+              "voltageV": 110000,
+              "ref": 18
+            }
+          ],
+          "devices": [
+            {
+              "role": "isolator",
+              "kind": "disconnector",
+              "points": []
+            },
+            {
+              "role": "selectorB",
+              "kind": "disconnector",
+              "points": []
+            },
+            {
+              "role": "breaker",
+              "kind": "breaker",
+              "points": [
+                "position",
+                "current"
+              ]
+            },
+            {
+              "role": "lineIsolator",
+              "kind": "disconnector",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "incoming",
+          "version": 1,
+          "section": 1,
+          "spares": 0,
+          "number": "",
+          "nodes": [
+            {
+              "role": "source",
+              "voltageV": 110000,
+              "ref": 19
+            }
+          ],
+          "devices": [
+            {
+              "role": "breaker",
+              "kind": "breaker",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "transformer",
+          "version": 1,
+          "section": 1,
+          "spares": 0,
+          "number": "",
+          "nodes": [
+            {
+              "role": "medium",
+              "voltageV": 35000,
+              "ref": 20
+            },
+            {
+              "role": "low",
+              "voltageV": 10000,
+              "ref": 21
+            }
+          ],
+          "devices": [
+            {
+              "role": "transformer",
+              "kind": "threeWindingTransformer",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "pt",
+          "version": 1,
+          "section": 1,
+          "spares": 0,
+          "number": "",
+          "nodes": [
+            {
+              "role": "tap",
+              "voltageV": 110000,
+              "ref": 22
+            }
+          ],
+          "devices": [
+            {
+              "role": "fuse",
+              "kind": "fuse",
+              "points": []
+            },
+            {
+              "role": "pt",
+              "kind": "voltageTransformer",
+              "points": []
+            }
+          ]
+        },
+        {
+          "kind": "earth",
+          "version": 1,
+          "section": 1,
+          "spares": 0,
+          "number": "",
+          "nodes": [],
+          "devices": [
+            {
+              "role": "earth",
+              "kind": "earthingSwitch",
+              "points": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

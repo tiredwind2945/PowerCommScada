@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "projectId": "single-line-example",
+  "screenId": "single-line",
+  "name": "示例变电站一次接线图",
+  "width": 1200,
+  "height": 720,
+  "background": "#ffffff",
+  "gridSize": 20,
+  "resources": [],
+  "elements": [
+    {"id":"node-bus-110","kind":"busbar","x":32,"y":76,"width":76,"height":8,"rotation":0,"layer":1,"templateVersion":1,"stroke":"#1c518a","fill":"none","strokeWidth":5,"text":"","primaryRef":{"schemaVersion":1,"role":"node","nodeId":"bus-110"},"groupId":"g-bus-110","electrical":{"role":"node","terminal":0,"voltageV":110000}},
+    {"id":"nodeLabel-bus-110","kind":"text","x":118,"y":66,"width":122,"height":32,"rotation":0,"layer":2,"templateVersion":1,"stroke":"#1c518a","fill":"none","strokeWidth":2,"text":"110 kV · 110 kV …","groupId":"g-bus-110","primaryRef":{"schemaVersion":1,"role":"nodeLabel","nodeId":"bus-110","baseText":"110 kV · 110 kV …"}},
+    {"id":"device-t1","kind":"transformer","x":37,"y":132,"width":66,"height":84,"rotation":0,"layer":1,"templateVersion":1,"stroke":"#344f6c","fill":"none","strokeWidth":2,"text":"","equipmentId":"t1","primaryRef":{"schemaVersion":1,"role":"device"},"groupId":"g-t1"},
+    {"id":"deviceLabel-t1","kind":"text","x":113,"y":160,"width":127,"height":28,"rotation":0,"layer":2,"templateVersion":1,"stroke":"#19344f","fill":"none","strokeWidth":2,"text":"1 号主变","equipmentId":"t1","groupId":"g-t1","primaryRef":{"schemaVersion":1,"role":"deviceLabel","baseText":"1 号主变"}},
+    {"id":"node-bus-10","kind":"busbar","x":32,"y":264,"width":76,"height":8,"rotation":0,"layer":1,"templateVersion":1,"stroke":"#1c518a","fill":"none","strokeWidth":5,"text":"","primaryRef":{"schemaVersion":1,"role":"node","nodeId":"bus-10"},"groupId":"g-bus-10","electrical":{"role":"node","terminal":0,"voltageV":10000}},
+    {"id":"nodeLabel-bus-10","kind":"text","x":118,"y":254,"width":122,"height":32,"rotation":0,"layer":2,"templateVersion":1,"stroke":"#1c518a","fill":"none","strokeWidth":2,"text":"10 kV · 10 kV 母…","groupId":"g-bus-10","primaryRef":{"schemaVersion":1,"role":"nodeLabel","nodeId":"bus-10","baseText":"10 kV · 10 kV 母…"}},
+    {"id":"device-qf1","kind":"breaker","x":48,"y":330,"width":44,"height":64,"rotation":0,"layer":1,"templateVersion":1,"stroke":"#344f6c","fill":"none","strokeWidth":2,"text":"","equipmentId":"qf1","primaryRef":{"schemaVersion":1,"role":"device"},"groupId":"g-qf1"},
+    {"id":"deviceLabel-qf1","kind":"text","x":102,"y":348,"width":138,"height":28,"rotation":0,"layer":2,"templateVersion":1,"stroke":"#19344f","fill":"none","strokeWidth":2,"text":"101 断路器","equipmentId":"qf1","groupId":"g-qf1","primaryRef":{"schemaVersion":1,"role":"deviceLabel","baseText":"101 断路器"}},
+    {"id":"node-motor-in","kind":"junction","x":65,"y":451,"width":10,"height":10,"rotation":0,"layer":1,"templateVersion":1,"stroke":"#344f6c","fill":"none","strokeWidth":2,"text":"","primaryRef":{"schemaVersion":1,"role":"node","nodeId":"motor-in"},"groupId":"g-motor-in","electrical":{"role":"node","terminal":1,"voltageV":10000}},
+    {"id":"nodeLabel-motor-in","kind":"text","x":85,"y":431,"width":156,"height":22,"rotation":0,"layer":2,"templateVersion":1,"stroke":"#64748b","fill":"none","strokeWidth":2,"text":"电机进线","groupId":"g-motor-in","primaryRef":{"schemaVersion":1,"role":"nodeLabel","nodeId":"motor-in","baseText":"电机进线"}},
+    {"id":"device-m1","kind":"motor","x":38,"y":518,"width":64,"height":64,"rotation":0,"layer":1,"templateVersion":1,"stroke":"#344f6c","fill":"none","strokeWidth":2,"text":"","equipmentId":"m1","primaryRef":{"schemaVersion":1,"role":"device"},"groupId":"g-m1"},
+    {"id":"deviceLabel-m1","kind":"text","x":112,"y":536,"width":128,"height":28,"rotation":0,"layer":2,"templateVersion":1,"stroke":"#19344f","fill":"none","strokeWidth":2,"text":"1 号电机","equipmentId":"m1","groupId":"g-m1","primaryRef":{"schemaVersion":1,"role":"deviceLabel","baseText":"1 号电机"}},
+    {"id":"lead-qf1-in","kind":"wire","x":70,"y":330,"width":1,"height":62,"rotation":0,"layer":0,"templateVersion":1,"stroke":"#344f6c","fill":"none","strokeWidth":2,"text":"","points":[{"x":0,"y":0},{"x":0,"y":-62}],"startAnchor":{"elementId":"device-qf1","terminal":1},"endAnchor":{"elementId":"node-bus-10","busRatio":0.5},"equipmentId":"qf1","primaryRef":{"schemaVersion":1,"role":"lead","nodeId":"bus-10","terminalId":"in"}},
+    {"id":"lead-qf1-out","kind":"wire","x":70,"y":394,"width":1,"height":62,"rotation":0,"layer":0,"templateVersion":1,"stroke":"#344f6c","fill":"none","strokeWidth":2,"text":"","points":[{"x":0,"y":0},{"x":0,"y":62}],"startAnchor":{"elementId":"device-qf1","terminal":2},"endAnchor":{"elementId":"node-motor-in","terminal":1},"equipmentId":"qf1","primaryRef":{"schemaVersion":1,"role":"lead","nodeId":"motor-in","terminalId":"out"}},
+    {"id":"lead-m1-in","kind":"wire","x":70,"y":518,"width":1,"height":62,"rotation":0,"layer":0,"templateVersion":1,"stroke":"#344f6c","fill":"none","strokeWidth":2,"text":"","points":[{"x":0,"y":0},{"x":0,"y":-62}],"startAnchor":{"elementId":"device-m1","terminal":1},"endAnchor":{"elementId":"node-motor-in","terminal":1},"equipmentId":"m1","primaryRef":{"schemaVersion":1,"role":"lead","nodeId":"motor-in","terminalId":"in"}},
+    {"id":"lead-t1-high","kind":"wire","x":70,"y":132,"width":1,"height":52,"rotation":0,"layer":0,"templateVersion":1,"stroke":"#344f6c","fill":"none","strokeWidth":2,"text":"","points":[{"x":0,"y":0},{"x":0,"y":-52}],"startAnchor":{"elementId":"device-t1","terminal":1},"endAnchor":{"elementId":"node-bus-110","busRatio":0.5},"equipmentId":"t1","primaryRef":{"schemaVersion":1,"role":"lead","nodeId":"bus-110","terminalId":"high"}},
+    {"id":"lead-t1-low","kind":"wire","x":70,"y":216,"width":1,"height":52,"rotation":0,"layer":0,"templateVersion":1,"stroke":"#344f6c","fill":"none","strokeWidth":2,"text":"","points":[{"x":0,"y":0},{"x":0,"y":52}],"startAnchor":{"elementId":"device-t1","terminal":2},"endAnchor":{"elementId":"node-bus-10","busRatio":0.5},"equipmentId":"t1","primaryRef":{"schemaVersion":1,"role":"lead","nodeId":"bus-10","terminalId":"low"}}
+  ]
+}

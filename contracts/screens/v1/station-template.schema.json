@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "站型模板 v1（本地交换，最多 1 MiB）",
+  "type":"object","additionalProperties":false,"required":["schemaVersion","kind","schemes"],
+  "properties":{
+    "schemaVersion":{"const":1},"kind":{"const":"stationTemplate"},
+    "schemes":{"type":"array","minItems":1,"maxItems":64,"items":{"$ref":"#/$defs/scheme"}}
+  },
+  "$defs":{
+    "version":{"type":"integer","enum":[1,2]},
+    "scheme":{
+      "type":"object","additionalProperties":false,"required":["templateId","version","bays"],
+      "properties":{
+        "templateId":{"enum":["single","sectioned","double","innerBridge","outerBridge"]},
+        "version":{"$ref":"#/$defs/version"},
+        "bays":{"type":"array","minItems":1,"maxItems":256,"items":{"$ref":"#/$defs/bay"}}
+      }
+    },
+    "bay":{
+      "type":"object","additionalProperties":false,
+      "required":["kind","version","section","spares","number","nodes","devices"],
+      "properties":{
+        "kind":{"enum":["bus","incoming","tie","bridge","feeder","transformer","pt","earth"]},
+        "version":{"$ref":"#/$defs/version"},"section":{"enum":[0,1]},
+        "spares":{"type":"integer","minimum":0,"maximum":51},
+        "number":{"type":"string","pattern":"^[0-9]{0,12}$"},
+        "nodes":{"type":"array","maxItems":12,"items":{"$ref":"#/$defs/node"}},
+        "devices":{"type":"array","maxItems":12,"items":{"$ref":"#/$defs/device"}}
+      },
+      "if":{"properties":{"kind":{"const":"feeder"}}},
+      "then":{"properties":{"number":{"minLength":1}}},
+      "else":{"properties":{"number":{"const":""},"version":{"const":1}}}
+    },
+    "node":{
+      "type":"object","additionalProperties":false,"required":["role","voltageV","ref"],
+      "properties":{
+        "role":{"enum":["bus","middle","end","tail","medium","low","source","hv","tap"]},
+        "voltageV":{"type":"integer","minimum":1,"maximum":2000000},
+        "ref":{"type":"integer","minimum":1,"maximum":512}
+      }
+    },
+    "device":{
+      "type":"object","additionalProperties":false,"required":["role","kind","points"],
+      "properties":{
+        "role":{"enum":["breaker","isolator","selectorB","lineIsolator","transformer","pt","fuse","earth"]},
+        "kind":{"enum":["breaker","disconnector","transformer","threeWindingTransformer","voltageTransformer","fuse","earthingSwitch"]},
+        "points":{"type":"array","uniqueItems":true,"maxItems":5,"items":{"enum":["position","current","power","reactive","voltage"]}}
+      }
+    }
+  }
+}

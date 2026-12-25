@@ -156,7 +156,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
     if (!query)
         return session_http::ready(error(request, 400,
             QStringLiteral("POINT_SET_QUERY_INVALID"), QStringLiteral("点集查询参数无效")));
-    return readPoints(request,*query,false);
+    return readPoints(request, *query, ReadContext::PointSet);
 }
 QFuture<transport::HttpResponse> RealtimePointSetHttpApi::summarize(const transport::HttpRequest &request)
 {
@@ -198,7 +198,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::summarize(const transp
         }
     }
     if(raw.count(QRegularExpression(QStringLiteral("\"[^\"]*\"\\s*:")))!=fields)return invalid();
-    return readPoints(request,query,false);
+    return readPoints(request, query, ReadContext::PointSet);
 }
 
 QFuture<transport::HttpResponse> RealtimePointSetHttpApi::summarizeHome(
@@ -264,16 +264,18 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::summarizeHome(
     }
     static const QRegularExpression property(QStringLiteral("\"[^\"]*\"\\s*:"));
     if (QString::fromUtf8(request.body).count(property) != properties) return invalid();
-    return readPoints(request, query, false, std::move(requirements));
+    return readPoints(request, query, ReadContext::PointSet, std::move(requirements));
 }
 
-QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestScreenPoints(const transport::HttpRequest &request, const RealtimePointSetQuery &query)
+QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestScreenPoints(const transport::HttpRequest &request,
+    const RealtimePointSetQuery &query, bool requiresEquipmentRead)
 {
-    if(query.points.size()>288)return session_http::ready(error(request,400,"POINT_SET_QUERY_INVALID","画面点集超限"));
-    return readPoints(request,query,true);
+    if (query.points.size() > 288 || query.expectedRevision.isEmpty() || !query.summaryGroups.isEmpty())
+        return session_http::ready(error(request, 400, "POINT_SET_QUERY_INVALID", "画面点集参数无效或超限"));
+    return readPoints(request, query, requiresEquipmentRead ? ReadContext::EquipmentScreen : ReadContext::Screen);
 }
 QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const transport::HttpRequest &request,
-    const RealtimePointSetQuery &resolved, bool screen, GroupRequirements requirements)
+    const RealtimePointSetQuery &resolved, ReadContext source, GroupRequirements requirements)
 {
     auto sessionToken = token(request);
     if (sessionToken.isEmpty())
@@ -298,7 +300,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
     });
     deadline->start(ResponseTimeoutMilliseconds);
     current.result.then(this,
-        [this, pending, context, query = resolved, screen, requirements = std::move(requirements)](
+        [this, pending, context, query = resolved, source, requirements = std::move(requirements)](
             identity::CurrentSessionResult result) {
         Q_ASSERT(QThread::currentThread() == thread());
         if (pending->finished)
@@ -320,11 +322,13 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
                    != identity::SessionState::Active)
             return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"),
                          QStringLiteral("无权读取请求点集"));
+        const bool screen = source != ReadContext::PointSet;
         if(screen){
             identity::ResourceContext resource;resource.projectId=query.projectId;
             bool permitted=false;identity::AuthorizationEvaluator evaluator;
             for(const auto &binding:session.authorization.bindings) permitted |= evaluator.allows(session.user.userId,{binding},QStringLiteral("screen.view"),resource,now)
-                &&evaluator.allows(session.user.userId,{binding},QStringLiteral("equipment.read"),resource,now);
+                && (source != ReadContext::EquipmentScreen
+                    || evaluator.allows(session.user.userId,{binding},QStringLiteral("equipment.read"),resource,now));
             if(!permitted)return error(context,403,"SCREEN_ACCESS_DENIED","画面或设备授权失效");
         }
         QVector<identity::ScopeGraphStamp> scopeStamps;
@@ -332,7 +336,8 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
             return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"), QStringLiteral("点位范围尚不可用"));
         if (!requirements.isEmpty() && scopeStamps.size() != 1)
             return error(context, 503, "POINT_SUMMARY_SCOPE_UNAVAILABLE", "首页摘要的发布范围尚不可用");
-        if(!query.summaryGroups.isEmpty()) for(const auto &stamp:scopeStamps)
+        const bool checkRevision = screen || !query.summaryGroups.isEmpty();
+        if(checkRevision) for(const auto &stamp:scopeStamps)
             if(stamp.revisionId!=query.expectedRevision)
                 return error(context,409,"REALTIME_ROUTE_CHANGED","运行版本已变化，请重新读取");
         for (const auto &reference : query.points) {
@@ -353,7 +358,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
             const auto store = *route;
             routedStores.insert(it.key(), store);
             if (!store) { partitioned.insert(it.key(), std::nullopt); continue; }
-            if(!query.summaryGroups.isEmpty() && store->revisionId()!=query.expectedRevision)
+            if(checkRevision && store->revisionId()!=query.expectedRevision)
                 return error(context,409,"REALTIME_ROUTE_CHANGED","运行版本已变化，请重新读取");
             if (store->projectId() != query.projectId || store->nodeId() != it.key()
                 || (!fixedRevision.isEmpty() && fixedRevision != store->revisionId()))
@@ -368,6 +373,18 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
             if (it.value()) for (const auto &point : it.value()->points)
                 routedPoints[it.key()].insert(point.pointId, point);
         QJsonArray output;bool coveredResponse=false;
+        const auto addReading = [&coveredResponse](QJsonObject &item, const realtime::PointPartitionView &view,
+                                                   const QString &id) {
+            const auto reading = pointReadingJson(view, id);
+            if (reading.isEmpty()) return;
+            item["availability"] = reading["availability"];
+            if (!reading["point"].isNull()) item["state"] = reading;
+            if (reading.contains("coverage")) {
+                item["coverage"] = reading["coverage"];
+                item["configRevision"] = view.identity().configRevision;
+                coveredResponse = true;
+            }
+        };
         for (const auto &reference : query.points) {
             if (!partitioned.contains(reference.nodeId) && !snapshots.contains(reference.nodeId))
                 snapshots.insert(reference.nodeId, m_reader(reference.nodeId, query.projectId));
@@ -388,7 +405,11 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
                             {QStringLiteral("planSha256"), QString::fromLatin1(entry.cursor.planSha256)},
                             {QStringLiteral("sessionEpoch"), QString::number(entry.cursor.sessionEpoch)},
                             {QStringLiteral("incarnation"), QString::number(entry.cursor.incarnation)}});
-                        if (entry.view && entry.value) {
+                        if (screen && entry.view) {
+                            // A covered point may be stale or still awaiting its first value
+                            // while other points in this partition are already current.
+                            addReading(item, entry.view, reference.pointId);
+                        } else if (entry.view && entry.value) {
                             item.insert(QStringLiteral("availability"), entry.view.availability() == realtime::PartitionAvailability::Current
                                 ? QStringLiteral("current") : QStringLiteral("stale"));
                             item.insert(QStringLiteral("state"), stateJson(entry.view, *entry.value));
@@ -399,18 +420,12 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
                 continue;
             }
             const auto snapshot = snapshots.value(reference.nodeId);
-            if(!query.summaryGroups.isEmpty() && snapshot && snapshot.identity().configRevision!=query.expectedRevision)
+            if(checkRevision && snapshot && snapshot.identity().configRevision!=query.expectedRevision)
                 return error(context,409,"REALTIME_ROUTE_CHANGED","运行版本已变化，请重新读取");
             if (snapshot && !fixedRevision.isEmpty() && snapshot.identity().configRevision != fixedRevision)
                 return error(context, 503, QStringLiteral("REALTIME_ROUTE_CHANGED"), QStringLiteral("运行版本已变化，请重新读取"));
-            if(snapshot&&snapshot.identity().projectId==query.projectId&&snapshot.identity().nodeId==reference.nodeId){
-                const auto reading=pointReadingJson(snapshot,reference.pointId);
-                if(!reading.isEmpty()){
-                    item["availability"]=reading["availability"];
-                    if(!reading["point"].isNull())item["state"]=reading;
-                    if(reading.contains("coverage")){item["coverage"]=reading["coverage"];item["configRevision"]=snapshot.identity().configRevision;coveredResponse=true;}
-                }
-            }
+            if (snapshot && snapshot.identity().projectId == query.projectId && snapshot.identity().nodeId == reference.nodeId)
+                addReading(item, snapshot, reference.pointId);
             output.push_back(item);
         }
         QJsonObject body{{"schemaVersion",coveredResponse?2:1},{"projectId",query.projectId}};

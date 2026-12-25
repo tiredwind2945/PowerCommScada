@@ -28,6 +28,7 @@ struct ScreenWebSocketApi::Client {
     QMap<QString,QJsonObject> previous;
     QElapsedTimer verified, emitted;
     bool pending=false, loaded=false, initial=true;
+    bool requiresEquipmentRead = true;
     quint64 sequence=0;
 };
 ScreenWebSocketApi::ScreenWebSocketApi(ScreenHttpApi &s,RealtimePointSetHttpApi &p,QSet<QString> origins,QObject *parent)
@@ -58,14 +59,29 @@ void ScreenWebSocketApi::tick(const std::shared_ptr<Client> &c){
             const auto body=QJsonDocument::fromJson(response.body).object();
             if(response.status!=200||body["revisionId"]!=c->fields["revisionId"]||body["rowVersion"]!=c->fields["rowVersion"]){close(c);return;}
             const auto scene=body["scene"].toObject();
-            if(!scene.contains("collector")){close(c);return;}
-            bool device=c->fields.value("deviceKey").isEmpty();for(const auto &v:scene["collector"].toObject()["devices"].toArray())device|=v.toObject()["key"]==c->fields.value("deviceKey");
-            if(!device){close(c);return;}
-            c->query.points.clear();for(const auto &ref:screens::screenPointReferences(screens::collectorRuntimeScene(scene,c->fields.value("deviceKey"))))c->query.points.append({ref.nodeId,ref.pointId});
-            if(c->query.points.size()>288){close(c);return;}c->loaded=true;c->verified.start();tick(c);
+            if (scene["projectId"] != c->query.projectId || scene["screenId"] != c->fields["screenId"]) {
+                close(c); return;
+            }
+            const bool collector = scene.contains("collector");
+            const auto device = c->fields.value("deviceKey");
+            if (!device.isEmpty()) {
+                bool found = false;
+                for (const auto &value : scene["collector"].toObject()["devices"].toArray())
+                    found |= value.toObject()["key"] == device;
+                if (!found) { close(c); return; }
+            }
+            c->requiresEquipmentRead = collector || ScreenHttpApi::requiresEquipmentRead(scene);
+            c->query.expectedRevision = c->fields["revisionId"];
+            c->query.points.clear();
+            const auto visible = collector ? screens::collectorRuntimeScene(scene, device) : scene;
+            for (const auto &ref : screens::screenPointReferences(visible))
+                c->query.points.append({ref.nodeId, ref.pointId});
+            const auto limit = device.isEmpty() ? screens::MaximumOrdinaryScreenPoints : 288;
+            if (c->query.points.size() > limit) { close(c); return; }
+            c->loaded=true;c->verified.start();tick(c);
         });return;
     }
-    c->pending=true;m_points.latestScreenPoints(c->request,c->query).then(this,[this,c](transport::HttpResponse response){
+    c->pending=true;m_points.latestScreenPoints(c->request,c->query,c->requiresEquipmentRead).then(this,[this,c](transport::HttpResponse response){
         if(!c->peer||!m_clients.contains(c->peer))return;c->pending=false;
         if(response.status!=200){close(c);return;}
         const auto body=QJsonDocument::fromJson(response.body).object();QJsonArray changed;QMap<QString,QJsonObject> next;

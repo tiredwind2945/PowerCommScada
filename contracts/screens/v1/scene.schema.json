@@ -49,6 +49,23 @@
       "minimum": 1,
       "maximum": 100
     },
+    "drawingLayers": {
+      "description": "Optional editor-only layers. An absent list implies a visible, unlocked base layer. The first id is base. Web and Server enforce case-sensitive uniqueness of ids and names and resolve element references. Visibility and locking never change preview, runtime rendering, z-order, subscriptions, links or authorization.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/DrawingLayer",
+          "properties": {"id": {"const": "base"}}
+        }
+      ],
+      "items": {
+        "$ref": "#/$defs/DrawingLayer",
+        "properties": {"id": {"not": {"const": "base"}}}
+      }
+    },
     "navigation": {
       "type": "object",
       "additionalProperties": false,
@@ -65,11 +82,17 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
         }
       },
-      "description": "Optional explicit bottom navigation backed by an existing group in scene.elements. The group must exist and contain only rectangle/text elements, each with a valid linkScreenId and no binding, statusBindings or bindingSlot fields. Each unique target requires exactly one text label with at most 64 UTF-16 code units and nonempty after trim, and at most 32 targets are allowed; the current screen may be a target. Group/target closure and label uniqueness are enforced by Web/Server validation. Ordinary graphic groups retain their existing editing meaning when navigation is absent. Targets use the existing linkScreenId authorization and package reference handling."
+      "description": "Optional explicit bottom navigation backed by an existing group in scene.elements. The group must exist and contain only rectangle/text elements, each with a valid linkScreenId and no binding, statusBindings, bindingSlot, electrical, displayRules or panel fields. Each unique target requires exactly one text label with at most 64 UTF-16 code units and nonempty after trim, and at most 32 targets are allowed; the current screen may be a target. Group/target closure and label uniqueness are enforced by Web/Server validation. Ordinary graphic groups retain their existing editing meaning when navigation is absent. Targets use the existing linkScreenId authorization and package reference handling."
     },
     "elements": {
       "type": "array",
       "maxItems": 2000,
+      "allOf": [
+        {"contains": {"required":["electrical"],"properties":{"electrical":{"properties":{"role":{"const":"port"}}}}}, "minContains":0, "maxContains":16},
+        {"contains": {"required":["panel"],"properties":{"panel":{"properties":{"type":{"const":"history"}}}}}, "minContains":0, "maxContains":4},
+        {"contains": {"required":["panel"],"properties":{"panel":{"properties":{"type":{"const":"alarms"}}}}}, "minContains":0, "maxContains":2},
+        {"contains": {"required":["panel"],"properties":{"panel":{"properties":{"type":{"const":"embed"}}}}}, "minContains":0, "maxContains":4}
+      ],
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -123,6 +146,7 @@
               "dcSource",
               "relay",
               "terminal",
+              "junction",
               "drawiconSwitch",
               "drawiconDisconnector",
               "drawiconEarthSwitch",
@@ -298,6 +322,12 @@
             "minimum": -10000,
             "maximum": 10000
           },
+          "drawingLayerId": {
+            "description": "Reference to an existing non-base drawing layer in this scene. Omit for the base layer. Forbidden inside component templates.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+            "not": {"const": "base"}
+          },
           "templateVersion": {
             "const": 1
           },
@@ -349,6 +379,23 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
           },
+          "displayRules": {
+            "type": "array", "minItems": 1, "maxItems": 8,
+            "items": {"$ref": "#/$defs/DisplayRule"},
+            "description": "Ordered display-only conditions on existing bindings. Missing elementId means the current element. Any explicit ID must exist in this scene. No independent source, dynamic expression or control."
+          },
+          "electrical": {"$ref": "#/$defs/Electrical"},
+          "panel": {"$ref": "#/$defs/ScreenPanel"},
+          "componentRef": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["templateId", "memberId"],
+            "properties": {
+              "templateId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+              "memberId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+            },
+            "description": "Editor-only instance membership. The template must be a master snapshot embedded in this scene and the member must exist in its elements. One snapshot and unique member IDs per group, enforced by Web and Server. The actual element retains all local values."
+          },
           "linkScreenId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
@@ -360,6 +407,8 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
           },
+          "startAnchor": { "$ref": "#/$defs/WireAnchor" },
+          "endAnchor": { "$ref": "#/$defs/WireAnchor" },
           "points": {
             "type": "array",
             "minItems": 2,
@@ -510,11 +559,42 @@
                 "$ref": "#/$defs/StateBinding"
               }
             },
-            "description": "Optional read-only secondary state points. Primary and all secondary point/node pairs share the scene limit of 32 unique sources, enforced by Web/Server validation. No commands, conditions or expressions."
+            "description": "Optional read-only secondary state points. Primary and secondary point/node pairs share a limit of 256 unique sources on an ordinary screen. Collector screens allow 1280 stored pairs, 256 overview points and 32 per device detail. Enforced by Web/Server validation. No commands, conditions or expressions."
           },
           "equipmentId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "modelRef": {
+            "description": "Editor provenance for model-generated elements of ordinary screens. slotId is local to equipmentId. The baseline is a change detection hint only and never authorizes any reference.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["schemaVersion", "role", "baseline"],
+            "properties": {
+              "schemaVersion": {"const": 1},
+              "role": {"enum": ["frame", "symbol", "title", "subtitle", "slotLabel", "slotValue"]},
+              "baseline": {"type": "string", "pattern": "^[0-9a-f]{16}$", "maxLength": 16},
+              "slotId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+            },
+            "if": {"properties": {"role": {"enum": ["slotLabel", "slotValue"]}}},
+            "then": {"required": ["slotId"]},
+            "else": {"properties": {"slotId": false}}
+          },
+          "primaryRef": {
+            "description": "Primary single-line drawing identity. nodeId belongs to the revision's primaryWiring, terminalId is scoped to equipmentId. The server verifies the identities, lead direction and model endpoints independently of graphical coordinates. Not allowed on bottom navigation.",
+            "type": "object", "additionalProperties": false, "required": ["schemaVersion", "role"],
+            "properties": {
+              "schemaVersion": {"const": 1},
+              "role": {"enum": ["device", "deviceLabel", "node", "nodeLabel", "lead"]},
+              "nodeId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+              "terminalId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+              "baseText": {"type": "string", "pattern": "\\S", "maxLength": 128}
+            },
+            "allOf": [
+              {"if":{"properties":{"role":{"enum":["node","nodeLabel","lead"]}}},"then":{"required":["nodeId"]},"else":{"properties":{"nodeId":false}}},
+              {"if":{"properties":{"role":{"const":"lead"}}},"then":{"required":["terminalId"]},"else":{"properties":{"terminalId":false}}},
+              {"if":{"properties":{"role":{"enum":["deviceLabel","nodeLabel"]}}},"then":{"required":["baseText"]},"else":{"properties":{"baseText":false}}}
+            ]
           },
           "placementStatus": {
             "type": "string",
@@ -526,7 +606,77 @@
             "description": "Optional only with equipmentId. provisional is a staged position awaiting adjustment. automatic is a confirmed match from drawing evidence. manual is a position placed or adjusted by a user. The status does not affect live quality or controls."
           }
         },
+        "dependentRequired": {"componentRef": ["groupId"], "modelRef": ["equipmentId"]},
         "allOf": [
+          {
+            "if": {"required":["primaryRef"]},
+            "then": {
+              "properties": {"componentRef":false,"modelRef":false,"panel":false},
+              "oneOf": [
+                {"properties":{"primaryRef":{"properties":{"role":{"const":"device"}}},"kind":{"enum":["breaker","disconnector","loadSwitch","fuse","transformer","threeWindingTransformer","currentTransformer","voltageTransformer","capacitor","reactor","surgeArrester","earthingSwitch","ground","motor","generator","feederLine"]}},"required":["equipmentId"]},
+                {"properties":{"primaryRef":{"properties":{"role":{"const":"deviceLabel"}}},"kind":{"const":"text"}},"required":["equipmentId"]},
+                {"properties":{"primaryRef":{"properties":{"role":{"const":"node"}}},"kind":{"enum":["busbar","junction"]},"equipmentId":false},"required":["electrical"]},
+                {"properties":{"primaryRef":{"properties":{"role":{"const":"nodeLabel"}}},"kind":{"const":"text"},"equipmentId":false}},
+                {"properties":{"primaryRef":{"properties":{"role":{"const":"lead"}}},"kind":{"const":"wire"},"startAnchor":{"required":["terminal"],"properties":{"terminal":{"minimum":1,"maximum":3}}},"endAnchor":{"properties":{"terminal":{"const":1}}}},"required":["equipmentId","startAnchor","endAnchor"]}
+              ]
+            }
+          },
+          {
+            "if": {"required": ["modelRef"]},
+            "then": {
+              "properties": {"componentRef": false},
+              "oneOf": [
+                {"properties": {"modelRef": {"properties": {"role": {"const": "symbol"}}}}},
+                {"properties": {"modelRef": {"properties": {"role": {"const": "frame"}}}, "kind": {"const": "rectangle"}}},
+                {"properties": {"modelRef": {"properties": {"role": {"enum": ["title", "subtitle", "slotLabel"]}}}, "kind": {"const": "text"}}},
+                {"properties": {"modelRef": {"properties": {"role": {"const": "slotValue"}}}, "kind": {"const": "value"}}}
+              ]
+            }
+          },
+          {
+            "if": {"required": ["electrical"]},
+            "then": {
+              "properties": {"panel": false, "componentRef": false, "bindingSlot": false},
+              "allOf": [
+                {
+                  "oneOf": [
+                    {"properties": {"kind":{"const":"busbar"}, "electrical":{"properties":{"terminal":{"const":0}}}}},
+                    {"properties": {"kind":{"enum":["junction","generator"]}, "electrical":{"properties":{"terminal":{"const":1}}}}},
+                    {"properties": {"kind":{"enum":["terminal","acSource","dcSource","battery"]}, "electrical":{"properties":{"terminal":{"enum":[1,2]}}}}}
+                  ]
+                },
+                {
+                  "if": {"properties":{"electrical":{"properties":{"role":{"const":"source"}}}}},
+                  "then": {"properties":{"kind":{"not":{"const":"terminal"}},"binding":{"properties":{"property":{"const":"value"}}}}},
+                  "else": {"properties":{"kind":{"enum":["junction","terminal","busbar"]}}}
+                },
+                {
+                  "if": {"properties":{"electrical":{"properties":{"role":{"const":"port"}}}}},
+                  "then": {"required":["linkScreenId"]},
+                  "else": {"properties":{"linkScreenId":false}}
+                }
+              ]
+            }
+          },
+          {
+            "if": {"required": ["panel"]},
+            "then": {
+              "properties": {
+                "kind": {"const": "rectangle"}, "rotation": {"const": 0},
+                "displayRules": false, "componentRef": false, "bindingSlot": false,
+                "statusBindings": false, "equipmentId": false, "fillGradient": false, "placementStatus": false
+              },
+              "oneOf": [
+                {"properties": {"panel": {"properties": {"type": {"const": "history"}}}, "binding": {"properties": {"property": {"const": "value"}}}, "linkScreenId": false}},
+                {"properties": {"panel": {"properties": {"type": {"const": "alarms"}}}, "binding": false, "linkScreenId": false}},
+                {"properties": {"panel": {"properties": {"type": {"const": "embed"}}}, "binding": false}, "required": ["linkScreenId"]}
+              ]
+            }
+          },
+          {
+            "if": { "anyOf": [{"required": ["startAnchor"]}, {"required": ["endAnchor"]}] },
+            "then": { "properties": { "kind": { "const": "wire" }, "rotation": { "const": 0 } } }
+          },
           {
             "if": {
               "required": [
@@ -958,7 +1108,109 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:powercommscada:screens:scene:v1",
   "title": "SCADA versioned monitoring and electrical scene",
+  "allOf": [
+    {
+      "if": {"properties": {"drawingLayers": {"maxItems": 1}}},
+      "then": {"properties": {"elements": {"items": {"not": {"required": ["drawingLayerId"]}}}}}
+    },
+    {
+      "if": {"required": ["collector"]},
+      "then": {"properties": {"elements": {"items": {"properties": {"panel": false, "displayRules": false, "electrical": false, "modelRef": false,"primaryRef":false}}}}}
+    }
+  ],
   "$defs": {
+    "Electrical": {
+      "description": "Electrical topology for ordinary central screens. Busbar terminal 0 denotes the whole bar. Port links must be reciprocal within one revision and match voltageV. The union of embedded drawings and their electrical networks may include at most 9 screens and 256 point subscriptions. Source threshold uses the raw primary value. No switching command is implied.",
+      "type": "object", "additionalProperties": false,
+      "required": ["role", "terminal", "voltageV"],
+      "properties": {
+        "role": {"enum": ["source", "node", "port"]},
+        "terminal": {"type": "integer", "minimum": 0, "maximum": 2},
+        "voltageV": {"type": "integer", "minimum": 1, "maximum": 2000000},
+        "threshold": {"type": "number", "minimum": 0, "maximum": 1000000000000},
+        "peerId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+      },
+      "oneOf": [
+        {"properties":{"role":{"const":"source"},"peerId":false},"required":["threshold"]},
+        {"properties":{"role":{"const":"port"},"threshold":false},"required":["peerId"]},
+        {"properties":{"role":{"const":"node"},"peerId":false,"threshold":false}}
+      ]
+    },
+    "DisplayRule": {
+      "type": "object", "additionalProperties": false,
+      "required": ["match", "conditions", "effect", "color", "text"],
+      "properties": {
+        "match": {"enum": ["all", "any"]},
+        "effect": {"enum": ["highlight", "hide", "show", "label"]},
+        "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+        "text": {"type": "string", "maxLength": 64},
+        "conditions": {
+          "type": "array", "minItems": 1, "maxItems": 8,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["source", "op", "value"],
+            "properties": {
+              "elementId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+              "source": {"enum": ["primary", "racking", "earthing", "trip", "storedEnergy", "local", "blocked", "maintenance", "alarm"]},
+              "op": {"enum": ["eq", "ne", "lt", "lte", "gt", "gte"]},
+              "value": {"type": "string", "minLength": 1, "maxLength": 64}
+            }
+          }
+        }
+      },
+      "if": {"properties": {"effect": {"const": "label"}}},
+      "then": {"properties": {"text": {"pattern": "\\S"}}}
+    },
+    "ScreenPanel": {
+      "description": "Read-only monitoring panel. Embedded linkScreenId targets are checked as an acyclic dependency graph. Root-inclusive maximum depth 3, 8 expanded children, summed subscriptions across distinct drawings at most 256, 4 history and 2 alarm panels in total.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["type", "minutes"],
+          "properties": {"type": {"const": "history"}, "minutes": {"enum": [15, 60, 360, 1440]}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["type", "severity", "unconfirmed", "rows"],
+          "properties": {
+            "type": {"const": "alarms"},
+            "severity": {"enum": ["all", "information", "warning", "major", "critical", "unclassified"]},
+            "unconfirmed": {"type": "boolean"}, "rows": {"type": "integer", "minimum": 1, "maximum": 12}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["type"],
+          "properties": {"type": {"const": "embed"}}
+        }
+      ]
+    },
+    "DrawingLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "locked", "hidden"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+        "name": {
+          "description": "1–48 UTF-16 code units without leading or trailing whitespace or control characters.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "not": {"pattern": "[\\u0000-\\u001F\\u007F-\\u009F]|^[\\s\\uFEFF]|[\\s\\uFEFF]$"}
+        },
+        "locked": {"type": "boolean"},
+        "hidden": {"type": "boolean"}
+      }
+    },
+    "WireAnchor": {
+      "description": "Same-scope graphical endpoint reference. Use a numbered terminal from terminals.json, junction center T1 (shared by all incident wires), or a position along the busbar. Crossings without a shared junction reference are independent. No inference of electrical state or equipment authority.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["elementId"],
+      "properties": {
+        "elementId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+        "terminal": {"type": "integer", "minimum": 0, "maximum": 4},
+        "busRatio": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "oneOf": [{"required": ["terminal"]}, {"required": ["busRatio"]}]
+    },
     "BindingSlot": {
       "type": "object",
       "additionalProperties": false,
@@ -1017,6 +1269,16 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
         },
+        "master": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "version"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+            "version": {"type": "integer", "minimum": 1, "maximum": 1000000}
+          },
+          "description": "Stable master ID and revision. Each version is a separate immutable template with its own template ID. Pairs must be unique within a scene. Earlier versions may be omitted if unreferenced."
+        },
         "name": {
           "type": "string",
           "minLength": 1,
@@ -1044,6 +1306,12 @@
               {
                 "not": {
                   "anyOf": [
+                    {"required": ["componentRef"]},
+                    {"required": ["modelRef"]},
+                    {"required": ["primaryRef"]},
+                    {"required": ["panel"]},
+                    {"required": ["displayRules"]},
+                    {"required": ["electrical"]},
                     {
                       "required": [
                         "binding"
@@ -1057,6 +1325,11 @@
                     {
                       "required": [
                         "statusBindings"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "drawingLayerId"
                       ]
                     }
                   ]

@@ -11,6 +11,13 @@
         "summary": "Read screen.edit authorized current draft scenes",
         "parameters": [
           {
+            "name": "requireComplete",
+            "in": "query",
+            "required": false,
+            "description": "Draft list only. Require permission for every screen and return complete=true, otherwise 403 without a partial list.",
+            "schema": {"type":"boolean","const":true}
+          },
+          {
             "name": "projectId",
             "in": "query",
             "required": true,
@@ -54,6 +61,7 @@
                         "screens"
                       ],
                       "properties": {
+                        "complete": {"type":"boolean","const":true},
                         "schemaVersion": {
                           "const": 1
                         },
@@ -376,7 +384,7 @@
             }
           },
           "422": {
-            "description": "SCREEN_CAPACITY_EXCEEDED: 100 scenes / 16 MiB aggregate budget; simplify CAD layers or crop bounds."
+            "description": "SCREEN_CAPACITY_EXCEEDED for the 100 scenes / 16 MiB budget, or SCREEN_EMBED_INVALID for cyclic, invalid or over-budget embedded screens, including existing parents."
           }
         }
       }
@@ -781,9 +789,13 @@
         }
       }
     },
+    "/api/v1/screens/versions": {
+      "get": {"summary":"Read complete graph revision by revisionId or list revisions using exclusive beforeRevisionNumber. Selectors are mutually exclusive.","parameters":[{"in":"query","name":"projectId","required":true,"schema":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}},{"in":"query","name":"revisionId","required":false,"schema":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}},{"in":"query","name":"beforeRevisionNumber","required":false,"schema":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"}},{"in":"query","name":"checkPublication","required":false,"description":"Draft details only. Validate the complete graph against authoritative point and equipment data without preparing or applying a publication.","schema":{"type":"boolean","const":true}}],"responses":{"200":{"description":"Graph revision information","content":{"application/json":{"schema":{"oneOf":[{"$ref":"#/components/schemas/GraphVersionPage"},{"$ref":"#/components/schemas/GraphVersionDetail"}]}}}},"400":{"description":"Invalid input"},"401":{"description":"Sign in required"},"403":{"description":"Joint engineering access denied"},"404":{"description":"Revision unavailable"},"409":{"description":"Stale project or revision"},"503":{"description":"Recheck the original revision ID after a write"}}},
+      "post": {"summary":"Stage a published graph and equipment directory in a new draft on the active baseline. Never activate.","parameters":[{"in":"header","name":"Origin","required":true,"schema":{"type":"string"}},{"in":"header","name":"X-CSRF-Token","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/GraphRestoreRequest"}}}},"responses":{"201":{"description":"Graph revision information","content":{"application/json":{"schema":{"$ref":"#/components/schemas/GraphRestoreResult"}}}},"400":{"description":"Invalid input"},"401":{"description":"Sign in required"},"403":{"description":"Joint engineering access denied"},"404":{"description":"Revision unavailable"},"409":{"description":"Stale project or revision"},"503":{"description":"Recheck the original revision ID after a write"}}}
+    },
     "/api/v1/screens/batch": {
       "post": {
-        "summary": "Atomically save 1–16 draft screens, total <=8MiB; never activate",
+        "summary": "Atomically save 1–16 drafts, optionally with the primary wiring directory, or restore a joint batch by ID. Total <=8MiB, never activate.",
         "parameters": [
           {
             "in": "header",
@@ -831,6 +843,9 @@
           },
           "409": {
             "description": "Operation content or optimistic version conflict"
+          },
+          "422": {
+            "description": "SCREEN_CAPACITY_EXCEEDED or SCREEN_EMBED_INVALID. The complete batch and existing screens must form a valid composition, otherwise all changes are rolled back."
           },
           "503": {
             "description": "Unknown commit outcome; retain operation ID and query"
@@ -887,7 +902,7 @@
     },
     "/api/v1/screens/subscribe": {
       "get": {
-        "summary": "Published collector screen WebSocket; 256 overview + 32 selected detail points, snapshot then ordered 200ms deltas",
+        "summary": "Subscribe to a published screen by version. Up to 256 points on an ordinary screen or 256 overview and 32 selected detail points on a collector screen.",
         "parameters": [
           {
             "in": "query",
@@ -928,6 +943,7 @@
           {
             "in": "query",
             "name": "deviceKey",
+            "description": "Only for a collector screen. Omit for an ordinary screen or a collector overview.",
             "required": false,
             "schema": {
               "type": "string",
@@ -940,7 +956,7 @@
             "description": "ScreenSnapshot then ScreenDelta; 512KiB/frame, 1MiB queue, 64 clients. Reconnect requires full snapshot."
           },
           "403": {
-            "description": "Origin, screen.view, equipment.read or any point.read denied"
+            "description": "Origin, screen.view or any point.read denied. Equipment references, CAD backgrounds and collector streams additionally require equipment.read on the screen.view grant."
           },
           "409": {
             "description": "Published revision or screen row version changed"
@@ -1028,9 +1044,54 @@
       "ComponentTemplate": {
         "$ref": "./scene.schema.json#/$defs/ComponentTemplate"
       },
+      "GraphVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revisionId","revisionNumber","revisionRowVersion","basedOnRevisionId","status","changeNote","updatedAtUtc"],
+        "properties": {"revisionId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"revisionNumber":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},"revisionRowVersion":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},"basedOnRevisionId":{"oneOf":[{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},{"type":"null"}]},"status":{"enum":["draft","published"]},"changeNote":{"type":"string","maxLength":500},"updatedAtUtc":{"type":"string","format":"date-time"}}
+      },
+      "GraphVersionPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schemaVersion","projectId","projectRowVersion","activeRevisionId","versions","nextBeforeRevisionNumber"],
+        "properties": {"schemaVersion":{"const":1},"projectId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"projectRowVersion":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},"activeRevisionId":{"oneOf":[{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},{"type":"null"}]},"versions":{"type":"array","maxItems":50,"items":{"$ref":"#/components/schemas/GraphVersion"}},"nextBeforeRevisionNumber":{"oneOf":[{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},{"type":"null"}]}}
+      },
+      "GraphVersionDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schemaVersion","projectId","projectRowVersion","activeRevisionId","version","directory","directoryRowVersion","screens"],
+        "properties": {"schemaVersion":{"const":1},"projectId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"projectRowVersion":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},"activeRevisionId":{"oneOf":[{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},{"type":"null"}]},"version":{"$ref":"#/components/schemas/GraphVersion"},"publicationCheck":{"type":"object","additionalProperties":false,"required":["ready","message"],"properties":{"ready":{"type":"boolean"},"message":{"type":"string","maxLength":500}}},"directory":{"oneOf":[{"$ref":"../../equipment/v1/equipment-directory.schema.json"},{"type":"null"}]},"directoryRowVersion":{"type":"string","pattern":"^(0|[1-9][0-9]{0,19})$"},"screens":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["screenId","rowVersion","scene"],"properties":{"screenId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"rowVersion":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},"scene":{"$ref":"./scene.schema.json"}}}}}
+      },
+      "GraphRestoreRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schemaVersion","projectId","revisionId","sourceRevisionId","expectedSourceRowVersion","expectedProjectRowVersion","expectedActiveRevisionId","changeNote"],
+        "properties": {"schemaVersion":{"const":1},"projectId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"revisionId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"sourceRevisionId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"expectedSourceRowVersion":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},"expectedProjectRowVersion":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},"expectedActiveRevisionId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"changeNote":{"type":"string","maxLength":500}}
+      },
+      "GraphRestoreResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schemaVersion","projectId","version"],
+        "properties": {"schemaVersion":{"const":1},"projectId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"version":{"$ref":"#/components/schemas/GraphVersion"}}
+      },
       "ScreenBatchRequest": {
         "type": "object",
         "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {"required":["wiringUpdate"],"properties":{"wiringUpdate":{"required":["rollbackOf"]}}},
+            "then": {"properties":{"screens":{"maxItems":0}}},
+            "else": {"properties":{"screens":{"minItems":1}}}
+          },
+          {
+            "if": {"required":["wiringUpdate"]},
+            "then": {
+              "if":{"properties":{"wiringUpdate":{"required":["createScreens"]}}},
+              "then":{"properties":{"screens":{"items":{"properties":{"expectedScreenRowVersion":{"const":"0"}}}}}},
+              "else":{"properties":{"screens":{"items":{"properties":{"expectedScreenRowVersion":{"pattern":"^[1-9][0-9]{0,19}$"}}}}}}
+            }
+          }
+        ],
         "required": [
           "schemaVersion",
           "projectId",
@@ -1059,9 +1120,22 @@
             "type": "string",
             "pattern": "^[1-9][0-9]{0,19}$"
           },
+          "wiringUpdate": {
+            "type":"object",
+            "additionalProperties":false,
+            "required":["schemaVersion","expectedDirectoryRowVersion"],
+            "oneOf":[{"required":["directory"]},{"required":["rollbackOf"]}],
+            "dependentRequired":{"createScreens":["directory"]},
+            "properties":{
+              "schemaVersion":{"const":1},
+              "expectedDirectoryRowVersion":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},
+              "directory":{"$ref":"../../equipment/v1/equipment-directory.schema.json","required":["primaryWiring"]},
+              "createScreens":{"const":true},
+              "rollbackOf":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+            }
+          },
           "screens": {
             "type": "array",
-            "minItems": 1,
             "maxItems": 16,
             "items": {
               "type": "object",
@@ -1086,6 +1160,14 @@
       "ScreenBatchResult": {
         "type": "object",
         "additionalProperties": false,
+        "dependentRequired":{"rollbackOf":["directoryRowVersion"],"createdScreens":["directoryRowVersion"]},
+        "allOf":[
+          {"if":{"required":["createdScreens","rollbackOf"]},
+           "then":{"properties":{"screens":{"items":{"properties":{"rowVersion":{"const":"0"}}}}}},
+           "else":{"properties":{"screens":{"items":{"properties":{"rowVersion":{"pattern":"^[1-9][0-9]{0,19}$"}}}}}}},
+          {"if":{"required":["createdScreens"],"not":{"required":["rollbackOf"]}},
+           "then":{"properties":{"screens":{"items":{"properties":{"rowVersion":{"const":"1"}}}}}}}
+        ],
         "required": [
           "schemaVersion",
           "projectId",
@@ -1095,6 +1177,9 @@
           "screens"
         ],
         "properties": {
+          "createdScreens":{"const":true},
+          "directoryRowVersion":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"},
+          "rollbackOf":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
           "schemaVersion": {
             "const": 1
           },
@@ -1132,7 +1217,7 @@
                 },
                 "rowVersion": {
                   "type": "string",
-                  "pattern": "^[1-9][0-9]{0,19}$"
+                  "pattern": "^(0|[1-9][0-9]{0,19})$"
                 }
               }
             }

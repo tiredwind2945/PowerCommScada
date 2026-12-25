@@ -15,6 +15,7 @@
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/screens/ScreenScene.h"
+#include "powercommscada/screens/ScreenComposition.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/control/Control.h"
 #include "powercommscada/equipment/EquipmentDirectory.h"
@@ -1451,9 +1452,12 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
             return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::InvalidData,
                 QStringLiteral("草稿画面引用记录无效"), QStringLiteral("DRAFT_SCREEN_REFERENCE_INVALID")));
         }
+        const auto type = project::logicalPointTypeName(point.type);
+        const auto composition = screens::screenComposition(scene);
         for (const auto &reference : screens::screenPointReferences(scene)) {
-            if(reference.pointId==point.pointId&&!screens::validateCollectorPointType(scene,point.pointId,reference.nodeId,project::logicalPointTypeName(point.type))){
-                m_impl->database.rollback();return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::Conflict,QStringLiteral("逻辑点类型与集电画面绑定不符，请先调整画面"),QStringLiteral("DRAFT_POINT_SCREEN_TYPE_CONFLICT")));
+            if (reference.pointId == point.pointId && (!composition.acceptsSourceType(point.pointId, type)
+                    || !screens::validateCollectorPointType(scene, point.pointId, reference.nodeId, type))) {
+                m_impl->database.rollback();return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::Conflict,QStringLiteral("逻辑点类型与画面绑定不符，请先调整画面"),QStringLiteral("DRAFT_POINT_SCREEN_TYPE_CONFLICT")));
             }
             if (reference.pointId == point.pointId && !candidateNodes.contains(reference.nodeId)) {
                 m_impl->database.rollback();

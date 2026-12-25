@@ -1,6 +1,7 @@
 #include "powercommscada/equipment/EquipmentDirectory.h"
 
 #include <QCryptographicHash>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
@@ -48,6 +49,11 @@ class EquipmentDirectoryTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void primaryWiringExampleUsesDirectoryLocalIds();
+    void primaryWiringIsOptionalAndRoundTripsExplicitOpenEnds();
+    void primaryWiringValidatesDirectoryScopeAndPhysicalPins();
+    void primaryWiringRejectsMalformedDataAtomically();
+    void schemeSnapshotsValidateOwnersAndRetainManualEdits();
     void projectTemplateVersionsKeepTypedClosureAndRejectTampering();
     void pinnedTemplatesValidateStableRolesAndExactPolarity();
     void densityTemplatePreservesSourceUnitsAndRejectsConcentration();
@@ -70,6 +76,208 @@ private slots:
     void enforcesAllBudgets();
     void validatesRecordOwnershipDigestAndReceipt();
 };
+
+void EquipmentDirectoryTest::primaryWiringExampleUsesDirectoryLocalIds()
+{
+    QFile file(QFINDTESTDATA("../../contracts/equipment/v1/primary-wiring.example.json"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto json = file.readAll();
+    EquipmentDirectory directory;
+    QString error;
+    QVERIFY2(decodeEquipmentDirectory(json, &directory, &error), qPrintable(error));
+    QCOMPARE(equipmentDirectoryToJson(directory), QJsonDocument::fromJson(json).object());
+    QVERIFY(directory.primaryWiring);
+    QCOMPARE(directory.primaryWiring->devices.size(), 3);
+    QCOMPARE(directory.primaryWiring->nodes.size(), 3);
+    QVERIFY(equipmentPointReferences(directory).isEmpty());
+}
+
+namespace {
+EquipmentDirectory primarySample()
+{
+    auto directory = sample();
+    directory.primaryWiring = PrimaryWiring{
+        {{"bus", "station-1", "Ⅰ段母线", "busbar", 110000},
+         {"tap", "station-1", "分支", "junction", 110000}},
+        {{"breaker-1", "breaker", {{"load", 2, "负荷侧", "tap"}, {"line", 1, "母线侧", "bus"}}}}};
+    return directory;
+}
+}
+
+void EquipmentDirectoryTest::primaryWiringIsOptionalAndRoundTripsExplicitOpenEnds()
+{
+    auto directory = sample();
+    QVERIFY(!equipmentDirectoryToJson(directory).contains("primaryWiring"));
+    directory.primaryWiring.emplace();
+    EquipmentDirectory result;
+    QString reason;
+    QVERIFY(decodeEquipmentDirectory(encodeEquipmentDirectory(directory), &result));
+    QVERIFY(result.primaryWiring && result.primaryWiring->nodes.isEmpty());
+    directory = primarySample();
+    auto &wiring = *directory.primaryWiring;
+    auto &device = wiring.devices.first();
+    wiring.nodes.last().voltageV = 10000;
+    device.kind = "threeWindingTransformer";
+    device.terminals.append({"tertiary", 3, "未接入", ""});
+    const auto payload = encodeEquipmentDirectory(directory);
+    QVERIFY2(decodeEquipmentDirectory(payload, &result, &reason), qPrintable(reason));
+    QCOMPARE(encodeEquipmentDirectory(result), payload);
+    QVERIFY(result.primaryWiring);
+    const auto &pins = result.primaryWiring->devices.first().terminals;
+    QCOMPARE(pins.first().number, 2);
+    QCOMPARE(pins.first().terminalId, QStringLiteral("load"));
+    QVERIFY(pins.last().nodeId.isEmpty());
+    QCOMPARE(equipmentPointReferences(result).size(), 1);
+}
+
+void EquipmentDirectoryTest::schemeSnapshotsValidateOwnersAndRetainManualEdits()
+{
+    auto source = primarySample();
+    auto &wiring = *source.primaryWiring;
+    auto &schemes = wiring.schemes.emplace();
+    const auto roundTrip = [&] {
+        EquipmentDirectory result;
+        QString reason;
+        const auto object = equipmentDirectoryToJson(source);
+        QVERIFY2(decodeEquipmentDirectory(json(object), &result, &reason), qPrintable(reason));
+        QCOMPARE(equipmentDirectoryToJson(result), object);
+    };
+    roundTrip(); // absent and explicit [] have different canonical bytes
+    const SchemeDevice breaker{"breaker", "breaker-1", {{"line","bus"}, {"load","tap"}},
+                               QVector<SchemeSlot>{{"position","position"}}};
+    schemes.append({"plan", "station-1", "double", 2, "双母线", {
+        {"f1", "feeder", 2, "出线", 1, 0, {{"end","tap"}}, {breaker}},
+        {"b1", "bus", 1, "母线", 0, 1, {{"bus","bus"}}, {}}}});
+    // A shared node is legal across schemes. The terminal was disconnected
+    // manually and its last generated target still belongs to the first bay.
+    schemes.append({"other", "station-1", "single", 1, "另一方案", {schemes.first().bays.last()}});
+    wiring.devices.first().terminals.first().nodeId.clear();
+    roundTrip();
+    schemes.first().bays.first().devices.first().slotRoles->clear();
+    roundTrip();
+    schemes.first().bays.first().devices.first() = breaker;
+    const auto invalid = [&](auto mutate) {
+        auto candidate = source;
+        auto &list = *candidate.primaryWiring->schemes;
+        auto &bay = list.first().bays.first();
+        mutate(list, bay, bay.devices.first());
+        QVERIFY(!validateEquipmentDirectory(candidate));
+        QVERIFY(encodeEquipmentDirectory(candidate).isEmpty());
+        auto output = source;
+        QVERIFY(!decodeEquipmentDirectory(json(equipmentDirectoryToJson(candidate)), &output));
+        QCOMPARE(encodeEquipmentDirectory(output), encodeEquipmentDirectory(source));
+    };
+    invalid([](auto &s, auto &, auto &) { s.last().instanceId = "plan"; });
+    invalid([](auto &s, auto &, auto &) { s.first().templateId = "unknown"; });
+    invalid([](auto &s, auto &, auto &) { s.first().version = 1; });
+    invalid([](auto &s, auto &, auto &) { s.first().stationId = "station-2"; });
+    invalid([](auto &s, auto &b, auto &) { s.last().bays.append(b); s.last().version = 2; });
+    invalid([](auto &, auto &b, auto &) { b.bayId = "b1"; });
+    invalid([](auto &, auto &b, auto &) { b.kind = "unknown"; });
+    invalid([](auto &, auto &b, auto &) { b.spares = 52; });
+    invalid([](auto &, auto &b, auto &) { b.nodes.first().nodeId = "bus"; });
+    invalid([](auto &, auto &b, auto &) { b.nodes.clear(); });
+    invalid([](auto &, auto &, auto &d) { d.equipmentId = "unknown"; });
+    invalid([](auto &, auto &, auto &d) { d.terminals.removeLast(); });
+    invalid([](auto &, auto &, auto &d) { d.terminals.first().terminalId = "load"; });
+    invalid([](auto &, auto &, auto &d) { d.terminals.first().nodeId = "tap"; });
+    invalid([](auto &, auto &, auto &d) { d.slotRoles->first().slotId = "unknown"; });
+    invalid([](auto &, auto &, auto &d) { d.slotRoles->first().role = "unknown"; });
+    invalid([](auto &, auto &, auto &d) { d.slotRoles->append(SchemeSlot{"power","position"}); });
+    const auto valid = encodeEquipmentDirectory(source);
+    for (const auto &bytes : {QByteArray(valid).replace("\"schemes\":[", "\"schemes\":null,\"extra\":["),
+                              QByteArray(valid).replace("\"bayId\":", "\"extra\":1,\"bayId\":"),
+                              QByteArray(valid).replace("\"spares\":0", "\"spares\":0.5"),
+                              QByteArray(valid).replace("\"role\":\"position\"", "\"role\":false")}) {
+        EquipmentDirectory result;
+        QVERIFY(!decodeEquipmentDirectory(bytes, &result));
+    }
+}
+
+void EquipmentDirectoryTest::primaryWiringValidatesDirectoryScopeAndPhysicalPins()
+{
+    const auto source = primarySample();
+    QVERIFY(validateEquipmentDirectory(source));
+    const auto invalid = [&](auto mutate) {
+        auto directory = source;
+        auto &wiring = *directory.primaryWiring;
+        mutate(wiring, wiring.devices.first());
+        QString reason;
+        QVERIFY(!validateEquipmentDirectory(directory, &reason));
+        QVERIFY(!reason.isEmpty());
+        QVERIFY(encodeEquipmentDirectory(directory).isEmpty());
+        EquipmentDirectory output;
+        QVERIFY(!decodeEquipmentDirectory(json(equipmentDirectoryToJson(directory)), &output));
+    };
+    invalid([](auto &w, auto &) { w.nodes[1].stationId = "station-2"; });
+    invalid([](auto &w, auto &) { w.nodes[0].stationId = "missing"; });
+    invalid([](auto &w, auto &) { w.nodes[1].nodeId = "bus"; });
+    invalid([](auto &w, auto &) { w.nodes[0].kind = "source"; });
+    invalid([](auto &w, auto &) { w.nodes[0].voltageV = 0; });
+    invalid([](auto &w, auto &) { w.nodes[0].voltageV = 2000001; });
+    invalid([](auto &w, auto &) { w.nodes[0].voltageV = 10000; });
+    invalid([](auto &w, auto &) { w.nodes[0].name = "   "; });
+    invalid([](auto &w, auto &) { w.nodes[0].nodeId = "bus\n"; });
+    invalid([](auto &w, auto &) { const auto copy = w.devices.first(); w.devices.append(copy); });
+    invalid([](auto &, auto &d) { d.kind = "unknown"; });
+    invalid([](auto &, auto &d) { d.equipmentId = "other"; });
+    invalid([](auto &, auto &d) { d.terminals[0].nodeId = "other"; });
+    invalid([](auto &, auto &d) { d.terminals[0].nodeId = "bus"; });
+    invalid([](auto &, auto &d) { d.terminals[0].terminalId = "line"; });
+    invalid([](auto &, auto &d) { d.terminals[0].number = 1; });
+    invalid([](auto &, auto &d) { d.terminals[0].number = 3; });
+    invalid([](auto &, auto &d) { d.terminals[0].name = QString(129, QChar('A')); });
+    invalid([](auto &, auto &d) { d.terminals.removeLast(); });
+    invalid([](auto &, auto &d) { d.kind = "generator"; });
+    invalid([](auto &, auto &d) { d.kind = "threeWindingTransformer"; });
+    invalid([](auto &w, auto &) { w.nodes.resize(513); });
+    invalid([](auto &w, auto &) { w.devices.resize(513); });
+}
+
+void EquipmentDirectoryTest::primaryWiringRejectsMalformedDataAtomically()
+{
+    auto directory = equipmentDirectoryToJson(primarySample());
+    const auto valid = directory.value("primaryWiring").toObject();
+    const auto reject = [&](const QJsonValue &broken) {
+        directory["primaryWiring"] = broken;
+        EquipmentDirectory target = sample();
+        const auto before = encodeEquipmentDirectory(target);
+        QString reason;
+        QVERIFY(!decodeEquipmentDirectory(json(directory), &target, &reason));
+        QVERIFY(!reason.isEmpty());
+        QCOMPARE(encodeEquipmentDirectory(target), before);
+    };
+    reject(QJsonValue::Null);
+    reject(QJsonArray{});
+    auto object = valid;
+    object["unexpected"] = true;
+    reject(object);
+    object = valid;
+    object["schemaVersion"] = 2;
+    reject(object);
+    object = valid;
+    object.remove("nodes");
+    reject(object);
+    object = valid;
+    auto nodes = object["nodes"].toArray();
+    auto bus = nodes.first().toObject();
+    bus["voltageV"] = 110000.25;
+    nodes[0] = bus;
+    object["nodes"] = nodes;
+    reject(object);
+    object = valid;
+    auto breaker = object["devices"].toArray().first().toObject();
+    auto pins = breaker["terminals"].toArray();
+    const auto original = pins.first().toObject();
+    for (const auto &key : {"terminalId", "number", "name", "nodeId", "extra"}) {
+        auto pin = original;
+        pin[key] = false;
+        pins[0] = pin;
+        breaker["terminals"] = pins;
+        object["devices"] = QJsonArray{breaker};
+        reject(object);
+    }
+}
 
 void EquipmentDirectoryTest::projectTemplateVersionsKeepTypedClosureAndRejectTampering() {
     QCOMPARE(projectTemplateDefinitionDigest(QJsonObject{{"small",1e-6},{"large",1e20},{"name",QString::fromUtf8("中文😀")}}),QStringLiteral("ea4999eb09cc851bd61322538a1d787dd569e318baae7b7e3d5fce0b248c6981"));

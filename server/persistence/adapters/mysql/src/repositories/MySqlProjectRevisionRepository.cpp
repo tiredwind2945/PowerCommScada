@@ -106,12 +106,91 @@ DbResult<project::ProjectRevision> decode(const QSqlQuery &query)
     return DbResult<project::ProjectRevision>::success(std::move(revision));
 }
 
+// Project runtime models can exceed 200 MiB. Graph reads use only the metadata.
+const QString kVersionMetadata = QStringLiteral(
+    "SELECT revision_id, project_id, based_on_revision_id, revision_number, "
+    "revision_status, change_note, row_version, created_at, updated_at, "
+    "NULL, NULL, NULL FROM project_revisions ");
+
 const QString kSelectRevision = QStringLiteral(
     "SELECT revision_id, project_id, based_on_revision_id, revision_number, "
     "revision_status, change_note, row_version, created_at, updated_at, "
     "forward_runtime_model, forward_runtime_sha256, "
     "forward_runtime_source_row_version "
     "FROM project_revisions ");
+
+// The project row is already locked. Restoring historical slot references
+// must neither restore historical IAM grants nor orphan current ownership.
+DbResult<void> validateGraphRestoreScope(QSqlDatabase &db, const project::ProjectRevision &draft)
+{
+    using Result = DbResult<void>;
+    QSqlQuery q(db);
+    const auto readError = [&] {
+        return Result::failure(sqlError(QStringLiteral("无法核对历史图模与现行授权范围"),
+            q.lastError(), QStringLiteral("GRAPH_RESTORE_SCOPE_READ_FAILED")));
+    };
+    equipment::EquipmentDirectory active, restored;
+    active.projectId = restored.projectId = draft.projectId;
+    q.prepare(QStringLiteral("SELECT revision_id,directory_json FROM project_equipment_directories "
+                             "WHERE revision_id IN (?,?) FOR UPDATE"));
+    q.addBindValue(draft.basedOnRevisionId);
+    q.addBindValue(draft.revisionId);
+    if (!q.exec()) return readError();
+    while (q.next()) {
+        auto &directory = q.value(0).toString() == draft.revisionId ? restored : active;
+        if (!equipment::decodeEquipmentDirectory(q.value(1).toByteArray(), &directory)
+            || directory.projectId != draft.projectId)
+            return Result::failure(simpleError(DbErrorCode::InvalidData,
+                QStringLiteral("工程设备目录损坏"), QStringLiteral("GRAPH_RESTORE_DIRECTORY_INVALID")));
+    }
+    if (q.lastError().isValid()) return readError();
+    q.finish();
+    if (active.projectTemplates != restored.projectTemplates
+        || !equipment::validateProjectTemplateTransition(active, restored))
+        return Result::failure(simpleError(DbErrorCode::Conflict,
+            QStringLiteral("历史图模与当前设备模板库不兼容"), QStringLiteral("GRAPH_RESTORE_TEMPLATE_CONFLICT")));
+
+    const auto targets = [](const equipment::EquipmentDirectory &d) {
+        QSet<QString> ids;
+        for (const auto &s : d.stations) ids.insert(QStringLiteral("station/") + s.stationId);
+        for (const auto &a : d.areas) ids.insert(QStringLiteral("area/") + a.areaId);
+        for (const auto &e : d.equipment) ids.insert(QStringLiteral("equipment/") + e.equipmentId);
+        return ids;
+    };
+    const auto prior = targets(active), next = targets(restored);
+    // Bound the result by distinct targets rather than the number of points.
+    q.prepare(QStringLiteral("SELECT DISTINCT owner_type,owner_id FROM project_point_assignments "
+                             "WHERE revision_id=? LIMIT ?"));
+    q.addBindValue(draft.revisionId);
+    // One unassigned row is legal. The lookahead forces a dangling owner to
+    // appear even if all valid targets have been encountered already.
+    q.addBindValue(int(equipment::MaximumEquipmentDirectoryNodes) + 2);
+    if (!q.exec()) return readError();
+    while (q.next()) {
+        const auto type = q.value(0).toString(), id = q.value(1).toString();
+        if (type == u"unassigned" && id.isEmpty()) continue;
+        if (!next.contains(type + u'/' + id))
+            return Result::failure(simpleError(DbErrorCode::Conflict,
+                QStringLiteral("历史图模缺少现行点位的主归属对象"), QStringLiteral("EQUIPMENT_PRIMARY_OWNER_REFERENCED")));
+    }
+    if (q.lastError().isValid()) return readError();
+    q.finish();
+    const auto removed = (prior - next).values();
+    for (qsizetype offset = 0; offset < removed.size(); offset += 256) {
+        const auto group = removed.mid(offset, 256);
+        q.prepare(QStringLiteral("SELECT 1 FROM iam_subject_role_scope_bindings WHERE project_id=? "
+                                 "AND CONCAT(scope_type,'/',scope_id) IN (")
+            + QStringList(group.size(), QStringLiteral("?")).join(u',') + QStringLiteral(") LIMIT 1 FOR UPDATE"));
+        q.addBindValue(draft.projectId);
+        for (const auto &id : group) q.addBindValue(id);
+        if (!q.exec()) return readError();
+        if (q.next()) return Result::failure(simpleError(DbErrorCode::Conflict,
+            QStringLiteral("历史图模缺少现行授权范围引用的对象"), QStringLiteral("EQUIPMENT_SCOPE_REFERENCED")));
+        if (q.lastError().isValid()) return readError();
+        q.finish();
+    }
+    return Result::success();
+}
 
 constexpr qsizetype maximumModelChannels = 256;
 constexpr qsizetype maximumModelPoints = project::MaximumEngineeringRows;
@@ -193,6 +272,37 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
     quint64 expectedProjectRowVersion,
     quint64 expectedBaseRowVersion)
 {
+    return createDraftInternal(candidate, expectedProjectRowVersion, expectedBaseRowVersion, nullptr, {});
+}
+
+DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::restoreGraphVersion(
+    const project::GraphRestoreRequest &request, std::function<bool()> authorize)
+{
+    using Result = DbResult<project::ProjectRevision>;
+    if (const auto thread = m_impl->verifyThread(); !thread) return Result::failure(thread.error());
+    if (!screens::isScreenIdentifier(request.sourceRevisionId)
+        || !screens::isScreenIdentifier(request.expectedActiveRevisionId)
+        || request.revisionId == request.sourceRevisionId || !request.expectedSourceRowVersion)
+        return Result::failure(simpleError(DbErrorCode::InvalidData,
+            QStringLiteral("图模回滚修订或版本无效"), QStringLiteral("GRAPH_RESTORE_INVALID")));
+    if (!authorize || !authorize())
+        return Result::failure(simpleError(DbErrorCode::PermissionDenied,
+            QStringLiteral("当前授权不允许恢复图模"), QStringLiteral("GRAPH_RESTORE_DENIED")));
+    project::ProjectRevision draft;
+    draft.projectId = request.projectId;
+    draft.revisionId = request.revisionId;
+    draft.basedOnRevisionId = request.expectedActiveRevisionId;
+    draft.changeNote = request.changeNote;
+    return createDraftInternal(draft, request.expectedProjectRowVersion, 0, &request, authorize);
+}
+
+DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraftInternal(
+    const project::ProjectRevision &candidate, quint64 expectedProjectRowVersion,
+    quint64 expectedBaseRowVersion, const project::GraphRestoreRequest *restore,
+    const std::function<bool()> &authorize)
+{
+    using Result = DbResult<project::ProjectRevision>;
+    QDeadlineTimer deadline(30000);
     const auto thread = m_impl->verifyThread();
     if (!thread)
         return DbResult<project::ProjectRevision>::failure(thread.error());
@@ -208,7 +318,7 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
     draft.updatedAtUtc = {};
     QString validation;
     if (expectedProjectRowVersion == 0
-        || (draft.basedOnRevisionId.isEmpty() != (expectedBaseRowVersion == 0))
+        || (!restore && draft.basedOnRevisionId.isEmpty() != (expectedBaseRowVersion == 0))
         || candidate.status != project::ProjectRevisionStatus::Draft
         || !project::validateProjectRevision(draft, &validation)) {
         return DbResult<project::ProjectRevision>::failure(simpleError(
@@ -221,9 +331,13 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             QStringLiteral("无法开始草稿事务"), m_impl->database.lastError(),
             QStringLiteral("MYSQL_REVISION_BEGIN_FAILED")));
     }
+    const auto fail = [this](DbError error) {
+        if (!m_impl->database.rollback()) m_impl->database.close();
+        return Result::failure(std::move(error));
+    };
     QSqlQuery project(m_impl->database);
     project.prepare(QStringLiteral(
-        "SELECT row_version FROM projects WHERE project_id=? FOR UPDATE"));
+        "SELECT row_version, active_revision_id, project_status FROM projects WHERE project_id=? FOR UPDATE"));
     project.addBindValue(draft.projectId);
     if (!project.exec()) {
         const DbError error = sqlError(QStringLiteral("无法锁定工程"),
@@ -239,6 +353,10 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             QStringLiteral("PROJECT_NOT_FOUND")));
     }
     const quint64 actualProjectVersion = project.value(0).toULongLong();
+    if (restore && (project.value(1).toString() != draft.basedOnRevisionId
+        || project.value(2).toString() != u"active"))
+        return fail(simpleError(DbErrorCode::Conflict, QStringLiteral("工程生效版本已变化"),
+                                QStringLiteral("GRAPH_RESTORE_BASE_CONFLICT")));
     project.finish();
     if (actualProjectVersion != expectedProjectRowVersion) {
         m_impl->database.rollback();
@@ -249,7 +367,7 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
     if (!draft.basedOnRevisionId.isEmpty()) {
         QSqlQuery base(m_impl->database);
         base.prepare(QStringLiteral(
-            "SELECT project_id, row_version FROM project_revisions "
+            "SELECT project_id, row_version, revision_status FROM project_revisions "
             "WHERE revision_id=? FOR UPDATE"));
         base.addBindValue(draft.basedOnRevisionId);
         if (!base.exec()) {
@@ -261,7 +379,8 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         }
         const bool foundBase = base.next();
         const bool validBase = foundBase
-            && base.value(0).toString() == draft.projectId;
+            && base.value(0).toString() == draft.projectId
+            && (!restore || base.value(2).toString() == u"published");
         const quint64 actualBaseVersion = foundBase
             ? base.value(1).toULongLong() : 0;
         base.finish();
@@ -271,12 +390,28 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
                 DbErrorCode::InvalidData, QStringLiteral("基线修订不属于该工程"),
                 QStringLiteral("PROJECT_REVISION_BASE_INVALID")));
         }
-        if (actualBaseVersion != expectedBaseRowVersion) {
+        if (!actualBaseVersion || (!restore && actualBaseVersion != expectedBaseRowVersion)) {
             m_impl->database.rollback();
             return DbResult<project::ProjectRevision>::failure(simpleError(
                 DbErrorCode::Conflict, QStringLiteral("基线修订版本已变化"),
                 QStringLiteral("PROJECT_REVISION_BASE_VERSION_CONFLICT")));
         }
+    }
+    // Only the two revision-owned graph tables use the historical source.
+    // The lineage, channel configuration and trusted point ownership stay current.
+    const auto &graphSource = restore ? restore->sourceRevisionId : draft.basedOnRevisionId;
+    if (restore) {
+        QSqlQuery source(m_impl->database);
+        source.prepare(QStringLiteral(
+            "SELECT row_version FROM project_revisions WHERE project_id=? AND revision_id=? "
+            "AND revision_status='published' FOR UPDATE"));
+        source.addBindValue(draft.projectId);
+        source.addBindValue(graphSource);
+        if (!source.exec()) return fail(sqlError(QStringLiteral("无法读取图模历史修订"),
+            source.lastError(), QStringLiteral("GRAPH_RESTORE_SOURCE_READ_FAILED")));
+        if (!source.next() || source.value(0).toULongLong() != restore->expectedSourceRowVersion)
+            return fail(simpleError(DbErrorCode::Conflict, QStringLiteral("历史版本不属于当前工程或版本已变化"),
+                                    QStringLiteral("GRAPH_RESTORE_SOURCE_CONFLICT")));
     }
     QSqlQuery latest(m_impl->database);
     latest.prepare(QStringLiteral(
@@ -360,7 +495,7 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             "INSERT INTO project_screen_scenes (revision_id, screen_id, row_version, scene_json) "
             "SELECT ?, screen_id, 1, scene_json FROM project_screen_scenes WHERE revision_id=?"));
         copyScreens.addBindValue(draft.revisionId);
-        copyScreens.addBindValue(draft.basedOnRevisionId);
+        copyScreens.addBindValue(graphSource);
         if (!copyScreens.exec()) {
             const DbError error = sqlError(QStringLiteral("无法复制基线画面及资源"),
                 copyScreens.lastError(), QStringLiteral("MYSQL_REVISION_SCREEN_COPY_FAILED"));
@@ -388,7 +523,7 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             "INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) "
             "SELECT ?,1,directory_json FROM project_equipment_directories WHERE revision_id=?"));
         copyEquipment.addBindValue(draft.revisionId);
-        copyEquipment.addBindValue(draft.basedOnRevisionId);
+        copyEquipment.addBindValue(graphSource);
         if (!copyEquipment.exec()) {
             const auto failure=sqlError(QStringLiteral("无法复制基线设备目录"),copyEquipment.lastError(),
                 QStringLiteral("MYSQL_REVISION_EQUIPMENT_COPY_FAILED"));
@@ -505,6 +640,14 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         }
         controlTargets.finish();
     }
+    if (restore) {
+        const auto scope = validateGraphRestoreScope(m_impl->database, draft);
+        if (!scope) return fail(scope.error());
+        const auto catalogue = validateEquipmentReferences(m_impl->database, draft.projectId, draft.revisionId);
+        if (!catalogue) return fail(catalogue.error());
+        const auto drawings = validateScreenPublication(m_impl->database, draft.projectId, draft.revisionId);
+        if (!drawings) return fail(drawings.error());
+    }
     QSqlQuery bump(m_impl->database);
     bump.prepare(QStringLiteral(
         "UPDATE projects SET row_version=row_version+1, "
@@ -521,6 +664,13 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         m_impl->database.rollback();
         return DbResult<project::ProjectRevision>::failure(error);
     }
+    bump.finish();
+    if (restore && !authorize())
+        return fail(simpleError(DbErrorCode::PermissionDenied, QStringLiteral("恢复图模前授权已失效"),
+                                QStringLiteral("GRAPH_RESTORE_DENIED")));
+    if (restore && deadline.hasExpired())
+        return fail(simpleError(DbErrorCode::Timeout, QStringLiteral("历史图模恢复超时，未创建草稿"),
+                                QStringLiteral("GRAPH_RESTORE_TIMEOUT")));
     if (!m_impl->database.commit()) {
         const QSqlError error = m_impl->database.lastError();
         const bool unknown = error.type() == QSqlError::ConnectionError;
@@ -532,10 +682,10 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
                     : QStringLiteral("无法提交草稿事务"),
             QStringLiteral("MYSQL_REVISION_COMMIT_FAILED")));
     }
-    const auto stored = findById(draft.revisionId);
-    if (!stored)
+    const auto stored = restore ? graphVersion(draft.projectId, draft.revisionId) : findById(draft.revisionId);
+    if (!stored && !restore)
         return DbResult<project::ProjectRevision>::failure(stored.error());
-    if (!stored.value()) {
+    if (!stored || !stored.value()) {
         return DbResult<project::ProjectRevision>::failure(simpleError(
             DbErrorCode::CommitResultUnknown,
             QStringLiteral("草稿提交后无法确认结果"),
@@ -561,6 +711,115 @@ MySqlProjectRevisionRepository::listCurrentDrafts(
     QStringView projectId, quint64 beforeRevisionNumber, int limit)
 {
     using Result = DbResult<project::DraftRevisionPage>;
+    const auto versions = listVersions(projectId, beforeRevisionNumber, limit, false);
+    if (!versions) return Result::failure(versions.error());
+    const auto &v = versions.value();
+    project::DraftRevisionPage page{projectId.toString(), v.activeRevisionId, v.projectRowVersion,
+                                    {}, v.nextBeforeRevisionNumber};
+    for (const auto &r : v.versions)
+        page.drafts.append({r.projectId, r.revisionId, r.basedOnRevisionId, r.revisionNumber,
+                            r.rowVersion, r.changeNote, r.updatedAtUtc});
+    return Result::success(std::move(page));
+}
+
+DbResult<void> MySqlProjectRevisionRepository::checkGraphPublication(
+    QStringView projectId, QStringView revisionId, quint64 expectedRevisionRowVersion)
+{
+    using Result = DbResult<void>;
+    if (const auto thread = m_impl->verifyThread(); !thread) return thread;
+    if (!screens::isScreenIdentifier(projectId) || !screens::isScreenIdentifier(revisionId)
+        || !expectedRevisionRowVersion)
+        return Result::failure(simpleError(DbErrorCode::InvalidData,
+            QStringLiteral("图模校验版本无效"), QStringLiteral("GRAPH_CHECK_INVALID")));
+
+    // Project and draft locks keep all reads on the same baseline. The
+    // publication validators take locking reads, so READ ONLY is unsuitable.
+    // No write statements run here and even successful checks roll back.
+    auto &db = m_impl->database;
+    if (!db.transaction()) return Result::failure(sqlError(
+        QStringLiteral("无法开始图模校验"), db.lastError(), QStringLiteral("GRAPH_CHECK_BEGIN_FAILED")));
+    const auto check = [&]() -> Result {
+        QSqlQuery q(db);
+        const auto readFailure = [&] {
+            return Result::failure(sqlError(QStringLiteral("无法读取图模校验基线"),
+                q.lastError(), QStringLiteral("GRAPH_CHECK_READ_FAILED")));
+        };
+        const auto stale = [] {
+            return Result::failure(simpleError(DbErrorCode::Conflict,
+                QStringLiteral("当前草稿或生效基线已变化，请重新核对图模"),
+                QStringLiteral("GRAPH_CHECK_VERSION_CONFLICT")));
+        };
+        q.prepare(QStringLiteral("SELECT project_status, active_revision_id FROM projects "
+                                 "WHERE project_id=? FOR SHARE"));
+        q.addBindValue(projectId.toString());
+        if (!q.exec()) return readFailure();
+        if (!q.next()) return q.lastError().isValid() ? readFailure() : stale();
+        const auto active = q.value(1).toString();
+        const bool pending = q.value(0).toString() == u"pending_activation" && q.value(1).isNull();
+        if (!pending && (q.value(0).toString() != u"active" || !screens::isScreenIdentifier(active)))
+            return stale();
+        q.finish();
+
+        q.prepare(QStringLiteral(
+            "SELECT r.row_version FROM project_revisions r "
+            "LEFT JOIN project_revisions a ON a.project_id=r.project_id AND a.revision_id=r.based_on_revision_id "
+            "WHERE r.project_id=? AND r.revision_id=? AND r.revision_status='draft' "
+            "AND r.based_on_revision_id <=> NULLIF(?, '') "
+            "AND (r.based_on_revision_id IS NULL OR a.revision_status='published') FOR SHARE"));
+        q.addBindValue(projectId.toString());
+        q.addBindValue(revisionId.toString());
+        q.addBindValue(active);
+        if (!q.exec()) return readFailure();
+        if (!q.next()) return q.lastError().isValid() ? readFailure() : stale();
+        if (q.value(0).toULongLong() != expectedRevisionRowVersion) return stale();
+        q.finish();
+
+        const auto directory = validateEquipmentReferences(db, projectId, revisionId);
+        if (!directory) return directory;
+        return validateScreenPublication(db, projectId, revisionId);
+    };
+    const auto result = check();
+    if (!db.rollback()) {
+        const auto error = db.lastError();
+        db.close();
+        if (result) return Result::failure(sqlError(QStringLiteral("无法结束图模校验"),
+            error, QStringLiteral("GRAPH_CHECK_FINISH_FAILED")));
+    }
+    return result;
+}
+
+DbResult<std::optional<project::ProjectRevision>>
+MySqlProjectRevisionRepository::graphVersion(QStringView projectId, QStringView revisionId)
+{
+    using Result = DbResult<std::optional<project::ProjectRevision>>;
+    const auto thread = m_impl->verifyThread();
+    if (!thread) return Result::failure(thread.error());
+    if (!screens::isScreenIdentifier(projectId) || !screens::isScreenIdentifier(revisionId))
+        return Result::failure(simpleError(DbErrorCode::InvalidData,
+            QStringLiteral("图模版本标识无效"), QStringLiteral("GRAPH_VERSION_INVALID")));
+    QSqlQuery query(m_impl->database);
+    query.prepare(kVersionMetadata + QStringLiteral("WHERE project_id=? AND revision_id=?"));
+    query.addBindValue(projectId.toString());
+    query.addBindValue(revisionId.toString());
+    if (!query.exec()) return Result::failure(sqlError(QStringLiteral("无法读取图模版本"),
+        query.lastError(), QStringLiteral("GRAPH_VERSION_READ_FAILED")));
+    if (!query.next()) return Result::success(std::nullopt);
+    const auto version = decode(query);
+    if (!version) return Result::failure(version.error());
+    return Result::success(version.value());
+}
+
+DbResult<project::GraphVersionPage>
+MySqlProjectRevisionRepository::graphVersions(QStringView projectId, quint64 beforeRevisionNumber)
+{
+    return listVersions(projectId, beforeRevisionNumber, 50, true);
+}
+
+DbResult<project::GraphVersionPage>
+MySqlProjectRevisionRepository::listVersions(QStringView projectId, quint64 beforeRevisionNumber,
+                                            int limit, bool includePublished)
+{
+    using Result = DbResult<project::GraphVersionPage>;
     const auto thread = m_impl->verifyThread();
     if (!thread) return Result::failure(thread.error());
     static const QRegularExpression idPattern(
@@ -582,8 +841,7 @@ MySqlProjectRevisionRepository::listCurrentDrafts(
         m_impl->database.rollback();
         return Result::failure(std::move(error));
     };
-    project::DraftRevisionPage page;
-    page.projectId = projectId.toString();
+    project::GraphVersionPage page;
     {
         QSqlQuery query(m_impl->database);
         query.prepare(QStringLiteral(
@@ -591,7 +849,7 @@ MySqlProjectRevisionRepository::listCurrentDrafts(
             "r.project_id, r.revision_status FROM projects p "
             "LEFT JOIN project_revisions r ON r.revision_id=p.active_revision_id "
             "WHERE p.project_id=? LIMIT 1"));
-        query.addBindValue(page.projectId);
+        query.addBindValue(projectId.toString());
         if (!query.exec())
             return fail(sqlError(QStringLiteral("无法读取工程草稿基线"),
                 query.lastError(), QStringLiteral("DRAFT_LIST_PROJECT_FAILED")));
@@ -611,7 +869,7 @@ MySqlProjectRevisionRepository::listCurrentDrafts(
         if (status == project::ProjectStatus::Disabled
             || (status == project::ProjectStatus::Active
                 && (page.activeRevisionId.isEmpty()
-                    || query.value(3).toString() != page.projectId
+                    || query.value(3).toString() != projectId.toString()
                     || query.value(4).toString() != QStringLiteral("published")))
             || (status == project::ProjectStatus::PendingActivation
                 && !page.activeRevisionId.isEmpty()))
@@ -622,15 +880,14 @@ MySqlProjectRevisionRepository::listCurrentDrafts(
     {
         // The bounded list never selects runtime model, digest or resource bytes.
         QSqlQuery query(m_impl->database);
-        QString statement = QStringLiteral(
-            "SELECT revision_id, project_id, based_on_revision_id, revision_number, "
-            "revision_status, change_note, row_version, created_at, updated_at "
-            "FROM project_revisions WHERE project_id=? AND revision_status='draft' "
-            "AND based_on_revision_id <=> NULLIF(?, '') ");
+        QString statement = kVersionMetadata + QStringLiteral("WHERE project_id=? AND (");
+        if (includePublished) statement.append(QStringLiteral("revision_status='published' OR "));
+        statement.append(QStringLiteral(
+            "(revision_status='draft' AND based_on_revision_id <=> NULLIF(?, ''))) "));
         if (beforeRevisionNumber) statement.append(QStringLiteral("AND revision_number<? "));
         statement.append(QStringLiteral("ORDER BY revision_number DESC LIMIT ?"));
         query.prepare(statement);
-        query.addBindValue(page.projectId);
+        query.addBindValue(projectId.toString());
         query.addBindValue(page.activeRevisionId);
         if (beforeRevisionNumber) query.addBindValue(QVariant::fromValue(beforeRevisionNumber));
         query.addBindValue(limit + 1);
@@ -639,34 +896,27 @@ MySqlProjectRevisionRepository::listCurrentDrafts(
                 query.lastError(), QStringLiteral("DRAFT_LIST_QUERY_FAILED")));
         quint64 previous = beforeRevisionNumber;
         while (query.next()) {
-            project::ProjectRevision revision;
-            revision.revisionId = query.value(0).toString();
-            revision.projectId = query.value(1).toString();
-            revision.basedOnRevisionId = query.value(2).toString();
-            revision.revisionNumber = query.value(3).toULongLong();
-            revision.changeNote = query.value(5).toString();
-            revision.rowVersion = query.value(6).toULongLong();
-            revision.createdAtUtc = utcDateTime(query.value(7));
-            revision.updatedAtUtc = utcDateTime(query.value(8));
-            if (query.value(4).toString() != QStringLiteral("draft")
-                || revision.projectId != page.projectId
-                || revision.basedOnRevisionId != page.activeRevisionId
+            auto row = decode(query);
+            if (!row) return fail(row.error());
+            const auto &revision = row.value();
+            const bool published = revision.status == project::ProjectRevisionStatus::Published;
+            if (revision.projectId != projectId
+                || (published ? !includePublished : revision.basedOnRevisionId != page.activeRevisionId)
                 || (previous && revision.revisionNumber >= previous)
-                || !revision.createdAtUtc.isValid() || !revision.updatedAtUtc.isValid()
-                || !project::validateProjectRevision(revision)
-                || page.drafts.size() >= limit + 1)
+                || page.versions.size() >= limit + 1)
                 return fail(simpleError(DbErrorCode::InvalidData,
-                    QStringLiteral("工程草稿列表记录无效"),
+                    QStringLiteral("工程版本列表记录无效"),
                     QStringLiteral("DRAFT_LIST_RECORD_INVALID")));
             previous = revision.revisionNumber;
-            page.drafts.append({revision.projectId, revision.revisionId,
-                revision.basedOnRevisionId, revision.revisionNumber, revision.rowVersion,
-                revision.changeNote, revision.updatedAtUtc});
+            page.versions.append(row.takeValue());
         }
+        if (query.lastError().isValid())
+            return fail(sqlError(QStringLiteral("工程版本列表读取中断"),
+                query.lastError(), QStringLiteral("DRAFT_LIST_QUERY_FAILED")));
     }
-    if (page.drafts.size() > limit) {
-        page.drafts.removeLast();
-        page.nextBeforeRevisionNumber = page.drafts.last().revisionNumber;
+    if (page.versions.size() > limit) {
+        page.versions.removeLast();
+        page.nextBeforeRevisionNumber = page.versions.last().revisionNumber;
     }
     if (!m_impl->database.commit()) {
         const auto error = m_impl->database.lastError();
@@ -1175,6 +1425,8 @@ DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepare
     if(!control.exec())return reject(DbErrorCode::Unavailable,"BUNDLE_CONTROL_READ");
     if(control.next())return reject(DbErrorCode::InvalidData,"BUNDLE_CONTROL_UNSUPPORTED");control.finish();
     const auto equipment=validateEquipmentReferences(m_impl->database,m.projectId,m.revisionId);if(!equipment)return fail(equipment.error());
+    const auto drawings = validateScreenPublication(m_impl->database, m.projectId, m.revisionId);
+    if (!drawings) return fail(drawings.error());
     const auto controls=validateControlReferences(m_impl->database,m.projectId,m.revisionId);if(!controls)return fail(controls.error());
     if (actor) {
         const auto check = MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(

@@ -3,6 +3,8 @@
 #include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 #include "powercommscada/project/EngineeringSetup.h"
+#include "powercommscada/equipment/EquipmentDirectory.h"
+#include "powercommscada/screens/ScreenScene.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
 #include "powercommscada/project/CalculationConfiguration.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
@@ -336,18 +338,50 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         auto anchor=style;anchor["id"]="anchor";anchor["kind"]="transformer";anchor.remove("binding");anchor.remove("bindingSlot");anchor["equipmentId"]="equipment-1";
         QJsonObject scene{{"schemaVersion",1},{"projectId","catalog-project"},{"screenId","state-test"},{"name","测试"},{"width",1000},{"height",700},{"background","#ffffff"},{"gridSize",10},{"elements",QJsonArray{style,anchor}},{"resources",QJsonArray{}},{"collector",QJsonObject{{"schemaVersion",1},{"stationName","站"},{"source","configured"},{"requiredElementIds",QJsonArray{"sw"}},{"devices",QJsonArray{QJsonObject{{"key","d"},{"code","D"},{"line","L"},{"branchBox",""},{"groupId","g"},{"anchorId","anchor"},{"detailElementIds",QJsonArray{}}}}}}}};
         const auto encodedScene=QJsonDocument(scene).toJson(QJsonDocument::Compact);QJsonObject decoded;QString sceneError;QVERIFY2(screens::decodeScreenScene(encodedScene,&decoded,&sceneError),qPrintable(sceneError));
+        // Publication requires a real collector anchor and matching point sources.
+        equipment::EquipmentDirectory directory;
+        directory.projectId="catalog-project";
+        directory.stations.append({"station-1","测试站",{},{}});
+        equipment::Equipment device;
+        device.equipmentId="equipment-1"; device.name="开关";
+        device.stationId="station-1"; device.category="breaker";
+        device.pointSlots.append({"state","位置",{equipment::PointSemantic::SinglePoint,
+            equipment::PointSemantic::DoublePoint,equipment::PointSemantic::Enumeration}});
+        device.pointBindings.append({"switch-state","state","point-unbound"});
+        directory.equipment.append(device);
+        const auto directoryBytes = equipment::encodeEquipmentDirectory(directory);
+        QVERIFY(!directoryBytes.isEmpty());
+        query.prepare("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) "
+                      "VALUES('revision-live',1,?)");
+        query.addBindValue(directoryBytes);
+        QVERIFY(query.exec());
         auto unboundStyle=style;unboundStyle.remove("binding");auto unboundScene=scene;unboundScene["elements"]=QJsonArray{unboundStyle,anchor};
         query.prepare("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES('revision-live','state-test',1,?)");query.addBindValue(QJsonDocument(unboundScene).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
         auto readiness=validateForwardingArtifact(db,u"catalog-project",u"revision-live",u"node-1",QByteArrayView{});QVERIFY(!readiness);QCOMPARE(readiness.error().diagnosticCode,QString("FORWARDING_ARTIFACT_INPUT_INVALID"));
         QVERIFY(query.exec("DELETE FROM project_screen_scenes WHERE revision_id='revision-live' AND screen_id='state-test'"));
         query.prepare("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES('revision-live','state-test',1,?)");query.addBindValue(encodedScene);QVERIFY(query.exec());
         QVERIFY(query.exec("UPDATE logical_points SET point_type='double_point',state_semantics=NULL WHERE revision_id='revision-live' AND point_id='point-unbound'"));
+        readiness=validateScreenPublication(db,u"catalog-project",u"revision-live");
+        QVERIFY(!readiness);
+        QCOMPARE(readiness.error().diagnosticCode,QString("SCREEN_PUBLICATION_POINT_REFERENCE_INVALID"));
+        query.prepare("UPDATE logical_points SET iec104_inputs=? "
+                      "WHERE revision_id='revision-live' AND point_id='point-unbound'");
+        query.addBindValue(QString::fromUtf8(project::encodeIec104InputBindings({{"state-input","new-channel",901,3,true}})));
+        QVERIFY(query.exec());
         readiness=validateForwardingArtifact(db,u"catalog-project",u"revision-live",u"node-1",QByteArrayView{});QVERIFY(!readiness);QCOMPARE(readiness.error().diagnosticCode,QString("SCREEN_PUBLICATION_NOT_READY"));
         QVERIFY(update("double_point",codes));auto snapshot=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(snapshot);
         readiness=validateForwardingArtifact(db,u"catalog-project",u"revision-live",u"node-1",QByteArrayView{});QVERIFY(!readiness);QCOMPARE(readiness.error().diagnosticCode,QString("FORWARDING_ARTIFACT_INPUT_INVALID"));
         auto point=std::find_if(snapshot.value().points.cbegin(),snapshot.value().points.cend(),[](const auto &item){return item.pointId=="point-unbound";});QVERIFY(point!=snapshot.value().points.cend());QVERIFY(point->stateSemantics);QCOMPARE(point->stateSemantics->openValue,QString("on"));
+        QVERIFY(query.exec("UPDATE logical_points SET iec104_inputs='[]' WHERE revision_id='revision-live' AND point_id='point-unbound'"));
         codes.openValue="A";codes.closedValue="B";QVERIFY(update("enumeration",codes));snapshot=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(snapshot);
-        readiness=validateForwardingArtifact(db,u"catalog-project",u"revision-live",u"node-1",QByteArrayView{});QVERIFY(!readiness);QCOMPARE(readiness.error().diagnosticCode,QString("FORWARDING_ARTIFACT_INPUT_INVALID"));
+        // The enum codes remain meaningful but do not establish a source.
+        const auto enumScene = screens::resolveCollectorPointSemantics(scene,u"point-unbound",
+            QJsonDocument::fromJson(project::encodeSinglePointStateSemantics(codes)).object());
+        QVERIFY(screens::collectorPublishReady(enumScene));
+        readiness=validateForwardingArtifact(db,u"catalog-project",u"revision-live",u"node-1",QByteArrayView{});
+        QVERIFY(!readiness);
+        QCOMPARE(readiness.error().diagnosticCode,QString("SCREEN_PUBLICATION_POINT_REFERENCE_INVALID"));
+        QVERIFY(query.exec("DELETE FROM project_equipment_directories WHERE revision_id='revision-live'"));
         point=std::find_if(snapshot.value().points.cbegin(),snapshot.value().points.cend(),[](const auto &item){return item.pointId=="point-unbound";});QVERIFY(point!=snapshot.value().points.cend());QVERIFY(point->stateSemantics);QCOMPARE(point->stateSemantics->closedValue,QString("B"));
         const project::SinglePointStateSemantics original{QStringLiteral("正常"),QStringLiteral("故障"),QStringLiteral("default"),QStringLiteral("rules-v1"),QStringLiteral("fault")};QVERIFY(update("single_point",original));QVERIFY(query.exec("DELETE FROM project_screen_scenes WHERE revision_id='revision-live' AND screen_id='state-test'"));query.finish();db.close();
     }
@@ -385,6 +419,43 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         query.prepare("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES('revision-live','main',1,?)");
         query.addBindValue(QJsonDocument(scene).toJson(QJsonDocument::Compact)); QVERIFY(query.exec());
         auto points = MySqlLogicalPointRepository::connect(config, password); QVERIFY(points);
+        const auto gate = [&] { return validateScreenPublication(fixture,u"catalog-project",u"revision-live"); };
+        const auto replace = [&](QJsonObject candidate) {
+            query.prepare("UPDATE project_screen_scenes SET scene_json=? WHERE revision_id='revision-live' AND screen_id='main'");
+            query.addBindValue(QJsonDocument(candidate).toJson(QJsonDocument::Compact));
+            return query.exec();
+        };
+        QVERIFY(gate());
+        const auto verifyFailure = [&](const QJsonObject &item, const QString &code) {
+            auto changed=scene;changed["elements"]=QJsonArray{item};
+            QVERIFY(replace(changed));
+            const auto result=gate();
+            QVERIFY(!result);
+            QCOMPARE(result.error().diagnosticCode,code);
+        };
+        auto item=element;
+        item["equipmentId"]="nonexistent";
+        verifyFailure(item,"SCREEN_PUBLICATION_EQUIPMENT_INVALID");
+        item=element;item["linkScreenId"]="retired";
+        verifyFailure(item,"SCREEN_PUBLICATION_LINK_INVALID");
+        item["linkScreenId"]="main";
+        auto linked=scene;linked["elements"]=QJsonArray{item};
+        QVERIFY(replace(linked));QVERIFY(gate());
+        auto other=binding;
+        other["nodeId"]="node-2";item=element;item["binding"]=other;
+        verifyFailure(item,"SCREEN_PUBLICATION_POINT_REFERENCE_INVALID");
+        other["pointId"]="point-removed";other["nodeId"]="node-1";item["binding"]=other;
+        verifyFailure(item,"SCREEN_PUBLICATION_POINT_REFERENCE_INVALID");
+        other["pointId"]="point-1";other["property"]="state";item=element;
+        item["statusBindings"]=QJsonObject{{"alarm",other}};
+        verifyFailure(item,"SCREEN_PUBLICATION_POINT_TYPE_INVALID");
+        other["pointId"]="point-unbound";item["statusBindings"]=QJsonObject{{"alarm",other}};
+        verifyFailure(item,"SCREEN_PUBLICATION_POINT_REFERENCE_INVALID");
+        auto mismatch=scene;mismatch["screenId"]="other";
+        QVERIFY(replace(mismatch));QVERIFY(!gate());
+        mismatch=scene;mismatch["projectId"]="another-project";
+        QVERIFY(replace(mismatch));QVERIFY(!gate());
+        QVERIFY(replace(scene));QVERIFY(gate());
         const auto searched = points.value()->searchInChannel(u"revision-live", {}, u"new-channel", u"新电", 100);
         QVERIFY(searched); QCOMPARE(searched.value().size(), 1); QCOMPARE(searched.value().first().pointId, QStringLiteral("point-1"));
         const auto wrongChannel = points.value()->searchInChannel(u"revision-live", {}, u"other-channel", u"新电", 100);

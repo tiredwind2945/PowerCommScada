@@ -67,7 +67,7 @@ DbResult<BatchArtifact> artifact(QSqlDatabase &db, QStringView project, QStringV
         if(!execute(q,"SELECT model_json,model_sha256,row_version,source_row_version FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id=? FOR UPDATE",{revision.toString(),node.toString()})||!q.next()||q.value(3).toULongLong()!=sourceVersion)return problem<BatchArtifact>(DbErrorCode::Conflict,"PUBLICATION_BATCH_ARTIFACT_MISSING_OR_STALE");
         const auto bytes=q.value(0).toByteArray();result.digest=q.value(1).toByteArray();result.version=q.value(2).toULongLong();q.finish();
         if(!validateForwardRuntimeModelArtifact(bytes,result.digest))return problem<BatchArtifact>(DbErrorCode::InvalidData,"PUBLICATION_BATCH_ARTIFACT_DIGEST_INVALID");
-        const auto valid=validateForwardingArtifact(db,project,revision,node,bytes);if(!valid)return DbResult<BatchArtifact>::failure(valid.error());
+        const auto valid=validateNodeForwardingArtifact(db,project,revision,node,bytes);if(!valid)return DbResult<BatchArtifact>::failure(valid.error());
         QHash<QString,integration::forward_::PublishedInputBinding> inputs;
         if(!integration::forward_::FrameworkAppRuntimeModelValidator{}.inputBindings(bytes,&inputs))return problem<BatchArtifact>(DbErrorCode::InvalidData,"PUBLICATION_BATCH_INPUT_MODEL_INVALID");
         for(auto it=inputs.cbegin();it!=inputs.cend();++it)result.inputs.insert(it.key());
@@ -106,8 +106,12 @@ DbResult<std::optional<PublicationBatch>> MySqlPublicationBatchRepository::opera
 DbResult<QJsonObject> MySqlPublicationBatchRepository::sources(QStringView p,QStringView r){
     auto t=m_impl->owner.verifyAccess(u"mysql-publication-batch");if(!t)return DbResult<QJsonObject>::failure(t.error());auto &db=m_impl->db;if(!db.transaction())return storage<QJsonObject>(db.lastError());
     const auto reject=[&](QString code){db.rollback();return problem<QJsonObject>(DbErrorCode::Conflict,std::move(code));};QSqlQuery q(db);
-    if(!execute(q,"SELECT row_version FROM projects WHERE project_id=? FOR UPDATE",{p.toString()})||!q.next())return reject("PUBLICATION_BATCH_PROJECT_INVALID");const auto pv=q.value(0).toULongLong();q.finish();
-    if(!execute(q,"SELECT row_version FROM project_revisions WHERE project_id=? AND revision_id=? AND revision_status='draft' FOR UPDATE",{p.toString(),r.toString()})||!q.next())return reject("PUBLICATION_BATCH_SOURCE_INVALID");const auto rv=q.value(0).toULongLong();q.finish();
+    if(!execute(q,"SELECT row_version,active_revision_id FROM projects WHERE project_id=? FOR UPDATE",{p.toString()})||!q.next())return reject("PUBLICATION_BATCH_PROJECT_INVALID");const auto pv=q.value(0).toULongLong();const auto active=q.value(1).toString();q.finish();
+    if(!execute(q,"SELECT row_version,based_on_revision_id FROM project_revisions WHERE project_id=? AND revision_id=? AND revision_status='draft' FOR UPDATE",{p.toString(),r.toString()})||!q.next())return reject("PUBLICATION_BATCH_SOURCE_INVALID");const auto rv=q.value(0).toULongLong();
+    if (!active.isEmpty() && q.value(1).toString()!=active) return reject("PUBLICATION_BATCH_BASELINE_CHANGED");
+    q.finish();
+    const auto drawings = validateScreenPublication(db,p,r);
+    if (!drawings) {db.rollback();return DbResult<QJsonObject>::failure(drawings.error());}
     const auto owners=authoritativePublicationNodes(db,p,r);if(!owners){db.rollback();return DbResult<QJsonObject>::failure(owners.error());}if(owners.value().isEmpty()||owners.value().size()>16)return reject("PUBLICATION_BATCH_NODE_COUNT_INVALID");auto nodes=owners.value().values();std::sort(nodes.begin(),nodes.end());QJsonArray result;integration::forward_::FrameworkAppRuntimeModelValidator validator;
     for(const auto &node:nodes){const auto a=artifact(db,p,r,node,rv,m_impl->budget);if(!a){db.rollback();return DbResult<QJsonObject>::failure(a.error());}const auto &v=a.value();result.append(QJsonObject{{"nodeId",node},{"artifactFormat",v.format},{"artifactRowVersion",QString::number(v.version)},{"modelSha256",QString::fromLatin1(v.digest)},{"inputCount",QString::number(v.inputs.size())},{"derived",v.derived}});}
     db.rollback();return DbResult<QJsonObject>::success({{"schemaVersion",1},{"projectId",p.toString()},{"revisionId",r.toString()},{"projectRowVersion",QString::number(pv)},{"revisionRowVersion",QString::number(rv)},{"nodes",result}});
@@ -121,12 +125,16 @@ DbResult<PublicationBatch> MySqlPublicationBatchRepository::create(const Publica
     const auto authority=MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(db,r.projectId,scopeActor(session),activate);if(!authority)return fail(authority.error());
     if(!execute(q,"SELECT publication_id FROM project_publication_tasks WHERE project_id=? AND task_status IN ('preparing','prepared','activating','node_applied_pending_commit','actual_unknown') LIMIT 1 FOR UPDATE",{r.projectId}))return fail(storage<void>(q.lastError()).error());
     if(q.next())return reject("PUBLICATION_BATCH_UNSETTLED_TASK");q.finish();
-    if(!execute(q,"SELECT project_id,revision_status,row_version FROM project_revisions WHERE revision_id=? FOR UPDATE",{r.revisionId})||!q.next()||q.value(0).toString()!=r.projectId||q.value(1).toString()!=u"draft"||q.value(2).toULongLong()!=r.expectedRevisionRowVersion)return reject("PUBLICATION_BATCH_SOURCE_CONFLICT");q.finish();
+    if(!execute(q,"SELECT project_id,revision_status,row_version,based_on_revision_id FROM project_revisions WHERE revision_id=? FOR UPDATE",{r.revisionId})||!q.next()||q.value(0).toString()!=r.projectId||q.value(1).toString()!=u"draft"||q.value(2).toULongLong()!=r.expectedRevisionRowVersion)return reject("PUBLICATION_BATCH_SOURCE_CONFLICT");
+    if (!active.isEmpty() && q.value(3).toString()!=active) return reject("PUBLICATION_BATCH_BASELINE_CHANGED");
+    q.finish();
     const auto cleanupAuthorization = automatic_history::applyPublication(db, r.projectId, r.revisionId, active, scopeActor(session), false);
     if (!cleanupAuthorization) return fail(cleanupAuthorization.error());
     if(!execute(q,"SELECT batch_id FROM project_publication_batches WHERE project_id=? AND batch_status<>'ready' LIMIT 1 FOR UPDATE",{r.projectId}))return fail(storage<void>(q.lastError()).error());if(q.next())return reject("PUBLICATION_BATCH_PROJECT_BUSY");q.finish();
     const auto owners=authoritativePublicationNodes(db,r.projectId,r.revisionId);if(!owners)return fail(owners.error());QSet<QString> selected;QString previous;for(const auto &n:r.nodes){if(!n.artifactRowVersion||n.nodeId<=previous)return reject("PUBLICATION_BATCH_NODE_SET_INVALID");selected.insert(n.nodeId);previous=n.nodeId;}if(selected!=owners.value())return reject("PUBLICATION_BATCH_NODE_SET_MISMATCH");
     const auto equipment=validateEquipmentReferences(db,r.projectId,r.revisionId);if(!equipment)return fail(equipment.error());const auto controls=validateControlReferences(db,r.projectId,r.revisionId);if(!controls)return fail(controls.error());
+    const auto drawings = validateScreenPublication(db,r.projectId,r.revisionId);
+    if (!drawings) return fail(drawings.error());
     PublicationBatch b;b.batchId=r.batchId;b.projectId=r.projectId;b.revisionId=r.revisionId;b.operationId=r.operationId;b.initiatedBy=actor;b.expectedActualRevision=active;b.requestSha256=request;b.sourceRowVersion=r.expectedRevisionRowVersion;b.projectRowVersion=projectVersion;b.createdAtUtc=b.updatedAtUtc=QDateTime::currentDateTimeUtc();
     QSet<QString> inputIds;QHash<QString,QByteArray> plans;
     for(const auto &n:r.nodes){const auto loadedArtifact=artifact(db,r.projectId,r.revisionId,n.nodeId,r.expectedRevisionRowVersion,m_impl->budget);if(!loadedArtifact)return fail(loadedArtifact.error());const auto &a=loadedArtifact.value();if(a.version!=n.artifactRowVersion)return reject("PUBLICATION_BATCH_ARTIFACT_CONFLICT");for(const auto &point:a.inputs){if(inputIds.contains(point))return reject("PUBLICATION_BATCH_MULTIPLE_WRITERS");inputIds.insert(point);}
@@ -148,6 +156,26 @@ DbResult<PublicationBatch> MySqlPublicationBatchRepository::command(const Public
     if(r.action==u"begin"){
         if(!execute(q,"SELECT t.publication_id FROM project_publication_tasks t LEFT JOIN project_publication_batch_nodes n ON n.publication_id=t.publication_id WHERE t.project_id=? AND t.task_status IN ('preparing','prepared','activating','node_applied_pending_commit','actual_unknown') AND (n.batch_id IS NULL OR n.batch_id<>?) LIMIT 1 FOR UPDATE",{b.projectId,b.batchId}))return fail(storage<void>(q.lastError()).error());
         if(q.next())return reject("PUBLICATION_BATCH_UNSETTLED_TASK");q.finish();
+    }
+    // A pending batch may have outlived an edit. Reject it before dispatch,
+    // and recheck the locked draft before changing the active revision.
+    // Reconciliation after commit must still be able to inspect old receipts.
+    const bool starting = r.action==u"begin" && (b.status==u"pending_authorization"
+        || b.status==u"blocked" || b.status==u"applying");
+    if (starting || r.action==u"commit") {
+        if (projectVersion!=b.projectRowVersion || active!=b.expectedActualRevision)
+            return reject("PUBLICATION_BATCH_BASELINE_CHANGED");
+        if (!execute(q,"SELECT based_on_revision_id FROM project_revisions WHERE project_id=? "
+                       "AND revision_id=? AND revision_status='draft' AND row_version=? FOR UPDATE",
+                     {b.projectId,b.revisionId,QVariant::fromValue(b.sourceRowVersion)}))
+            return fail(storage<void>(q.lastError()).error());
+        if (!q.next() || (!active.isEmpty() && q.value(0).toString()!=active))
+            return reject("PUBLICATION_BATCH_REVISION_CHANGED");
+        q.finish();
+        const auto drawings = validateScreenPublication(db,b.projectId,b.revisionId);
+        if (!drawings) return fail(drawings.error());
+        const auto equipment = validateEquipmentReferences(db,b.projectId,b.revisionId);
+        if (!equipment) return fail(equipment.error());
     }
     auto *member=static_cast<PublicationBatchNode*>(nullptr);for(auto &n:b.nodes)if(n.task.nodeId==r.nodeId)member=&n;
     if(r.action==u"begin") {if(b.status!=u"pending_authorization"&&b.status!=u"blocked"&&b.status!=u"applying"&&b.status!=u"committed_waiting_ready"&&b.status!=u"ready")return reject("PUBLICATION_BATCH_BEGIN_INVALID");
@@ -193,7 +221,7 @@ DbResult<PublicationBatch> MySqlPublicationBatchRepository::command(const Public
         }
         if(!execute(q,"UPDATE project_publication_tasks SET task_status='pending_authorization',row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE publication_id=? AND row_version=?",{member->task.publicationId,QVariant::fromValue(member->task.rowVersion)})||q.numRowsAffected()!=1)return reject("PUBLICATION_BATCH_MEMBER_CAS_CONFLICT");
     }else if(r.action==u"commit"){
-        if(projectVersion!=b.projectRowVersion||active!=b.expectedActualRevision)return reject("PUBLICATION_BATCH_BASELINE_CHANGED");const auto owners=authoritativePublicationNodes(db,b.projectId,b.revisionId);if(!owners)return fail(owners.error());QSet<QString> actual;for(const auto &n:b.nodes){actual.insert(n.task.nodeId);if(n.task.status!=PublicationTaskStatus::NodeAppliedPendingCommit||n.appliedProof.isEmpty()||n.appliedProof["configRevision"]!=QJsonValue(b.revisionId)||n.appliedProof["publicationId"]!=QJsonValue(n.task.publicationId)||n.appliedProof["modelSha256"]!=QJsonValue(QString::fromLatin1(n.task.modelSha256)))return reject("PUBLICATION_BATCH_ALL_APPLIED_REQUIRED");const auto a=artifact(db,b.projectId,b.revisionId,n.task.nodeId,b.sourceRowVersion,m_impl->budget);if(!a)return fail(a.error());if(a.value().format!=n.task.artifactFormat||a.value().version!=n.task.artifactRowVersion||a.value().digest!=n.task.modelSha256||quint64(a.value().inputs.size())!=n.inputCount)return reject("PUBLICATION_BATCH_ARTIFACT_CHANGED");if(n.task.artifactFormat==u"bundle_v1"){if(!execute(q,"SELECT manifest_sha256,plan_sha256 FROM project_publication_bundle_bindings WHERE publication_id=? FOR UPDATE",{n.task.publicationId})||!q.next()||q.value(0).toByteArray()!=a.value().digest||q.value(1).toByteArray()!=a.value().planDigest)return reject("PUBLICATION_BATCH_BUNDLE_BINDING_CHANGED");q.finish();}}if(actual!=owners.value())return reject("PUBLICATION_BATCH_NODE_SET_CHANGED");
+        const auto owners=authoritativePublicationNodes(db,b.projectId,b.revisionId);if(!owners)return fail(owners.error());QSet<QString> actual;for(const auto &n:b.nodes){actual.insert(n.task.nodeId);if(n.task.status!=PublicationTaskStatus::NodeAppliedPendingCommit||n.appliedProof.isEmpty()||n.appliedProof["configRevision"]!=QJsonValue(b.revisionId)||n.appliedProof["publicationId"]!=QJsonValue(n.task.publicationId)||n.appliedProof["modelSha256"]!=QJsonValue(QString::fromLatin1(n.task.modelSha256)))return reject("PUBLICATION_BATCH_ALL_APPLIED_REQUIRED");const auto a=artifact(db,b.projectId,b.revisionId,n.task.nodeId,b.sourceRowVersion,m_impl->budget);if(!a)return fail(a.error());if(a.value().format!=n.task.artifactFormat||a.value().version!=n.task.artifactRowVersion||a.value().digest!=n.task.modelSha256||quint64(a.value().inputs.size())!=n.inputCount)return reject("PUBLICATION_BATCH_ARTIFACT_CHANGED");if(n.task.artifactFormat==u"bundle_v1"){if(!execute(q,"SELECT manifest_sha256,plan_sha256 FROM project_publication_bundle_bindings WHERE publication_id=? FOR UPDATE",{n.task.publicationId})||!q.next()||q.value(0).toByteArray()!=a.value().digest||q.value(1).toByteArray()!=a.value().planDigest)return reject("PUBLICATION_BATCH_BUNDLE_BINDING_CHANGED");q.finish();}}if(actual!=owners.value())return reject("PUBLICATION_BATCH_NODE_SET_CHANGED");
         auto plan=MySqlEquipmentScopeRepository::lookupInstallationPlanInTransaction(db,b.projectId,b.revisionId,b.batchId);if(!plan)return fail(plan.error());if(!plan.value())return reject("PUBLICATION_BATCH_SCOPE_PLAN_MISSING");const auto actor=scopeActor(session);auto installed=MySqlEquipmentScopeRepository::installInTransaction(db,b.projectId,b.revisionId,plan.value()->planId,b.batchId,plan.value()->versions.graphVersion,[actor]{return actor;});if(!installed)return fail(installed.error());
         if(!execute(q,"UPDATE project_revisions SET revision_status='published',row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE revision_id=? AND project_id=? AND revision_status='draft' AND row_version=?",{b.revisionId,b.projectId,QVariant::fromValue(b.sourceRowVersion)})||q.numRowsAffected()!=1)return reject("PUBLICATION_BATCH_REVISION_CHANGED");
         if(!execute(q,"UPDATE projects SET active_revision_id=?,project_status='active',row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE project_id=? AND row_version=? AND COALESCE(active_revision_id,'')=?",{b.revisionId,b.projectId,QVariant::fromValue(b.projectRowVersion),b.expectedActualRevision})||q.numRowsAffected()!=1)return reject("PUBLICATION_BATCH_PROJECT_CHANGED");

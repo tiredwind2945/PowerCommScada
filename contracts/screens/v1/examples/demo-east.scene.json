@@ -1,0 +1,950 @@
+{
+  "schemaVersion": 1,
+  "projectId": "example",
+  "screenId": "demo-east",
+  "name": "东站 · 10 kV 配电系统",
+  "width": 1200,
+  "height": 720,
+  "background": "#ffffff",
+  "gridSize": 20,
+  "elements": [
+    {
+      "id": "element-141a5eba-f448-49eb-9312-ae6e20b07212",
+      "kind": "rectangle",
+      "x": 0,
+      "y": 0,
+      "width": 1200,
+      "height": 108,
+      "rotation": 0,
+      "layer": 0,
+      "templateVersion": 1,
+      "stroke": "none",
+      "fill": "#f8fafc",
+      "strokeWidth": 0,
+      "text": ""
+    },
+    {
+      "id": "element-dc7753de-04d8-4c26-863e-bca965dde6b7",
+      "kind": "text",
+      "x": 52,
+      "y": 26,
+      "width": 430,
+      "height": 42,
+      "rotation": 0,
+      "layer": 1,
+      "templateVersion": 1,
+      "stroke": "#0f172a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "10 kV 配电系统"
+    },
+    {
+      "id": "element-fc195037-3714-4968-8d1f-347b3e60775d",
+      "kind": "text",
+      "x": 52,
+      "y": 70,
+      "width": 500,
+      "height": 26,
+      "rotation": 0,
+      "layer": 2,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "单母线 · 三回出线 · 电气主接线图"
+    },
+    {
+      "id": "element-bc40a090-7714-4d39-9d09-9e5e74af0c74",
+      "kind": "rectangle",
+      "x": 904,
+      "y": 34,
+      "width": 244,
+      "height": 38,
+      "rotation": 0,
+      "layer": 3,
+      "templateVersion": 1,
+      "stroke": "#e2e8f0",
+      "fill": "#ffffff",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-d8052e62-e790-41bb-b028-0814129eeb79",
+      "kind": "text",
+      "x": 918,
+      "y": 38,
+      "width": 218,
+      "height": 30,
+      "rotation": 0,
+      "layer": 4,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "东站 · Ⅰ段母线"
+    },
+    {
+      "id": "element-689c3a2e-49e8-48e2-a98f-eeb188209c88",
+      "kind": "rectangle",
+      "x": 52,
+      "y": 132,
+      "width": 344,
+      "height": 64,
+      "rotation": 0,
+      "layer": 5,
+      "templateVersion": 1,
+      "stroke": "#e2e8f0",
+      "fill": "#f8fafc",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-f975d74e-ed33-464a-925b-ef4e48a04291",
+      "kind": "text",
+      "x": 68,
+      "y": 150,
+      "width": 150,
+      "height": 28,
+      "rotation": 0,
+      "layer": 6,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "母线电压"
+    },
+    {
+      "id": "element-58dca799-3053-4589-a3b2-72e8cd0d64ee",
+      "kind": "value",
+      "x": 234,
+      "y": 143,
+      "width": 142,
+      "height": 42,
+      "rotation": 0,
+      "layer": 7,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "— kV"
+    },
+    {
+      "id": "element-011aa7ec-4f3f-49ed-9963-effa6c6885b6",
+      "kind": "rectangle",
+      "x": 428,
+      "y": 132,
+      "width": 344,
+      "height": 64,
+      "rotation": 0,
+      "layer": 8,
+      "templateVersion": 1,
+      "stroke": "#e2e8f0",
+      "fill": "#f8fafc",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-2e98306a-159a-4150-971f-8a4940423cce",
+      "kind": "text",
+      "x": 444,
+      "y": 150,
+      "width": 150,
+      "height": 28,
+      "rotation": 0,
+      "layer": 9,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "进线电流"
+    },
+    {
+      "id": "element-4f9296f5-fd4b-4009-8c89-702f50672464",
+      "kind": "value",
+      "x": 610,
+      "y": 143,
+      "width": 142,
+      "height": 42,
+      "rotation": 0,
+      "layer": 10,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "— A"
+    },
+    {
+      "id": "element-ed937fa2-94f0-49bc-93c1-c6d8023971e5",
+      "kind": "rectangle",
+      "x": 804,
+      "y": 132,
+      "width": 344,
+      "height": 64,
+      "rotation": 0,
+      "layer": 11,
+      "templateVersion": 1,
+      "stroke": "#e2e8f0",
+      "fill": "#f8fafc",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-ab3cc10c-0e87-4bef-b192-f3ff04d279a6",
+      "kind": "text",
+      "x": 820,
+      "y": 150,
+      "width": 150,
+      "height": 28,
+      "rotation": 0,
+      "layer": 12,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "有功功率"
+    },
+    {
+      "id": "element-eb46821e-8191-4e6b-964b-cd3a1ba009de",
+      "kind": "value",
+      "x": 986,
+      "y": 143,
+      "width": 142,
+      "height": 42,
+      "rotation": 0,
+      "layer": 13,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "— MW",
+      "displayRules": [
+        {
+          "match": "all",
+          "effect": "highlight",
+          "color": "#2476cf",
+          "text": "",
+          "conditions": [
+            {
+              "source": "primary",
+              "op": "gt",
+              "value": "70"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "element-846532a6-808b-4cc7-b6bb-a4bc5ecb75b8",
+      "kind": "busbar",
+      "x": 182,
+      "y": 252,
+      "width": 730,
+      "height": 8,
+      "rotation": 0,
+      "layer": 14,
+      "templateVersion": 1,
+      "stroke": "#334155",
+      "fill": "none",
+      "strokeWidth": 6,
+      "text": ""
+    },
+    {
+      "id": "element-ba0b060f-430c-4f48-9b38-eff5a02a170b",
+      "kind": "text",
+      "x": 932,
+      "y": 235,
+      "width": 190,
+      "height": 28,
+      "rotation": 0,
+      "layer": 15,
+      "templateVersion": 1,
+      "stroke": "#334155",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "Ⅰ段母线"
+    },
+    {
+      "id": "element-7fdce2fe-92e5-4d1b-8e93-6e03dae261cc",
+      "kind": "text",
+      "x": 932,
+      "y": 265,
+      "width": 190,
+      "height": 24,
+      "rotation": 0,
+      "layer": 16,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "10 kV / 50 Hz"
+    },
+    {
+      "id": "element-d52b4bfa-a864-424a-bbc1-dd2136ef42e3",
+      "kind": "disconnector",
+      "x": 278,
+      "y": 310,
+      "width": 44,
+      "height": 52,
+      "rotation": 0,
+      "layer": 17,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-ece8510e-110d-42a7-8829-0d4be9ba5f2c",
+      "kind": "text",
+      "x": 330,
+      "y": 322,
+      "width": 100,
+      "height": 26,
+      "rotation": 0,
+      "layer": 18,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "101 QS"
+    },
+    {
+      "id": "element-b5466ae1-ce97-4847-a341-42ea1f2b84fe",
+      "kind": "breaker",
+      "x": 278,
+      "y": 389,
+      "width": 44,
+      "height": 60,
+      "rotation": 0,
+      "layer": 19,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-a7e6cbb5-e6d0-48fe-8d84-5ec5085a0dcb",
+      "kind": "text",
+      "x": 330,
+      "y": 406,
+      "width": 100,
+      "height": 26,
+      "rotation": 0,
+      "layer": 20,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "101 QF"
+    },
+    {
+      "id": "element-51bc7fac-4931-4ee4-8e68-1da819e5b811",
+      "kind": "motor",
+      "x": 268,
+      "y": 484,
+      "width": 64,
+      "height": 64,
+      "rotation": 0,
+      "layer": 21,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-fd1d0bf3-ae65-4bc5-9a6e-cab80b2c99bb",
+      "kind": "wire",
+      "x": 300,
+      "y": 256,
+      "width": 1,
+      "height": 54,
+      "rotation": 0,
+      "layer": 22,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 54
+        }
+      ],
+      "startAnchor": {
+        "elementId": "element-846532a6-808b-4cc7-b6bb-a4bc5ecb75b8",
+        "busRatio": 0.16164383561643836
+      },
+      "endAnchor": {
+        "elementId": "element-d52b4bfa-a864-424a-bbc1-dd2136ef42e3",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "element-db5589b0-5b63-4867-9ab6-48a8e25cdfa4",
+      "kind": "wire",
+      "x": 300,
+      "y": 362,
+      "width": 1,
+      "height": 27,
+      "rotation": 0,
+      "layer": 23,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 27
+        }
+      ],
+      "startAnchor": {
+        "elementId": "element-d52b4bfa-a864-424a-bbc1-dd2136ef42e3",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "element-b5466ae1-ce97-4847-a341-42ea1f2b84fe",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "element-4750f2ec-6221-413f-a539-f2278402dda0",
+      "kind": "wire",
+      "x": 300,
+      "y": 449,
+      "width": 1,
+      "height": 35,
+      "rotation": 0,
+      "layer": 24,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 35
+        }
+      ],
+      "startAnchor": {
+        "elementId": "element-b5466ae1-ce97-4847-a341-42ea1f2b84fe",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "element-51bc7fac-4931-4ee4-8e68-1da819e5b811",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "element-84716ccb-32a3-4696-9cb4-4f52298d42c3",
+      "kind": "text",
+      "x": 206,
+      "y": 581,
+      "width": 188,
+      "height": 28,
+      "rotation": 0,
+      "layer": 25,
+      "templateVersion": 1,
+      "stroke": "#334155",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "101 · 动力出线"
+    },
+    {
+      "id": "element-0ee5580e-469d-49ab-8be4-3fe17910b1ec",
+      "kind": "value",
+      "x": 238,
+      "y": 615,
+      "width": 124,
+      "height": 34,
+      "rotation": 0,
+      "layer": 26,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "— A"
+    },
+    {
+      "id": "element-6ae3db70-1b85-4877-a0c1-798883a87fe9",
+      "kind": "disconnector",
+      "x": 546,
+      "y": 310,
+      "width": 44,
+      "height": 52,
+      "rotation": 0,
+      "layer": 27,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-d4f8b343-89df-49b1-b48b-5ace476c431d",
+      "kind": "text",
+      "x": 598,
+      "y": 322,
+      "width": 100,
+      "height": 26,
+      "rotation": 0,
+      "layer": 28,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "102 QS"
+    },
+    {
+      "id": "element-54c9b258-1f45-491c-b7c7-4be7ea76161b",
+      "kind": "breaker",
+      "x": 546,
+      "y": 389,
+      "width": 44,
+      "height": 60,
+      "rotation": 0,
+      "layer": 29,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-20b32fa7-9efd-478f-92f7-e6879739010c",
+      "kind": "text",
+      "x": 598,
+      "y": 406,
+      "width": 100,
+      "height": 26,
+      "rotation": 0,
+      "layer": 30,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "102 QF"
+    },
+    {
+      "id": "element-080e1a7d-267f-4f06-9446-ff1190482b0f",
+      "kind": "transformer",
+      "x": 532,
+      "y": 484,
+      "width": 72,
+      "height": 82,
+      "rotation": 0,
+      "layer": 31,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-e85b5d0a-c2f8-4417-befd-e8d73b0523bb",
+      "kind": "wire",
+      "x": 568,
+      "y": 256,
+      "width": 1,
+      "height": 54,
+      "rotation": 0,
+      "layer": 32,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 54
+        }
+      ],
+      "startAnchor": {
+        "elementId": "element-846532a6-808b-4cc7-b6bb-a4bc5ecb75b8",
+        "busRatio": 0.5287671232876713
+      },
+      "endAnchor": {
+        "elementId": "element-6ae3db70-1b85-4877-a0c1-798883a87fe9",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "element-e37d7458-c838-425e-ae7f-70026a0b4137",
+      "kind": "wire",
+      "x": 568,
+      "y": 362,
+      "width": 1,
+      "height": 27,
+      "rotation": 0,
+      "layer": 33,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 27
+        }
+      ],
+      "startAnchor": {
+        "elementId": "element-6ae3db70-1b85-4877-a0c1-798883a87fe9",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "element-54c9b258-1f45-491c-b7c7-4be7ea76161b",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "element-d7e74aa6-8b6d-473d-8cfd-0c896b9c19c9",
+      "kind": "wire",
+      "x": 568,
+      "y": 449,
+      "width": 1,
+      "height": 35,
+      "rotation": 0,
+      "layer": 34,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 35
+        }
+      ],
+      "startAnchor": {
+        "elementId": "element-54c9b258-1f45-491c-b7c7-4be7ea76161b",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "element-080e1a7d-267f-4f06-9446-ff1190482b0f",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "element-012e89cc-71f2-4dd2-8b1b-0194a0d25fba",
+      "kind": "text",
+      "x": 474,
+      "y": 581,
+      "width": 188,
+      "height": 28,
+      "rotation": 0,
+      "layer": 35,
+      "templateVersion": 1,
+      "stroke": "#334155",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "102 · 1# 变压器"
+    },
+    {
+      "id": "element-cbb7972f-8baa-44e2-a48e-d02c2abf8156",
+      "kind": "value",
+      "x": 506,
+      "y": 615,
+      "width": 124,
+      "height": 34,
+      "rotation": 0,
+      "layer": 36,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "— A"
+    },
+    {
+      "id": "element-86dde732-d6c6-4ccf-a56e-7dbfb01492e9",
+      "kind": "disconnector",
+      "x": 814,
+      "y": 310,
+      "width": 44,
+      "height": 52,
+      "rotation": 0,
+      "layer": 37,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-dcf281a2-64be-4e90-9a48-cfce3ddfbbf3",
+      "kind": "text",
+      "x": 866,
+      "y": 322,
+      "width": 100,
+      "height": 26,
+      "rotation": 0,
+      "layer": 38,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "103 QS"
+    },
+    {
+      "id": "element-6917b430-f2dd-459d-931b-27041bc97b8f",
+      "kind": "breaker",
+      "x": 814,
+      "y": 389,
+      "width": 44,
+      "height": 60,
+      "rotation": 0,
+      "layer": 39,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-e1eccef4-a80a-4370-a925-5a47bfd2df00",
+      "kind": "text",
+      "x": 866,
+      "y": 406,
+      "width": 100,
+      "height": 26,
+      "rotation": 0,
+      "layer": 40,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "103 QF"
+    },
+    {
+      "id": "element-63f152ac-112c-4b17-9689-4a18ac5d0293",
+      "kind": "motor",
+      "x": 804,
+      "y": 484,
+      "width": 64,
+      "height": 64,
+      "rotation": 0,
+      "layer": 41,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "element-24fe5f83-f8ca-48dd-91e7-65417591ad27",
+      "kind": "wire",
+      "x": 836,
+      "y": 256,
+      "width": 1,
+      "height": 54,
+      "rotation": 0,
+      "layer": 42,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 54
+        }
+      ],
+      "startAnchor": {
+        "elementId": "element-846532a6-808b-4cc7-b6bb-a4bc5ecb75b8",
+        "busRatio": 0.8958904109589041
+      },
+      "endAnchor": {
+        "elementId": "element-86dde732-d6c6-4ccf-a56e-7dbfb01492e9",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "element-369e8fe9-9355-4c3a-8280-bac7458d3d44",
+      "kind": "wire",
+      "x": 836,
+      "y": 362,
+      "width": 1,
+      "height": 27,
+      "rotation": 0,
+      "layer": 43,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 27
+        }
+      ],
+      "startAnchor": {
+        "elementId": "element-86dde732-d6c6-4ccf-a56e-7dbfb01492e9",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "element-6917b430-f2dd-459d-931b-27041bc97b8f",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "element-6b2faf3b-d3aa-435a-8980-161484025b21",
+      "kind": "wire",
+      "x": 836,
+      "y": 449,
+      "width": 1,
+      "height": 35,
+      "rotation": 0,
+      "layer": 44,
+      "templateVersion": 1,
+      "stroke": "#475569",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 35
+        }
+      ],
+      "startAnchor": {
+        "elementId": "element-6917b430-f2dd-459d-931b-27041bc97b8f",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "element-63f152ac-112c-4b17-9689-4a18ac5d0293",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "element-a6b8ba04-eb68-4f7e-ade2-07330232c684",
+      "kind": "text",
+      "x": 742,
+      "y": 581,
+      "width": 188,
+      "height": 28,
+      "rotation": 0,
+      "layer": 45,
+      "templateVersion": 1,
+      "stroke": "#334155",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "103 · 辅机出线"
+    },
+    {
+      "id": "element-8902d310-4507-4d6f-8d29-56e31cc730a0",
+      "kind": "value",
+      "x": 774,
+      "y": 615,
+      "width": 124,
+      "height": 34,
+      "rotation": 0,
+      "layer": 46,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "— A"
+    },
+    {
+      "id": "element-51dccc47-280b-4122-bfad-6d68f157be1f",
+      "kind": "wire",
+      "x": 52,
+      "y": 674,
+      "width": 1096,
+      "height": 1,
+      "rotation": 0,
+      "layer": 47,
+      "templateVersion": 1,
+      "stroke": "#e2e8f0",
+      "fill": "none",
+      "strokeWidth": 1,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 1096,
+          "y": 0
+        }
+      ]
+    },
+    {
+      "id": "element-4f7d825d-ef73-4c00-96fa-31afceae953c",
+      "kind": "text",
+      "x": 52,
+      "y": 687,
+      "width": 720,
+      "height": 22,
+      "rotation": 0,
+      "layer": 48,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "图例：合 / 分状态由点位绑定决定 · 灰色表示待同步、陈旧或异常质量"
+    },
+    {
+      "id": "element-20997e83-49be-4c04-9c90-d3767a8719b5",
+      "kind": "text",
+      "x": 864,
+      "y": 687,
+      "width": 284,
+      "height": 22,
+      "rotation": 0,
+      "layer": 49,
+      "templateVersion": 1,
+      "stroke": "#64748b",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "数值占位 · 不代表现场状态"
+    }
+  ],
+  "resources": []
+}

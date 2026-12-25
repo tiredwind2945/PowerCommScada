@@ -263,6 +263,30 @@ void MySqlCalculationTest::aggregatePublicationPersistsEveryAppliedAndHoldsReadi
     const auto current=[&]{identity::CurrentSessionResult auth;auth.outcome=identity::CurrentSessionOutcome::Success;auth.evaluatedAtUtc=QDateTime::currentDateTimeUtc();identity::CurrentSessionSuccess success;success.user=user;success.session=issued->record;success.authorization.authzVersion=1;identity::RoleBinding binding;binding.subjectId=user.userId;binding.roleId="batch-role";binding.projectId=m_project;binding.scopeType=identity::ScopeType::Project;binding.scopeId=m_project;binding.permissions=permissions;success.authorization.bindings.append(binding);auth.success=success;return auth;};
     auto batches=MySqlPublicationBatchRepository::connect(m_config,{});QVERIFY(batches);const auto source=batches.value()->sources(m_project,m_revision);QVERIFY2(source,source?"":qPrintable(source.error().diagnosticCode));QCOMPARE(source.value()["nodes"].toArray().size(),2);
     project::PublicationBatchCreate request;request.projectId=m_project;request.revisionId=m_revision;request.batchId="aggregate-batch";request.operationId="aggregate-create";request.expectedProjectRowVersion=source.value()["projectRowVersion"].toString().toULongLong();request.expectedRevisionRowVersion=m_version;for(const auto &v:source.value()["nodes"].toArray()){const auto node=v.toObject();request.nodes.append({node["nodeId"].toString(),node["artifactRowVersion"].toString().toULongLong()});}
+    // Simulate an imported scene that has lost its destination. No node
+    // artifact references this drawing, so only the station gate can catch it.
+    const QJsonObject link{{"id","nav"},{"kind","rectangle"},{"x",10},{"y",10},{"width",80},{"height",30},
+        {"rotation",0},{"layer",1},{"templateVersion",1},{"stroke","#00cc88"},{"fill","none"},
+        {"strokeWidth",2},{"text",""},{"linkScreenId","missing"}};
+    const QJsonObject broken{{"schemaVersion",1},{"projectId",m_project},{"screenId","main"},{"name","接线图"},
+        {"width",1200},{"height",800},{"background","#101827"},{"gridSize",10},
+        {"elements",QJsonArray{link}},{"resources",QJsonArray{}}};
+    const auto insertBroken=[&]{
+        sql.prepare("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES(?,'main',1,?)");
+        sql.addBindValue(m_revision);sql.addBindValue(QJsonDocument(broken).toJson(QJsonDocument::Compact));
+        const bool ok=sql.exec();sql.finish();return ok;
+    };
+    const auto removeBroken=[&]{
+        sql.prepare("DELETE FROM project_screen_scenes WHERE revision_id=? AND screen_id='main'");
+        sql.addBindValue(m_revision);
+        const bool ok=sql.exec()&&sql.numRowsAffected()==1;sql.finish();return ok;
+    };
+    QVERIFY(insertBroken());
+    const auto brokenSource=batches.value()->sources(m_project,m_revision);QVERIFY(!brokenSource);
+    QCOMPARE(brokenSource.error().diagnosticCode,QString("SCREEN_PUBLICATION_LINK_INVALID"));
+    const auto brokenCreate=batches.value()->create(request,current());QVERIFY(!brokenCreate);
+    QCOMPARE(brokenCreate.error().diagnosticCode,QString("SCREEN_PUBLICATION_LINK_INVALID"));
+    QVERIFY(removeBroken());
     // Legacy installations may already contain an unresolved independent task.
     // It must block both new batch creation and a previously created batch.
     const auto seedIndependentUnknown=[&]{sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at,legacy_revision_id,legacy_node_id) SELECT 'batch-legacy-unknown',?,?,node_id,'batch-engineer','',source_row_version,row_version,model_sha256,1,'actual_unknown',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),revision_id,node_id FROM project_node_runtime_artifacts WHERE revision_id=? ORDER BY node_id LIMIT 1");sql.addBindValue(m_project);sql.addBindValue(m_revision);sql.addBindValue(m_revision);const bool ok=sql.exec()&&sql.numRowsAffected()==1;sql.finish();return ok;};
@@ -272,6 +296,10 @@ void MySqlCalculationTest::aggregatePublicationPersistsEveryAppliedAndHoldsReadi
     auto incomplete=request;incomplete.nodes.removeLast();const auto rejected=batches.value()->create(incomplete,current());QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QString("PUBLICATION_BATCH_NODE_SET_MISMATCH"));
     auto created=batches.value()->create(request,current());QVERIFY2(created,created?"":qPrintable(created.error().diagnosticCode));auto batch=created.value();QCOMPARE(batch.nodes.size(),2);const auto replay=batches.value()->create(request,current());QVERIFY(replay);QCOMPARE(replay.value().rowVersion,batch.rowVersion);
     const auto command=[&](QString action,QString node=QString{},QJsonObject proof=QJsonObject{}){project::PublicationBatchCommand c{m_project,batch.batchId,QUuid::createUuid().toString(QUuid::WithoutBraces),action,node,batch.rowVersion,proof};return batches.value()->command(c,current());};
+    QVERIFY(insertBroken());
+    const auto brokenBegin=command("begin");QVERIFY(!brokenBegin);
+    QCOMPARE(brokenBegin.error().diagnosticCode,QString("SCREEN_PUBLICATION_LINK_INVALID"));
+    QVERIFY(removeBroken());
     QVERIFY(seedIndependentUnknown());
     const auto blockedBegin=command("begin");QVERIFY(!blockedBegin);QCOMPARE(blockedBegin.error().diagnosticCode,QString("PUBLICATION_BATCH_UNSETTLED_TASK"));
     QVERIFY(sql.exec("DELETE FROM project_publication_tasks WHERE publication_id='batch-legacy-unknown'"));sql.finish();
@@ -294,6 +322,15 @@ void MySqlCalculationTest::aggregatePublicationPersistsEveryAppliedAndHoldsReadi
             auto malformed=proof;malformed["schemaVersion"]=1;QVERIFY(!command("applied",member.task.nodeId,malformed));}
         changed=command("applied",member.task.nodeId,proof);QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();const auto single=tasks.value()->commitAppliedSingleNode(member.task.publicationId,task.value()->rowVersion,request.expectedProjectRowVersion,m_revision);QVERIFY(!single);QCOMPARE(single.error().diagnosticCode,QString("PUBLICATION_BATCH_MEMBER_REQUIRES_BATCH_COMMIT"));
     }
+    QVERIFY(insertBroken());
+    const auto brokenCommit=command("commit");QVERIFY(!brokenCommit);
+    QCOMPARE(brokenCommit.error().diagnosticCode,QString("SCREEN_PUBLICATION_LINK_INVALID"));
+    sql.prepare("SELECT active_revision_id FROM projects WHERE project_id=?");sql.addBindValue(m_project);
+    QVERIFY(sql.exec()&&sql.next());QVERIFY(sql.value(0).toString().isEmpty());sql.finish();
+    const auto unchanged=batches.value()->find(m_project,batch.batchId);QVERIFY(unchanged&&unchanged.value());
+    QCOMPARE(unchanged.value()->rowVersion,batch.rowVersion);
+    for(const auto &n:unchanged.value()->nodes)QCOMPARE(n.task.status,project::PublicationTaskStatus::NodeAppliedPendingCommit);
+    QVERIFY(removeBroken());
     changed=command("commit");QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();QCOMPARE(batch.status,QString("committed_waiting_ready"));for(const auto &n:batch.nodes)QCOMPARE(n.task.status,project::PublicationTaskStatus::Completed);
     const auto committedReplay=batches.value()->create(request,current());QVERIFY(committedReplay);QCOMPARE(committedReplay.value().status,QString("pending_authorization"));
     sql.prepare("SELECT active_revision_id FROM projects WHERE project_id=?");sql.addBindValue(m_project);QVERIFY(sql.exec()&&sql.next());QCOMPARE(sql.value(0).toString(),m_revision);sql.finish();sql.prepare("SELECT pending_publication_id FROM project_scope_security_heads WHERE project_id=?");sql.addBindValue(m_project);QVERIFY(sql.exec()&&sql.next());QCOMPARE(sql.value(0).toString(),batch.batchId);sql.finish();QVERIFY(!command("ready"));

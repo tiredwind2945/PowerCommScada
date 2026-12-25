@@ -1,7 +1,7 @@
 #pragma once
 #include "powercommscada/project/DraftRuntimeModelService.h"
 #include "powercommscada/project/EngineeringSetup.h"
-#include "powercommscada/screens/ScreenScene.h"
+#include "ScreenPublicationPrivate.h"
 
 #include "ForwardingPersistencePrivate.h"
 #include "CalculationPersistencePrivate.h"
@@ -131,32 +131,13 @@ inline integration::forward_::RuntimePointType runtimeType(project::LogicalPoint
 /// revision lock. It never begins a nested transaction or grants permissions.
 /// It preserves incoming Observe models while requiring every outgoing object
 /// (including disabled objects) to equal the authoritative native projection.
-inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
+// Batch publication checks the common drawing set once per locked revision,
+// then validates each node. Other callers use validateForwardingArtifact.
+inline DbResult<void> validateNodeForwardingArtifact(QSqlDatabase &database,
     QStringView projectId, QStringView revisionId, QStringView nodeId,
     QByteArrayView modelJson)
 {
     using namespace forwarding_artifact_private;
-    QSqlQuery sceneQuery(database);sceneQuery.prepare(QStringLiteral("SELECT scene_json FROM project_screen_scenes WHERE revision_id=? LIMIT 101"));sceneQuery.addBindValue(revisionId.toString());
-    if(!sceneQuery.exec())return invalid(QStringLiteral("SCREEN_PUBLICATION_READ_FAILED"));
-    qsizetype sceneBytes=0,sceneCount=0;
-    while(sceneQuery.next()) { const auto raw=sceneQuery.value(0).toByteArray();sceneBytes+=raw.size();QJsonObject scene;
-        if(++sceneCount>100||sceneBytes>screens::MaximumScreenListBytes||!screens::decodeScreenScene(raw,&scene))return DbResult<void>::failure({DbErrorCode::InvalidData,QStringLiteral("集电画面数据无效"),QStringLiteral("SCREEN_PUBLICATION_NOT_READY"),false});
-        if(scene.contains("collector"))for(const auto &ref:screens::screenPointReferences(scene)){
-            QSqlQuery pointType(database);pointType.prepare(QStringLiteral("SELECT point_type, CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END, OCTET_LENGTH(state_semantics) FROM logical_points WHERE revision_id=? AND point_id=?"));pointType.addBindValue(revisionId.toString());pointType.addBindValue(ref.pointId);
-            scene=screens::resolveCollectorPointSemantics(scene,ref.pointId,{});
-            if(!pointType.exec()||!pointType.next()||!screens::validateCollectorPointType(scene,ref.pointId,ref.nodeId,pointType.value(0).toString()))return invalid(QStringLiteral("SCREEN_PUBLICATION_POINT_TYPE_INVALID"));
-            if(!pointType.value(2).isNull()) {
-                if(pointType.value(2).toInt()>1024 || pointType.value(1).isNull()) return invalid(QStringLiteral("SCREEN_PUBLICATION_POINT_SEMANTICS_INVALID"));
-                project::SinglePointStateSemantics semantics;
-                if(!project::decodeSinglePointStateSemantics(pointType.value(1).toByteArray(),&semantics))return invalid(QStringLiteral("SCREEN_PUBLICATION_POINT_SEMANTICS_INVALID"));
-                const auto type=pointType.value(0).toString();const bool explicitValues=!semantics.openValue.isEmpty()||!semantics.closedValue.isEmpty();
-                if((type=="single_point"&&explicitValues) || (type=="double_point"&&(!explicitValues||!((semantics.openValue=="off"&&semantics.closedValue=="on")||(semantics.openValue=="on"&&semantics.closedValue=="off")))) || (type=="enumeration"&&!explicitValues) || (type!="single_point"&&type!="double_point"&&type!="enumeration"))return invalid(QStringLiteral("SCREEN_PUBLICATION_POINT_SEMANTICS_INVALID"));
-                scene=screens::resolveCollectorPointSemantics(scene,ref.pointId,QJsonDocument::fromJson(project::encodeSinglePointStateSemantics(semantics)).object());
-            }
-        }
-        if(!screens::collectorPublishReady(scene))return DbResult<void>::failure({DbErrorCode::InvalidData,QStringLiteral("集电画面仍有未绑定设备或未确认的分合映射"),QStringLiteral("SCREEN_PUBLICATION_NOT_READY"),false});
-    }
-    sceneQuery.finish();
     QDeadlineTimer deadline(modelJson.size()>8*1024*1024 ? project::LargeForwardingBudgetMillis : project::NormalForwardingBudgetMillis);
     if (!project::isForwardingIdentifier(projectId)
         || !project::isForwardingIdentifier(revisionId)
@@ -389,6 +370,15 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
             return invalid(QStringLiteral("FORWARDING_ARTIFACT_SOURCE_MISMATCH"));
     }
     return DbResult<void>::success();
+}
+
+inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
+    QStringView projectId, QStringView revisionId, QStringView nodeId,
+    QByteArrayView modelJson)
+{
+    const auto drawings = validateScreenPublication(database, projectId, revisionId);
+    if (!drawings) return drawings;
+    return validateNodeForwardingArtifact(database,projectId,revisionId,nodeId,modelJson);
 }
 
 } // namespace powercommscada::persistence::mysql

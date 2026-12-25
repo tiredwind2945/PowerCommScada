@@ -370,7 +370,7 @@ MySqlPublicationTaskRepository::publicationSource(
     query.prepare(QStringLiteral(
         "SELECT p.project_status, COALESCE(p.active_revision_id, ''), "
         "r.revision_status, r.row_version, a.source_row_version, "
-        "a.row_version, active.project_id, active.revision_status "
+        "a.row_version, active.project_id, active.revision_status, r.based_on_revision_id "
         "FROM (SELECT revision_id,node_id,source_row_version,row_version FROM project_node_runtime_artifacts "
         "UNION ALL SELECT revision_id,node_id,source_row_version,row_version FROM project_runtime_bundles) a "
         "JOIN project_revisions r ON r.revision_id=a.revision_id "
@@ -399,7 +399,8 @@ MySqlPublicationTaskRepository::publicationSource(
         || revisionVersion == 0 || artifactVersion == 0
         || revisionVersion != artifactSourceVersion
         || (!activationRequired && (query.value(6).toString() != projectId
-            || query.value(7).toString() != QStringLiteral("published"))));
+            || query.value(7).toString() != QStringLiteral("published")
+            || query.value(8).toString() != activeRevision)));
     if (!valid || query.next())
         return Result::failure(error(DbErrorCode::Conflict,
             QStringLiteral("发布来源或工程基线已变化"),
@@ -609,7 +610,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     if(batchBusy.next())return fail(error(DbErrorCode::Conflict,QStringLiteral("工程存在未完成聚合发布"),QStringLiteral("PUBLICATION_BATCH_PROJECT_BUSY")));batchBusy.finish();
     QSqlQuery revision(m_impl->database);
     revision.prepare(QStringLiteral(
-        "SELECT project_id, revision_status, row_version FROM project_revisions "
+        "SELECT project_id, revision_status, row_version, based_on_revision_id FROM project_revisions "
         "WHERE revision_id=? FOR UPDATE"));
     revision.addBindValue(artifact.revisionId);
     if (!revision.exec())
@@ -620,7 +621,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
             QStringLiteral("PUBLICATION_TASK_REVISION_NOT_FOUND")));
     if (revision.value(0).toString() != artifact.projectId
         || revision.value(1).toString() != QStringLiteral("draft")
-        || revision.value(2).toULongLong() != artifact.sourceRowVersion)
+        || revision.value(2).toULongLong() != artifact.sourceRowVersion
+        || (!activeRevision.isEmpty() && revision.value(3).toString() != activeRevision))
         return fail(error(DbErrorCode::Conflict,
             QStringLiteral("发布来源草稿已变化"),
             QStringLiteral("PUBLICATION_TASK_SOURCE_CONFLICT")));
@@ -630,6 +632,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     if (!cleanupAuthorization) return fail(cleanupAuthorization.error());
     QSqlQuery storedArtifact(m_impl->database);
     if(bundle) {
+        const auto drawings = validateScreenPublication(m_impl->database, artifact.projectId, artifact.revisionId);
+        if (!drawings) return fail(drawings.error());
         const auto planBytes=PowerComm::ForwardWire::encodeRuntimePartitionPlan(bundle->plan);
         const auto manifestBytes=PowerComm::ForwardWire::encodeRuntimeBundleManifest(bundle->bundle.manifest);
         storedArtifact.prepare(QStringLiteral("SELECT source_row_version,row_version,plan_bytes,plan_sha256,manifest_bytes,manifest_sha256 FROM project_runtime_bundles WHERE revision_id=? AND node_id=? FOR UPDATE"));
@@ -1452,7 +1456,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
         "t.task_status, t.row_version, r.project_id, r.revision_status, "
         "r.row_version, COALESCE(a.source_row_version,b.source_row_version), COALESCE(a.row_version,b.row_version), "
         "COALESCE(a.model_sha256,b.manifest_sha256), COALESCE(a.model_json,b.manifest_bytes), "
-        "binding.manifest_sha256,binding.plan_sha256,b.plan_bytes,b.plan_sha256,a.revision_id,b.revision_id,t.artifact_format "
+        "binding.manifest_sha256,binding.plan_sha256,b.plan_bytes,b.plan_sha256,a.revision_id,b.revision_id,t.artifact_format,r.based_on_revision_id "
         "FROM project_publication_tasks t "
         "JOIN project_revisions r ON r.revision_id=t.revision_id "
         "LEFT JOIN project_node_runtime_artifacts a "
@@ -1484,6 +1488,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
         && taskRow.value(10).toString() == projectId
         && taskRow.value(11).toString() == QStringLiteral("draft")
         && taskRow.value(12).toULongLong() == sourceVersion
+        && (activeRevision.isEmpty() || taskRow.value(24).toString() == activeRevision)
         && taskRow.value(13).toULongLong() == sourceVersion
         && taskRow.value(14).toULongLong() == artifactVersion
         && taskRow.value(15).toString() == digest
@@ -1516,6 +1521,8 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     if (!forwardingReferences) return fail(forwardingReferences.error());
     if (QCryptographicHash::hash(candidateModel,QCryptographicHash::Sha256).toHex()!=digest.toLatin1())return conflict();
     if(isBundle){
+        const auto drawings = validateScreenPublication(m_impl->database, projectId, revisionId);
+        if (!drawings) return fail(drawings.error());
         const auto manifest=PowerComm::ForwardWire::decodeRuntimeBundleManifest(candidateModel);
         const auto plan=PowerComm::ForwardWire::decodeRuntimePartitionPlan(candidatePlan);
         if(!manifest||!plan||manifest->projectId!=projectId||manifest->revisionId!=revisionId||manifest->nodeId!=nodeId

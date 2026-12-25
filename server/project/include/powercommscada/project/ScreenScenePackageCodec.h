@@ -8,7 +8,7 @@ namespace powercommscada::project {
 
 /// Versioned scenes include every raster byte in project packages and backups.
 /// Clone mappings use screen and screenResource object types, plus the existing
-/// project, projectRevision and logicalPoint types. Physical node assignments are
+/// project, projectRevision, equipment, scoped equipmentSlot and logicalPoint types. Physical node assignments are
 /// cleared for project import/clone/template, requiring engineering review.
 class ScreenScenePackageCodec final
 {

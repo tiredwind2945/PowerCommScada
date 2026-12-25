@@ -1,5 +1,7 @@
 #pragma once
 
+#include "powercommscada/identity/audit/AuditContext.h"
+
 #include <QByteArray>
 #include <QJsonObject>
 #include <QMap>
@@ -14,6 +16,7 @@ namespace powercommscada::screens {
 inline constexpr qsizetype MaximumScreenSceneBytes = 2 * 1024 * 1024;
 inline constexpr qsizetype MaximumScreenResourceBytes = 512 * 1024;
 inline constexpr qsizetype MaximumScreenElements = 2000;
+inline constexpr qsizetype MaximumOrdinaryScreenPoints = 256;
 inline constexpr qsizetype MaximumScreenComponentTemplates = 32;
 inline constexpr qsizetype MaximumScreenComponentElements = 200;
 inline constexpr qsizetype MaximumRevisionScreens = 100;
@@ -41,6 +44,9 @@ struct ScreenBatchRequest {
     QString projectId, revisionId, operationId, actorUserId;
     quint64 expectedRevisionRowVersion = 0;
     QList<ScreenBatchEntry> screens;
+    /// Empty for the original, screens-only batch. Validated v1 directory edit or rollback request.
+    QJsonObject wiringUpdate;
+    identity::audit::AuditContext auditContext;
 };
 struct ScreenBatchOperation { QString actorUserId, requestSha256; QJsonObject result; };
 
@@ -63,8 +69,15 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene,
 bool validateScreenSceneRecord(const ScreenSceneRecord &record,
                                QString *error = nullptr);
 bool validateCadBackground(const QJsonValue &background, QString *error = nullptr);
+/// Primary connection nodes also require the equipment directory, even when
+/// the drawing contains no device element or point binding.
+bool screenRequiresEquipmentDirectory(const QJsonObject &scene);
+/// Only an edit of the directory itself can leave a generated draft pending
+/// reconciliation. Saving a scene, publishing and restoring require exact references.
+enum class ScreenEquipmentCheck { Strict, DirectoryDraftEdit };
 bool validateScreenEquipmentReferences(const QJsonObject &scene,
-    const equipment::EquipmentDirectory &directory, QString *error = nullptr);
+    const equipment::EquipmentDirectory &directory, QString *error = nullptr,
+    ScreenEquipmentCheck check = ScreenEquipmentCheck::Strict);
 /// Input must have passed decodeScreenScene. Unique point/node pairs only.
 QVector<ScreenPointReference> screenPointReferences(const QJsonObject &scene);
 

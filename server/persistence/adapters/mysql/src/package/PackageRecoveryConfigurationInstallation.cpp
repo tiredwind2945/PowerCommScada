@@ -1,4 +1,5 @@
 #include "PackageRecoveryConfigurationInstallationPrivate.h"
+#include "powercommscada/screens/ScreenComposition.h"
 #include "powercommscada/project/EquipmentDirectoryPackageCodec.h"
 #include "powercommscada/project/EquipmentScopePackageCodec.h"
 #include "powercommscada/project/ScreenScenePackageCodec.h"
@@ -9,6 +10,7 @@
 #include <QMap>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <utility>
 
 namespace powercommscada::persistence::mysql::package_recovery {
 namespace {
@@ -111,6 +113,7 @@ DbResult<ConfigurationInstallation> prepareConfigurationInstallation(QSqlDatabas
         for(const auto &p:records.points)points.insert(identity(p.value.projectId,p.value.revisionId,p.value.pointId),&p.value);
         for(const auto &c:records.channels)channels.insert(identity(c.value.projectId,c.value.revisionId,c.value.channelId),&c.value);
         QMap<QString,equipment::EquipmentDirectory> directories;
+        QMap<QString, screens::ScreenCompositionGraph> compositions;
         QSet<QString> screenIds;QMap<QString,quint64> screenCounts,screenBytes;
         ConfigurationInstallation prepared;
         const auto add=[&](ConfigurationRow row){
@@ -161,16 +164,26 @@ DbResult<ConfigurationInstallation> prepareConfigurationInstallation(QSqlDatabas
         }
         for(const auto &r:records.screens){
             gate();const auto &v=r.value;QJsonObject scene;need(screens::decodeScreenScene(v.sceneJson,&scene),"RECOVERY_SCREEN_INVALID");
-            bool needsDirectory=scene.contains("cadBackground");for(const auto &e:scene["elements"].toArray())needsDirectory|=e.toObject().contains("equipmentId");
-            if(needsDirectory){const auto directory=directories.constFind(identity(v.projectId,v.revisionId));
+            const auto composition = screens::screenComposition(scene);
+            compositions[identity(v.projectId,v.revisionId)].insert(v.screenId, composition);
+            if (screens::screenRequiresEquipmentDirectory(scene)) {
+                const auto directory=directories.constFind(identity(v.projectId,v.revisionId));
                 need(directory!=directories.cend()&&screens::validateScreenEquipmentReferences(scene,*directory),"RECOVERY_SCREEN_EQUIPMENT_INVALID");}
             for(const auto &ref:screens::screenPointReferences(scene)){
                 gate();const auto p=points.value(identity(v.projectId,v.revisionId,ref.pointId),nullptr);bool found=false;
                 if(p)for(const auto &input:p->iec104Inputs){const auto c=channels.value(identity(v.projectId,v.revisionId,input.channelId),nullptr);if(c&&c->nodeId==ref.nodeId)found=true;}
                 need(found,"RECOVERY_SCREEN_POINT_NODE_INVALID");
+                need(p && composition.acceptsSourceType(ref.pointId, logicalPointTypeName(p->type)), "RECOVERY_SCREEN_SOURCE_TYPE_INVALID");
             }
             for(const auto &e:scene["elements"].toArray()){const auto link=e.toObject()["linkScreenId"].toString();
                 need(link.isEmpty()||screenIds.contains(identity(v.projectId,v.revisionId,link)),"RECOVERY_SCREEN_LINK_MISSING");}
+        }
+        for (const auto &graph : std::as_const(compositions)) {
+            gate();
+            need(screens::validateScreenEmbeddings(graph), "RECOVERY_SCREEN_EMBED_INVALID");
+        }
+        for (const auto &r : records.screens) {
+            const auto &v = r.value;
             add({ConfigurationKind::Screen,v.projectId,v.revisionId,v.screenId,v.rowVersion,v.sceneJson,{},r.sourceSha256});
         }
         for(const auto &r:records.engineering){const auto &v=r.value;

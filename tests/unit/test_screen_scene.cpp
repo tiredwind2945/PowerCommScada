@@ -1,5 +1,9 @@
+#include "powercommscada/history/HistoryRecordSelector.h"
 #include "powercommscada/screens/ScreenScene.h"
+#include "powercommscada/screens/ScreenComposition.h"
+#include "powercommscada/screens/StandardMeasurement.h"
 #include "powercommscada/project/ScreenScenePackageCodec.h"
+#include "powercommscada/project/EquipmentDirectoryPackageCodec.h"
 #include "powercommscada/project/LogicalPointPackageCodec.h"
 #include "powercommscada/project/ChannelPackageCodec.h"
 #include "powercommscada/project/HistorySelection.h"
@@ -29,7 +33,7 @@ QStringList additionalElectricalKinds()
 {
     QStringList result{"earthingSwitch", "loadSwitch", "fuse", "currentTransformer", "voltageTransformer",
         "threeWindingTransformer", "capacitor", "reactor", "surgeArrester", "battery",
-        "acSource", "dcSource", "relay", "terminal"};
+        "acSource", "dcSource", "relay", "terminal", "junction"};
     result.append(drawiconKinds());
     return result;
 }
@@ -114,6 +118,89 @@ QJsonObject scene()
         {"name", "主接线图"}, {"width", 1200}, {"height", 800}, {"background", "#101827"},
         {"gridSize", 10}, {"elements", QJsonArray{symbol}}, {"resources", QJsonArray{}}};
 }
+QJsonArray wiredElements()
+{
+    auto device = element("drawiconSwitch");
+    device["rotation"] = 90; // T0 rotates from (124, 50) to (164, 90).
+    auto bus = element("busbar");
+    bus["id"] = "bus"; bus["y"] = 200; bus["width"] = 256; bus["height"] = 20;
+    auto wire = element("wire");
+    wire["id"] = "line"; wire["width"] = 1; wire["height"] = 120;
+    wire["points"] = QJsonArray{QJsonObject{{"x", 64}, {"y", 40}}, QJsonObject{{"x", 64}, {"y", 160}}};
+    wire["startAnchor"] = QJsonObject{{"elementId", "symbol-1"}, {"terminal", 0}};
+    wire["endAnchor"] = QJsonObject{{"elementId", "bus"}, {"busRatio", 0.25}};
+    return {wire, device, bus};
+}
+QJsonArray primaryElements()
+{
+    const auto wires = wiredElements();
+    auto lead = wires[0].toObject();
+    lead["equipmentId"] = "device";
+    lead["startAnchor"] = QJsonObject{{"elementId","symbol-1"},{"terminal",1}};
+    lead["primaryRef"] = QJsonObject{{"schemaVersion",1},{"role","lead"},{"terminalId","pin-a"},{"nodeId","n"}};
+    auto device = wires[1].toObject();
+    device["kind"] = "breaker";
+    device["equipmentId"] = "device";
+    device["primaryRef"] = QJsonObject{{"schemaVersion",1},{"role","device"}};
+    auto bus = wires[2].toObject();
+    bus["primaryRef"] = QJsonObject{{"schemaVersion",1},{"role","node"},{"nodeId","n"}};
+    bus["electrical"] = QJsonObject{{"role","node"},{"terminal",0},{"voltageV",10000}};
+    auto label = element("text");
+    label["id"] = "label";
+    label["primaryRef"] = QJsonObject{{"schemaVersion",1},{"role","nodeLabel"},{"nodeId","n"},{"baseText","母线"}};
+    auto name = element("text");
+    name["id"] = "name";
+    name["equipmentId"] = "device";
+    name["primaryRef"] = QJsonObject{{"schemaVersion",1},{"role","deviceLabel"},{"baseText","开关"}};
+    return {lead, device, bus, label, name};
+}
+
+QJsonArray standardMeasurements()
+{
+    auto position = primaryElements()[1].toObject();
+    position["bindingSlot"] = QJsonObject{{"key","position"},{"label","开关位置"},{"property","state"},
+                                           {"unit",""},{"decimals",0}};
+    position["binding"] = binding();
+    auto trip = binding();
+    trip["pointId"] = "trip-point";
+    position["statusBindings"] = QJsonObject{{"trip",trip}};
+    auto current = element("value");
+    current["id"] = "current-value";
+    current["equipmentId"] = "device";
+    current["groupId"] = "std-current-meter";
+    current["bindingSlot"] = QJsonObject{{"key","current"},{"label","电流"},{"property","value"},
+                                          {"unit","A"},{"decimals",2}};
+    current["binding"] = QJsonObject{{"pointId","current-point"},{"nodeId","node-1"},{"property","value"},
+                                      {"unit","A"},{"decimals",2},{"states",QJsonArray{}}};
+    return {position,current};
+}
+
+QJsonArray junctionBranch()
+{
+    const QJsonObject center{{"elementId", "dot"}, {"terminal", 1}};
+    const QJsonObject origin{{"x", 0}, {"y", 0}};
+    auto left = element("wire");
+    left["id"] = "left"; left["x"] = 50; left["y"] = 150;
+    left["width"] = 40; left["height"] = 1;
+    left["points"] = QJsonArray{QJsonObject{{"x", -40}, {"y", 0}}, origin};
+    left["endAnchor"] = center;
+    auto right = left;
+    right["id"] = "right"; right.remove("endAnchor"); right["startAnchor"] = center;
+    right["points"] = QJsonArray{origin, QJsonObject{{"x", 40}, {"y", 0}}};
+    auto down = right;
+    down["id"] = "down"; down["width"] = 1; down["height"] = 60;
+    down["points"] = QJsonArray{origin, QJsonObject{{"x", 0}, {"y", 60}}};
+    auto dot = element("junction");
+    dot["id"] = "dot"; dot["x"] = 44; dot["y"] = 146;
+    dot["width"] = 12; dot["height"] = 8; dot["rotation"] = 35;
+    dot["layer"] = 10000; dot["text"] = "";
+    return {left, right, down, dot};
+}
+QJsonArray drawingLayers()
+{
+    return {QJsonObject{{"id", "base"}, {"name", "默认层"}, {"locked", false}, {"hidden", false}},
+            QJsonObject{{"id", "primary"}, {"name", "Primary"}, {"locked", true}, {"hidden", true}}};
+}
 QJsonObject navigationScene(int targets = 2)
 {
     auto input = scene();
@@ -170,10 +257,16 @@ class ScreenSceneTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void dynamicRulesAndPanelsRoundTripAndClone();
+    void dynamicRulesAndPanelsRejectInvalidScopeAndCapacity();
+    void embeddedScreensBoundRenderingAndPerScreenSubscriptions();
+    void electricalEndpointsAreTypedAndClonedWithPeerScreens();
+    void electricalNetworksRequireReciprocityAndBoundCombinedSubscriptions();
     void historySelectionDeduplicatesAndChecksCapacity() {
         QVector<project::LogicalPoint> points;
-        points.reserve(60000);
-        for (int i = 0; i < 60000; ++i) {
+        constexpr auto capacity = history::MaximumHistoryPoints;
+        points.reserve(capacity + 1);
+        for (int i = 0; i < capacity + 1; ++i) {
             project::LogicalPoint point;
             point.projectId = "project-1"; point.revisionId = "revision-1";
             point.pointId = QStringLiteral("p-%1").arg(i, 5, 10, QChar('0'));
@@ -214,23 +307,23 @@ private slots:
         QVERIFY(project::addScreenHistoryPoints(u"project-1", u"revision-1", points, scenes, {"main", "main"}, expanded, &repeated));
         QCOMPARE(repeated[points[0].pointId].periodicMillis, std::optional<quint64>(120000));
         manual.insert(points[0].pointId, {});
-        for (int i = 3000; i < 10000; ++i) manual.insert(points[i].pointId, {});
+        for (int i = 3000; i < capacity; ++i) manual.insert(points[i].pointId, {});
         QVERIFY(project::resolveHistorySelection(u"project-1", u"revision-1", points, scenes, manual, &selected));
-        QCOMPARE(selected.size(), 10000);
+        QCOMPARE(selected.size(), capacity);
         auto fullWithoutScreen = manual;
         fullWithoutScreen.remove(points[0].pointId);
-        fullWithoutScreen.insert(points[10000].pointId, {});
+        fullWithoutScreen.insert(points[capacity].pointId, {});
         auto untouched = fullWithoutScreen;
         QVERIFY(!project::addScreenHistoryPoints(u"project-1", u"revision-1", points, scenes, {"main"}, fullWithoutScreen, &untouched));
-        QCOMPARE(untouched.size(), 10000);
+        QCOMPARE(untouched.size(), capacity);
         QVERIFY(!untouched.contains(points[0].pointId));
-        manual.insert(points[10000].pointId, {});
+        manual.insert(points[capacity].pointId, {});
         QVERIFY(!project::resolveHistorySelection(u"project-1", u"revision-1", points, scenes, manual, &selected));
-        QCOMPARE(selected.size(), 10000);
-        manual.remove(points[10000].pointId);
+        QCOMPARE(selected.size(), capacity);
+        manual.remove(points[capacity].pointId);
         manual[points[1].pointId].floatDeadband = 1.0;
         QVERIFY(!project::resolveHistorySelection(u"project-1", u"revision-1", points, scenes, manual, &selected));
-        QCOMPARE(selected.size(), 10000);
+        QCOMPARE(selected.size(), capacity);
     }
     void screenPointUsageCollectsAllScreensAtomically() {
         auto first = scene();
@@ -289,6 +382,10 @@ private slots:
         point.type=project::LogicalPointType::Enumeration;QVERIFY(project::validateLogicalPoint(point));
     }
     void supportsAllBuiltInSymbolsAndTypedBindings();
+    void drawingLayersRespectScopeAndBounds();
+    void wireAnchorsValidateReferencesAndGeometry();
+    void junctionRequiresExplicitSharedCenterReferences();
+    void wireAnchorsCloneWithinComponentScope();
     void additionalElectricalSymbolsRoundTrip_data();
     void additionalElectricalSymbolsRoundTrip();
     void drawiconSymbolsRejectLegacyFields_data();
@@ -322,16 +419,826 @@ private slots:
     void packagePreservesEveryResourceByteAndRewritesReferences();
     void participantCoversProjectsTemplatesAndBackups();
     void componentTemplatesKeepSlotsStaticAndResourceReferencesLocal();
+    void masterVersionsAndMembersMustResolveWithinEachScene();
+    void masterClonePreservesSharedIdentitiesAcrossVersionsAndScreens();
     void componentTemplatesRejectUnsafeMetadata_data();
     void componentTemplatesRejectUnsafeMetadata();
     void componentTemplateLimitsAreBounded();
     void componentTemplatesRoundTripEveryImportMode();
     void measurementWidgetsRequireOnlyTheirOwnOrderedRanges();
     void cadBackgroundAndEquipmentReferencesRoundTrip();
+    void modelRolesAndEquipmentSlotReferences();
+    void modelRefsRewriteOwnerScopedSlotsAndSanitize();
+    void primaryReferencesRequireTypedEndpoints();
+    void primaryModelMustMatchTheDrawing();
+    void primaryReferencesRoundTripAndSanitize();
+    void standardMeasurementsRequireExactEquipmentSlots();
+    void standardMeasurementsRewriteAndSanitize();
+    void jointScreenReceiptsKeepRollbackImagesOnlyForBackupRestore();
+    void jointCreationReceiptsRequireNullBeforeImagesAndExactVersions();
     void cadBackgroundRejectsUncheckedUnsafeAndOversizedInput();
 private:
     void symbolRoundTrip(const QString &kind);
 };
+
+void ScreenSceneTest::jointScreenReceiptsKeepRollbackImagesOnlyForBackupRestore()
+{
+    const QJsonObject directory{{"schemaVersion",1},{"projectId","project-1"},
+        {"stations",QJsonArray{}},{"areas",QJsonArray{}},{"equipment",QJsonArray{}}};
+    auto prior = scene();
+    QJsonArray symbols;
+    for (int i=0; i<200; ++i) {
+        auto item = element();
+        item["id"] = "item-" + QString::number(i);
+        symbols.append(item);
+    }
+    prior["elements"]=symbols;
+    const QJsonObject before{{"schemaVersion",1},{"directory",directory},{"screens",QJsonArray{prior}}};
+    screens::ScreenBatchOperation record{"operator",QString(64,'a'),QJsonObject{
+        {"schemaVersion",1},{"projectId","project-1"},{"revisionId","draft"},{"operationId","joint-1"},
+        {"revisionRowVersion","6"},{"directoryRowVersion","3"},{"wiringBefore",before},
+        {"screens",QJsonArray{QJsonObject{{"screenId","main"},{"rowVersion","2"}}}}}};
+    using Codec = project::ScreenOperationPackageCodec;
+    using Mode = project::ProjectPackageImportMode;
+    const auto bytes = Codec::encode(record);
+    QVERIFY(bytes.size()>32768);
+    std::optional<screens::ScreenBatchOperation> restored;
+    QString error;
+    QVERIFY2(Codec::decode(bytes,Mode::BackupRestore,&restored,&error),qPrintable(error));
+    QVERIFY(restored);
+    QCOMPARE(restored->result,record.result);
+    QVERIFY(Codec::decode(bytes,Mode::Clone,&restored,&error));
+    QVERIFY(!restored);
+    auto invalid = record;
+    invalid.result.remove("directoryRowVersion");
+    QVERIFY(Codec::encode(invalid).isEmpty());
+    invalid=record; invalid.result["unexpected"]=true;
+    QVERIFY(Codec::encode(invalid).isEmpty());
+    invalid=record; invalid.result["directoryRowVersion"]="01";
+    QVERIFY(Codec::encode(invalid).isEmpty());
+    invalid=record; invalid.result["revisionRowVersion"]="2";
+    QVERIFY(Codec::encode(invalid).isEmpty());
+    auto invalidBefore=[&](const QJsonObject &candidate) {
+        auto bad=record;
+        bad.result["wiringBefore"]=candidate;
+        QVERIFY(Codec::encode(bad).isEmpty());
+    };
+    auto snapshot=before; snapshot["schemaVersion"]=2; invalidBefore(snapshot);
+    snapshot=before; snapshot["screens"]=QJsonArray{}; invalidBefore(snapshot);
+    auto wrong=prior;
+    wrong["screenId"]="another"; snapshot["screens"]=QJsonArray{wrong}; invalidBefore(snapshot);
+    wrong=prior; wrong["projectId"]="different"; snapshot["screens"]=QJsonArray{wrong}; invalidBefore(snapshot);
+    wrong=prior; wrong["script"]="not allowed"; snapshot["screens"]=QJsonArray{wrong}; invalidBefore(snapshot);
+    snapshot=before; auto badDirectory=directory; badDirectory["projectId"]="different";
+    snapshot["directory"]=badDirectory; invalidBefore(snapshot);
+    auto &r=record.result;
+    r["operationId"]="undo-1"; r["rollbackOf"]="joint-1";
+    QVERIFY(Codec::encode(record).isEmpty());
+    r.remove("wiringBefore");
+    const auto undo=Codec::encode(record);
+    QVERIFY2(Codec::decode(undo,Mode::BackupRestore,&restored,&error),qPrintable(error));
+    QVERIFY(restored);
+    QCOMPARE(restored->result,r);
+    r["rollbackOf"]="undo-1";
+    QVERIFY(Codec::encode(record).isEmpty());
+}
+
+void ScreenSceneTest::jointCreationReceiptsRequireNullBeforeImagesAndExactVersions()
+{
+    using Codec = project::ScreenOperationPackageCodec;
+    using Mode = project::ProjectPackageImportMode;
+    const QJsonObject directory{{"schemaVersion",1},{"projectId","project-1"},
+        {"stations",QJsonArray{}},{"areas",QJsonArray{}},{"equipment",QJsonArray{}}};
+    auto before = QJsonObject{{"schemaVersion",1},{"directory",directory},
+        {"screens",QJsonArray{QJsonValue::Null,QJsonValue::Null}}};
+    auto summaries = [](QString a, QString b) {
+        return QJsonArray{QJsonObject{{"screenId","east"},{"rowVersion",a}},
+                          QJsonObject{{"screenId","west"},{"rowVersion",b}}};
+    };
+    screens::ScreenBatchOperation record{"operator",QString(64,'a'),QJsonObject{
+        {"schemaVersion",1},{"projectId","project-1"},{"revisionId","draft"},{"operationId","split"},
+        {"revisionRowVersion","6"},{"directoryRowVersion","3"},{"wiringBefore",before},
+        {"createdScreens",true},{"screens",summaries("1","1")}}};
+    const auto verify = [&] {
+        const auto bytes = Codec::encode(record);
+        std::optional<screens::ScreenBatchOperation> restored;
+        QVERIFY(Codec::decode(bytes,Mode::BackupRestore,&restored));
+        QVERIFY(restored);
+        QCOMPARE(restored->result,record.result);
+        QVERIFY(Codec::decode(bytes,Mode::Clone,&restored));
+        QVERIFY(!restored);
+    };
+    verify();
+    auto bad = record;
+    bad.result.remove("createdScreens");
+    QVERIFY(Codec::encode(bad).isEmpty());
+    bad = record; bad.result["createdScreens"] = false;
+    QVERIFY(Codec::encode(bad).isEmpty());
+    bad = record; bad.result["screens"] = summaries("1","2");
+    QVERIFY(Codec::encode(bad).isEmpty());
+    bad = record; before["screens"] = QJsonArray{QJsonValue::Null,scene()};
+    bad.result["wiringBefore"] = before;
+    QVERIFY(Codec::encode(bad).isEmpty());
+    auto &r = record.result;
+    r.remove("wiringBefore");
+    r["operationId"] = "undo";
+    r["rollbackOf"] = "split";
+    QVERIFY(Codec::encode(record).isEmpty());
+    r["screens"] = summaries("0","0");
+    verify();
+    r.remove("createdScreens");
+    QVERIFY(Codec::encode(record).isEmpty());
+}
+
+void ScreenSceneTest::primaryReferencesRequireTypedEndpoints()
+{
+    auto input = scene();
+    QJsonObject decoded;
+    const auto original = primaryElements();
+    const auto accepts = [&](const QJsonArray &items) {
+        input["elements"] = items;
+        return screens::decodeScreenScene(encode(input), &decoded);
+    };
+    QVERIFY(accepts(original));
+    QVERIFY(screens::screenComposition(decoded).hasModelReferences);
+    QVERIFY(screens::screenRequiresEquipmentDirectory(decoded));
+    QVERIFY(accepts({original[2], original[3]})); // bus and label, no equipment ID
+    QVERIFY(screens::screenRequiresEquipmentDirectory(decoded));
+    QVERIFY(accepts({original[3]}));
+    QVERIFY(screens::screenRequiresEquipmentDirectory(decoded));
+    QVERIFY(!accepts({original[0], original[1]})); // lead has no target
+    for (int i = 0; i < original.size(); ++i) {
+        const auto item = original[i].toObject();
+        auto duplicate = item;
+        duplicate["id"] = "duplicate";
+        auto items = original;
+        items.append(duplicate);
+        QVERIFY(!accepts(items));
+        for (const auto &extra : {QJsonObject{{"unknown",1}}, QJsonObject{{"schemaVersion",2}},
+                                  QJsonObject{{"role","unexpected"}}, QJsonObject{{"baseText"," "}},
+                                  QJsonObject{{"terminalId",""}}, QJsonObject{{"nodeId"," "}}}) {
+            auto invalid = item;
+            auto ref = item["primaryRef"].toObject();
+            for (auto it = extra.begin(); it != extra.end(); ++it) ref[it.key()] = it.value();
+            invalid["primaryRef"] = ref;
+            auto group = original;
+            group[i] = invalid;
+            QVERIFY(!accepts(group));
+        }
+    }
+    auto invalid = original[0].toObject();
+    invalid["equipmentId"] = "other";
+    QVERIFY(!accepts({original[1], original[2], invalid}));
+    invalid = original[0].toObject();
+    invalid.remove("startAnchor");
+    QVERIFY(!accepts({original[1], original[2], invalid}));
+    invalid = original[0].toObject();
+    invalid["primaryRef"] = QJsonObject{{"schemaVersion",1},{"role","lead"},{"terminalId","b"},{"nodeId","other"}};
+    QVERIFY(!accepts({original[1], original[2], invalid}));
+    invalid["id"] = "other-pin";
+    invalid["primaryRef"] = QJsonObject{{"schemaVersion",1},{"role","lead"},{"terminalId","b"},{"nodeId","n"}};
+    QVERIFY(!accepts({original[1], original[2], original[0], invalid})); // same numbered pin
+    auto bus = original[2].toObject();
+    bus.remove("electrical");
+    QVERIFY(!accepts({bus}));
+    auto label = original[3].toObject();
+    label["equipmentId"] = "device";
+    QVERIFY(!accepts({label}));
+    auto device = original[1].toObject();
+    device["modelRef"] = QJsonObject{{"schemaVersion",1},{"role","symbol"},{"baseline","0123456789abcdef"}};
+    QVERIFY(!accepts({device}));
+    device.remove("modelRef");
+    device["kind"] = "ellipse";
+    QVERIFY(!accepts({device}));
+    label.remove("equipmentId");
+    label["linkScreenId"] = "main";
+    label["groupId"] = "nav";
+    input["navigation"] = QJsonObject{{"groupId","nav"},{"placement","bottom"}};
+    QVERIFY(!accepts({label}));
+}
+
+void ScreenSceneTest::primaryModelMustMatchTheDrawing()
+{
+    auto input = scene();
+    input["elements"] = primaryElements();
+    QJsonObject scene;
+    QVERIFY(screens::decodeScreenScene(encode(input), &scene));
+    equipment::EquipmentDirectory directory;
+    directory.projectId = "project-1";
+    directory.stations.append({"s","甲站",{},{}});
+    equipment::Equipment eq;
+    eq.equipmentId = "device";
+    eq.stationId = "s";
+    eq.name = "一次设备";
+    eq.category = "breaker";
+    directory.equipment.append(eq);
+    const auto accepts = [&] { return screens::validateScreenEquipmentReferences(scene, directory); };
+    QVERIFY(!accepts());
+    auto &wiring = directory.primaryWiring.emplace();
+    wiring.nodes.append({"n","s","母线","busbar",10000});
+    wiring.devices.append({"device","breaker",{{"pin-a",1,"母线侧","n"},{"pin-b",2,"负荷侧",""}}});
+    QVERIFY(equipment::validateEquipmentDirectory(directory));
+    QVERIFY(accepts());
+    auto &node = wiring.nodes[0];
+    auto &device = wiring.devices[0];
+    node.kind = "junction";
+    QVERIFY(!accepts());
+    node.kind = "busbar";
+    node.voltageV = 35000;
+    QVERIFY(!accepts());
+    node.voltageV = 10000;
+    node.stationId = "other";
+    QVERIFY(!accepts());
+    node.stationId = "s";
+    device.kind = "fuse";
+    QVERIFY(!accepts());
+    device.kind = "breaker";
+    device.terminals[0].terminalId = "new";
+    QVERIFY(!accepts());
+    device.terminals[0].terminalId = "pin-a";
+    std::swap(device.terminals[0].number, device.terminals[1].number);
+    QVERIFY(!accepts());
+    std::swap(device.terminals[0].number, device.terminals[1].number);
+    device.terminals[0].nodeId.clear();
+    QVERIFY(!accepts());
+    QVERIFY(screens::validateScreenEquipmentReferences(scene, directory, nullptr,
+                                                       screens::ScreenEquipmentCheck::DirectoryDraftEdit));
+}
+
+void ScreenSceneTest::primaryReferencesRoundTripAndSanitize()
+{
+    auto input = scene();
+    input["elements"] = primaryElements();
+    const screens::ScreenSceneRecord record{"project-1","revision-1","main",3,encode(input)};
+    using Codec = project::ScreenScenePackageCodec;
+    using Mode = project::ProjectPackageImportMode;
+    const auto payload = Codec::encode(record, project::PackageCoverage::FullBackup);
+    screens::ScreenSceneRecord restored;
+    QVERIFY(Codec::decode(payload, Mode::BackupRestore, {}, &restored));
+    QCOMPARE(restored.sceneJson, record.sceneJson);
+    const auto sanitized = Codec::encode(record, project::PackageCoverage::SanitizedTemplate);
+    QVERIFY(Codec::decode(sanitized, Mode::BackupRestore, {}, &restored));
+    QVERIFY(!restored.sceneJson.contains("primaryRef"));
+    QVERIFY(!restored.sceneJson.contains("equipmentId"));
+    QVERIFY(restored.sceneJson.contains("startAnchor"));
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(!Codec::decode(payload, Mode::Clone, rewrites, &restored));
+    QVERIFY(rewrites.add(u"equipment", u"device", u"copy"));
+    QVERIFY(Codec::decode(payload, Mode::Clone, rewrites, &restored));
+    const auto items = QJsonDocument::fromJson(restored.sceneJson).object()["elements"].toArray();
+    for (int i : {0,1,4}) QCOMPARE(items[i].toObject()["equipmentId"].toString(), QStringLiteral("copy"));
+    const auto originals = primaryElements();
+    for (int i = 0; i < originals.size(); ++i)
+        QCOMPARE(items[i].toObject()["primaryRef"], originals[i].toObject()["primaryRef"]);
+}
+
+void ScreenSceneTest::standardMeasurementsRequireExactEquipmentSlots()
+{
+    equipment::EquipmentDirectory directory;
+    directory.projectId = "project-1";
+    directory.stations.append({"s","甲站",{},{}});
+    equipment::Equipment device;
+    device.equipmentId = "device"; device.stationId = "s";
+    device.name = "101 出线"; device.category = "breaker";
+    using Type = equipment::PointSemantic;
+    device.pointSlots = {{"position","位置",{Type::DoublePoint}},{"trip","跳闸",{Type::DoublePoint}},
+                         {"current","电流",{Type::Analog},"A"},{"backup","备用电流",{Type::Analog},"A"}};
+    device.pointBindings = {{"a","position","point-1"},{"b","trip","trip-point"},
+                            {"c","current","current-point"},{"d","backup","other-current"}};
+    directory.equipment.append(device);
+    auto &wiring = directory.primaryWiring.emplace();
+    wiring.nodes.append({"n","s","母线","busbar",10000});
+    wiring.devices.append({"device","breaker",{{"pin-a",1,"母线侧","n"},{"pin-b",2,"负荷侧",""}}});
+    QVERIFY(equipment::validateEquipmentDirectory(directory));
+
+    const auto accepts = [&](const QJsonObject &item) {
+        auto drawing = scene();
+        drawing["elements"] = QJsonArray{item};
+        return screens::validateScreenEquipmentReferences(drawing, directory);
+    };
+    const auto items = standardMeasurements();
+    auto position = items[0].toObject();
+    auto current = items[1].toObject();
+    QCOMPARE(screens::standardMeasurementSlotId(position), QStringLiteral("position"));
+    QVERIFY(accepts(position)); // The auxiliary trip has its own slot on this equipment.
+    const auto trip = position["statusBindings"].toObject()["trip"].toObject();
+    position["binding"] = trip;
+    QVERIFY(!accepts(position)); // A trip signal cannot drive the main switch position.
+    position["binding"] = binding();
+    auto foreign = trip;
+    foreign["pointId"] = "foreign-trip";
+    position["statusBindings"] = QJsonObject{{"trip",foreign}};
+    QVERIFY(!accepts(position));
+
+    for (const auto *role : {"current","power","reactive","voltage"}) {
+        auto meter = current;
+        meter["groupId"] = QStringLiteral("std-%1-meter").arg(role);
+        QCOMPARE(screens::standardMeasurementSlotId(meter), QStringLiteral("current"));
+    }
+    QVERIFY(accepts(current));
+    auto &meterSlot = directory.equipment[0].pointSlots[2];
+    meterSlot.unit = "kA";
+    QVERIFY(!accepts(current));
+    meterSlot.unit = "A";
+    meterSlot.allowedPointTypes = {Type::SinglePoint};
+    QVERIFY(!accepts(current));
+    meterSlot.allowedPointTypes = {Type::Analog};
+    auto reading = current["binding"].toObject();
+    reading["unit"] = "kA";
+    current["binding"] = reading;
+    QVERIFY(!accepts(current));
+    reading["unit"] = "A";
+    reading["pointId"] = "other-current";
+    current["binding"] = reading;
+    QVERIFY(!accepts(current)); // Same equipment, type and unit but a different slot.
+    current["groupId"] = "legacy-current-meter";
+    QVERIFY(screens::standardMeasurementSlotId(current).isEmpty());
+    QVERIFY(accepts(current)); // Generic drawing slots are template placeholders.
+}
+
+void ScreenSceneTest::standardMeasurementsRewriteAndSanitize()
+{
+    auto original = standardMeasurements();
+    auto other = original[1].toObject();
+    other["id"] = "second-current";
+    other["equipmentId"] = "second";
+    other["groupId"] = "std-current-second";
+    other.remove("binding");
+    original.append(other);
+    auto generic = other;
+    generic["id"] = "generic";
+    generic["groupId"] = "legacy";
+    original.append(generic);
+    auto drawing = scene();
+    drawing["elements"] = original;
+    const screens::ScreenSceneRecord record{"project-1","revision-1","main",3,encode(drawing)};
+    using Codec = project::ScreenScenePackageCodec;
+    using Mode = project::ProjectPackageImportMode;
+    const auto payload = Codec::encode(record, project::PackageCoverage::FullBackup);
+    screens::ScreenSceneRecord restored;
+    QVERIFY(Codec::decode(payload, Mode::BackupRestore, {}, &restored));
+    QCOMPARE(restored.sceneJson, record.sceneJson);
+    const auto sanitized = Codec::encode(record, project::PackageCoverage::SanitizedTemplate);
+    QVERIFY(Codec::decode(sanitized, Mode::BackupRestore, {}, &restored));
+    const auto clean = QJsonDocument::fromJson(restored.sceneJson).object()["elements"].toArray();
+    QCOMPARE(clean.size(), original.size());
+    for (const auto &value : clean) {
+        const auto item = value.toObject();
+        QVERIFY(!item.contains("equipmentId") && !item.contains("primaryRef"));
+        QCOMPARE(item.contains("bindingSlot"), item["id"] == "generic");
+    }
+
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"equipment", u"device", u"first-copy"));
+    QVERIFY(rewrites.add(u"equipment", u"second", u"second-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"position-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"trip-point", u"trip-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"current-point", u"current-copy"));
+    const auto key = project::EquipmentDirectoryPackageCodec::scopedLocalId;
+    auto noPosition = rewrites;
+    QVERIFY(noPosition.add(u"equipmentSlot", key(u"device", u"current"), u"current-a"));
+    QVERIFY(noPosition.add(u"equipmentSlot", key(u"second", u"current"), u"current-b"));
+    QVERIFY(!Codec::decode(payload, Mode::Clone, noPosition, &restored));
+    QVERIFY(rewrites.add(u"equipmentSlot", key(u"device", u"position"), u"position-a"));
+    QVERIFY(!Codec::decode(payload, Mode::Clone, rewrites, &restored));
+    QVERIFY(rewrites.add(u"equipmentSlot", key(u"device", u"current"), u"current-a"));
+    QVERIFY(!Codec::decode(payload, Mode::Clone, rewrites, &restored));
+    QVERIFY(rewrites.add(u"equipmentSlot", key(u"second", u"current"), u"current-b"));
+    QVERIFY(Codec::decode(payload, Mode::Clone, rewrites, &restored));
+    const auto items = QJsonDocument::fromJson(restored.sceneJson).object()["elements"].toArray();
+    QCOMPARE(items.size(), original.size());
+    QCOMPARE(screens::standardMeasurementSlotId(items[0].toObject()), QStringLiteral("position-a"));
+    QCOMPARE(screens::standardMeasurementSlotId(items[1].toObject()), QStringLiteral("current-a"));
+    QCOMPARE(screens::standardMeasurementSlotId(items[2].toObject()), QStringLiteral("current-b"));
+    QCOMPARE(items[3].toObject()["bindingSlot"], generic["bindingSlot"]);
+    QCOMPARE(items[0].toObject()["binding"].toObject()["pointId"].toString(), QStringLiteral("position-copy"));
+    const auto trip = items[0].toObject()["statusBindings"].toObject()["trip"].toObject();
+    QCOMPARE(trip["pointId"].toString(), QStringLiteral("trip-copy"));
+    QCOMPARE(items[1].toObject()["binding"].toObject()["pointId"].toString(), QStringLiteral("current-copy"));
+    QCOMPARE(items[2].toObject()["equipmentId"].toString(), QStringLiteral("second-copy"));
+}
+
+void ScreenSceneTest::modelRolesAndEquipmentSlotReferences()
+{
+    auto drawing = scene();
+    QJsonObject decoded;
+    const auto accepts = [&](QJsonObject item) {
+        drawing["elements"] = QJsonArray{item};
+        return screens::decodeScreenScene(encode(drawing), &decoded);
+    };
+    auto value = element("value");
+    value["equipmentId"] = "device-1";
+    QJsonObject ref{{"schemaVersion", 1}, {"baseline", "0123456789abcdef"}};
+    for (const auto &pair : QList<QPair<QString,QString>>{
+             {"title","text"}, {"subtitle","text"}, {"symbol","breaker"}, {"frame","rectangle"},
+             {"slotLabel","text"}, {"slotValue","value"}}) {
+        auto item = value;
+        item["kind"] = pair.second;
+        ref["role"] = pair.first;
+        if (pair.first.startsWith("slot")) ref["slotId"] = "slot-1";
+        item["modelRef"] = ref;
+        QVERIFY(accepts(item));
+        QVERIFY(screens::screenComposition(decoded).hasModelReferences);
+        if (pair.first != u"symbol") {
+            item["kind"] = "breaker";
+            QVERIFY(!accepts(item));
+        }
+    }
+    value["modelRef"] = ref;
+    for (const auto key : {"schemaVersion", "baseline", "role", "slotId"}) {
+        auto invalid = value;
+        auto broken = ref;
+        broken.remove(key);
+        invalid["modelRef"] = broken;
+        QVERIFY(!accepts(invalid));
+    }
+    for (const auto &pair : QList<QPair<QString,QJsonValue>>{
+             {"schemaVersion",2}, {"baseline","ABCDEF0123456789"}, {"baseline","0123456789abcdef\n"},
+             {"role","symbol"}, {"role","unknown"}, {"slotId","x/x"}, {"extra", 1}}) {
+        auto invalid = value;
+        auto broken = ref;
+        broken[pair.first] = pair.second;
+        invalid["modelRef"] = broken;
+        QVERIFY(!accepts(invalid));
+    }
+    auto orphan = value;
+    orphan.remove("equipmentId");
+    QVERIFY(!accepts(orphan));
+    equipment::EquipmentDirectory directory;
+    directory.projectId = "project-1";
+    equipment::Equipment device;
+    device.equipmentId = "device-1";
+    device.pointSlots.append({"slot-1","位置",{equipment::PointSemantic::SinglePoint}});
+    device.pointSlots.append({"slot-2","告警",{equipment::PointSemantic::SinglePoint}});
+    device.pointBindings.append({"b","slot-2","point-1"});
+    directory.equipment.append(device);
+    QVERIFY(accepts(value));
+    QVERIFY(screens::validateScreenEquipmentReferences(decoded, directory)); // unbound
+    value["binding"] = binding();
+    QVERIFY(accepts(value));
+    QVERIFY(!screens::validateScreenEquipmentReferences(decoded, directory)); // wrong slot of same equipment
+    directory.equipment[0].pointBindings[0].slotId = "slot-1";
+    QVERIFY(screens::validateScreenEquipmentReferences(decoded, directory));
+    directory.equipment[0].pointSlots.clear();
+    QVERIFY(!screens::validateScreenEquipmentReferences(decoded, directory));
+    directory.equipment.clear();
+    QVERIFY(!screens::validateScreenEquipmentReferences(decoded, directory));
+    const auto edit = screens::ScreenEquipmentCheck::DirectoryDraftEdit;
+    QVERIFY(screens::validateScreenEquipmentReferences(decoded, directory, nullptr, edit));
+    value.remove("modelRef");
+    QVERIFY(accepts(value));
+    QVERIFY(!screens::validateScreenEquipmentReferences(decoded, directory, nullptr, edit)); // ordinary marker
+}
+
+void ScreenSceneTest::modelRefsRewriteOwnerScopedSlotsAndSanitize()
+{
+    auto drawing = scene();
+    auto first = element("value");
+    first["equipmentId"] = "dev-1";
+    first["placementStatus"] = "automatic";
+    first["binding"] = binding();
+    first["modelRef"] = QJsonObject{{"schemaVersion", 1}, {"role", "slotValue"},
+                                    {"baseline", "0123456789abcdef"}, {"slotId", "position"}};
+    auto second = first;
+    second["id"] = "value-2";
+    second["equipmentId"] = "dev-2";
+    second.remove("binding");
+    drawing["elements"] = QJsonArray{first, second};
+    const screens::ScreenSceneRecord record{"project-1","revision-1","main",3,encode(drawing)};
+    using Codec = project::ScreenScenePackageCodec;
+    using Mode = project::ProjectPackageImportMode;
+    const auto payload = Codec::encode(record, project::PackageCoverage::FullBackup);
+    screens::ScreenSceneRecord restored;
+    QVERIFY(Codec::decode(payload, Mode::BackupRestore, {}, &restored));
+    QCOMPARE(restored.sceneJson, record.sceneJson);
+    QCOMPARE(restored.rowVersion, quint64(3));
+    const auto sanitized = Codec::encode(record, project::PackageCoverage::SanitizedTemplate);
+    QVERIFY(Codec::decode(sanitized, Mode::BackupRestore, {}, &restored));
+    for (const auto &v : QJsonDocument::fromJson(restored.sceneJson).object()["elements"].toArray()) {
+        const auto item = v.toObject();
+        QVERIFY(!item.contains("modelRef") && !item.contains("equipmentId") && !item.contains("placementStatus"));
+    }
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"point-2"));
+    QVERIFY(rewrites.add(u"equipment", u"dev-1", u"dev-a"));
+    QVERIFY(rewrites.add(u"equipment", u"dev-2", u"dev-b"));
+    const auto key = project::EquipmentDirectoryPackageCodec::scopedLocalId;
+    QVERIFY(rewrites.add(u"equipmentSlot", key(u"dev-1", u"position"), u"slot-a"));
+    QVERIFY(!Codec::decode(payload, Mode::Clone, rewrites, &restored));
+    QVERIFY(rewrites.add(u"equipmentSlot", key(u"dev-2", u"position"), u"slot-b"));
+    QVERIFY(Codec::decode(payload, Mode::Clone, rewrites, &restored));
+    const auto items = QJsonDocument::fromJson(restored.sceneJson).object()["elements"].toArray();
+    QCOMPARE(items[0].toObject()["equipmentId"].toString(), QStringLiteral("dev-a"));
+    QCOMPARE(items[1].toObject()["equipmentId"].toString(), QStringLiteral("dev-b"));
+    QCOMPARE(items[0].toObject()["modelRef"].toObject()["slotId"].toString(), QStringLiteral("slot-a"));
+    QCOMPARE(items[1].toObject()["modelRef"].toObject()["slotId"].toString(), QStringLiteral("slot-b"));
+    QCOMPARE(items[0].toObject()["binding"].toObject()["pointId"].toString(), QStringLiteral("point-2"));
+    QCOMPARE(items[0].toObject()["binding"].toObject()["nodeId"].toString(), QStringLiteral("unassigned"));
+}
+
+void ScreenSceneTest::electricalEndpointsAreTypedAndClonedWithPeerScreens()
+{
+    auto drawing = scene();
+    QJsonObject decoded;
+    auto source = element("generator");
+    source["electrical"] = QJsonObject{{"role","source"},{"voltageV",10000},{"terminal",1},{"threshold",0.125}};
+    const auto accepts = [&](QJsonObject item) {
+        drawing["elements"] = QJsonArray{item};
+        return screens::decodeScreenScene(encode(drawing), &decoded);
+    };
+    QVERIFY(accepts(source)); // An unbound source is not evidence of a live supply.
+    source["binding"] = binding();
+    QVERIFY(!accepts(source));
+    auto numeric = binding();
+    numeric["property"] = "value";
+    source["binding"] = numeric;
+    QVERIFY(accepts(source));
+    const auto summary = screens::screenComposition(decoded);
+    QVERIFY(summary.acceptsSourceType("point-1", u"analog"));
+    QVERIFY(summary.acceptsSourceType("point-1", u"counter"));
+    QVERIFY(!summary.acceptsSourceType("point-1", u"single_point"));
+    QVERIFY(summary.acceptsSourceType("unrelated", u"single_point"));
+    for (const auto &key : {"role", "terminal", "voltageV", "threshold", "peerId"}) {
+        auto bad = source, role = source["electrical"].toObject();
+        role[key] = -1;
+        bad["electrical"] = role;
+        QVERIFY(!accepts(bad));
+    }
+    auto bus = element("busbar");
+    bus["electrical"] = QJsonObject{{"role","node"},{"voltageV",2000000},{"terminal",0}};
+    QVERIFY(accepts(bus));
+    bus["kind"] = "junction";
+    QVERIFY(!accepts(bus));
+    auto port = element("terminal");
+    port["id"] = "out";
+    port["electrical"] = QJsonObject{{"role","port"},{"voltageV",10000},{"terminal",2},{"peerId","in"}};
+    QVERIFY(!accepts(port));
+    port["linkScreenId"] = "main";
+    QVERIFY(!accepts(port));
+    port["linkScreenId"] = "detail";
+    QVERIFY(accepts(port));
+    auto prohibited = port;
+    prohibited["bindingSlot"] = QJsonObject{{"key","v"},{"label","电压"},{"property","value"},{"unit","V"},{"decimals",1}};
+    QVERIFY(!accepts(prohibited));
+    auto component = componentTemplate();
+    auto localSource = source;
+    localSource.remove("binding");
+    component["elements"] = QJsonArray{localSource};
+    drawing["componentTemplates"] = QJsonArray{component};
+    QVERIFY(!accepts(port));
+    drawing.remove("componentTemplates");
+    QJsonArray ports;
+    for (int i=0; i<17; ++i) {
+        auto item = port;
+        item["id"] = QStringLiteral("port-%1").arg(i);
+        ports.append(item);
+    }
+    drawing["elements"] = ports;
+    QVERIFY(!screens::decodeScreenScene(encode(drawing), &decoded));
+    ports.removeLast();
+    drawing["elements"] = ports;
+    QVERIFY(screens::decodeScreenScene(encode(drawing), &decoded));
+    drawing["elements"] = QJsonArray{source,port};
+    const screens::ScreenSceneRecord record{"project-1","revision-1","main",1,encode(drawing)};
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"screen", u"detail", u"detail-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"point-2"));
+    screens::ScreenSceneRecord cloned;
+    QString error;
+    QVERIFY2(project::ScreenScenePackageCodec::decode(project::ScreenScenePackageCodec::encode(record),
+        project::ProjectPackageImportMode::Clone, rewrites, &cloned, &error), qPrintable(error));
+    const auto clone = screens::screenComposition(QJsonDocument::fromJson(cloned.sceneJson).object());
+    QCOMPARE(clone.ports.value("out").peerScreenId, QStringLiteral("detail-copy"));
+    QCOMPARE(clone.ports.value("out").peerId, QStringLiteral("in"));
+    QCOMPARE(clone.ports.value("out").voltageV, 10000);
+    QVERIFY(clone.sourcePointIds.contains("point-2"));
+}
+
+void ScreenSceneTest::electricalNetworksRequireReciprocityAndBoundCombinedSubscriptions()
+{
+    screens::ScreenCompositionGraph graph;
+    graph["a"].ports["out"] = {"b","in",10000};
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["b"].ports["in"] = {"a","missing",10000};
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["b"].ports["in"] = {"a","out",35000};
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["b"].ports["in"].voltageV = 10000;
+    QVERIFY(screens::validateScreenEmbeddings(graph));
+    graph["b"].collector = true;
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["b"].collector = false;
+    graph["b"].ports["out"] = {"c","in",10000};
+    graph["c"].ports["in"] = {"b","out",10000};
+    graph["c"].ports["out"] = {"a","in",10000};
+    graph["a"].ports["in"] = {"c","out",10000};
+    // A ring is legal. The same remote panel is not rendered via the electrical edge.
+    graph["overview"].children = {"a","a"};
+    graph["overview"].histories = 4;
+    graph["b"].histories = 4;
+    graph["overview"].pointCount = 1;
+    graph["a"].pointCount = 128;
+    graph["b"].pointCount = 64;
+    graph["c"].pointCount = 63;
+    QVERIFY(screens::validateScreenEmbeddings(graph));
+    graph["c"].pointCount = 64;
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["c"].pointCount = 63;
+    graph["b"].children = {"remote"};
+    graph["remote"].pointCount = 1;
+    QVERIFY(screens::validateScreenEmbeddings(graph)); // remote isn't visible on overview
+    for (int i=0; i<6; ++i) {
+        const auto id = QString::number(i);
+        graph["a"].ports[id] = {id,"end",10000};
+        graph[id].ports["end"] = {"a",id,10000};
+        QCOMPARE(screens::validateScreenEmbeddings(graph), i < 5);
+    }
+}
+
+void ScreenSceneTest::dynamicRulesAndPanelsRoundTripAndClone()
+{
+    auto drawing = scene();
+    auto target = element();
+    const QJsonObject local{{"source", "trip"}, {"op", "eq"}, {"value", "on"}};
+    const QJsonObject remote{{"elementId", "hist"}, {"source", "primary"}, {"op", "gte"}, {"value", "25"}};
+    const QJsonObject rule{{"match", "any"}, {"conditions", QJsonArray{local, remote}},
+        {"effect", "label"}, {"text", "检查回路"}, {"color", "#ff0000"}};
+    target["displayRules"] = QJsonArray{rule};
+    auto history = element("rectangle");
+    history["id"] = "hist";
+    auto ref = binding();
+    ref["property"] = "value";
+    history["binding"] = ref;
+    history["panel"] = QJsonObject{{"type", "history"}, {"minutes", 360}};
+    auto alarms = element("rectangle");
+    alarms["id"] = "active";
+    alarms["panel"] = QJsonObject{{"type", "alarms"}, {"severity", "major"}, {"unconfirmed", true}, {"rows", 12}};
+    auto embedded = element("rectangle");
+    embedded["id"] = "child";
+    embedded["panel"] = QJsonObject{{"type", "embed"}};
+    embedded["linkScreenId"] = "detail";
+    drawing["elements"] = QJsonArray{target, history, alarms, embedded};
+    QJsonObject decoded;
+    QString error;
+    QVERIFY2(screens::decodeScreenScene(encode(drawing), &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded, drawing);
+    const auto summary = screens::screenComposition(decoded);
+    QCOMPARE(summary.pointCount, 1);
+    QCOMPARE(summary.histories, 1);
+    QCOMPARE(summary.alarms, 1);
+    QCOMPARE(summary.children, QStringList{"detail"});
+
+    const screens::ScreenSceneRecord source{"project-1", "revision-1", "main", 1, encode(drawing)};
+    const auto bytes = project::ScreenScenePackageCodec::encode(source);
+    QVERIFY(!bytes.isEmpty());
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"screen", u"detail", u"detail-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"point-2"));
+    screens::ScreenSceneRecord cloned;
+    QVERIFY2(project::ScreenScenePackageCodec::decode(bytes, project::ProjectPackageImportMode::Clone,
+        rewrites, &cloned, &error), qPrintable(error));
+    const auto clone = QJsonDocument::fromJson(cloned.sceneJson).object();
+    QCOMPARE(screens::screenComposition(clone).children, QStringList{"detail-copy"});
+    QCOMPARE(screens::screenPointReferences(clone).first().pointId, QStringLiteral("point-2"));
+    QCOMPARE(clone["elements"].toArray().first().toObject()["displayRules"], target.value("displayRules"));
+}
+
+void ScreenSceneTest::dynamicRulesAndPanelsRejectInvalidScopeAndCapacity()
+{
+    auto drawing = scene();
+    QJsonObject decoded;
+    const auto accepts = [&](const QJsonObject &symbol, int count = 1) {
+        QJsonArray elements;
+        for (int i = 0; i < count; ++i) {
+            auto copy = symbol;
+            copy["id"] = QStringLiteral("id-%1").arg(i);
+            elements.append(copy);
+        }
+        drawing["elements"] = elements;
+        return screens::decodeScreenScene(encode(drawing), &decoded);
+    };
+    const QJsonObject condition{{"source", "primary"}, {"op", "ne"}, {"value", "1"}};
+    QJsonObject rule{{"match", "all"}, {"conditions", QJsonArray{condition}},
+        {"effect", "highlight"}, {"text", ""}, {"color", "#c0ffee"}};
+    auto target = element();
+    QJsonArray rules, conditions;
+    for (int i = 0; i < 8; ++i) conditions.append(condition);
+    rule["conditions"] = conditions;
+    for (int i = 0; i < 8; ++i) rules.append(rule);
+    target["displayRules"] = rules;
+    QVERIFY(accepts(target));
+    rules.append(rule);
+    target["displayRules"] = rules;
+    QVERIFY(!accepts(target));
+    conditions.append(condition);
+    auto bad = rule;
+    bad["conditions"] = conditions;
+    target["displayRules"] = QJsonArray{bad};
+    QVERIFY(!accepts(target));
+    for (const auto &key : {"elementId", "source", "op", "script"}) {
+        auto invalid = condition;
+        invalid[key] = "missing";
+        bad["conditions"] = QJsonArray{invalid};
+        target["displayRules"] = QJsonArray{bad};
+        QVERIFY(!accepts(target));
+    }
+    bad = rule;
+    bad["effect"] = "label";
+    target["displayRules"] = QJsonArray{bad};
+    QVERIFY(!accepts(target));
+    target["displayRules"] = QJsonArray{rule};
+    auto panel = element("rectangle");
+    panel["panel"] = QJsonObject{{"type", "history"}, {"minutes", 15}};
+    QVERIFY(accepts(panel, 4));
+    QVERIFY(!accepts(panel, 5));
+    panel["binding"] = binding();
+    QVERIFY(!accepts(panel));
+    panel.remove("binding");
+    panel["panel"] = QJsonObject{{"type", "alarms"}, {"rows", 2}, {"unconfirmed", false}, {"severity", "all"}};
+    QVERIFY(accepts(panel, 2));
+    QVERIFY(!accepts(panel, 3));
+    panel["linkScreenId"] = "detail";
+    QVERIFY(!accepts(panel));
+    panel["panel"] = QJsonObject{{"type", "embed"}};
+    QVERIFY(accepts(panel, 4));
+    QVERIFY(!accepts(panel, 5));
+    panel["linkScreenId"] = "main";
+    QVERIFY(!accepts(panel));
+    panel.remove("linkScreenId");
+    QVERIFY(!accepts(panel));
+    panel["panel"] = QJsonObject{{"type", "history"}, {"minutes", 15}};
+    panel["displayRules"] = target.value("displayRules");
+    QVERIFY(!accepts(panel));
+    panel.remove("displayRules");
+    for (const auto &symbol : {panel, target}) {
+        auto component = componentTemplate();
+        component["elements"] = QJsonArray{symbol};
+        drawing["componentTemplates"] = QJsonArray{component};
+        QVERIFY(!accepts(element()));
+        drawing.remove("componentTemplates");
+    }
+    auto menu = navigationScene();
+    auto items = menu["elements"].toArray();
+    auto button = items[3].toObject();
+    button["displayRules"] = target.value("displayRules");
+    items[3] = button;
+    menu["elements"] = items;
+    QVERIFY(!screens::decodeScreenScene(encode(menu), &decoded));
+    button.remove("displayRules");
+    button["panel"] = QJsonObject{{"type", "embed"}};
+    items[3] = button;
+    menu["elements"] = items;
+    QVERIFY(!screens::decodeScreenScene(encode(menu), &decoded));
+}
+
+void ScreenSceneTest::embeddedScreensBoundRenderingAndPerScreenSubscriptions()
+{
+    screens::ScreenCompositionGraph graph;
+    graph["root"].children = {"child", "child"};
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["child"].collector = true;
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["child"].collector = false;
+    graph["child"].children = {"root"};
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["child"].children = {"leaf", "leaf", "leaf"};
+    graph["leaf"].pointCount = 255;
+    graph["child"].histories = 4;
+    graph["leaf"].alarms = 2;
+    graph["root"].pointCount = 1;
+    // Exactly eight rendered panels, but only three subscriptions including the root.
+    QVERIFY(screens::validateScreenEmbeddings(graph));
+    graph["root"].pointCount = 2;
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["root"].pointCount = 1;
+    graph["root"].alarms = 1;
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["root"].alarms = 0;
+    graph["leaf"].histories = 1;
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["leaf"].histories = 0;
+    graph["child"].children.append("leaf");
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+    graph["child"].children = {"leaf"};
+    graph["leaf"].children = {"last"};
+    graph["last"] = {};
+    QVERIFY(!screens::validateScreenEmbeddings(graph));
+}
 
 void ScreenSceneTest::collectorSampleAndOperationBackup() {
     QFile file(QFINDTESTDATA("../../contracts/screens/v1/examples/collector-32.scene.json"));QVERIFY(file.open(QIODevice::ReadOnly));
@@ -421,6 +1328,243 @@ void ScreenSceneTest::cadBackgroundRejectsUncheckedUnsafeAndOversizedInput() {
     auto bad=original;bad["unitsConfirmed"]=false;QVERIFY(!screens::validateCadBackground(bad));bad=original;auto transform=bad["transform"].toObject();transform["scale"]=0;bad["transform"]=transform;QVERIFY(!screens::validateCadBackground(bad));
     bad=original;auto plan=bad["plan"].toObject();auto segment=plan["segments"].toArray()[0].toObject();segment["a"]=QJsonArray{100,100};plan["segments"]=QJsonArray{segment};bad["plan"]=plan;QVERIFY(!screens::validateCadBackground(bad));
     bad=original;plan=bad["plan"].toObject();QJsonArray segments;for(int i=0;i<8001;++i)segments.append(plan["segments"].toArray()[0]);plan["segments"]=segments;bad["plan"]=plan;QVERIFY(!screens::validateCadBackground(bad));
+}
+
+void ScreenSceneTest::drawingLayersRespectScopeAndBounds()
+{
+    QJsonObject decoded;
+    auto input = scene();
+    const auto accepts = [&] { return screens::decodeScreenScene(encode(input), &decoded); };
+    QVERIFY(accepts());
+    QVERIFY(!decoded.contains("drawingLayers"));
+    const auto layers = drawingLayers();
+    const auto base = layers.first().toObject(), primary = layers.last().toObject();
+    input["drawingLayers"] = QJsonArray{base};
+    QVERIFY(accepts());
+    auto symbol = input["elements"].toArray().first().toObject();
+    symbol["drawingLayerId"] = "primary";
+    input["elements"] = QJsonArray{symbol};
+    QVERIFY(!accepts());
+    input.remove("drawingLayers");
+    QVERIFY(!accepts());
+    input["drawingLayers"] = layers;
+    QVERIFY(accepts());
+    QCOMPARE(decoded, input);
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 1);
+    for (const auto &bad : QJsonArray{QJsonValue::Null, false, 3, "", "base", "Primary", "unknown",
+                                     QStringLiteral("\uFEFFprimary")}) {
+        auto invalid = symbol;
+        invalid["drawingLayerId"] = bad;
+        input["elements"] = QJsonArray{invalid};
+        QVERIFY(!accepts());
+    }
+
+    auto plain = element();
+    input["elements"] = QJsonArray{plain};
+    auto component = componentTemplate();
+    plain["drawingLayerId"] = "primary";
+    component["elements"] = QJsonArray{plain};
+    input["componentTemplates"] = QJsonArray{component};
+    QVERIFY(!accepts());
+    input.remove("componentTemplates");
+    QVERIFY(accepts());
+    for (const auto &bad : QJsonArray{QJsonValue::Null, "base", QJsonObject{}, QJsonArray{},
+                                     QJsonArray{primary, base}, QJsonArray{base, false}}) {
+        input["drawingLayers"] = bad;
+        QVERIFY(!accepts());
+    }
+    for (const auto &key : primary.keys()) {
+        auto bad = primary;
+        bad.remove(key);
+        input["drawingLayers"] = QJsonArray{base, bad};
+        QVERIFY(!accepts());
+    }
+    const auto reject = [&](const QString &key, const QJsonValue &value) {
+        auto bad = primary;
+        bad[key] = value;
+        input["drawingLayers"] = QJsonArray{base, bad};
+        return !accepts();
+    };
+    QVERIFY(reject("extra", true));
+    QVERIFY(reject("locked", 0));
+    QVERIFY(reject("hidden", "false"));
+    for (const auto &bad : QJsonArray{1, "", "base", "_bad", "bad id", "a\n", QStringLiteral("\uFEFFx"), QString(65, 'a')})
+        QVERIFY(reject("id", bad));
+    const auto maxName = QStringLiteral("🌐").repeated(24); // 48 UTF-16 code units.
+    // Converting a UTF-8 string literal through const char * would strip the leading BOM.
+    for (const auto &bad : QJsonArray{42, "", "默认层", " 前", "后　", QStringLiteral("\uFEFF层"), "a\tb", "a\u007fb",
+                                     "a\u0085b", maxName + "x"})
+        QVERIFY(reject("name", bad));
+    auto alternate = primary;
+    alternate["id"] = "Primary";
+    alternate["name"] = "primary";
+    auto duplicate = alternate;
+    duplicate["id"] = "primary";
+    input["drawingLayers"] = QJsonArray{base, primary, duplicate};
+    QVERIFY(!accepts());
+    QJsonArray many{base, primary, alternate};
+    for (int i = 3; i < 64; ++i) {
+        auto layer = primary;
+        layer["id"] = i == 3 ? QString(64, 'a') : QString::number(i);
+        layer["name"] = i == 3 ? maxName : QString::number(i);
+        many.append(layer);
+    }
+    input["drawingLayers"] = many;
+    QVERIFY(accepts());
+    alternate["id"] = "overflow";
+    alternate["name"] = "overflow";
+    many.append(alternate);
+    input["drawingLayers"] = many;
+    QVERIFY(!accepts());
+}
+
+void ScreenSceneTest::wireAnchorsValidateReferencesAndGeometry()
+{
+    auto input = scene();
+    const auto symbols = wiredElements();
+    const auto device = symbols.at(1).toObject(), bus = symbols.at(2).toObject();
+    const auto wire = symbols.at(0).toObject();
+    QJsonObject decoded;
+    const auto accepts = [&](const QJsonObject &candidate) {
+        input["elements"] = QJsonArray{candidate, device, bus};
+        return screens::decodeScreenScene(encode(input), &decoded);
+    };
+    QVERIFY(accepts(wire));
+    QCOMPARE(decoded["elements"].toArray(), symbols);
+    auto changed = wire;
+    changed.remove("endAnchor"); QVERIFY(accepts(changed));
+    changed.remove("startAnchor"); changed["rotation"] = 90; QVERIFY(accepts(changed));
+    changed = wire; changed["rotation"] = 90; QVERIFY(!accepts(changed));
+    changed = wire; changed["x"] = 100.000001; QVERIFY(accepts(changed));
+    changed["x"] = 100.001; QVERIFY(!accepts(changed));
+    changed = wire; changed["kind"] = "breaker"; changed.remove("points");
+    QVERIFY(!accepts(changed));
+    changed = wire; changed["endAnchor"] = wire["startAnchor"];
+    const auto start = wire["points"].toArray().first().toObject();
+    changed["points"] = QJsonArray{start, start};
+    QVERIFY(!accepts(changed));
+
+    for (const auto &bad : QJsonArray{QJsonValue::Null, 1, QJsonArray{},
+             QJsonObject{{"elementId", "line"}, {"terminal", 0}},
+             QJsonObject{{"elementId", "missing"}, {"terminal", 0}},
+             QJsonObject{{"elementId", "symbol-1"}, {"terminal", 0}, {"extra", true}},
+             QJsonObject{{"elementId", "symbol-1"}, {"terminal", 0}, {"busRatio", 0}},
+             QJsonObject{{"elementId", "symbol-1"}, {"busRatio", 0}},
+             QJsonObject{{"elementId", "symbol-1"}, {"terminal", 2}},
+             QJsonObject{{"elementId", "symbol-1"}, {"terminal", 0.25}},
+             QJsonObject{{"elementId", "symbol-1"}, {"terminal", "0"}}}) {
+        changed = wire; changed["startAnchor"] = bad;
+        QVERIFY(!accepts(changed));
+    }
+    for (const auto &ratio : QJsonArray{-0.1, 1.1, "0.25", false, 0.5}) {
+        changed = wire;
+        changed["endAnchor"] = QJsonObject{{"elementId", "bus"}, {"busRatio", ratio}};
+        QVERIFY(!accepts(changed));
+    }
+    changed = wire; changed["endAnchor"] = QJsonObject{{"elementId", "bus"}, {"terminal", 1}};
+    QVERIFY(!accepts(changed));
+    auto component = componentTemplate();
+    component["elements"] = QJsonArray{wire, device};
+    input["elements"] = symbols;
+    input["componentTemplates"] = QJsonArray{component};
+    QVERIFY(!screens::decodeScreenScene(encode(input), &decoded)); // No outer bus lookup.
+}
+
+void ScreenSceneTest::junctionRequiresExplicitSharedCenterReferences()
+{
+    auto input = scene();
+    input["drawingLayers"] = drawingLayers();
+    const auto branch = junctionBranch();
+    auto dot = branch.last().toObject();
+    dot["drawingLayerId"] = "primary";
+    const auto left = branch.first().toObject();
+    QJsonObject decoded;
+    const auto accepts = [&](const QJsonObject &lead, const QJsonObject &target) {
+        input["elements"] = QJsonArray{lead, branch.at(1), branch.at(2), target};
+        return screens::decodeScreenScene(encode(input), &decoded);
+    };
+    QVERIFY(accepts(left, dot));
+    QCOMPARE(decoded, input);
+    QVERIFY(screens::screenPointReferences(decoded).isEmpty());
+    for (const auto &bad : QJsonArray{QJsonObject{{"elementId", "dot"}, {"terminal", 0}},
+             QJsonObject{{"elementId", "dot"}, {"terminal", 2}},
+             QJsonObject{{"elementId", "dot"}, {"busRatio", 0.5}},
+             QJsonObject{{"elementId", "other"}, {"terminal", 1}}}) {
+        auto lead = left;
+        lead["endAnchor"] = bad;
+        QVERIFY(!accepts(lead, dot));
+    }
+    auto offset = left;
+    offset["x"] = 50.000001;
+    QVERIFY(accepts(offset, dot));
+    offset["x"] = 50.001;
+    QVERIFY(!accepts(offset, dot));
+    auto changed = dot;
+    changed["height"] = 10;
+    QVERIFY(!accepts(left, changed));
+    changed = dot; changed["terminal"] = 1;
+    QVERIFY(!accepts(left, changed));
+    changed = dot; changed["startAnchor"] = left["endAnchor"];
+    QVERIFY(!accepts(left, changed));
+
+    // A coincident loose end remains loose, even with the junction already present.
+    auto loose = left; loose.remove("endAnchor");
+    QVERIFY(accepts(loose, dot));
+    QCOMPARE(decoded, input);
+    auto component = componentTemplate();
+    component["elements"] = QJsonArray{left};
+    input["componentTemplates"] = QJsonArray{component};
+    QVERIFY(!accepts(left, dot)); // The outer junction is not in the component's scope.
+}
+
+void ScreenSceneTest::wireAnchorsCloneWithinComponentScope()
+{
+    auto input = scene(), component = componentTemplate();
+    auto graph = wiredElements();
+    for (const auto &entry : junctionBranch()) graph.append(entry);
+    input["elements"] = graph;
+    component["elements"] = graph;
+    auto second = component;
+    second["id"] = "second";
+    input["componentTemplates"] = QJsonArray{component, second};
+    const screens::ScreenSceneRecord source{"project-1", "revision-1", "main", 8, encode(input)};
+    const auto bytes = project::ScreenScenePackageCodec::encode(source);
+    QVERIFY(!bytes.isEmpty());
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    screens::ScreenSceneRecord cloned;
+    QString error;
+    QVERIFY2(project::ScreenScenePackageCodec::decode(bytes, project::ProjectPackageImportMode::Clone,
+                                                      rewrites, &cloned, &error), qPrintable(error));
+    const auto copy = QJsonDocument::fromJson(cloned.sceneJson).object();
+    QCOMPARE(copy["elements"].toArray(), graph);
+    const auto templates = copy["componentTemplates"].toArray();
+    QCOMPARE(templates.size(), 2);
+    QSet<QString> ids{"symbol-1", "bus", "dot"};
+    for (const auto &value : templates) {
+        const auto symbols = value.toObject()["elements"].toArray();
+        const auto wire = symbols.at(0).toObject();
+        const auto deviceId = symbols.at(1).toObject()["id"].toString();
+        const auto busId = symbols.at(2).toObject()["id"].toString();
+        QVERIFY(!ids.contains(deviceId) && !ids.contains(busId));
+        ids.insert(deviceId); ids.insert(busId);
+        QCOMPARE(wire["startAnchor"].toObject()["elementId"].toString(), deviceId);
+        QCOMPARE(wire["endAnchor"].toObject()["elementId"].toString(), busId);
+        QCOMPARE(wire["startAnchor"].toObject()["terminal"].toInt(-1), 0);
+        QCOMPARE(wire["endAnchor"].toObject()["busRatio"].toDouble(), 0.25);
+        const auto junction = symbols.last().toObject();
+        QCOMPARE(junction["kind"].toString(), QStringLiteral("junction"));
+        QCOMPARE(junction["layer"].toInt(), 10000);
+        const auto junctionId = junction["id"].toString();
+        QVERIFY(!ids.contains(junctionId));
+        ids.insert(junctionId);
+        const QJsonObject shared{{"elementId", junctionId}, {"terminal", 1}};
+        QCOMPARE(symbols.at(3).toObject()["endAnchor"].toObject(), shared);
+        QCOMPARE(symbols.at(4).toObject()["startAnchor"].toObject(), shared);
+        QCOMPARE(symbols.at(5).toObject()["startAnchor"].toObject(), shared);
+    }
 }
 
 void ScreenSceneTest::supportsAllBuiltInSymbolsAndTypedBindings()
@@ -712,26 +1856,26 @@ void ScreenSceneTest::secondaryBindingsShareTheSceneSourceCapacity()
 {
     auto input = scene();
     QJsonArray elements;
-    for (int index = 1; index <= 31; ++index) {
+    for (int index = 1; index <= 255; ++index) {
         auto symbol = element(); symbol["id"] = QStringLiteral("symbol-%1").arg(index);
         auto b = binding(); b["pointId"] = QStringLiteral("point-%1").arg(index);
         symbol["binding"] = b; elements.append(symbol);
     }
     auto last = element("scWithdrawableBreaker"); last["id"] = "secondary-only";
-    auto b = binding(); b["pointId"] = "point-32";
+    auto b = binding(); b["pointId"] = "point-256";
     last["statusBindings"] = QJsonObject{{"racking", b}, {"trip", binding()}};
     elements.append(last); input["elements"] = elements;
     QJsonObject decoded;
     QString error;
     QVERIFY2(screens::decodeScreenScene(encode(input), &decoded, &error), qPrintable(error));
-    QCOMPARE(screens::screenPointReferences(decoded).size(), 32);
-    b["pointId"] = "point-33";
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 256);
+    b["pointId"] = "point-257";
     last["statusBindings"] = QJsonObject{{"racking", b}, {"trip", binding()}};
-    // Add primary point-32 so the secondary source crosses the shared limit.
-    auto primary = binding(); primary["pointId"] = "point-32"; last["binding"] = primary;
+    // Add primary point-256 so the secondary source crosses the shared limit.
+    auto primary = binding(); primary["pointId"] = "point-256"; last["binding"] = primary;
     elements[elements.size() - 1] = last; input["elements"] = elements;
     QVERIFY(!screens::decodeScreenScene(encode(input), &decoded, &error));
-    QVERIFY(error.contains("32"));
+    QVERIFY(error.contains("256"));
     const screens::ScreenSceneRecord excess{"project-1", "revision-1", "main", 1, encode(input)};
     QVERIFY(project::ScreenScenePackageCodec::encode(excess, project::PackageCoverage::FullProject).isEmpty());
 }
@@ -1051,7 +2195,15 @@ void ScreenSceneTest::navigationRejectsUnsafeOrAmbiguousGroups()
 
 void ScreenSceneTest::navigationRoundTripsEveryPackageMode()
 {
-    const auto input = navigationScene();
+    auto input = navigationScene();
+    input["drawingLayers"] = drawingLayers();
+    auto members = input["elements"].toArray();
+    for (qsizetype index = 0; index < members.size(); ++index) {
+        auto member = members.at(index).toObject();
+        member["drawingLayerId"] = "primary";
+        members[index] = member;
+    }
+    input["elements"] = members;
     const screens::ScreenSceneRecord source{"project-1", "revision-1", "main", 7, encode(input)};
     project::ReferenceRewriteMap rewrites;
     QVERIFY(rewrites.add(u"project", u"project-1", u"project-copy"));
@@ -1073,9 +2225,11 @@ void ScreenSceneTest::navigationRoundTripsEveryPackageMode()
             // Outer graphic group IDs are scene-local and are preserved by the
             // existing codec; navigation must retain that exact local identity.
             QCOMPARE(actual["navigation"], input["navigation"]);
+            QCOMPARE(actual["drawingLayers"], input["drawingLayers"]);
             const auto elements = actual["elements"].toArray();
             for (qsizetype index = 1; index < elements.size(); ++index) {
                 const auto member = elements[index].toObject();
+                QCOMPARE(member["drawingLayerId"].toString(), QStringLiteral("primary"));
                 QCOMPARE(member["groupId"], actual["navigation"].toObject()["groupId"]);
                 const auto expected = mode == project::ProjectPackageImportMode::Clone
                     ? (index < 3 ? QStringLiteral("main-copy") : QStringLiteral("detail-copy"))
@@ -1371,6 +2525,132 @@ void ScreenSceneTest::componentTemplatesKeepSlotsStaticAndResourceReferencesLoca
     QVERIFY(!screens::decodeScreenScene(encode(input), &decoded));
     input["componentTemplates"] = QJsonArray{};
     QVERIFY(screens::decodeScreenScene(encode(input), &decoded));
+}
+
+void ScreenSceneTest::masterVersionsAndMembersMustResolveWithinEachScene()
+{
+    auto first = componentTemplate();
+    first["master"] = QJsonObject{{"id", "panel"}, {"version", 1}};
+    auto latest = first;
+    latest["id"] = "new-panel";
+    latest["master"] = QJsonObject{{"id", "panel"}, {"version", 1000000}};
+    const QJsonObject ref{{"templateId", first.value("id")}, {"memberId", "drawiconSwitch"}};
+    auto local = scene().value("elements").toArray().first().toObject();
+    local["groupId"] = "feeder";
+    local["componentRef"] = ref;
+    auto note = element("text");
+    note["groupId"] = "feeder";
+    note["id"] = "note";
+    auto second = local;
+    second["id"] = "switch-2";
+    second["groupId"] = "feeder-2";
+    auto input = scene();
+    QJsonObject decoded;
+    const auto accepts = [&](const QJsonArray &templates, const QJsonArray &elements) {
+        input["componentTemplates"] = templates;
+        input["elements"] = elements;
+        return screens::decodeScreenScene(encode(input), &decoded);
+    };
+    // Mixed versions, missing members, different symbol kinds and local notes
+    // are legal. Neither the baseline nor the instance adds new point sources.
+    QVERIFY(accepts({first, latest}, {local, note, second}));
+    QCOMPARE(screens::screenPointReferences(decoded).size(), 1);
+    second["componentRef"] = QJsonObject{{"templateId", "new-panel"}, {"memberId", "indicator"}};
+    QVERIFY(accepts({first, latest}, {local, second}));
+    second["groupId"] = "feeder";
+    QVERIFY(!accepts({first, latest}, {local, second}));
+    second["componentRef"] = ref;
+    QVERIFY(!accepts({first}, {local, second}));
+    second["componentRef"] = QJsonObject{{"templateId", first.value("id")}, {"memberId", "indicator"}};
+    QVERIFY(accepts({first}, {local, second}));
+    QVERIFY(!accepts({}, {local}));
+    QVERIFY(!accepts({componentTemplate()}, {local}));
+    second.remove("groupId");
+    QVERIFY(!accepts({first}, {second}));
+    auto nested = latest;
+    nested["elements"] = QJsonArray{second};
+    QVERIFY(!accepts({first, nested}, {}));
+    for (const auto &invalid : QJsonArray{QJsonValue::Null, 42, QJsonObject{},
+            QJsonObject{{"templateId", "absent"}, {"memberId", "drawiconSwitch"}},
+            QJsonObject{{"templateId", first.value("id")}, {"memberId", "absent"}},
+            QJsonObject{{"templateId", first.value("id")}, {"memberId", "indicator"}, {"extra", true}}}) {
+        auto bad = local;
+        bad["componentRef"] = invalid;
+        QVERIFY(!accepts({first}, {bad}));
+    }
+    for (const auto &invalid : QJsonArray{QJsonValue::Null, QJsonObject{{"id", "a b"}, {"version", 1}},
+            QJsonObject{{"id", "panel"}, {"version", 1}}, // Duplicate revision, different template ID.
+            QJsonObject{{"id", "panel"}, {"version", 2}, {"extra", true}}}) {
+        latest["master"] = invalid;
+        QVERIFY(!accepts({first, latest}, {}));
+    }
+    for (const auto &badVersion : QJsonArray{0, 1.5, -1, 1000001, "2", true}) {
+        latest["master"] = QJsonObject{{"id", "panel"}, {"version", badVersion}};
+        QVERIFY(!accepts({first, latest}, {}));
+    }
+}
+
+void ScreenSceneTest::masterClonePreservesSharedIdentitiesAcrossVersionsAndScreens()
+{
+    auto first = componentTemplate();
+    auto symbols = first["elements"].toArray();
+    for (const auto &symbol : wiredElements()) symbols.append(symbol);
+    first["elements"] = symbols;
+    first["master"] = QJsonObject{{"id", "panel"}, {"version", 1}};
+    auto latest = first;
+    latest["id"] = "new-panel";
+    latest["master"] = QJsonObject{{"id", "panel"}, {"version", 3}};
+    auto input = scene();
+    input["componentTemplates"] = QJsonArray{first, latest};
+    auto local = input["elements"].toArray().first().toObject();
+    local["groupId"] = "feeder";
+    local["componentRef"] = QJsonObject{{"templateId", first.value("id")}, {"memberId", "drawiconSwitch"}};
+    input["elements"] = QJsonArray{local};
+    project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project", u"project-1", u"project-2"));
+    QVERIFY(rewrites.add(u"projectRevision", u"revision-1", u"revision-2"));
+    QVERIFY(rewrites.add(u"screen", u"main", u"main-copy"));
+    QVERIFY(rewrites.add(u"screen", u"detail", u"detail-copy"));
+    QVERIFY(rewrites.add(u"logicalPoint", u"point-1", u"point-copy"));
+    QJsonArray clonedMasters;
+    for (const auto &screen : QStringList{"main", "detail"}) {
+        input["screenId"] = screen;
+        const screens::ScreenSceneRecord source{"project-1", "revision-1", screen, 1, encode(input)};
+        const auto bytes = project::ScreenScenePackageCodec::encode(source);
+        QVERIFY(!bytes.isEmpty());
+        for (const auto mode : {project::ProjectPackageImportMode::BackupRestore,
+                 project::ProjectPackageImportMode::ProjectImport, project::ProjectPackageImportMode::Clone}) {
+            screens::ScreenSceneRecord restored;
+            QString error;
+            QVERIFY2(project::ScreenScenePackageCodec::decode(bytes, mode, rewrites, &restored, &error), qPrintable(error));
+            const auto output = QJsonDocument::fromJson(restored.sceneJson).object();
+            const auto templates = output["componentTemplates"].toArray();
+            const auto instance = output["elements"].toArray().first().toObject();
+            QCOMPARE(instance["groupId"], local.value("groupId"));
+            if (mode != project::ProjectPackageImportMode::Clone) {
+                QCOMPARE(templates, input["componentTemplates"].toArray());
+                QCOMPARE(instance["componentRef"], local.value("componentRef"));
+                continue;
+            }
+            if (clonedMasters.isEmpty()) clonedMasters = templates;
+            QCOMPARE(templates, clonedMasters);
+            const auto oldCopy = templates.first().toObject();
+            const auto newCopy = templates.last().toObject();
+            QVERIFY(oldCopy["id"] != first.value("id"));
+            QVERIFY(oldCopy["id"] != newCopy["id"]);
+            QVERIFY(oldCopy["master"].toObject()["id"] != QStringLiteral("panel"));
+            QCOMPARE(oldCopy["master"].toObject()["id"], newCopy["master"].toObject()["id"]);
+            QCOMPARE(oldCopy["master"].toObject()["version"].toInt(), 1);
+            QCOMPARE(newCopy["master"].toObject()["version"].toInt(), 3);
+            QCOMPARE(oldCopy["elements"].toArray(), newCopy["elements"].toArray());
+            QCOMPARE(oldCopy["resources"].toArray(), newCopy["resources"].toArray());
+            const auto ref = instance["componentRef"].toObject();
+            QCOMPARE(ref["templateId"], oldCopy["id"]);
+            QCOMPARE(ref["memberId"], oldCopy["elements"].toArray().first().toObject().value("id"));
+            QVERIFY(ref["memberId"] != QStringLiteral("drawiconSwitch"));
+            QCOMPARE(instance["binding"].toObject()["pointId"].toString(), QStringLiteral("point-copy"));
+        }
+    }
 }
 
 void ScreenSceneTest::componentTemplatesRejectUnsafeMetadata_data()

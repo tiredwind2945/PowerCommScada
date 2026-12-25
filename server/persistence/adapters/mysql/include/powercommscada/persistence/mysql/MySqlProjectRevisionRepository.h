@@ -33,6 +33,14 @@ public:
     DbResult<project::DraftRevisionPage> listCurrentDrafts(
         QStringView projectId, quint64 beforeRevisionNumber = 0,
         int limit = 50) override;
+    DbResult<void> checkGraphPublication(
+        QStringView projectId, QStringView revisionId, quint64 expectedRevisionRowVersion);
+    DbResult<std::optional<project::ProjectRevision>> graphVersion(
+        QStringView projectId, QStringView revisionId);
+    DbResult<project::GraphVersionPage> graphVersions(
+        QStringView projectId, quint64 beforeRevisionNumber = 0) override;
+    DbResult<project::ProjectRevision> restoreGraphVersion(
+        const project::GraphRestoreRequest &, std::function<bool()> authorize) override;
     DbResult<project::DraftRuntimeModelSource> loadDraftRuntimeModelSource(
         QStringView revisionId) override;
     DbResult<project::DraftRuntimeModelSource> loadDraftRealtimeBundleSource(
@@ -58,6 +66,11 @@ public:
 
 private:
     class Impl;
+    DbResult<project::ProjectRevision> createDraftInternal(
+        const project::ProjectRevision &, quint64, quint64,
+        const project::GraphRestoreRequest *, const std::function<bool()> &);
+    DbResult<project::GraphVersionPage> listVersions(
+        QStringView projectId, quint64 beforeRevisionNumber, int limit, bool includePublished);
     DbResult<project::DraftRuntimeModelSource> loadRuntimeSource(
         QStringView revisionId, bool realtimeOnly, const project::DraftSourcePageRequest *page = nullptr);
     explicit MySqlProjectRevisionRepository(std::unique_ptr<Impl> impl);

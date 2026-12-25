@@ -111,6 +111,31 @@ bool EquipmentDirectoryPackageCodec::decode(QByteArrayView payload, ProjectPacka
         }
         for (auto &station : directory.stations)
             if (!rewrite(rewrites, u"station", &station.stationId, error)) return false;
+        if (directory.primaryWiring) {
+            // nodeId and terminalId are private to the cloned directory and
+            // owner. The corresponding scene references keep these local IDs.
+            for (auto &node : directory.primaryWiring->nodes)
+                if (!rewrite(rewrites, u"station", &node.stationId, error)) return false;
+            for (auto &device : directory.primaryWiring->devices)
+                if (!rewrite(rewrites, u"equipment", &device.equipmentId, error)) return false;
+            // Instance, bay, electrical node and terminal IDs remain local.
+            // The slot map is scoped by the original equipment owner.
+            if (directory.primaryWiring->schemes) {
+                for (auto &scheme : *directory.primaryWiring->schemes) {
+                    if (!rewrite(rewrites, u"station", &scheme.stationId, error)) return false;
+                    for (auto &bay : scheme.bays) {
+                        for (auto &device : bay.devices) {
+                            const auto sourceOwner = device.equipmentId;
+                            if (!rewrite(rewrites, u"equipment", &device.equipmentId, error)) return false;
+                            if (!device.slotRoles) continue;
+                            for (auto &slot : *device.slotRoles)
+                                if (!localRewrite(rewrites, u"equipmentSlot", sourceOwner, &slot.slotId, error))
+                                    return false;
+                        }
+                    }
+                }
+            }
+        }
         for (auto &area : directory.areas) {
             if (!rewrite(rewrites, u"area", &area.areaId, error)
                 || !rewrite(rewrites, u"station", &area.stationId, error)

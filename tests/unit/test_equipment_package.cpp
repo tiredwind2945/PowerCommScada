@@ -164,6 +164,58 @@ class EquipmentPackageTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void primaryWiringKeepsLocalKeysAndRewritesOwners()
+    {
+        auto d = sourceDirectory();
+        d.primaryWiring = equipment::PrimaryWiring{
+            {{"bus", "station-1", "Ⅰ段", "busbar", 110000}, {"end", "station-1", "出线", "junction", 110000}},
+            {{"equipment-1", "breaker", {{"high", 1, "母线侧", "bus"}, {"low", 2, "负荷侧", ""}}},
+             {"equipment-2", "breaker", {{"high", 1, "母线侧", "bus"}, {"low", 2, "负荷侧", ""}}}}};
+        const equipment::SchemeDevice member{"breaker", "equipment-2", {{"high","bus"},{"low","end"}},
+                                              QVector<equipment::SchemeSlot>{{"position","position"}}};
+        d.primaryWiring->schemes.emplace().append({"plan", "station-1", "single", 2, "主接线", {
+            {"local-bay", "feeder", 2, "出线", 0, 0, {{"bus","bus"},{"end","end"}}, {member}}}});
+        auto record = sourceRecord();
+        record.directoryJson = equipment::encodeEquipmentDirectory(d);
+        QVERIFY(!record.directoryJson.isEmpty());
+        record.sha256 = QCryptographicHash::hash(record.directoryJson, QCryptographicHash::Sha256);
+        using Codec = project::EquipmentDirectoryPackageCodec;
+        using Mode = project::ProjectPackageImportMode;
+        QString error;
+        equipment::EquipmentDirectoryRecord result;
+        QVERIFY(Codec::encode(record, project::PackageCoverage::SanitizedTemplate).isEmpty());
+        const auto backup = Codec::encode(record, project::PackageCoverage::FullBackup);
+        QVERIFY2(Codec::decode(backup, Mode::BackupRestore, {}, &result, &error), qPrintable(error));
+        QCOMPARE(result.directoryJson, record.directoryJson);
+        const auto full = Codec::encode(record, project::PackageCoverage::FullProject);
+        QVERIFY2(Codec::decode(full, Mode::Clone, cloneRewrites(), &result, &error), qPrintable(error));
+        equipment::EquipmentDirectory copy;
+        QVERIFY(equipment::decodeEquipmentDirectory(result.directoryJson, &copy));
+        QVERIFY(copy.primaryWiring);
+        QCOMPARE(copy.primaryWiring->nodes.size(), 2);
+        QCOMPARE(copy.primaryWiring->nodes.first().stationId, QStringLiteral("station-copy"));
+        QCOMPARE(copy.primaryWiring->nodes.first().nodeId, QStringLiteral("bus"));
+        QCOMPARE(copy.primaryWiring->devices.size(), 2);
+        QVERIFY(copy.primaryWiring->schemes && copy.primaryWiring->schemes->size() == 1);
+        const auto &scheme = copy.primaryWiring->schemes->first();
+        QCOMPARE(scheme.instanceId, "plan");
+        QCOMPARE(scheme.stationId, "station-copy");
+        QCOMPARE(scheme.bays.first().bayId, "local-bay");
+        const auto &cloned = scheme.bays.first().devices.first();
+        QCOMPARE(cloned.equipmentId, "equipment-copy-2");
+        QCOMPARE(cloned.terminals.last().nodeId, "end");
+        QCOMPARE(cloned.terminals.last().terminalId, "low");
+        QVERIFY(cloned.slotRoles && cloned.slotRoles->size() == 1);
+        QCOMPARE(cloned.slotRoles->first().slotId, "position-copy-2");
+        for (int i = 0; i < 2; ++i) {
+            const auto &device = copy.primaryWiring->devices.at(i);
+            QCOMPARE(device.equipmentId, "equipment-copy-" + QString::number(i + 1));
+            QCOMPARE(device.terminals.first().terminalId, QStringLiteral("high"));
+            QCOMPARE(device.terminals.first().nodeId, QStringLiteral("bus"));
+            QVERIFY(device.terminals.last().nodeId.isEmpty());
+        }
+    }
+
     void runtimeStatisticsClonesStableSlots() {
         auto d=sourceDirectory();
         for(auto &device:d.equipment)device.runtimeStatistics=equipment::RuntimeStatisticsConfig{true,{"position","doublePoint",{"on"},{"off"}},std::nullopt};

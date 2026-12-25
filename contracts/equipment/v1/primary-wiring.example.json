@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "projectId": "single-line-example",
+  "stations": [
+    {"stationId": "station-1", "name": "示例变电站", "code": "S01", "description": ""}
+  ],
+  "areas": [],
+  "equipment": [
+    {
+      "equipmentId": "t1", "stationId": "station-1", "areaId": "", "name": "1 号主变",
+      "category": "transformer", "code": "T1", "description": "", "configurationStatus": "pending",
+      "attributeDefinitions": [], "attributeValues": [], "slots": [], "pointBindings": []
+    },
+    {
+      "equipmentId": "qf1", "stationId": "station-1", "areaId": "", "name": "101 断路器",
+      "category": "breaker", "code": "101", "description": "", "configurationStatus": "pending",
+      "attributeDefinitions": [], "attributeValues": [], "slots": [], "pointBindings": []
+    },
+    {
+      "equipmentId": "m1", "stationId": "station-1", "areaId": "", "name": "1 号电机",
+      "category": "motor", "code": "M1", "description": "", "configurationStatus": "pending",
+      "attributeDefinitions": [], "attributeValues": [], "slots": [], "pointBindings": []
+    }
+  ],
+  "primaryWiring": {
+    "schemaVersion": 1,
+    "nodes": [
+      {"nodeId": "bus-110", "stationId": "station-1", "name": "110 kV 母线", "kind": "busbar", "voltageV": 110000},
+      {"nodeId": "bus-10", "stationId": "station-1", "name": "10 kV 母线", "kind": "busbar", "voltageV": 10000},
+      {"nodeId": "motor-in", "stationId": "station-1", "name": "电机进线", "kind": "junction", "voltageV": 10000}
+    ],
+    "devices": [
+      {"equipmentId": "t1", "kind": "transformer", "terminals": [
+        {"terminalId": "high", "number": 1, "name": "高压侧", "nodeId": "bus-110"},
+        {"terminalId": "low", "number": 2, "name": "低压侧", "nodeId": "bus-10"}
+      ]},
+      {"equipmentId": "qf1", "kind": "breaker", "terminals": [
+        {"terminalId": "in", "number": 1, "name": "母线侧", "nodeId": "bus-10"},
+        {"terminalId": "out", "number": 2, "name": "负荷侧", "nodeId": "motor-in"}
+      ]},
+      {"equipmentId": "m1", "kind": "motor", "terminals": [
+        {"terminalId": "in", "number": 1, "name": "电源侧", "nodeId": "motor-in"}
+      ]}
+    ]
+  }
+}

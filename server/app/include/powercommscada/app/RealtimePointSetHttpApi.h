@@ -58,15 +58,17 @@ public:
                                                    const AuthenticationHttpPolicy &policy);
     QFuture<transport::HttpResponse> latestPoints(const transport::HttpRequest &request);
     // Internal only: references resolved from an authorized published screen.
-    QFuture<transport::HttpResponse> latestScreenPoints(const transport::HttpRequest &request, const RealtimePointSetQuery &query);
+    QFuture<transport::HttpResponse> latestScreenPoints(const transport::HttpRequest &request,
+        const RealtimePointSetQuery &query, bool requiresEquipmentRead);
     static std::optional<RealtimePointSetQuery> parseQuery(
         const transport::HttpRequest &request);
     static bool hasSessionCookie(const transport::HttpRequest &request);
 
 private:
+    enum class ReadContext { PointSet, Screen, EquipmentScreen };
     using GroupRequirements = QHash<QString, QHash<QString, QJsonObject>>;
     QFuture<transport::HttpResponse> readPoints(const transport::HttpRequest &, const RealtimePointSetQuery &,
-                                                bool screen, GroupRequirements requirements = {});
+                                                ReadContext context, GroupRequirements requirements = {});
     ScopeReadAccess m_scopeAccess;
     identity::BoundedAuthenticationWorker &m_worker;
     SnapshotReader m_reader;

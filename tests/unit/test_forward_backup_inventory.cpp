@@ -60,6 +60,33 @@ ForwardingConfigurationRecord forwarding(const ForwardingConfiguration &value)
 class ForwardBackupInventoryTest : public QObject {
     Q_OBJECT
 private slots:
+    void auxiliaryScreensExcludeDynamicRulesAndPanels() {
+        auto value = inventory();
+        value.setup.setupJson = QJsonDocument(emptyEngineeringSetup(u"project-1", u"auxiliary")).toJson(QJsonDocument::Compact);
+        value.auxiliary.emplace();
+        QJsonObject element{{"id", "frame"}, {"kind", "rectangle"}, {"x", 0}, {"y", 0},
+            {"width", 180}, {"height", 90}, {"rotation", 0}, {"layer", 0}, {"templateVersion", 1},
+            {"stroke", "#334455"}, {"fill", "none"}, {"strokeWidth", 1}, {"text", ""}};
+        QString error;
+        const auto accepts = [&] {
+            QJsonObject scene{{"schemaVersion", 1}, {"projectId", "project-1"}, {"screenId", "floor"},
+                {"name", "楼层"}, {"width", 800}, {"height", 480}, {"background", "#ffffff"},
+                {"gridSize", 10}, {"elements", QJsonArray{element}}, {"resources", QJsonArray{}}};
+            value.auxiliary->screens = {{"project-1", "revision-1", "floor", 1,
+                QJsonDocument(scene).toJson(QJsonDocument::Compact)}};
+            return validateForwardBackupInventory(value, &error);
+        };
+        QVERIFY2(accepts(), qPrintable(error));
+        element["panel"] = QJsonObject{{"type", "history"}, {"minutes", 60}};
+        QVERIFY(!accepts());
+        QCOMPARE(error, QStringLiteral("AUXILIARY_BACKUP_SCREEN_INVALID"));
+        element.remove("panel");
+        const QJsonObject condition{{"source", "primary"}, {"op", "gt"}, {"value", "10"}};
+        element["displayRules"] = QJsonArray{QJsonObject{{"match", "all"}, {"conditions", QJsonArray{condition}},
+            {"effect", "hide"}, {"text", ""}, {"color", "#333333"}}};
+        QVERIFY(!accepts());
+        QCOMPARE(error, QStringLiteral("AUXILIARY_BACKUP_SCREEN_INVALID"));
+    }
     void validatesScopeAndBindings() {
         auto value = inventory(); QString error;
         QVERIFY2(validateForwardBackupInventory(value, &error), qPrintable(error));

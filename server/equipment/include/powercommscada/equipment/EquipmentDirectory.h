@@ -21,6 +21,10 @@ inline constexpr qsizetype MaximumEquipmentDirectoryNodes = 2000;
 inline constexpr qsizetype MaximumEquipmentDirectoryRelations = 10000;
 inline constexpr qsizetype MaximumEquipmentAttributes = 128;
 inline constexpr qsizetype MaximumEquipmentSlots = 128;
+inline constexpr qsizetype MaximumPrimaryNodes = 512;
+inline constexpr qsizetype MaximumPrimaryDevices = 512;
+inline constexpr qsizetype MaximumWiringSchemes = 64;
+inline constexpr qsizetype MaximumWiringBays = 256;
 inline constexpr int MaximumEquipmentAreaDepth = 8;
 
 enum class AreaType { General, VoltageLevel, Bay, Building, Floor, Room };
@@ -138,6 +142,88 @@ struct Equipment
     std::optional<RuntimeStatisticsConfig> runtimeStatistics;
 };
 
+/// Electrical node IDs are directory-local and distinct from acquisition node IDs.
+struct PrimaryNode
+{
+    QString nodeId;
+    QString stationId;
+    QString name;
+    QString kind;
+    int voltageV = 0;
+};
+
+/// The stable ID is local to its equipment. An empty nodeId denotes an open end.
+struct PrimaryTerminal
+{
+    QString terminalId;
+    int number = 0;
+    QString name;
+    QString nodeId;
+};
+
+struct PrimaryDevice
+{
+    QString equipmentId;
+    QString kind;
+    QVector<PrimaryTerminal> terminals;
+};
+
+/// A scheme keeps the last generated wiring so a manual reconnection can be
+/// distinguished from a change requested by a new bay version.
+struct SchemeTerminal { QString terminalId; QString nodeId; };
+struct SchemeSlot { QString role; QString slotId; };
+struct SchemeNode { QString role; QString nodeId; };
+
+struct SchemeDevice
+{
+    QString role;
+    QString equipmentId;
+    QVector<SchemeTerminal> terminals;
+    std::optional<QVector<SchemeSlot>> slotRoles;
+};
+
+struct WiringBay
+{
+    QString bayId;
+    QString kind;
+    int version = 0;
+    QString name;
+    int section = 0;
+    int spares = 0;
+    QVector<SchemeNode> nodes;
+    QVector<SchemeDevice> devices;
+};
+
+struct WiringScheme
+{
+    QString instanceId;
+    QString stationId;
+    QString templateId;
+    int version = 0;
+    QString name;
+    QVector<WiringBay> bays;
+};
+
+struct PrimaryWiring
+{
+    QVector<PrimaryNode> nodes;
+    QVector<PrimaryDevice> devices;
+    std::optional<QVector<WiringScheme>> schemes;
+};
+
+/// Only primary pins participate. Instrument transformer secondary pins are excluded.
+inline int primaryTerminalCount(QStringView kind)
+{
+    if (kind == u"earthingSwitch" || kind == u"ground" || kind == u"motor"
+        || kind == u"generator" || kind == u"voltageTransformer") return 1;
+    if (kind == u"threeWindingTransformer") return 3;
+    if (kind == u"breaker" || kind == u"disconnector" || kind == u"loadSwitch"
+        || kind == u"fuse" || kind == u"transformer" || kind == u"currentTransformer"
+        || kind == u"capacitor" || kind == u"reactor" || kind == u"surgeArrester"
+        || kind == u"feederLine") return 2;
+    return 0;
+}
+
 struct EquipmentDirectory
 {
     QString projectId;
@@ -147,6 +233,7 @@ struct EquipmentDirectory
     /// Missing retains legacy category-derived presentation; empty hides module pages.
     std::optional<QStringList> auxiliaryModules;
     std::optional<QJsonObject> projectTemplates;
+    std::optional<PrimaryWiring> primaryWiring;
 };
 
 /// The JSON document excludes revisionId; the enclosing record owns revision/CAS.

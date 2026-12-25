@@ -1,0 +1,4 @@
+#pragma once
+namespace powercommscada::screens {
+inline constexpr char ScreenTerminals[] = R"pcterm(@SCREEN_TERMINALS@)pcterm";
+}

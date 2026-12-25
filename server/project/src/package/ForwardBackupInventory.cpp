@@ -1,5 +1,6 @@
 #include "powercommscada/project/ForwardBackupInventory.h"
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
 
@@ -122,6 +123,12 @@ bool validateForwardBackupInventory(const ForwardBackupInventory &inventory, QSt
                 || !screens::validateScreenSceneRecord(screen) || !screens::decodeScreenScene(screen.sceneJson, &scene)
                 || !screens::validateScreenEquipmentReferences(scene, directory))
                 return fail(error, "AUXILIARY_BACKUP_SCREEN_INVALID");
+            for (const auto &item : scene.value("elements").toArray()) {
+                const auto element = item.toObject();
+                if (element.contains("panel") || element.contains("displayRules") || element.contains("electrical")
+                    || element.contains("modelRef") || element.contains("primaryRef"))
+                    return fail(error, "AUXILIARY_BACKUP_SCREEN_INVALID");
+            }
             for (const auto &binding : screens::screenPointReferences(scene))
                 if (!points.contains(binding.pointId)) return fail(error, "AUXILIARY_BACKUP_SCREEN_POINT_MISSING");
             screenIds.insert(screen.screenId);

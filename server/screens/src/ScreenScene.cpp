@@ -1,4 +1,7 @@
 #include "powercommscada/screens/ScreenScene.h"
+#include "powercommscada/equipment/EquipmentDirectory.h"
+#include "ScreenTerminals.h"
+#include "powercommscada/screens/ScreenComposition.h"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -6,6 +9,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
+#include <QtMath>
 
 #include <cmath>
 
@@ -45,6 +49,84 @@ bool text(const QJsonValue &value, qsizetype maximum, bool nonempty = false)
 bool id(const QJsonValue &value)
 {
     return value.isString() && isScreenIdentifier(value.toString());
+}
+
+bool modelReferenceValid(const QJsonObject &element)
+{
+    const auto model = element.value("modelRef").toObject();
+    static const QRegularExpression baseline(QStringLiteral("^[0-9a-f]{16}\\z"));
+    if (!id(element.value("equipmentId")) || element.contains("componentRef")
+        || !fields(model, {QStringLiteral("schemaVersion"), QStringLiteral("role"), QStringLiteral("baseline")},
+                   {QStringLiteral("slotId")})
+        || !number(model.value("schemaVersion"), 1, 1, true)
+        || !baseline.match(model.value("baseline").toString()).hasMatch())
+        return false;
+    const auto role = model.value("role").toString();
+    const auto kind = element.value("kind").toString();
+    if (role == u"slotLabel" || role == u"slotValue")
+        return id(model.value("slotId")) && (role == u"slotLabel" ? kind == u"text" : kind == u"value");
+    return !model.contains("slotId") && (role == u"symbol"
+        || (role == u"frame" && kind == u"rectangle")
+        || ((role == u"title" || role == u"subtitle") && kind == u"text"));
+}
+
+// Validate the local graph without consulting a mutable directory. This keeps
+// previous drafts readable while the primary model awaits reconciliation.
+bool primaryReferencesValid(const QHash<QString, QJsonObject> &elements, QString *error)
+{
+    QSet<QString> members;
+    QSet<std::pair<QString, int>> pins;
+    const auto primaryId = [](const QJsonValue &value) {
+        return id(value) && !value.toString().endsWith(u'\n') && value.toStringView() == value.toString();
+    };
+    for (const auto &element : elements) {
+        if (!element.contains("primaryRef")) continue;
+        const auto ref = element.value("primaryRef").toObject();
+        const auto role = ref.value("role").toString();
+        const auto kind = element.value("kind").toString();
+        const bool lead = role == u"lead";
+        const bool node = role == u"node" || role == u"nodeLabel";
+        const bool label = role == u"nodeLabel" || role == u"deviceLabel";
+        if (!fields(ref, {"schemaVersion", "role"}, {"nodeId", "terminalId", "baseText"})
+            || !number(ref.value("schemaVersion"), 1, 1, true)
+            || (!lead && !label && role != u"node" && role != u"device")
+            || element.contains("modelRef") || element.contains("componentRef") || element.contains("panel")
+            || element.contains("equipmentId") == node
+            || (!node && !primaryId(element.value("equipmentId")))
+            || ref.contains("nodeId") != (node || lead)
+            || ((node || lead) && !primaryId(ref.value("nodeId")))
+            || ref.contains("terminalId") != lead || (lead && !primaryId(ref.value("terminalId")))
+            || ref.contains("baseText") != label
+            || (label && (kind != u"text" || !text(ref.value("baseText"), 128, true)))
+            || (role == u"device" && equipment::primaryTerminalCount(kind) == 0)
+            || (role == u"node" && ((kind != u"busbar" && kind != u"junction") || !element.contains("electrical")))
+            || (lead && kind != u"wire"))
+            return fail(u"一次接线标记的角色、标识或图元类型无效", error);
+
+        const auto owner = element.value("equipmentId").toString();
+        const auto nodeId = ref.value("nodeId").toString();
+        // The identifier alphabet excludes '/'.
+        const auto key = role + u'/' + (node ? nodeId : owner) + u'/' + ref.value("terminalId").toString();
+        if (members.contains(key)) return fail(u"一次接线设备、节点、标签或端子引线重复", error);
+        members.insert(key);
+        if (!lead) continue;
+
+        const auto start = element.value("startAnchor").toObject();
+        const auto end = element.value("endAnchor").toObject();
+        const auto device = elements.value(start.value("elementId").toString());
+        const auto target = elements.value(end.value("elementId").toString());
+        const auto targetRef = target.value("primaryRef").toObject();
+        const auto terminal = start.value("terminal").toInt();
+        const auto pin = std::make_pair(owner, terminal);
+        if (device.value("primaryRef").toObject().value("role") != "device"
+            || device.value("equipmentId") != owner || terminal < 1
+            || terminal > equipment::primaryTerminalCount(device.value("kind").toString())
+            || targetRef.value("role") != "node" || targetRef.value("nodeId") != nodeId
+            || pins.contains(pin))
+            return fail(u"一次引线须从设备的唯一一次端子接到标记对应的连接节点", error);
+        pins.insert(pin);
+    }
+    return true;
 }
 
 bool color(const QJsonValue &value, bool allowNone = false)
@@ -128,12 +210,17 @@ bool bindingValid(const QJsonObject &binding)
     return true;
 }
 
-bool statusBindingsValid(const QJsonObject &bindings)
+const QSet<QString> &statusRoles()
 {
     static const QSet<QString> keys{QStringLiteral("racking"), QStringLiteral("earthing"),
         QStringLiteral("trip"), QStringLiteral("storedEnergy"), QStringLiteral("local"),
         QStringLiteral("blocked"), QStringLiteral("maintenance"), QStringLiteral("alarm")};
-    if (bindings.size() > 8 || !fields(bindings, {}, keys)) return false;
+    return keys;
+}
+
+bool statusBindingsValid(const QJsonObject &bindings)
+{
+    if (bindings.size() > 8 || !fields(bindings, {}, statusRoles())) return false;
     for (auto it = bindings.begin(); it != bindings.end(); ++it) {
         if (!it.value().isObject()) return false;
         const auto binding = it.value().toObject();
@@ -164,6 +251,89 @@ bool fillGradientValid(const QJsonValue &value)
         && color(gradient.value("from")) && color(gradient.value("to"));
 }
 
+bool displayRulesValid(const QJsonArray &rules, const QHash<QString, QJsonObject> &byId)
+{
+    static const QSet<QString> operators{"eq", "ne", "lt", "lte", "gt", "gte"};
+    static const QSet<QString> effects{"highlight", "hide", "show", "label"};
+    if (rules.isEmpty() || rules.size() > 8) return false;
+    for (const auto &value : rules) {
+        const auto rule = value.toObject();
+        const auto conditions = rule.value("conditions").toArray();
+        const auto effect = rule.value("effect").toString();
+        if (!fields(rule, {"match", "conditions", "effect", "color", "text"})
+            || (rule.value("match") != "all" && rule.value("match") != "any")
+            || !effects.contains(effect) || !color(rule.value("color")) || rule.value("color").toString().size() != 7
+            || !text(rule.value("text"), 64, effect == "label")
+            || conditions.isEmpty() || conditions.size() > 8) return false;
+        for (const auto &part : conditions) {
+            const auto condition = part.toObject();
+            const auto source = condition.value("source").toString();
+            if (!fields(condition, {"source", "op", "value"}, {"elementId"})
+                || (condition.contains("elementId") && !byId.contains(condition.value("elementId").toString()))
+                || (source != "primary" && !statusRoles().contains(source))
+                || !operators.contains(condition.value("op").toString())
+                || !text(condition.value("value"), 64) || condition.value("value").toString().isEmpty())
+                return false;
+        }
+    }
+    return true;
+}
+
+QJsonArray terminalCoordinates(const QString &kind, int terminal)
+{
+    static const auto catalog = QJsonDocument::fromJson(ScreenTerminals)
+        .object().value("terminals").toObject();
+    return catalog.value(kind).toObject().value(QString::number(terminal)).toArray();
+}
+
+bool electricalValid(const QJsonObject &element)
+{
+    if (element.contains("panel") || element.contains("componentRef") || element.contains("bindingSlot"))
+        return false;
+    const auto configuration = element.value("electrical").toObject();
+    const auto terminal = configuration.value("terminal");
+    const auto kind = element.value("kind").toString();
+    if (!number(configuration.value("voltageV"), 1, 2000000, true) || !number(terminal, 0, 2, true))
+        return false;
+    if (kind == "busbar" ? terminal.toInt() != 0 : terminalCoordinates(kind, terminal.toInt()).size() != 2)
+        return false;
+    const auto role = configuration.value("role").toString();
+    if (role == "source") {
+        static const QSet<QString> sources{"busbar", "junction", "generator", "acSource", "dcSource", "battery"};
+        return fields(configuration, {"role", "terminal", "voltageV", "threshold"})
+            && sources.contains(kind) && !element.contains("linkScreenId")
+            && number(configuration.value("threshold"), 0, 1e12)
+            && (!element.contains("binding") || element.value("binding").toObject().value("property") == "value");
+    }
+    if (kind != "busbar" && kind != "junction" && kind != "terminal") return false;
+    if (role == "node")
+        return fields(configuration, {"role", "terminal", "voltageV"}) && !element.contains("linkScreenId");
+    return role == "port" && fields(configuration, {"role", "terminal", "voltageV", "peerId"})
+        && element.contains("linkScreenId") && id(configuration.value("peerId"));
+}
+
+bool panelValid(const QJsonObject &element)
+{
+    if (element.value("kind") != "rectangle" || element.value("rotation") != 0
+        || element.contains("displayRules") || element.contains("componentRef")
+        || element.contains("bindingSlot") || element.contains("statusBindings")
+        || element.contains("equipmentId") || element.contains("fillGradient")) return false;
+    const auto panel = element.value("panel").toObject();
+    const auto type = panel.value("type").toString();
+    if (type == "history") {
+        static const QSet<int> windows{15, 60, 360, 1440};
+        return fields(panel, {"type", "minutes"}) && windows.contains(panel.value("minutes").toInt())
+            && !element.contains("linkScreenId")
+            && (!element.contains("binding") || element.value("binding").toObject().value("property") == "value");
+    }
+    if (element.contains("binding")) return false;
+    if (type == "embed") return fields(panel, {"type"}) && element.contains("linkScreenId");
+    static const QSet<QString> severities{"all", "information", "warning", "major", "critical", "unclassified"};
+    return type == "alarms" && fields(panel, {"type", "severity", "unconfirmed", "rows"})
+        && severities.contains(panel.value("severity").toString()) && panel.value("unconfirmed").isBool()
+        && number(panel.value("rows"), 1, 12, true) && !element.contains("linkScreenId");
+}
+
 bool navigationValid(const QJsonValue &value, const QJsonArray &elements, QString *error)
 {
     if (!value.isObject()) return fail(u"画面导航必须为对象", error);
@@ -183,7 +353,9 @@ bool navigationValid(const QJsonValue &value, const QJsonArray &elements, QStrin
         const auto kind = element.value("kind").toString();
         if ((kind != QStringLiteral("rectangle") && kind != QStringLiteral("text"))
             || !id(element.value("linkScreenId")) || element.contains("binding")
-            || element.contains("statusBindings") || element.contains("bindingSlot"))
+            || element.contains("statusBindings") || element.contains("bindingSlot")
+            || element.contains("panel") || element.contains("displayRules") || element.contains("electrical")
+            || element.contains("primaryRef"))
             return fail(u"画面导航组只允许带画面跳转且无点位或插槽绑定的矩形与文字", error);
         const auto target = element.value("linkScreenId").toString();
         targets.insert(target);
@@ -276,8 +448,72 @@ bool resourcesValid(const QJsonArray &resources, QSet<QString> *resourceIds,
     return true;
 }
 
+bool drawingLayersValid(const QJsonValue &value, QSet<QString> *layerIds, QString *error)
+{
+    if (value.isUndefined()) return true;
+    const auto layers = value.toArray();
+    if (layers.isEmpty() || layers.size() > 64)
+        return fail(u"绘图图层必须为包含 1 至 64 项的数组", error);
+    QSet<QString> names;
+    for (const auto &entry : layers) {
+        const auto layer = entry.toObject();
+        const auto layerId = layer.value("id").toString();
+        const auto name = layer.value("name").toString();
+        if (!fields(layer, {QStringLiteral("id"), QStringLiteral("name"),
+                QStringLiteral("locked"), QStringLiteral("hidden")})
+            || !layer.value("locked").isBool() || !layer.value("hidden").isBool()
+            || !isScreenIdentifier(layerId) || layerId.endsWith(u'\n') || layer.value("id").toStringView() != layerId
+            || (layerIds->isEmpty() && layerId != QStringLiteral("base")))
+            return fail(u"绘图图层字段或标识无效，首层标识必须为 base", error);
+        // Qt can strip a leading UTF-8 BOM when converting a JSON string to QString.
+        // Compare the original view too, so literal and escaped U+FEFF behave identically.
+        if (name.isEmpty() || name.size() > 48 || name.trimmed() != name
+            || layer.value("name").toStringView() != name
+            || name.startsWith(u'\uFEFF') || name.endsWith(u'\uFEFF'))
+            return fail(u"图层名称长度必须为 1 至 48，首尾不能有空白", error);
+        for (const auto ch : name)
+            if (ch.category() == QChar::Other_Control)
+                return fail(u"图层名称不能含控制字符", error);
+        if (layerIds->contains(layerId) || names.contains(name))
+            return fail(u"图层标识和名称分别必须唯一", error);
+        layerIds->insert(layerId);
+        names.insert(name);
+    }
+    return true;
+}
+
+bool wireAnchorValid(const QJsonObject &anchor, const QHash<QString, QJsonObject> &byId,
+                     double x, double y)
+{
+    if (anchor.size() != 2 || !id(anchor.value("elementId"))) return false;
+    const auto target = byId.value(anchor.value("elementId").toString());
+    if (target.isEmpty()) return false;
+    const auto kind = target.value("kind").toString();
+    double u, v;
+    if (kind == QStringLiteral("busbar")) {
+        if (!number(anchor.value("busRatio"), 0, 1)) return false;
+        u = anchor.value("busRatio").toDouble();
+        v = 0.5;
+    } else {
+        const auto terminal = anchor.value("terminal");
+        if (!number(terminal, 0, 4, true)) return false;
+        const auto point = terminalCoordinates(kind, terminal.toInt());
+        if (point.size() != 2) return false;
+        u = point.at(0).toDouble();
+        v = point.at(1).toDouble();
+    }
+
+    // Scene coordinates use the same clockwise, centre-based rotation as SVG.
+    const double w = target.value("width").toDouble(), h = target.value("height").toDouble();
+    const double angle = qDegreesToRadians(target.value("rotation").toDouble());
+    const double dx = (u - 0.5) * w, dy = (v - 0.5) * h;
+    const double expectedX = target.value("x").toDouble() + w / 2 + dx * std::cos(angle) - dy * std::sin(angle);
+    const double expectedY = target.value("y").toDouble() + h / 2 + dx * std::sin(angle) + dy * std::cos(angle);
+    return std::abs(x - expectedX) <= 1e-5 && std::abs(y - expectedY) <= 1e-5;
+}
+
 bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
-                   qsizetype maximumElements, bool component, QString *error)
+                   const QSet<QString> &layerIds, qsizetype maximumElements, bool component, QString *error)
 {
     if (elements.size() > maximumElements || (component && elements.isEmpty()))
         return fail(u"画面或组件图元数量超过限制，组件至少包含一个图元", error);
@@ -290,7 +526,7 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
         QStringLiteral("threeWindingTransformer"), QStringLiteral("capacitor"),
         QStringLiteral("reactor"), QStringLiteral("surgeArrester"), QStringLiteral("battery"),
         QStringLiteral("acSource"), QStringLiteral("dcSource"), QStringLiteral("relay"),
-        QStringLiteral("terminal"),
+        QStringLiteral("terminal"), QStringLiteral("junction"),
         QStringLiteral("drawiconSwitch"), QStringLiteral("drawiconDisconnector"),
         QStringLiteral("drawiconEarthSwitch"), QStringLiteral("drawiconTruckSwitch"),
         QStringLiteral("drawiconBusTieSwitch"), QStringLiteral("drawiconYY"),
@@ -353,26 +589,40 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
         QStringLiteral("scFan"), QStringLiteral("scValve"), QStringLiteral("scDamper"),
         QStringLiteral("scAirFilter"), QStringLiteral("scDehumidifier"), QStringLiteral("scHeater"),
         QStringLiteral("scHeatExchanger")};
-    QSet<QString> elementIds;
+    QHash<QString, QJsonObject> byId;
+    QVector<QJsonObject> anchoredWires;
     QHash<QString, QJsonObject> slotMetadata;
     for (const auto &value : elements) {
         if (!value.isObject()) return fail(u"图元必须为对象", error);
         const auto element = value.toObject();
         const auto elementId = element.value("id").toString();
         const auto kind = element.value("kind").toString();
+        if (element.contains("drawingLayerId")) {
+            const auto layerId = element.value("drawingLayerId").toString();
+            if (component || layerId == QStringLiteral("base") || !layerIds.contains(layerId)
+                || element.value("drawingLayerId").toStringView() != layerId)
+                return fail(u"仅顶层图元可指定已存在的非默认绘图图层", error);
+        }
         if (component && (element.contains("binding") || element.contains("statusBindings")
                 || element.contains("linkScreenId") || element.contains("equipmentId")))
             return fail(u"组件模板不得包含实际点位绑定或画面跳转", error);
+        if (component && (element.contains("displayRules") || element.contains("panel") || element.contains("electrical")
+                          || element.contains("primaryRef")))
+            return fail(u"组件模板不能保存动态条件、监视面板或电气拓扑配置", error);
+        if (component && element.contains("componentRef"))
+            return fail(u"组件模板内部不得引用其他组件实例", error);
         if (!fields(element, {QStringLiteral("id"), QStringLiteral("kind"), QStringLiteral("x"),
                 QStringLiteral("y"), QStringLiteral("width"), QStringLiteral("height"),
                 QStringLiteral("rotation"), QStringLiteral("layer"), QStringLiteral("templateVersion"),
                 QStringLiteral("stroke"), QStringLiteral("fill"), QStringLiteral("strokeWidth"),
                 QStringLiteral("text")}, {QStringLiteral("groupId"), QStringLiteral("linkScreenId"),
                 QStringLiteral("binding"), QStringLiteral("statusBindings"), QStringLiteral("points"), QStringLiteral("resourceId"),
-                QStringLiteral("bindingSlot"), QStringLiteral("range"),
+                QStringLiteral("startAnchor"), QStringLiteral("endAnchor"), QStringLiteral("drawingLayerId"),
+                QStringLiteral("bindingSlot"), QStringLiteral("range"), QStringLiteral("componentRef"), QStringLiteral("modelRef"),
+                QStringLiteral("displayRules"), QStringLiteral("panel"), QStringLiteral("electrical"), QStringLiteral("primaryRef"),
                 QStringLiteral("flow"), QStringLiteral("zones"), QStringLiteral("arc"),
                 QStringLiteral("cornerRadius"), QStringLiteral("fillGradient"), QStringLiteral("equipmentId"), QStringLiteral("placementStatus")})
-            || !id(element.value("id")) || elementIds.contains(elementId)
+            || !id(element.value("id")) || byId.contains(elementId)
             || !element.value("kind").isString() || !kinds.contains(kind)
             || !number(element.value("x"), -100000, 100000)
             || !number(element.value("y"), -100000, 100000)
@@ -396,6 +646,12 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
             || (element.contains("statusBindings") && (!element.value("statusBindings").isObject()
                 || !statusBindingsValid(element.value("statusBindings").toObject()))))
             return fail(u"图元字段、模板版本、样式或点位绑定无效", error);
+        if (element.contains("modelRef") && !modelReferenceValid(element))
+            return fail(u"图模关联的设备、角色、点位槽或版本基线无效", error);
+        if (element.contains("electrical") && !electricalValid(element))
+            return fail(u"图元的电气角色、端子、电压、绑定或跨图接线参数无效", error);
+        if (element.contains("panel") && !panelValid(element))
+            return fail(u"历史趋势、告警列表或嵌入子画面参数无效", error);
         if (element.contains("fillGradient")
             && ((kind != QStringLiteral("rectangle") && kind != QStringLiteral("roundRectangle")
                     && kind != QStringLiteral("polygon") && kind != QStringLiteral("ellipse"))
@@ -451,7 +707,58 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
                 return fail(u"同一组件内相同插槽键的元数据必须一致", error);
             slotMetadata.insert(key, slot);
         }
-        elementIds.insert(elementId);
+        if (element.contains("startAnchor") || element.contains("endAnchor")) {
+            if (kind != QStringLiteral("wire") || element.value("rotation").toDouble() != 0)
+                return fail(u"只有旋转角为 0 的连线允许关联端子或母线", error);
+            if (element.value("startAnchor") == element.value("endAnchor"))
+                return fail(u"连线起点与终点不能关联同一个接点", error);
+            anchoredWires.append(element);
+        }
+        byId.insert(elementId, element);
+    }
+    // Resolve forward references only after indexing the complete local scope.
+    if (!primaryReferencesValid(byId, error)) return false;
+    for (const auto &element : byId)
+        if (element.contains("displayRules") && !displayRulesValid(element.value("displayRules").toArray(), byId))
+            return fail(u"动态显示条件、显示效果或引用的图元无效", error);
+    for (const auto &wire : anchoredWires) {
+        const auto points = wire.value("points").toArray();
+        for (const auto &key : {QStringLiteral("startAnchor"), QStringLiteral("endAnchor")}) {
+            if (!wire.contains(key)) continue;
+            const auto point = (key == QStringLiteral("startAnchor") ? points.first() : points.last()).toObject();
+            if (!wireAnchorValid(wire.value(key).toObject(), byId,
+                                 wire.value("x").toDouble() + point.value("x").toDouble(),
+                                 wire.value("y").toDouble() + point.value("y").toDouble()))
+                return fail(u"连线端点引用无效或坐标与关联接点不一致", error);
+        }
+    }
+    return true;
+}
+
+// Resolve the snapshot locally. A group may have extra or missing members due
+// to local edits, but the same member cannot identify two different elements.
+bool componentReferencesValid(const QJsonArray &elements,
+                              const QHash<QString, QSet<QString>> &members, QString *error)
+{
+    QHash<QString, QString> snapshots;
+    QSet<std::pair<QString, QString>> seen;
+    for (const auto &entry : elements) {
+        const auto element = entry.toObject();
+        if (!element.contains("componentRef")) continue;
+        const auto ref = element.value("componentRef").toObject();
+        const auto group = element.value("groupId").toString();
+        const auto snapshot = ref.value("templateId").toString();
+        const auto member = ref.value("memberId").toString();
+        if (group.isEmpty() || !fields(ref, {QStringLiteral("templateId"), QStringLiteral("memberId")})
+            || !id(ref.value("templateId")) || !id(ref.value("memberId"))
+            || !members.value(snapshot).contains(member))
+            return fail(u"组件实例缺少分组或引用了无效的母版版本或成员", error);
+        if (snapshots.contains(group) && snapshots.value(group) != snapshot)
+            return fail(u"同一组件实例只能引用一个母版版本", error);
+        if (seen.contains({group, member}))
+            return fail(u"同一组件实例重复引用母版成员", error);
+        snapshots.insert(group, snapshot);
+        seen.insert({group, member});
     }
     return true;
 }
@@ -477,7 +784,8 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
             QStringLiteral("screenId"), QStringLiteral("name"), QStringLiteral("width"),
             QStringLiteral("height"), QStringLiteral("background"),
             QStringLiteral("gridSize"), QStringLiteral("elements"),
-            QStringLiteral("resources")}, {QStringLiteral("componentTemplates"), QStringLiteral("navigation"), QStringLiteral("cadBackground"), QStringLiteral("collector")})
+            QStringLiteral("resources")}, {QStringLiteral("componentTemplates"), QStringLiteral("navigation"),
+            QStringLiteral("cadBackground"), QStringLiteral("collector"), QStringLiteral("drawingLayers")})
         || !number(object.value("schemaVersion"), 1, 1, true)
         || !id(object.value("projectId")) || !id(object.value("screenId"))
         || !text(object.value("name"), 128, true)
@@ -489,13 +797,15 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
         return fail(u"画面字段、版本或画布参数无效", error);
     if (object.contains("cadBackground") && !validateCadBackground(object.value("cadBackground"), error)) return false;
     qsizetype resourceBytes = 0;
-    QSet<QString> resourceIds;
-    if (!resourcesValid(object.value("resources").toArray(), &resourceIds, &resourceBytes, error)
-        || !elementsValid(object.value("elements").toArray(), resourceIds, MaximumScreenElements, false, error))
+    QSet<QString> resourceIds, layerIds;
+    if (!drawingLayersValid(object.value("drawingLayers"), &layerIds, error)
+        || !resourcesValid(object.value("resources").toArray(), &resourceIds, &resourceBytes, error)
+        || !elementsValid(object.value("elements").toArray(), resourceIds, layerIds, MaximumScreenElements, false, error))
         return false;
     if (object.contains("navigation")
         && !navigationValid(object.value("navigation"), object.value("elements").toArray(), error))
         return false;
+    QHash<QString, QSet<QString>> masterMembers;
     if (object.contains("componentTemplates")) {
         if (!object.value("componentTemplates").isArray())
             return fail(u"组件模板必须为数组", error);
@@ -503,6 +813,7 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
         if (templates.size() > MaximumScreenComponentTemplates)
             return fail(u"画面组件模板超过 32 个上限", error);
         QSet<QString> templateIds;
+        QSet<std::pair<QString, int>> masterVersions;
         qsizetype templateElements = 0;
         for (const auto &value : templates) {
             if (!value.isObject()) return fail(u"组件模板必须为对象", error);
@@ -510,7 +821,7 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
             const auto componentId = component.value("id").toString();
             if (!fields(component, {QStringLiteral("schemaVersion"), QStringLiteral("id"),
                     QStringLiteral("name"), QStringLiteral("width"), QStringLiteral("height"),
-                    QStringLiteral("elements"), QStringLiteral("resources")})
+                    QStringLiteral("elements"), QStringLiteral("resources")}, {QStringLiteral("master")})
                 || !number(component.value("schemaVersion"), 1, 1, true)
                 || !id(component.value("id")) || templateIds.contains(componentId)
                 || !text(component.value("name"), 128, true)
@@ -524,14 +835,44 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
                 return fail(u"所有组件模板的图元合计超过 2000 个上限", error);
             QSet<QString> componentResourceIds;
             if (!resourcesValid(component.value("resources").toArray(), &componentResourceIds, &resourceBytes, error)
-                || !elementsValid(elements, componentResourceIds, MaximumScreenComponentElements, true, error))
+                || !elementsValid(elements, componentResourceIds, {}, MaximumScreenComponentElements, true, error))
                 return false;
+            if (component.contains("master")) {
+                const auto master = component.value("master").toObject();
+                if (!fields(master, {QStringLiteral("id"), QStringLiteral("version")})
+                    || !id(master.value("id")) || !number(master.value("version"), 1, 1000000, true))
+                    return fail(u"组件母版标识或版本无效", error);
+                const auto key = std::make_pair(master.value("id").toString(), master.value("version").toInt());
+                if (masterVersions.contains(key))
+                    return fail(u"同一画面中的组件母版版本重复", error);
+                masterVersions.insert(key);
+                auto &members = masterMembers[componentId];
+                for (const auto &item : elements)
+                    members.insert(item.toObject().value("id").toString());
+            }
             templateIds.insert(componentId);
         }
     }
+    if (!componentReferencesValid(object.value("elements").toArray(), masterMembers, error)) return false;
     if (!validateCollectorScene(object, error)) return false;
-    if (screenPointReferences(object).size() > (object.contains("collector") ? 1280 : 32))
-        return fail(u"画面主状态与附加状态绑定的不同来源合计超过 32 个上限", error);
+    const auto layout = screenComposition(object);
+    if (layout.collector) {
+        for (const auto &item : object.value("elements").toArray()) {
+            const auto element = item.toObject();
+            if (element.contains("displayRules") || element.contains("panel") || element.contains("electrical")
+                || element.contains("modelRef") || element.contains("primaryRef"))
+                return fail(u"集电专图不能使用通用动态条件、监视面板、电气拓扑配置或模型成图标记", error);
+        }
+    }
+    if (layout.children.contains(object.value("screenId").toString())) return fail(u"画面不能嵌入自身", error);
+    if (layout.ports.size() > 16) return fail(u"单图最多 16 个跨图接线端口", error);
+    for (const auto &port : layout.ports)
+        if (port.peerScreenId == object.value("screenId").toString()) return fail(u"跨图接线不能指向本画面", error);
+    if (layout.children.size() > 4 || layout.histories > 4 || layout.alarms > 2)
+        return fail(u"单图最多 4 个嵌入子画面、4 个历史趋势和 2 个告警列表", error);
+    const auto pointLimit = layout.collector ? 1280 : MaximumOrdinaryScreenPoints;
+    if (layout.pointCount > pointLimit)
+        return fail(QStringLiteral("画面主状态与附加状态绑定的不同来源合计超过 %1 个上限").arg(pointLimit), error);
     *scene = object;
     if (error) error->clear();
     return true;
@@ -569,6 +910,88 @@ QVector<ScreenPointReference> screenPointReferences(const QJsonObject &scene)
         for (auto it = statuses.begin(); it != statuses.end(); ++it) append(it.value().toObject());
     }
     return references;
+}
+
+ScreenComposition screenComposition(const QJsonObject &scene)
+{
+    ScreenComposition result;
+    result.collector = scene.contains("collector");
+    result.pointCount = screenPointReferences(scene).size();
+    for (const auto &item : scene.value("elements").toArray()) {
+        const auto element = item.toObject();
+        const auto type = element.value("panel").toObject().value("type");
+        result.hasModelReferences |= element.contains("modelRef") || element.contains("primaryRef");
+        if (type == "embed") result.children.append(element.value("linkScreenId").toString());
+        if (type == "history") ++result.histories;
+        if (type == "alarms") ++result.alarms;
+        const auto configuration = element.value("electrical").toObject();
+        if (configuration.value("role") == "port") {
+            result.ports.insert(element.value("id").toString(),
+                {element.value("linkScreenId").toString(), configuration.value("peerId").toString(),
+                 configuration.value("voltageV").toInt()});
+        } else if (configuration.value("role") == "source" && element.contains("binding")) {
+            result.sourcePointIds.insert(element.value("binding").toObject().value("pointId").toString());
+        }
+    }
+    return result;
+}
+
+bool validateScreenEmbeddings(const ScreenCompositionGraph &graph, QString *error)
+{
+    // Every drawing may be opened as a root, including an existing parent whose
+    // child is being changed. Ordinary navigation links never enter this graph.
+    for (auto root = graph.cbegin(); root != graph.cend(); ++root) {
+        if (root->children.isEmpty() && root->ports.isEmpty()) continue;
+        QSet<QString> subscribed, path;
+        qsizetype panels = 0, points = 0, histories = 0, alarms = 0;
+        const auto visit = [&](auto &&self, const QString &id) -> bool {
+            if (path.contains(id)) return fail(u"嵌入子画面存在循环引用", error);
+            if (path.size() >= 3) return fail(u"嵌入深度含主画面最多 3 层", error);
+            if (!path.isEmpty() && ++panels > 8) return fail(u"展开的子画面超过 8 个", error);
+            const auto node = graph.constFind(id);
+            if (node == graph.cend() || node->collector)
+                return fail(u"嵌入目标不存在或为集电专图", error);
+            if (!subscribed.contains(id)) {
+                subscribed.insert(id);
+                points += node->pointCount;
+                histories += node->histories;
+                alarms += node->alarms;
+                if (points > MaximumOrdinaryScreenPoints) return fail(u"主画面与子画面合计超过 256 个订阅点", error);
+                if (histories > 4 || alarms > 2) return fail(u"主画面与子画面合计最多 4 个历史趋势和 2 个告警列表", error);
+            }
+            path.insert(id);
+            for (const auto &child : node->children)
+                if (!self(self, child)) return false;
+            path.remove(id);
+            return true;
+        };
+        if (!visit(visit, root.key())) return false;
+        // Electrical networks may form rings. Only add subscriptions for
+        // remote peers, never render their own nested panels implicitly.
+        auto pending = subscribed.values();
+        while (!pending.isEmpty()) {
+            const auto id = pending.takeLast();
+            const auto node = graph.constFind(id);
+            for (auto it = node->ports.cbegin(); it != node->ports.cend(); ++it) {
+                const auto peer = graph.constFind(it->peerScreenId);
+                if (peer == graph.cend() || peer->collector || it->peerScreenId == id)
+                    return fail(u"跨图接线需要同一修订中的其他普通画面", error);
+                const auto back = peer->ports.constFind(it->peerId);
+                if (back == peer->ports.cend() || back->peerScreenId != id || back->peerId != it.key())
+                    return fail(u"跨图接线两端必须相互指向，请同时保存两端", error);
+                if (back->voltageV != it->voltageV)
+                    return fail(u"跨图接线两端额定电压不一致", error);
+                if (subscribed.contains(it->peerScreenId)) continue;
+                subscribed.insert(it->peerScreenId);
+                points += peer->pointCount;
+                if (subscribed.size() > 9 || points > MaximumOrdinaryScreenPoints)
+                    return fail(u"嵌入及跨图接线合计最多 9 张画面、256 个订阅点", error);
+                pending.append(it->peerScreenId);
+            }
+        }
+    }
+    if (error) error->clear();
+    return true;
 }
 
 bool screenPointUsage(const QVector<ScreenSceneRecord> &records,

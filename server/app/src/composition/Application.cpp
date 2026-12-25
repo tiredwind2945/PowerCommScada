@@ -1540,6 +1540,9 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->saveDraft(request); });
         for(const auto &method:{QStringLiteral("GET"),QStringLiteral("POST")})
             m_transport->addAsyncRoute(method,QStringLiteral("/api/v1/screens/batch"),[this](const transport::HttpRequest &request){return m_screenHttpApi->batch(request);});
+        for (const auto &method : {QStringLiteral("GET"), QStringLiteral("POST")})
+            m_transport->addAsyncRoute(method, QStringLiteral("/api/v1/screens/versions"),
+                [this](const transport::HttpRequest &request) { return m_screenHttpApi->versions(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/published"),
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->published(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/points"),

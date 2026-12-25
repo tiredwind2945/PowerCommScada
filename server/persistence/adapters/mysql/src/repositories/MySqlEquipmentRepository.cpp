@@ -1,3 +1,4 @@
+#include "EquipmentDraftWritePrivate.h"
 #include "powercommscada/equipment/EquipmentScope.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/project/Channel.h"
@@ -245,21 +246,55 @@ DbResult<std::optional<equipment::EquipmentDirectoryRecord>> MySqlEquipmentRepos
     auto record = readDirectory(query); if (!record) return Result::failure(record.error());
     return Result::success(record.takeValue());
 }
-DbResult<std::optional<equipment::EquipmentOperationRecord>> MySqlEquipmentRepository::findOperation(
-    QStringView projectId, QStringView operationId)
+namespace {
+DbResult<std::optional<equipment::EquipmentOperationRecord>> lookupOperation(
+    QSqlDatabase &db, QStringView projectId, QStringView operationId)
 {
     using Result = DbResult<std::optional<equipment::EquipmentOperationRecord>>;
-    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-equipment-repository"));
-    if (!thread) return Result::failure(thread.error());
     if (!id(projectId) || !id(operationId))
         return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("设备操作查询标识无效"), QStringLiteral("EQUIPMENT_OPERATION_QUERY_INVALID")));
-    QSqlQuery query(m_impl->database);
+    QSqlQuery query(db);
     query.prepare(selectOperation + QStringLiteral("WHERE project_id=? AND operation_id=? LIMIT 1"));
     query.addBindValue(projectId.toString()); query.addBindValue(operationId.toString());
     if (!query.exec()) return Result::failure(sqlError(QStringLiteral("无法查证设备操作"), query.lastError(), QStringLiteral("MYSQL_EQUIPMENT_OPERATION_READ_FAILED")));
     if (!query.next()) return Result::success(std::nullopt);
     auto operation = readOperation(query); if (!operation) return Result::failure(operation.error());
     return Result::success(operation.takeValue());
+}
+
+// The screen editor may append an explicitly modelled pending device. All
+// existing catalogue fields, bindings, templates and locations remain unchanged.
+// For rollback compare in reverse, using only the original server-side snapshot.
+bool wiringOnly(const equipment::EquipmentDirectory &before, const equipment::EquipmentDirectory &after)
+{
+    if (!after.primaryWiring || after.equipment.size() < before.equipment.size()) return false;
+    QHash<QString, QString> kinds;
+    for (const auto &member : after.primaryWiring->devices)
+        kinds.insert(member.equipmentId, member.kind);
+    for (auto i = before.equipment.size(); i < after.equipment.size(); ++i) {
+        const auto &item = after.equipment.at(i);
+        if (kinds.value(item.equipmentId) != item.category || !item.areaId.isEmpty()
+            || item.configurationStatus != equipment::ConfigurationStatus::Pending
+            || !item.attributeDefinitions.isEmpty() || !item.attributeValues.isEmpty()
+            || !item.pointSlots.isEmpty() || !item.pointBindings.isEmpty() || item.auxiliaryMonitoring
+            || item.cardTemplate || item.projectTemplate || item.runtimeStatistics)
+            return false;
+    }
+    auto previous = after;
+    previous.equipment.resize(before.equipment.size());
+    previous.primaryWiring = before.primaryWiring;
+    return equipment::encodeEquipmentDirectory(previous) == equipment::encodeEquipmentDirectory(before);
+}
+
+} // namespace
+
+DbResult<std::optional<equipment::EquipmentOperationRecord>> MySqlEquipmentRepository::findOperation(
+    QStringView projectId, QStringView operationId)
+{
+    using Result = DbResult<std::optional<equipment::EquipmentOperationRecord>>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-equipment-repository"));
+    if (!thread) return Result::failure(thread.error());
+    return lookupOperation(m_impl->database, projectId, operationId);
 }
 
 DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
@@ -269,6 +304,17 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
     using Result = DbResult<equipment::EquipmentSaveResult>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-equipment-repository"));
     if (!thread) return Result::failure(thread.error());
+    return writeEquipmentDraft(m_impl->database, candidate, expectedDirectoryRowVersion,
+                               expectedRevisionRowVersion, operationId, actorUserId, authorize, nullptr);
+}
+
+DbResult<equipment::EquipmentSaveResult> writeEquipmentDraft(
+    QSqlDatabase &db, const equipment::EquipmentDirectoryRecord &candidate,
+    quint64 expectedDirectoryRowVersion, quint64 expectedRevisionRowVersion,
+    QStringView operationId, QStringView actorUserId,
+    const std::function<bool()> &authorize, WiringBatchWrite *batch)
+{
+    using Result = DbResult<equipment::EquipmentSaveResult>;
     equipment::EquipmentDirectory directory;
     if (!equipment::validateEquipmentDirectoryRecord(candidate)
         || !equipment::decodeEquipmentDirectory(candidate.directoryJson, &directory)
@@ -280,32 +326,37 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
     canonical.directoryJson = equipment::encodeEquipmentDirectory(directory);
     canonical.sha256 = digest(canonical.directoryJson);
     QDeadlineTimer budget(20000);
-    const auto requestSha = requestDigest(canonical, expectedDirectoryRowVersion, expectedRevisionRowVersion, operationId, actorUserId);
-    if (!m_impl->database.transaction())
-        return Result::failure(sqlError(QStringLiteral("无法开始设备目录事务"), m_impl->database.lastError(), QStringLiteral("MYSQL_EQUIPMENT_BEGIN_FAILED")));
-    const auto fail = [this](DbError failure) { m_impl->database.rollback(); return Result::failure(std::move(failure)); };
+    const auto requestSha = batch ? batch->requestSha256
+        : requestDigest(canonical, expectedDirectoryRowVersion, expectedRevisionRowVersion, operationId, actorUserId);
+    if (!batch && !db.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始设备目录事务"), db.lastError(), QStringLiteral("MYSQL_EQUIPMENT_BEGIN_FAILED")));
+    const auto fail = [&](DbError failure) {
+        if (!batch && !db.rollback()) db.close();
+        return Result::failure(std::move(failure));
+    };
     // All configuration writers share this lock order. The operation lookup is
     // inside the project lock, so concurrent retries cannot apply twice.
-    QSqlQuery project(m_impl->database);
+    QSqlQuery project(db);
     project.prepare(QStringLiteral("SELECT active_revision_id,project_status FROM projects WHERE project_id=? FOR UPDATE"));
     project.addBindValue(candidate.projectId);
     if (!project.exec()) return fail(sqlError(QStringLiteral("无法锁定设备工程"), project.lastError(), QStringLiteral("MYSQL_EQUIPMENT_PROJECT_LOCK_FAILED")));
     if (!project.next()) return fail(error(DbErrorCode::NotFound, QStringLiteral("工程不存在"), QStringLiteral("PROJECT_NOT_FOUND")));
     const auto active = project.value(0).toString(); const auto projectStatus = project.value(1).toString();
     project.finish();
-    auto prior = findOperation(candidate.projectId, operationId);
+    auto prior = lookupOperation(db, candidate.projectId, operationId);
     if (!prior) return fail(prior.error());
     if (prior.value()) {
-        if (prior.value()->requestSha256 != requestSha || prior.value()->actorUserId != actorUserId)
+        // A joint replay has already been resolved by the outer receipt.
+        if (batch || prior.value()->requestSha256 != requestSha || prior.value()->actorUserId != actorUserId)
             return fail(error(DbErrorCode::Conflict, QStringLiteral("操作 ID 已被不同内容或操作者使用"), QStringLiteral("EQUIPMENT_OPERATION_CONFLICT")));
-        m_impl->database.rollback();
+        db.rollback();
         const auto &receipt = *prior.value();
         return Result::success({receipt.projectId, receipt.revisionId, receipt.operationId,
             receipt.directoryRowVersion, receipt.revisionRowVersion, receipt.contentSha256, true});
     }
     if (projectStatus != u"active" && projectStatus != u"pending_activation")
         return fail(error(DbErrorCode::Conflict, QStringLiteral("工程已停用，不能保存设备草稿"), QStringLiteral("EQUIPMENT_PROJECT_UNAVAILABLE")));
-    QSqlQuery revision(m_impl->database);
+    QSqlQuery revision(db);
     revision.prepare(QStringLiteral("SELECT project_id,based_on_revision_id,revision_status,row_version FROM project_revisions WHERE revision_id=? FOR UPDATE"));
     revision.addBindValue(candidate.revisionId);
     if (!revision.exec()) return fail(sqlError(QStringLiteral("无法锁定设备草稿"), revision.lastError(), QStringLiteral("MYSQL_EQUIPMENT_REVISION_LOCK_FAILED")));
@@ -316,7 +367,7 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         || revision.value(3).toULongLong() != expectedRevisionRowVersion)
         return fail(error(DbErrorCode::Conflict, QStringLiteral("修订已变化、不是当前基线草稿或已经发布"), QStringLiteral("EQUIPMENT_REVISION_CONFLICT")));
     revision.finish();
-    QSqlQuery current(m_impl->database);
+    QSqlQuery current(db);
     current.prepare(QStringLiteral("SELECT row_version,directory_json FROM project_equipment_directories WHERE revision_id=? FOR UPDATE"));
     current.addBindValue(candidate.revisionId);
     if (!current.exec()) return fail(sqlError(QStringLiteral("无法锁定设备目录"), current.lastError(), QStringLiteral("MYSQL_EQUIPMENT_DIRECTORY_LOCK_FAILED")));
@@ -331,6 +382,21 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         return fail(error(DbErrorCode::Conflict, QStringLiteral("设备目录已被修改，请重新读取"), QStringLiteral("EQUIPMENT_DIRECTORY_CONFLICT")));
     if(!candidate.templateLibraryBaseSha256.isEmpty()&&candidate.templateLibraryBaseSha256!=digest(QJsonDocument(previous.projectTemplates.value_or(QJsonObject{})).toJson(QJsonDocument::Compact)))
         return fail(error(DbErrorCode::Conflict,QStringLiteral("模板库在授权核对后已变化，请重新读取"),QStringLiteral("EQUIPMENT_TEMPLATE_AUTHORIZATION_BASE_CHANGED")));
+    // Older full-directory editors must not implicitly discard wiring.
+    // Removing all primary members requires an explicit empty model.
+    if (batch) {
+        if (!hasCurrent || !(batch->restoring ? wiringOnly(directory, previous) : wiringOnly(previous, directory)))
+            return fail(error(DbErrorCode::InvalidData, QStringLiteral("联合保存只允许修改一次接线并新增待组态一次设备"),
+                              QStringLiteral("SCREEN_WIRING_SCOPE_INVALID")));
+        batch->before = QJsonDocument::fromJson(equipment::encodeEquipmentDirectory(previous)).object();
+        batch->after = directory;
+    } else if (previous.primaryWiring && !directory.primaryWiring)
+        return fail(error(DbErrorCode::Conflict, QStringLiteral("设备目录存在一次接线，请保留模型或显式清空接线"),
+                          QStringLiteral("EQUIPMENT_WIRING_OMITTED")));
+    if ((!batch || !batch->restoring) && previous.primaryWiring && previous.primaryWiring->schemes
+        && !previous.primaryWiring->schemes->isEmpty() && directory.primaryWiring && !directory.primaryWiring->schemes)
+        return fail(error(DbErrorCode::Conflict, QStringLiteral("一次接线已保存方案，请保留方案或显式清空方案列表"),
+                          QStringLiteral("EQUIPMENT_SCHEMES_OMITTED")));
     if (!equipment::validateProjectTemplateTransition(previous, directory))
         return fail(error(DbErrorCode::Conflict, QStringLiteral("模板版本不可删除、改写或采用停用版本"), QStringLiteral("EQUIPMENT_TEMPLATE_TRANSITION_INVALID")));
     // Deleting a container cannot silently cascade through hidden children.
@@ -363,7 +429,7 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
     // its target must first be an explicit ownership change, under the same
     // project lock, rather than leaving an invalid draft that cannot be repaired
     // through the bounded per-point API.
-    QSqlQuery primaryOwners(m_impl->database);
+    QSqlQuery primaryOwners(db);
     primaryOwners.prepare(QStringLiteral("SELECT point_id,owner_type,owner_id FROM project_point_assignments WHERE revision_id=? ORDER BY point_id LIMIT 10001 FOR UPDATE"));
     primaryOwners.addBindValue(candidate.revisionId);
     if(!primaryOwners.exec())return fail(sqlError(QStringLiteral("无法核对点主归属引用"),primaryOwners.lastError(),QStringLiteral("MYSQL_EQUIPMENT_PRIMARY_OWNER_READ_FAILED")));
@@ -393,7 +459,7 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
             const auto count = qMin(qsizetype(256), ids->size() - offset);
             QStringList placeholders;
             for (qsizetype index = 0; index < count; ++index) placeholders.append(QStringLiteral("?"));
-            QSqlQuery scope(m_impl->database);
+            QSqlQuery scope(db);
             scope.prepare(QStringLiteral("SELECT binding_id FROM iam_subject_role_scope_bindings WHERE project_id=? AND scope_type=? AND scope_id IN (")
                 + placeholders.join(u',') + QStringLiteral(") LIMIT 1 FOR UPDATE"));
             scope.addBindValue(candidate.projectId); scope.addBindValue(ids.key());
@@ -405,14 +471,18 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         }
     }
     const auto references = equipment::equipmentPointReferences(directory);
-    QSqlQuery scenes(m_impl->database);scenes.prepare(QStringLiteral("SELECT scene_json FROM project_screen_scenes WHERE revision_id=? LIMIT 101"));scenes.addBindValue(candidate.revisionId);
-    if(!scenes.exec())return fail(sqlError(QStringLiteral("无法核对画面设备引用"),scenes.lastError(),QStringLiteral("MYSQL_EQUIPMENT_SCREEN_READ_FAILED")));
-    qsizetype screenCount=0,screenBytes=0;
-    while(scenes.next()){
-        const auto raw=scenes.value(0).toByteArray();screenBytes+=raw.size();QJsonObject scene;QString validation;
-        if(++screenCount>screens::MaximumRevisionScreens||screenBytes>screens::MaximumScreenListBytes||!screens::decodeScreenScene(raw,&scene)
-            ||!screens::validateScreenEquipmentReferences(scene,directory,&validation))
-            return fail(error(DbErrorCode::Conflict,QStringLiteral("目录变更影响画面设备或底图位置，请先处理关联画面"),QStringLiteral("EQUIPMENT_SCREEN_REFERENCED")));
+    // The joint path validates the post-edit drawing set after writing all
+    // members. The pre-edit drawings may still refer to devices being removed.
+    if (!batch) {
+        QSqlQuery scenes(db);scenes.prepare(QStringLiteral("SELECT scene_json FROM project_screen_scenes WHERE revision_id=? LIMIT 101"));scenes.addBindValue(candidate.revisionId);
+        if(!scenes.exec())return fail(sqlError(QStringLiteral("无法核对画面设备引用"),scenes.lastError(),QStringLiteral("MYSQL_EQUIPMENT_SCREEN_READ_FAILED")));
+        qsizetype screenCount=0,screenBytes=0;
+        while(scenes.next()){
+            const auto raw=scenes.value(0).toByteArray();screenBytes+=raw.size();QJsonObject scene;QString validation;
+            if(++screenCount>screens::MaximumRevisionScreens||screenBytes>screens::MaximumScreenListBytes||!screens::decodeScreenScene(raw,&scene)
+                ||!screens::validateScreenEquipmentReferences(scene,directory,&validation, screens::ScreenEquipmentCheck::DirectoryDraftEdit))
+                return fail(error(DbErrorCode::Conflict,QStringLiteral("目录变更影响画面设备或底图位置，请先处理关联画面"),QStringLiteral("EQUIPMENT_SCREEN_REFERENCED")));
+        }
     }
     QHash<QString, QPair<QString, QString>> pointSemantics;
     QSet<QString> distinctPoints;
@@ -428,7 +498,7 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         const auto count = qMin(pointBatchSize, pointIds.size() - offset);
         QStringList placeholders;
         for (qsizetype index = 0; index < count; ++index) placeholders.append(QStringLiteral("?"));
-        QSqlQuery point(m_impl->database);
+        QSqlQuery point(db);
         point.prepare(QStringLiteral("SELECT point_id,point_type,unit FROM logical_points WHERE revision_id=? AND point_id IN (")
             + placeholders.join(u',') + QStringLiteral(") ORDER BY point_id FOR UPDATE"));
         point.addBindValue(candidate.revisionId);
@@ -452,11 +522,11 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
     }
     if (budget.hasExpired())
         return fail(error(DbErrorCode::Timeout, QStringLiteral("设备保存超过任务预算，配置已回滚"), QStringLiteral("EQUIPMENT_SAVE_TIMEOUT")));
-    const auto templateSaved=applyFixedTemplateSuggestions(m_impl->database,candidate,directory);
+    const auto templateSaved=applyFixedTemplateSuggestions(db,candidate,directory);
     if(!templateSaved)return fail(templateSaved.error());
     qsizetype defaultAlarmChanges = 0;
-    if (projectStatus == u"pending_activation" && active.isEmpty()) {
-        QSqlQuery setup(m_impl->database);
+    if (!batch && projectStatus == u"pending_activation" && active.isEmpty()) {
+        QSqlQuery setup(db);
         setup.prepare(QStringLiteral("SELECT JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) "
             "FROM project_engineering_setups WHERE revision_id=?"));
         setup.addBindValue(candidate.revisionId);
@@ -467,12 +537,12 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
             QStringLiteral("MYSQL_EQUIPMENT_SCHEME_READ_FAILED")));
         setup.finish();
         if (auxiliary) {
-            const auto synced = auxiliary_default_alarms::sync(m_impl->database, candidate.revisionId, directory, budget);
+            const auto synced = auxiliary_default_alarms::sync(db, candidate.revisionId, directory, budget);
             if (!synced) return fail(synced.error());
             defaultAlarmChanges = synced.value();
         }
     }
-    QSqlQuery write(m_impl->database);
+    QSqlQuery write(db);
     if (!expectedDirectoryRowVersion)
         write.prepare(QStringLiteral("INSERT INTO project_equipment_directories (directory_json,revision_id,row_version) VALUES (?,?,1)"));
     else
@@ -483,7 +553,7 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
     if (write.numRowsAffected() != 1)
         return fail(error(DbErrorCode::Conflict, QStringLiteral("设备目录版本已变化"), QStringLiteral("EQUIPMENT_DIRECTORY_CONFLICT")));
     write.finish();
-    QSqlQuery bump(m_impl->database);
+    QSqlQuery bump(db);
     bump.prepare(QStringLiteral("UPDATE project_revisions SET row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) "
         "WHERE revision_id=? AND row_version=? AND revision_status='draft'"));
     bump.addBindValue(candidate.revisionId); bump.addBindValue(QVariant::fromValue(expectedRevisionRowVersion));
@@ -491,19 +561,20 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
     if (bump.numRowsAffected() != 1)
         return fail(error(DbErrorCode::Conflict, QStringLiteral("草稿版本已变化"), QStringLiteral("EQUIPMENT_REVISION_CONFLICT")));
     bump.finish();
-    QSqlQuery audit(m_impl->database);
+    QSqlQuery audit(db);
     audit.prepare(QStringLiteral("INSERT INTO project_equipment_operations "
         "(project_id,revision_id,operation_id,actor_user_id,request_sha256,content_sha256,"
         "saved_directory_row_version,saved_revision_row_version,created_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))"));
     audit.addBindValue(candidate.projectId); audit.addBindValue(candidate.revisionId); audit.addBindValue(operationId.toString());
     audit.addBindValue(actorUserId.toString()); audit.addBindValue(requestSha.toHex()); audit.addBindValue(canonical.sha256.toHex());
     audit.addBindValue(QVariant::fromValue(expectedDirectoryRowVersion + 1));
-    audit.addBindValue(QVariant::fromValue(expectedRevisionRowVersion + 1));
+    const quint64 finalRevisionVersion = expectedRevisionRowVersion + 1 + (batch ? quint64(batch->screenCount) : 0);
+    audit.addBindValue(QVariant::fromValue(finalRevisionVersion));
     if (!audit.exec()) return fail(sqlError(QStringLiteral("无法保存设备操作审计，配置已回滚"), audit.lastError(), QStringLiteral("MYSQL_EQUIPMENT_AUDIT_WRITE_FAILED")));
     audit.finish();
     // Read the server timestamp before committing, avoiding a second query that
     // could turn an acknowledged commit into an unnecessarily unknown result.
-    auto receipt = findOperation(candidate.projectId, operationId);
+    auto receipt = lookupOperation(db, candidate.projectId, operationId);
     if (!receipt) return fail(receipt.error());
     if (!receipt.value()) return fail(error(DbErrorCode::Internal, QStringLiteral("事务中的设备操作回执缺失"), QStringLiteral("MYSQL_EQUIPMENT_OPERATION_MISSING")));
     if (budget.hasExpired())
@@ -529,17 +600,17 @@ DbResult<equipment::EquipmentSaveResult> MySqlEquipmentRepository::saveDraft(
         sharedAudit.details["count"] = candidate.templateApplications.size() + defaultAlarmChanges;
         sharedAudit.details["changedFields"] = QJsonArray{QStringLiteral("directory"), QStringLiteral("rules")};
     }
-    const auto sharedSaved=appendAuditWithinTransaction(m_impl->database,sharedAudit);
+    const auto sharedSaved=appendAuditWithinTransaction(db,sharedAudit);
     if(!sharedSaved)return fail(sharedSaved.error());
     if (budget.hasExpired() || (authorize && !authorize()))
         return fail(error(DbErrorCode::PermissionDenied,QStringLiteral("审计提交前设备编辑授权或预算已失效"),QStringLiteral("EQUIPMENT_AUDIT_AUTHORIZATION_EXPIRED")));
-    if (!m_impl->database.commit()) {
+    if (!batch && !db.commit()) {
         // QMYSQL can report a lost COMMIT acknowledgement as StatementError
         // (notably native 2006/2013/2055). Neither its category nor a subsequent
         // successful ROLLBACK proves that COMMIT did not reach the server.
         // Close this session so a later same-connection read cannot mistake an
         // uncommitted receipt for proof; verification uses a fresh connection.
-        m_impl->database.close();
+        db.close();
         return Result::failure(error(DbErrorCode::CommitResultUnknown,
             QStringLiteral("设备保存结果未知，请按原 operationId 重新连接查证"),
             QStringLiteral("MYSQL_EQUIPMENT_COMMIT_FAILED")));

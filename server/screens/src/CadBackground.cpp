@@ -1,4 +1,5 @@
 #include <QHash>
+#include "powercommscada/screens/StandardMeasurement.h"
 #include "powercommscada/screens/ScreenScene.h"
 #include "powercommscada/equipment/EquipmentDirectory.h"
 #include <QJsonArray>
@@ -42,7 +43,18 @@ bool validateCadBackground(const QJsonValue &value,QString *error) {
     const auto warnings=p["warnings"].toArray();if(warnings.size()>32)return bad();for(const auto &v:warnings)if(!v.isString()||v.toString().size()>4096)return bad();
     return true;
 }
-bool validateScreenEquipmentReferences(const QJsonObject &scene,const equipment::EquipmentDirectory &directory,QString *error) {
+bool screenRequiresEquipmentDirectory(const QJsonObject &scene)
+{
+    if (scene.contains("cadBackground")) return true;
+    for (const auto &entry : scene.value("elements").toArray()) {
+        const auto element = entry.toObject();
+        if (element.contains("equipmentId") || element.contains("primaryRef")) return true;
+    }
+    return false;
+}
+
+bool validateScreenEquipmentReferences(const QJsonObject &scene, const equipment::EquipmentDirectory &directory,
+                                       QString *error, ScreenEquipmentCheck check) {
     if(scene["projectId"]!=directory.projectId)return fail(error,QStringLiteral("画面设备目录不属于当前工程"));
     const auto cad=scene["cadBackground"].toObject();
     if(!cad.isEmpty()){
@@ -54,13 +66,88 @@ bool validateScreenEquipmentReferences(const QJsonObject &scene,const equipment:
     for(const auto &v:scene["collector"].toObject()["devices"].toArray()){
         const auto d=v.toObject();for(const auto &e:scene["elements"].toArray())if(e.toObject()["id"]==d["anchorId"]&&e.toObject().contains("equipmentId"))collectorGroups.insert(d["groupId"].toString(),e.toObject()["equipmentId"].toString());
     }
-    for(const auto &v:scene["elements"].toArray()){
-        auto element=v.toObject();if(!element.contains("equipmentId")&&collectorGroups.contains(element["groupId"].toString()))element["equipmentId"]=collectorGroups.value(element["groupId"].toString());if(!element.contains("equipmentId"))continue;
-        const equipment::Equipment *device=nullptr;for(const auto &d:directory.equipment)if(d.equipmentId==element["equipmentId"].toString()){device=&d;break;}
-        if(!device)return fail(error,QStringLiteral("定位图元引用的设备不属于当前修订"));
-        QSet<QString> points;for(const auto &b:device->pointBindings)points.insert(b.pointId);
-        QJsonArray bindings;if(element.contains("binding"))bindings.append(element["binding"]);const auto statuses=element["statusBindings"].toObject();for(const auto &b:statuses)bindings.append(b);
-        for(const auto &b:bindings)if(!points.contains(b.toObject()["pointId"].toString()))return fail(error,QStringLiteral("定位图元的点位不属于关联设备"));
+    QHash<QString, const equipment::Equipment *> devices;
+    for (const auto &device : directory.equipment) devices.insert(device.equipmentId, &device);
+    QHash<QString, const equipment::PrimaryDevice *> primary;
+    QHash<QString, const equipment::PrimaryNode *> nodes;
+    if (check == ScreenEquipmentCheck::Strict && directory.primaryWiring) {
+        for (const auto &device : directory.primaryWiring->devices) primary.insert(device.equipmentId, &device);
+        for (const auto &node : directory.primaryWiring->nodes) nodes.insert(node.nodeId, &node);
+    }
+    for (const auto &value : scene["elements"].toArray()) {
+        const auto element = value.toObject();
+        const auto owner = element["equipmentId"].toString(collectorGroups.value(element["groupId"].toString()));
+        // The directory and the drawing are edited in separate CAS transactions.
+        // Never rewrite or drop a stale drawing with only equipment.edit rights.
+        if (check == ScreenEquipmentCheck::DirectoryDraftEdit
+            && (element.contains("modelRef") || element.contains("primaryRef"))) continue;
+        const auto *device = devices.value(owner, nullptr);
+        if (element.contains("primaryRef")) {
+            const auto ref = element.value("primaryRef").toObject();
+            const auto role = ref.value("role").toString();
+            const auto *node = nodes.value(ref.value("nodeId").toString(), nullptr);
+            if (role == u"node" || role == u"nodeLabel") {
+                if (!node || (role == u"node" && (element.value("kind") != node->kind
+                    || element.value("electrical").toObject().value("voltageV") != node->voltageV)))
+                    return fail(error, QStringLiteral("一次连接节点不存在、种类或电压不一致，请更新接线"));
+                continue;
+            }
+            const auto *model = primary.value(owner, nullptr);
+            if (!device || !model || (role == u"device" && element.value("kind") != model->kind))
+                return fail(error, QStringLiteral("一次接线设备不存在或设备种类已变，请更新接线"));
+            if (role == u"lead") {
+                const auto terminalId = ref.value("terminalId").toString();
+                const auto number = element.value("startAnchor").toObject().value("terminal").toInt();
+                bool matches = false;
+                for (const auto &pin : model->terminals)
+                    if (node && pin.terminalId == terminalId && pin.number == number
+                        && pin.nodeId == node->nodeId && node->stationId == device->stationId) matches = true;
+                if (!matches)
+                    return fail(error, QStringLiteral("一次引线与当前设备端子、节点或站点不一致，请更新接线"));
+            }
+        }
+        if (owner.isEmpty()) continue;
+        if (!device) return fail(error, QStringLiteral("图元引用的设备不属于当前修订"));
+        const auto standardSlot = standardMeasurementSlotId(element);
+        const auto cardSlot = element["modelRef"].toObject()["slotId"].toString();
+        const auto slotId = standardSlot.isEmpty() ? cardSlot : standardSlot;
+        if (!standardSlot.isEmpty() && element.contains("binding")) {
+            const auto binding = element.value("binding").toObject();
+            const auto slot = element.value("bindingSlot").toObject();
+            if (binding.value("property") != slot.value("property") || binding.value("unit") != slot.value("unit"))
+                return fail(error, QStringLiteral("标准成图的绑定类型或单位与设备槽不一致"));
+        }
+        if (!slotId.isEmpty()) {
+            bool exists = false;
+            for (const auto &slot : device->pointSlots) {
+                if (slot.slotId != slotId) continue;
+                exists = true;
+                if (!standardSlot.isEmpty()) {
+                    const auto marker = element.value("bindingSlot").toObject();
+                    const auto &types = slot.allowedPointTypes;
+                    using Type = equipment::PointSemantic;
+                    const bool compatible = marker.value("property") == "state"
+                        ? types.contains(Type::SinglePoint) || types.contains(Type::DoublePoint)
+                            || types.contains(Type::Enumeration)
+                        : types.contains(Type::Analog);
+                    if (!compatible || marker.value("unit") != slot.unit)
+                        return fail(error, QStringLiteral("标准成图显示项与设备槽的类型或单位不一致"));
+                }
+                break;
+            }
+            if (!exists) return fail(error, QStringLiteral("模型图元引用的点位槽已不存在，请先增量更新"));
+        }
+        const auto matches = [&](const QJsonValue &binding, const QString &expectedSlot) {
+            const auto point = binding.toObject()["pointId"].toString();
+            for (const auto &b : device->pointBindings)
+                if ((expectedSlot.isEmpty() || b.slotId == expectedSlot) && b.pointId == point) return true;
+            return false;
+        };
+        if (element.contains("binding") && !matches(element["binding"], slotId))
+            return fail(error, QStringLiteral("图元的点位不属于关联设备或指定点位槽"));
+        const auto statuses = element["statusBindings"].toObject();
+        for (const auto &binding : statuses)
+            if (!matches(binding, cardSlot)) return fail(error, QStringLiteral("图元的附加状态不属于关联设备或指定点位槽"));
     }
     return true;
 }

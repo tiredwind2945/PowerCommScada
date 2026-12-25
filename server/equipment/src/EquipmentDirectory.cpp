@@ -261,6 +261,314 @@ bool decodeDefinition(const QJsonObject &object, AttributeDefinition *value, QSt
     }
     return true;
 }
+QJsonObject schemeJson(const WiringScheme &scheme)
+{
+    QJsonArray bays;
+    for (const auto &bay : scheme.bays) {
+        QJsonArray nodes, devices;
+        for (const auto &node : bay.nodes)
+            nodes.append(QJsonObject{{"role", node.role}, {"nodeId", node.nodeId}});
+        for (const auto &device : bay.devices) {
+            QJsonArray terminals;
+            for (const auto &pin : device.terminals)
+                terminals.append(QJsonObject{{"terminalId", pin.terminalId}, {"nodeId", pin.nodeId}});
+            QJsonObject item{{"role", device.role}, {"equipmentId", device.equipmentId}, {"terminals", terminals}};
+            if (device.slotRoles) {
+                QJsonArray roles;
+                for (const auto &slot : *device.slotRoles)
+                    roles.append(QJsonObject{{"role", slot.role}, {"slotId", slot.slotId}});
+                item.insert("slots", roles);
+            }
+            devices.append(item);
+        }
+        bays.append(QJsonObject{{"bayId", bay.bayId}, {"kind", bay.kind}, {"version", bay.version},
+            {"name", bay.name}, {"section", bay.section}, {"spares", bay.spares},
+            {"nodes", nodes}, {"devices", devices}});
+    }
+    return {{"schemaVersion", 1}, {"instanceId", scheme.instanceId}, {"stationId", scheme.stationId},
+        {"templateId", scheme.templateId}, {"version", scheme.version}, {"name", scheme.name}, {"bays", bays}};
+}
+
+bool decodeSchemeDevice(const QJsonObject &item, SchemeDevice &device, QString *error)
+{
+    QJsonArray terminals;
+    if (!fields(item, {"role", "equipmentId", "terminals"}, {"slots"}, error)
+        || !stringField(item, "role", &device.role, error)
+        || !stringField(item, "equipmentId", &device.equipmentId, error)
+        || !arrayField(item, "terminals", 3, &terminals, error)) return false;
+    for (const auto &value : terminals) {
+        const auto record = value.toObject();
+        SchemeTerminal pin;
+        if (!fields(record, {"terminalId", "nodeId"}, {}, error)
+            || !stringField(record, "terminalId", &pin.terminalId, error)
+            || !stringField(record, "nodeId", &pin.nodeId, error)) return false;
+        device.terminals.append(pin);
+    }
+    if (item.contains("slots")) {
+        QJsonArray roles;
+        if (!arrayField(item, "slots", 5, &roles, error)) return false;
+        device.slotRoles.emplace();
+        for (const auto &value : roles) {
+            const auto record = value.toObject();
+            SchemeSlot slot;
+            if (!fields(record, {"role", "slotId"}, {}, error)
+                || !stringField(record, "role", &slot.role, error)
+                || !stringField(record, "slotId", &slot.slotId, error)) return false;
+            device.slotRoles->append(slot);
+        }
+    }
+    return true;
+}
+
+bool decodeScheme(const QJsonObject &object, WiringScheme &scheme, QString *error)
+{
+    int schemaVersion = 0;
+    QJsonArray bays;
+    if (!fields(object, {"schemaVersion", "instanceId", "stationId", "templateId", "version", "name", "bays"}, {}, error)
+        || !integerField(object, "schemaVersion", 1, 1, &schemaVersion, error)
+        || !stringField(object, "instanceId", &scheme.instanceId, error)
+        || !stringField(object, "stationId", &scheme.stationId, error)
+        || !stringField(object, "templateId", &scheme.templateId, error)
+        || !integerField(object, "version", 1, 2, &scheme.version, error)
+        || !stringField(object, "name", &scheme.name, error)
+        || !arrayField(object, "bays", MaximumWiringBays, &bays, error)) return false;
+    for (const auto &value : bays) {
+        const auto item = value.toObject();
+        WiringBay bay;
+        QJsonArray nodes, devices;
+        if (!fields(item, {"bayId", "kind", "version", "name", "section", "spares", "nodes", "devices"}, {}, error)
+            || !stringField(item, "bayId", &bay.bayId, error)
+            || !stringField(item, "kind", &bay.kind, error)
+            || !integerField(item, "version", 1, 2, &bay.version, error)
+            || !stringField(item, "name", &bay.name, error)
+            || !integerField(item, "section", 0, 1, &bay.section, error)
+            || !integerField(item, "spares", 0, 51, &bay.spares, error)
+            || !arrayField(item, "nodes", 12, &nodes, error)
+            || !arrayField(item, "devices", 12, &devices, error)) return false;
+        for (const auto &entry : nodes) {
+            const auto record = entry.toObject();
+            SchemeNode node;
+            if (!fields(record, {"role", "nodeId"}, {}, error)
+                || !stringField(record, "role", &node.role, error)
+                || !stringField(record, "nodeId", &node.nodeId, error)) return false;
+            bay.nodes.append(node);
+        }
+        for (const auto &entry : devices) {
+            SchemeDevice device;
+            if (!decodeSchemeDevice(entry.toObject(), device, error)) return false;
+            bay.devices.append(device);
+        }
+        scheme.bays.append(bay);
+    }
+    return true;
+}
+
+QJsonObject primaryWiringJson(const PrimaryWiring &wiring)
+{
+    QJsonArray nodes, devices;
+    for (const auto &node : wiring.nodes)
+        nodes.append(QJsonObject{{"nodeId", node.nodeId}, {"stationId", node.stationId},
+            {"name", node.name}, {"kind", node.kind}, {"voltageV", node.voltageV}});
+    for (const auto &device : wiring.devices) {
+        QJsonArray terminals;
+        for (const auto &pin : device.terminals)
+            terminals.append(QJsonObject{{"terminalId", pin.terminalId}, {"number", pin.number},
+                {"name", pin.name}, {"nodeId", pin.nodeId}});
+        devices.append(QJsonObject{{"equipmentId", device.equipmentId}, {"kind", device.kind},
+            {"terminals", terminals}});
+    }
+    QJsonObject result{{"schemaVersion", 1}, {"nodes", nodes}, {"devices", devices}};
+    if (wiring.schemes) {
+        QJsonArray schemes;
+        for (const auto &scheme : *wiring.schemes) schemes.append(schemeJson(scheme));
+        result.insert("schemes", schemes);
+    }
+    return result;
+}
+
+bool decodePrimaryWiring(const QJsonObject &object, PrimaryWiring &wiring, QString *error)
+{
+    int version = 0;
+    QJsonArray nodes, devices;
+    if (!fields(object, {"schemaVersion", "nodes", "devices"}, {"schemes"}, error)
+        || !integerField(object, "schemaVersion", 1, 1, &version, error)
+        || !arrayField(object, "nodes", MaximumPrimaryNodes, &nodes, error)
+        || !arrayField(object, "devices", MaximumPrimaryDevices, &devices, error)) return false;
+    for (const auto &value : nodes) {
+        const auto item = value.toObject();
+        PrimaryNode node;
+        if (!fields(item, {"nodeId", "stationId", "name", "kind", "voltageV"}, {}, error)
+            || !stringField(item, "nodeId", &node.nodeId, error)
+            || !stringField(item, "stationId", &node.stationId, error)
+            || !stringField(item, "name", &node.name, error)
+            || !stringField(item, "kind", &node.kind, error)
+            || !integerField(item, "voltageV", 1, 2000000, &node.voltageV, error)) return false;
+        wiring.nodes.append(node);
+    }
+    for (const auto &value : devices) {
+        const auto item = value.toObject();
+        PrimaryDevice device;
+        QJsonArray terminals;
+        if (!fields(item, {"equipmentId", "kind", "terminals"}, {}, error)
+            || !stringField(item, "equipmentId", &device.equipmentId, error)
+            || !stringField(item, "kind", &device.kind, error)
+            || !arrayField(item, "terminals", 3, &terminals, error)) return false;
+        for (const auto &terminal : terminals) {
+            const auto record = terminal.toObject();
+            PrimaryTerminal pin;
+            if (!fields(record, {"terminalId", "number", "name", "nodeId"}, {}, error)
+                || !stringField(record, "terminalId", &pin.terminalId, error)
+                || !integerField(record, "number", 1, 3, &pin.number, error)
+                || !stringField(record, "name", &pin.name, error)
+                || !stringField(record, "nodeId", &pin.nodeId, error)) return false;
+            device.terminals.append(pin);
+        }
+        wiring.devices.append(device);
+    }
+    if (object.contains("schemes")) {
+        QJsonArray schemes;
+        if (!arrayField(object, "schemes", MaximumWiringSchemes, &schemes, error)) return false;
+        wiring.schemes.emplace();
+        for (const auto &entry : schemes) {
+            WiringScheme scheme;
+            if (!decodeScheme(entry.toObject(), scheme, error)) return false;
+            wiring.schemes->append(scheme);
+        }
+    }
+    return true;
+}
+
+bool schemeDeviceValid(const SchemeDevice &device, const PrimaryDevice &primary,
+                       const Equipment &owner, const QSet<QString> &ownedNodes, QString *error)
+{
+    QSet<QString> pins, targets;
+    for (const auto &pin : primary.terminals) pins.insert(pin.terminalId);
+    if (device.terminals.size() != pins.size())
+        return fail(error, QStringLiteral("方案端子数量与一次设备不符"));
+    // Compare terminal identity, not the live connection. The latter may have
+    // been edited since the snapshot and is reconciled in the upgrade preview.
+    for (const auto &pin : device.terminals) {
+        if (!pins.remove(pin.terminalId) || !ownedNodes.contains(pin.nodeId) || targets.contains(pin.nodeId))
+            return fail(error, QStringLiteral("方案端子缺失、重复，或目标不是方案内的不同节点"));
+        targets.insert(pin.nodeId);
+    }
+    if (device.slotRoles) {
+        static const QSet<QString> roles{"position", "current", "power", "reactive", "voltage"};
+        QSet<QString> available, used;
+        for (const auto &slot : owner.pointSlots) available.insert(slot.slotId);
+        for (const auto &slot : *device.slotRoles) {
+            if (!roles.contains(slot.role) || used.contains(slot.role) || !available.remove(slot.slotId))
+                return fail(error, QStringLiteral("方案量测角色或设备槽无效、重复"));
+            used.insert(slot.role);
+        }
+    }
+    return true;
+}
+
+bool schemesValid(const PrimaryWiring &wiring, const QSet<QString> &stations,
+                  const QVector<Equipment> &equipment, const QHash<QString, const PrimaryNode *> &nodes,
+                  QString *error)
+{
+    if (!wiring.schemes) return true;
+    if (wiring.schemes->size() > MaximumWiringSchemes)
+        return fail(error, QStringLiteral("一次接线方案不能超过 64 个"));
+    static const QSet<QString> templates{"single", "sectioned", "double", "innerBridge", "outerBridge"};
+    static const QSet<QString> kinds{"bus", "incoming", "feeder", "tie", "bridge", "transformer", "pt", "earth"};
+    QHash<QString, const Equipment *> owners;
+    QHash<QString, const PrimaryDevice *> available;
+    for (const auto &entry : equipment) owners.insert(entry.equipmentId, &entry);
+    for (const auto &device : wiring.devices) available.insert(device.equipmentId, &device);
+    QSet<QString> instances;
+    for (const auto &scheme : *wiring.schemes) {
+        if (!isEquipmentIdentifier(scheme.instanceId) || instances.contains(scheme.instanceId)
+            || !stations.contains(scheme.stationId) || !templates.contains(scheme.templateId)
+            || !textValid(scheme.name, 128, true) || scheme.bays.isEmpty() || scheme.bays.size() > MaximumWiringBays)
+            return fail(error, QStringLiteral("一次接线方案标识、站点、模板、名称或间隔数量无效"));
+        instances.insert(scheme.instanceId);
+        QSet<QString> bayIds, ownedNodes;
+        int version = 0;
+        // Collect all nodes before resolving cross-bay references.
+        for (const auto &bay : scheme.bays) {
+            if (!isEquipmentIdentifier(bay.bayId) || bayIds.contains(bay.bayId)
+                || !kinds.contains(bay.kind) || bay.version < 1 || bay.version > 2
+                || !textValid(bay.name, 128, true) || bay.section < 0 || bay.section > 1
+                || bay.spares < 0 || bay.spares > 51 || bay.nodes.size() > 12 || bay.devices.size() > 12)
+                return fail(error, QStringLiteral("方案间隔标识、类型、名称、版本、分段或容量无效"));
+            bayIds.insert(bay.bayId);
+            version = qMax(version, bay.version);
+            QSet<QString> roles;
+            for (const auto &node : bay.nodes) {
+                const auto *actual = nodes.value(node.nodeId);
+                if (!isEquipmentIdentifier(node.role) || roles.contains(node.role) || ownedNodes.contains(node.nodeId)
+                    || !actual || actual->stationId != scheme.stationId)
+                    return fail(error, QStringLiteral("方案节点或角色无效、重复或跨站"));
+                roles.insert(node.role);
+                ownedNodes.insert(node.nodeId);
+            }
+        }
+        if (scheme.version != version)
+            return fail(error, QStringLiteral("方案版本必须与最高间隔版本一致"));
+        for (const auto &bay : scheme.bays) {
+            QSet<QString> roles;
+            for (const auto &device : bay.devices) {
+                const auto *primary = available.take(device.equipmentId);
+                const auto *owner = owners.value(device.equipmentId);
+                if (!isEquipmentIdentifier(device.role) || roles.contains(device.role)
+                    || !primary || !owner || owner->stationId != scheme.stationId)
+                    return fail(error, QStringLiteral("方案一次设备或角色无效、重复或跨站"));
+                roles.insert(device.role);
+                if (!schemeDeviceValid(device, *primary, *owner, ownedNodes, error)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool primaryWiringValid(const PrimaryWiring &wiring, const QSet<QString> &stations,
+                        const QVector<Equipment> &equipment, QString *error)
+{
+    if (wiring.nodes.size() > MaximumPrimaryNodes || wiring.devices.size() > MaximumPrimaryDevices)
+        return fail(error, QStringLiteral("一次接线的设备或连接节点超过 512 个"));
+    QHash<QString, const PrimaryNode *> nodes;
+    for (const auto &node : wiring.nodes) {
+        if (!isEquipmentIdentifier(node.nodeId) || nodes.contains(node.nodeId)
+            || !stations.contains(node.stationId) || !textValid(node.name, 128, true)
+            || (node.kind != u"junction" && node.kind != u"busbar")
+            || node.voltageV < 1 || node.voltageV > 2000000)
+            return fail(error, QStringLiteral("一次连接节点身份、站点、名称、类型或电压无效"));
+        nodes.insert(node.nodeId, &node);
+    }
+    QHash<QString, QString> stationByDevice;
+    for (const auto &device : equipment) stationByDevice.insert(device.equipmentId, device.stationId);
+    for (const auto &device : wiring.devices) {
+        // Taking a known owner also rejects a second instance of the same equipment.
+        const auto station = stationByDevice.take(device.equipmentId);
+        const auto count = primaryTerminalCount(device.kind);
+        if (station.isEmpty() || !count || device.terminals.size() != count)
+            return fail(error, QStringLiteral("一次设备引用不存在、重复，或类型与端子数量不符"));
+        QSet<QString> ids, connections;
+        QSet<int> numbers;
+        int voltage = 0;
+        for (const auto &pin : device.terminals) {
+            if (!isEquipmentIdentifier(pin.terminalId) || ids.contains(pin.terminalId)
+                || pin.number < 1 || pin.number > count || numbers.contains(pin.number)
+                || !textValid(pin.name, 128, true))
+                return fail(error, QStringLiteral("一次设备的端子身份、名称或端子号无效"));
+            ids.insert(pin.terminalId);
+            numbers.insert(pin.number);
+            if (pin.nodeId.isEmpty()) continue;
+            const auto *node = nodes.value(pin.nodeId, nullptr);
+            if (!node || node->stationId != station || connections.contains(pin.nodeId))
+                return fail(error, QStringLiteral("一次端子引用缺失、跨站或重复接入同一节点"));
+            connections.insert(pin.nodeId);
+            if (voltage && node->voltageV != voltage
+                && device.kind != u"transformer" && device.kind != u"threeWindingTransformer")
+                return fail(error, QStringLiteral("只有变压器绕组可跨电压等级接线"));
+            voltage = node->voltageV;
+        }
+    }
+    return schemesValid(wiring, stations, equipment, nodes, error);
+}
 }  // namespace
 
 bool isEquipmentIdentifier(QStringView value)
@@ -383,6 +691,7 @@ QJsonObject equipmentDirectoryToJson(const EquipmentDirectory &directory)
         result.insert("auxiliaryPresentation", QJsonObject{{"schemaVersion", 1}, {"enabledModules", modules}});
     }
     if (directory.projectTemplates) result.insert("projectTemplates", *directory.projectTemplates);
+    if (directory.primaryWiring) result.insert("primaryWiring", primaryWiringJson(*directory.primaryWiring));
     return result;
 }
 
@@ -405,7 +714,8 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
     EquipmentDirectory result;
     QJsonArray stations, areas, instances;
     int schemaVersion = 0;
-    if (!fields(object, {"schemaVersion", "projectId", "stations", "areas", "equipment"}, {"auxiliaryPresentation", "projectTemplates"}, error)
+    if (!fields(object, {"schemaVersion", "projectId", "stations", "areas", "equipment"},
+                {"auxiliaryPresentation", "projectTemplates", "primaryWiring"}, error)
         || !integerField(object, "schemaVersion", 1, 1, &schemaVersion, error)
         || !stringField(object, "projectId", &result.projectId, error)
         || !arrayField(object, "stations", MaximumEquipmentDirectoryNodes, &stations, error)
@@ -432,6 +742,9 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
         if (!object["projectTemplates"].isObject()) return fail(error, QStringLiteral("工程模板库格式无效"));
         result.projectTemplates = object["projectTemplates"].toObject();
     }
+    if (object.contains("primaryWiring")
+        && !decodePrimaryWiring(object["primaryWiring"].toObject(), result.primaryWiring.emplace(), error))
+        return false;
     for (const auto &item : stations) {
         Station value;
         if (!item.isObject()) return fail(error, QStringLiteral("站点类型无效"));
@@ -666,6 +979,8 @@ bool validateEquipmentDirectory(const EquipmentDirectory &directory, QString *er
                     return fail(error, QStringLiteral("已组态设备缺少必填点位槽"));
         }
     }
+    if (directory.primaryWiring && !primaryWiringValid(*directory.primaryWiring, stationIds, directory.equipment, error))
+        return false;
     if (!validateAuxiliaryMonitoring(directory, error) || !validateProjectTemplates(directory, error)) return false;
     // Serialize only after structural/count validation to keep allocation bounded.
     if (QJsonDocument(equipmentDirectoryToJson(directory)).toJson(QJsonDocument::Compact).size() > MaximumEquipmentDirectoryBytes)

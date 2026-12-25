@@ -30,6 +30,9 @@
         "$ref": "#/$defs/equipment"
       }
     },
+    "primaryWiring": {
+      "$ref": "#/$defs/primaryWiring"
+    },
     "auxiliaryPresentation": {
       "type": "object",
       "additionalProperties": false,
@@ -80,6 +83,116 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
       "not": {
         "pattern": "[\\r\\n]"
+      }
+    },
+    "primaryWiring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "nodes", "devices"],
+      "properties": {
+        "schemaVersion": {"type": "integer", "const": 1},
+        "nodes": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/primaryNode"}},
+        "devices": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/primaryDevice"}},
+        "schemes": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/wiringScheme"}}
+      }
+    },
+    "wiringScheme": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "instanceId", "stationId", "templateId", "version", "name", "bays"],
+      "properties": {
+        "schemaVersion": {"type": "integer", "const": 1},
+        "instanceId": {"$ref": "#/$defs/identifier"},
+        "stationId": {"$ref": "#/$defs/identifier"},
+        "templateId": {"enum": ["single", "sectioned", "double", "innerBridge", "outerBridge"]},
+        "version": {"type": "integer", "enum": [1, 2]},
+        "name": {"$ref": "#/$defs/primaryName"},
+        "bays": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"$ref": "#/$defs/wiringBay"}}
+      }
+    },
+    "wiringBay": {
+      "type": "object", "additionalProperties": false,
+      "required": ["bayId", "kind", "version", "name", "section", "spares", "nodes", "devices"],
+      "properties": {
+        "bayId": {"$ref": "#/$defs/identifier"},
+        "kind": {"enum": ["bus", "incoming", "feeder", "tie", "bridge", "transformer", "pt", "earth"]},
+        "version": {"type": "integer", "enum": [1, 2]},
+        "name": {"$ref": "#/$defs/primaryName"},
+        "section": {"type": "integer", "minimum": 0, "maximum": 1},
+        "spares": {"type": "integer", "minimum": 0, "maximum": 51},
+        "nodes": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/schemeNode"}},
+        "devices": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/schemeDevice"}}
+      }
+    },
+    "schemeNode": {
+      "type": "object", "additionalProperties": false, "required": ["role", "nodeId"],
+      "properties": {"role": {"$ref": "#/$defs/identifier"}, "nodeId": {"$ref": "#/$defs/identifier"}}
+    },
+    "schemeDevice": {
+      "type": "object", "additionalProperties": false, "required": ["role", "equipmentId", "terminals"],
+      "properties": {
+        "role": {"$ref": "#/$defs/identifier"}, "equipmentId": {"$ref": "#/$defs/identifier"},
+        "terminals": {"type": "array", "minItems": 1, "maxItems": 3, "items": {
+          "type": "object", "additionalProperties": false, "required": ["terminalId", "nodeId"],
+          "properties": {"terminalId": {"$ref": "#/$defs/identifier"}, "nodeId": {"$ref": "#/$defs/identifier"}}
+        }},
+        "slots": {"type": "array", "maxItems": 5, "items": {
+          "type": "object", "additionalProperties": false, "required": ["role", "slotId"],
+          "properties": {"role": {"enum": ["position", "current", "power", "reactive", "voltage"]}, "slotId": {"$ref": "#/$defs/identifier"}}
+        }}
+      }
+    },
+    "primaryName": {
+      "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S",
+      "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"}
+    },
+    "primaryNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodeId", "stationId", "name", "kind", "voltageV"],
+      "properties": {
+        "nodeId": {"$ref": "#/$defs/identifier"},
+        "stationId": {"$ref": "#/$defs/identifier"},
+        "name": {"$ref": "#/$defs/primaryName"},
+        "kind": {"enum": ["busbar", "junction"]},
+        "voltageV": {"type": "integer", "minimum": 1, "maximum": 2000000}
+      }
+    },
+    "primaryDevice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["equipmentId", "kind", "terminals"],
+      "properties": {
+        "equipmentId": {"$ref": "#/$defs/identifier"},
+        "kind": {"enum": ["breaker", "disconnector", "loadSwitch", "fuse", "transformer", "threeWindingTransformer", "currentTransformer", "voltageTransformer", "capacitor", "reactor", "surgeArrester", "earthingSwitch", "ground", "motor", "generator", "feederLine"]},
+        "terminals": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/primaryTerminal"},
+          "allOf": [
+            {"contains": {"properties": {"number": {"const": 1}}}, "maxContains": 1},
+            {"contains": {"properties": {"number": {"const": 2}}}, "minContains": 0, "maxContains": 1},
+            {"contains": {"properties": {"number": {"const": 3}}}, "minContains": 0, "maxContains": 1}
+          ]
+        }
+      },
+      "if": {"properties": {"kind": {"enum": ["earthingSwitch", "ground", "motor", "generator", "voltageTransformer"]}}},
+      "then": {"properties": {"terminals": {"maxItems": 1, "items": {"properties": {"number": {"const": 1}}}}}},
+      "else": {
+        "if": {"properties": {"kind": {"const": "threeWindingTransformer"}}},
+        "then": {"properties": {"terminals": {"minItems": 3}}},
+        "else": {"properties": {"terminals": {"minItems": 2, "maxItems": 2, "items": {"properties": {"number": {"maximum": 2}}}}}}
+      }
+    },
+    "primaryTerminal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["terminalId", "number", "name", "nodeId"],
+      "properties": {
+        "terminalId": {"$ref": "#/$defs/identifier"},
+        "number": {"type": "integer", "minimum": 1, "maximum": 3},
+        "name": {"$ref": "#/$defs/primaryName"},
+        "nodeId": {"oneOf": [{"const": ""}, {"$ref": "#/$defs/identifier"}]}
       }
     },
     "station": {

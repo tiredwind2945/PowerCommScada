@@ -1,0 +1,718 @@
+{
+  "schemaVersion": 1,
+  "projectId": "example",
+  "screenId": "east",
+  "name": "东站 · Ⅱ段母线",
+  "width": 1200,
+  "height": 600,
+  "background": "#ffffff",
+  "gridSize": 20,
+  "elements": [
+    {
+      "id": "head",
+      "kind": "rectangle",
+      "x": 0,
+      "y": 0,
+      "width": 1200,
+      "height": 100,
+      "rotation": 0,
+      "layer": 0,
+      "templateVersion": 1,
+      "stroke": "none",
+      "fill": "#f1f6fc",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "title",
+      "kind": "text",
+      "x": 40,
+      "y": 18,
+      "width": 500,
+      "height": 48,
+      "rotation": 0,
+      "layer": 1,
+      "templateVersion": 1,
+      "stroke": "#173352",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "东站 · Ⅱ段母线"
+    },
+    {
+      "id": "summary",
+      "kind": "text",
+      "x": 42,
+      "y": 64,
+      "width": 560,
+      "height": 24,
+      "rotation": 0,
+      "layer": 2,
+      "templateVersion": 1,
+      "stroke": "#4d6685",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "10 kV　/　跨图受电　/　东站配电间"
+    },
+    {
+      "id": "bus",
+      "kind": "busbar",
+      "x": 60,
+      "y": 154,
+      "width": 1080,
+      "height": 8,
+      "rotation": 0,
+      "layer": 3,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 4,
+      "text": "东站受电"
+    },
+    {
+      "id": "q1",
+      "kind": "breaker",
+      "x": 96,
+      "y": 223,
+      "width": 48,
+      "height": 68,
+      "rotation": 0,
+      "layer": 4,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "upper0",
+      "kind": "wire",
+      "x": 120,
+      "y": 158,
+      "width": 1,
+      "height": 65,
+      "rotation": 0,
+      "layer": 5,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 65
+        }
+      ],
+      "startAnchor": {
+        "elementId": "bus",
+        "busRatio": 0.05555555555555555
+      },
+      "endAnchor": {
+        "elementId": "q1",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "code0",
+      "kind": "text",
+      "x": 162,
+      "y": 231,
+      "width": 70,
+      "height": 26,
+      "rotation": 0,
+      "layer": 6,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "201 QF"
+    },
+    {
+      "id": "load0",
+      "kind": "motor",
+      "x": 84,
+      "y": 390,
+      "width": 72,
+      "height": 72,
+      "rotation": 0,
+      "layer": 7,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "lower0",
+      "kind": "wire",
+      "x": 120,
+      "y": 291,
+      "width": 1,
+      "height": 99,
+      "rotation": 0,
+      "layer": 8,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 99
+        }
+      ],
+      "startAnchor": {
+        "elementId": "q1",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "load0",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "name0",
+      "kind": "text",
+      "x": 42,
+      "y": 502,
+      "width": 196,
+      "height": 31,
+      "rotation": 0,
+      "layer": 9,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "201 · 循环水泵"
+    },
+    {
+      "id": "q2",
+      "kind": "breaker",
+      "x": 336,
+      "y": 223,
+      "width": 48,
+      "height": 68,
+      "rotation": 0,
+      "layer": 10,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "upper1",
+      "kind": "wire",
+      "x": 360,
+      "y": 158,
+      "width": 1,
+      "height": 65,
+      "rotation": 0,
+      "layer": 11,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 65
+        }
+      ],
+      "startAnchor": {
+        "elementId": "bus",
+        "busRatio": 0.2777777777777778
+      },
+      "endAnchor": {
+        "elementId": "q2",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "code1",
+      "kind": "text",
+      "x": 402,
+      "y": 231,
+      "width": 70,
+      "height": 26,
+      "rotation": 0,
+      "layer": 12,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "202 QF"
+    },
+    {
+      "id": "load1",
+      "kind": "motor",
+      "x": 324,
+      "y": 390,
+      "width": 72,
+      "height": 72,
+      "rotation": 0,
+      "layer": 13,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "lower1",
+      "kind": "wire",
+      "x": 360,
+      "y": 291,
+      "width": 1,
+      "height": 99,
+      "rotation": 0,
+      "layer": 14,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 99
+        }
+      ],
+      "startAnchor": {
+        "elementId": "q2",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "load1",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "name1",
+      "kind": "text",
+      "x": 282,
+      "y": 502,
+      "width": 196,
+      "height": 31,
+      "rotation": 0,
+      "layer": 15,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "202 · 动力出线"
+    },
+    {
+      "id": "q3",
+      "kind": "breaker",
+      "x": 576,
+      "y": 223,
+      "width": 48,
+      "height": 68,
+      "rotation": 0,
+      "layer": 16,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "upper2",
+      "kind": "wire",
+      "x": 600,
+      "y": 158,
+      "width": 1,
+      "height": 65,
+      "rotation": 0,
+      "layer": 17,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 65
+        }
+      ],
+      "startAnchor": {
+        "elementId": "bus",
+        "busRatio": 0.5
+      },
+      "endAnchor": {
+        "elementId": "q3",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "code2",
+      "kind": "text",
+      "x": 642,
+      "y": 231,
+      "width": 70,
+      "height": 26,
+      "rotation": 0,
+      "layer": 18,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "203 QF"
+    },
+    {
+      "id": "load2",
+      "kind": "transformer",
+      "x": 564,
+      "y": 390,
+      "width": 72,
+      "height": 72,
+      "rotation": 0,
+      "layer": 19,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "lower2",
+      "kind": "wire",
+      "x": 600,
+      "y": 291,
+      "width": 1,
+      "height": 99,
+      "rotation": 0,
+      "layer": 20,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 99
+        }
+      ],
+      "startAnchor": {
+        "elementId": "q3",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "load2",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "name2",
+      "kind": "text",
+      "x": 522,
+      "y": 502,
+      "width": 196,
+      "height": 31,
+      "rotation": 0,
+      "layer": 21,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "203 · 站用变压器"
+    },
+    {
+      "id": "q4",
+      "kind": "breaker",
+      "x": 816,
+      "y": 223,
+      "width": 48,
+      "height": 68,
+      "rotation": 0,
+      "layer": 22,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "upper3",
+      "kind": "wire",
+      "x": 840,
+      "y": 158,
+      "width": 1,
+      "height": 65,
+      "rotation": 0,
+      "layer": 23,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 65
+        }
+      ],
+      "startAnchor": {
+        "elementId": "bus",
+        "busRatio": 0.7222222222222222
+      },
+      "endAnchor": {
+        "elementId": "q4",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "code3",
+      "kind": "text",
+      "x": 882,
+      "y": 231,
+      "width": 70,
+      "height": 26,
+      "rotation": 0,
+      "layer": 24,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "204 QF"
+    },
+    {
+      "id": "load3",
+      "kind": "motor",
+      "x": 804,
+      "y": 390,
+      "width": 72,
+      "height": 72,
+      "rotation": 0,
+      "layer": 25,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "lower3",
+      "kind": "wire",
+      "x": 840,
+      "y": 291,
+      "width": 1,
+      "height": 99,
+      "rotation": 0,
+      "layer": 26,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 99
+        }
+      ],
+      "startAnchor": {
+        "elementId": "q4",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "load3",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "name3",
+      "kind": "text",
+      "x": 762,
+      "y": 502,
+      "width": 196,
+      "height": 31,
+      "rotation": 0,
+      "layer": 27,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "204 · 备用回路"
+    },
+    {
+      "id": "q5",
+      "kind": "breaker",
+      "x": 1056,
+      "y": 223,
+      "width": 48,
+      "height": 68,
+      "rotation": 0,
+      "layer": 28,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "upper4",
+      "kind": "wire",
+      "x": 1080,
+      "y": 158,
+      "width": 1,
+      "height": 65,
+      "rotation": 0,
+      "layer": 29,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 65
+        }
+      ],
+      "startAnchor": {
+        "elementId": "bus",
+        "busRatio": 0.9444444444444444
+      },
+      "endAnchor": {
+        "elementId": "q5",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "code4",
+      "kind": "text",
+      "x": 1122,
+      "y": 231,
+      "width": 70,
+      "height": 26,
+      "rotation": 0,
+      "layer": 30,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "205 QF"
+    },
+    {
+      "id": "load4",
+      "kind": "motor",
+      "x": 1044,
+      "y": 390,
+      "width": 72,
+      "height": 72,
+      "rotation": 0,
+      "layer": 31,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": ""
+    },
+    {
+      "id": "lower4",
+      "kind": "wire",
+      "x": 1080,
+      "y": 291,
+      "width": 1,
+      "height": 99,
+      "rotation": 0,
+      "layer": 32,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "",
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 0,
+          "y": 99
+        }
+      ],
+      "startAnchor": {
+        "elementId": "q5",
+        "terminal": 2
+      },
+      "endAnchor": {
+        "elementId": "load4",
+        "terminal": 1
+      }
+    },
+    {
+      "id": "name4",
+      "kind": "text",
+      "x": 1002,
+      "y": 502,
+      "width": 196,
+      "height": 31,
+      "rotation": 0,
+      "layer": 33,
+      "templateVersion": 1,
+      "stroke": "#344c6a",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "205 · 厂区照明"
+    },
+    {
+      "id": "note",
+      "kind": "text",
+      "x": 44,
+      "y": 557,
+      "width": 760,
+      "height": 23,
+      "rotation": 0,
+      "layer": 34,
+      "templateVersion": 1,
+      "stroke": "#667f99",
+      "fill": "none",
+      "strokeWidth": 2,
+      "text": "接线示例　·　模拟数据　·　状态推算仅供监视"
+    }
+  ],
+  "resources": []
+}

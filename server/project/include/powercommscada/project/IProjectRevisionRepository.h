@@ -7,6 +7,7 @@
 #include "powercommscada/project/ForwardingConfiguration.h"
 #include "powercommscada/project/CalculationConfiguration.h"
 
+#include <functional>
 #include <optional>
 #include <QList>
 #include <QHash>
@@ -78,6 +79,22 @@ struct DraftRevisionPage
     quint64 nextBeforeRevisionNumber = 0;
 };
 
+// Published snapshots and drafts on the current baseline. Entries never
+// include derived runtime artifacts.
+struct GraphVersionPage
+{
+    quint64 projectRowVersion = 0;
+    QString activeRevisionId;
+    QList<ProjectRevision> versions;
+    quint64 nextBeforeRevisionNumber = 0;
+};
+
+struct GraphRestoreRequest
+{
+    QString projectId, revisionId, sourceRevisionId, expectedActiveRevisionId, changeNote;
+    quint64 expectedSourceRowVersion = 0, expectedProjectRowVersion = 0;
+};
+
 class IProjectRevisionRepository
 {
 public:
@@ -98,6 +115,21 @@ public:
     virtual persistence::DbResult<DraftRevisionPage> listCurrentDrafts(
         QStringView projectId, quint64 beforeRevisionNumber = 0,
         int limit = 50) = 0;
+    virtual persistence::DbResult<GraphVersionPage> graphVersions(QStringView, quint64 = 0)
+    {
+        return persistence::DbResult<GraphVersionPage>::failure({
+            persistence::DbErrorCode::Unavailable, QStringLiteral("图模版本查询不可用"),
+            QStringLiteral("GRAPH_VERSIONS_UNAVAILABLE"), false});
+    }
+    /// Original screens and catalogue are taken together. Everything else,
+    /// including primary point ownership, is inherited from the active base.
+    virtual persistence::DbResult<ProjectRevision> restoreGraphVersion(
+        const GraphRestoreRequest &, std::function<bool()>)
+    {
+        return persistence::DbResult<ProjectRevision>::failure({
+            persistence::DbErrorCode::Unavailable, QStringLiteral("图模版本恢复不可用"),
+            QStringLiteral("GRAPH_RESTORE_UNAVAILABLE"), false});
+    }
     /// 单个一致性快照；按固定上限读取完整草稿，超限拒绝，不截断。
     virtual persistence::DbResult<DraftRuntimeModelSource> loadDraftRuntimeModelSource(
         QStringView revisionId) = 0;

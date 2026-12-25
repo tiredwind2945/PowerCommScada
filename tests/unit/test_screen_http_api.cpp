@@ -29,7 +29,25 @@ struct State
     identity::AuthorizationSnapshot authorization;
     identity::IssuedSession session;
     bool revoked = false;
+    project::GraphVersionPage graphPage;
+    project::ProjectRevision archive;
+    std::optional<equipment::EquipmentDirectoryRecord> directory;
+    std::optional<project::GraphRestoreRequest> restore;
+    quint64 graphCursor = 0;
+    int publicationChecks = 0;
+    std::optional<persistence::DbError> publicationError;
+    bool staleDuringCheck = false;
+    bool revokeDuringCheck = false;
+    bool revokeAfterList = false;
+    bool revokeAfterDirectory = false;
+    bool revokeDuringRestore = false;
+    bool revokeAfterRestore = false;
+    bool staleProjectDuringRead = false;
+    bool staleDraftDuringRead = false;
+    bool staleRestoreReceipt = false;
     std::optional<screens::ScreenBatchOperation> operation;
+    identity::audit::AuditContext batchAudit;
+    bool revokeAfterBatch = false;
     bool pointExists = true;
     bool revokeDuringBinding = false;
     bool revokeDuringNodes = false;
@@ -86,6 +104,36 @@ QJsonObject scene(QString id = QStringLiteral("screen-1"), QString point = {})
         {"width", 1280}, {"height", 720}, {"background", "#17212b"}, {"gridSize", 10},
         {"elements", QJsonArray{element(point)}}, {"resources", QJsonArray{}}};
 }
+QJsonArray drawingLayers()
+{
+    return {QJsonObject{{"id", "base"}, {"name", "默认层"}, {"locked", false}, {"hidden", false}},
+            QJsonObject{{"id", "status"}, {"name", "设备状态"}, {"locked", true}, {"hidden", true}}};
+}
+
+identity::RoleBinding wiringGrant()
+{
+    auto grant = binding("screen.edit",identity::ScopeType::Project,"project-1");
+    grant.permissions.unite({"equipment.read","equipment.edit","project.edit","project.structure.edit","point.read","point.edit"});
+    return grant;
+}
+
+QJsonObject graphRequestBody()
+{
+    return {{"schemaVersion",1},{"projectId","project-1"},{"revisionId","restored"},
+        {"sourceRevisionId","revision-history"},{"expectedActiveRevisionId","revision-live"},
+        {"expectedSourceRowVersion","3"},{"expectedProjectRowVersion","5"},{"changeNote"," 历史图模 "}};
+}
+
+QJsonObject jointBody()
+{
+    const QJsonObject wiring{{"schemaVersion",1},{"devices",QJsonArray{}},{"nodes",QJsonArray{}}};
+    const QJsonObject directory{{"schemaVersion",1},{"projectId","project-1"},{"stations",QJsonArray{}},
+        {"areas",QJsonArray{}},{"equipment",QJsonArray{}},{"primaryWiring",wiring}};
+    const QJsonObject update{{"schemaVersion",1},{"expectedDirectoryRowVersion","2"},{"directory",directory}};
+    return {{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},
+        {"operationId","joint-1"},{"expectedRevisionRowVersion","4"},{"wiringUpdate",update},
+        {"screens",QJsonArray{QJsonObject{{"scene",scene("a","point-1")},{"expectedScreenRowVersion","1"}}}}};
+}
 
 screens::ScreenSceneRecord record(QString revisionId, const QJsonObject &payload)
 {
@@ -132,6 +180,64 @@ public:
         if (m_state->gate) m_state->gate->acquire();
     }
     ~ScreenBackend() override { if (m_thread != QThread::currentThread()) m_state->wrongThread = true; }
+    persistence::DbResult<project::GraphVersionPage> graphVersions(QStringView, quint64 before) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        m_state->graphCursor=before;
+        if (m_state->revokeAfterList) m_state->authorization.bindings.clear();
+        return okay(m_state->graphPage);
+    }
+    persistence::DbResult<std::optional<project::ProjectRevision>> graphVersion(QStringView, QStringView id) override
+    {
+        if (id == m_state->archive.revisionId) return okay(std::optional{m_state->archive});
+        return revision(id);
+    }
+    persistence::DbResult<std::optional<equipment::EquipmentDirectoryRecord>> graphDirectory(QStringView, QStringView) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        if (m_state->staleProjectDuringRead) ++m_state->project.rowVersion;
+        if (m_state->staleDraftDuringRead) ++m_state->draft.rowVersion;
+        if (m_state->revokeAfterDirectory) {
+            ++m_state->authorization.authzVersion;
+            ++m_state->user.authzVersion;
+        }
+        return okay(m_state->directory);
+    }
+    persistence::DbResult<void> checkGraphPublication(QStringView projectId, QStringView revisionId,
+                                                     quint64 expectedRevisionRowVersion) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        ++m_state->publicationChecks;
+        if (projectId != m_state->project.projectId || revisionId != m_state->draft.revisionId
+            || expectedRevisionRowVersion != m_state->draft.rowVersion) return conflict<void>();
+        if (m_state->staleDuringCheck) ++m_state->draft.rowVersion;
+        if (m_state->revokeDuringCheck) m_state->authorization.bindings.clear();
+        if (m_state->publicationError) return persistence::DbResult<void>::failure(*m_state->publicationError);
+        return persistence::DbResult<void>::success();
+    }
+    persistence::DbResult<project::ProjectRevision> restoreGraphVersion(
+        const project::GraphRestoreRequest &request, std::function<bool()> authorize) override
+    {
+        using Result=persistence::DbResult<project::ProjectRevision>;
+        if (m_state->revokeDuringRestore) {
+            QMutexLocker lock(&m_state->mutex);
+            m_state->authorization.bindings.clear();
+        }
+        if (!authorize || !authorize()) return Result::failure({persistence::DbErrorCode::PermissionDenied,{},{},false});
+        QMutexLocker lock(&m_state->mutex);
+        if (m_state->conflictOnSave) return conflict<project::ProjectRevision>();
+        m_state->restore=request;
+        if (m_state->unknownCommit) return Result::failure({persistence::DbErrorCode::CommitResultUnknown,{},{},false});
+        auto draft=m_state->draft;
+        draft.revisionId=request.revisionId;
+        draft.changeNote=request.changeNote;
+        draft.revisionNumber=4;
+        draft.rowVersion=1;
+        if (m_state->staleRestoreReceipt) draft.status=project::ProjectRevisionStatus::Published;
+        if (m_state->revokeAfterRestore) m_state->authorization.bindings.clear();
+        ++m_state->project.rowVersion;
+        return okay(draft);
+    }
     persistence::DbResult<std::optional<project::Project>> project(QStringView id) override
     {
         QMutexLocker lock(&m_state->mutex);
@@ -181,8 +287,35 @@ public:
     persistence::DbResult<screens::ScreenBatchOperation> saveBatch(const screens::ScreenBatchRequest &r,std::function<bool()> authorize) override {
         if(authorize&&!authorize())return persistence::DbResult<screens::ScreenBatchOperation>::failure({persistence::DbErrorCode::PermissionDenied,{},{},false});
         QMutexLocker lock(&m_state->mutex);QJsonArray results;
+        m_state->batchAudit = r.auditContext;
+        if (m_state->operation && m_state->operation->result.value("operationId")==r.operationId
+            && !r.wiringUpdate.isEmpty()) return okay(*m_state->operation);
         for(const auto &entry:r.screens)results.append(QJsonObject{{"screenId",entry.screen.screenId},{"rowVersion",QString::number(entry.expectedRowVersion+1)}});
-        ++m_state->saves;m_state->operation=screens::ScreenBatchOperation{r.actorUserId,QString(64,'a'),QJsonObject{{"schemaVersion",1},{"projectId",r.projectId},{"revisionId",r.revisionId},{"operationId",r.operationId},{"revisionRowVersion","6"},{"screens",results}}};return okay(*m_state->operation);
+        QJsonObject result{{"schemaVersion",1},{"projectId",r.projectId},{"revisionId",r.revisionId},
+            {"operationId",r.operationId},{"revisionRowVersion","6"},{"screens",results}};
+        if (r.wiringUpdate.contains("directory")) {
+            result["directoryRowVersion"]="3";
+            result["wiringBefore"]=QJsonObject{{"schemaVersion",1},{"directory",r.wiringUpdate.value("directory")},
+                {"screens",QJsonArray{scene("a","private-point")}}};
+            if (r.wiringUpdate.contains("createScreens")) {
+                result["createdScreens"]=true;
+                result["wiringBefore"]=QJsonObject{{"schemaVersion",1},{"directory",r.wiringUpdate.value("directory")},
+                    {"screens",QJsonArray{QJsonValue::Null}}};
+            }
+        } else if (r.wiringUpdate.contains("rollbackOf")) {
+            result["revisionRowVersion"]="8";
+            result["directoryRowVersion"]="4";
+            result["screens"]=QJsonArray{QJsonObject{{"screenId","a"},{"rowVersion","3"}}};
+            result["rollbackOf"]=r.wiringUpdate.value("rollbackOf");
+            if (m_state->operation && m_state->operation->result.contains("createdScreens")) {
+                result["createdScreens"]=true;
+                result["screens"]=QJsonArray{QJsonObject{{"screenId","a"},{"rowVersion","0"}}};
+            }
+        }
+        ++m_state->saves;
+        m_state->operation=screens::ScreenBatchOperation{r.actorUserId,QString(64,'a'),result};
+        if (m_state->revokeAfterBatch) m_state->authorization.bindings.clear();
+        return okay(*m_state->operation);
     }
     persistence::DbResult<std::optional<screens::ScreenBatchOperation>> batchOperation(QStringView,QStringView) override {QMutexLocker lock(&m_state->mutex);return okay(m_state->operation);}
     persistence::DbResult<project::HistorySelectionPreview> historySelection(QStringView projectId, QStringView revisionId) override {
@@ -328,6 +461,61 @@ struct Harness
             {"expectedScreenRowVersion", screenVersion}, {"scene", payload}}).toJson(QJsonDocument::Compact);
         return request;
     }
+    transport::HttpRequest jointRequest(const QJsonObject &body = jointBody())
+    {
+        auto post = request(true);
+        post.method="POST"; post.path="/api/v1/screens/batch";
+        post.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        return post;
+    }
+    transport::HttpRequest versionsRequest(const QString &revision = {})
+    {
+        auto read = request();
+        read.path="/api/v1/screens/versions";
+        read.query="projectId=project-1";
+        if (!revision.isEmpty()) read.query+="&revisionId="+revision;
+        return read;
+    }
+    transport::HttpRequest restoreRequest(const QJsonObject &body = graphRequestBody())
+    {
+        auto post=jointRequest(body);
+        post.path="/api/v1/screens/versions";
+        return post;
+    }
+    transport::HttpRequest checkRequest(const QString &revision = QStringLiteral("revision-draft"))
+    {
+        auto get=versionsRequest(revision);
+        get.query+="&checkPublication=true";
+        return get;
+    }
+    void prepareVersions()
+    {
+        state->authorization.bindings={wiringGrant()};
+        state->project.rowVersion=5;
+        state->draft.revisionNumber=3;
+        state->draft.updatedAtUtc=QDateTime::currentDateTimeUtc();
+        state->published.revisionNumber=2;
+        state->published.basedOnRevisionId="revision-history";
+        state->published.updatedAtUtc=state->draft.updatedAtUtc.addDays(-1);
+        state->archive=state->published;
+        state->archive.basedOnRevisionId.clear();
+        state->archive.revisionId="revision-history";
+        state->archive.revisionNumber=1;
+        state->archive.rowVersion=3;
+        state->archive.updatedAtUtc=state->draft.updatedAtUtc.addDays(-2);
+        state->archive.forwardRuntimeModelJson="privateArtifact";
+        state->graphPage={5,"revision-live",{state->draft,state->published,state->archive},0};
+    }
+    void graphDirectory(const QString &revision, const QJsonObject &payload)
+    {
+        equipment::EquipmentDirectoryRecord record;
+        record.projectId="project-1";
+        record.revisionId=revision;
+        record.rowVersion=2;
+        record.directoryJson=QJsonDocument(payload).toJson(QJsonDocument::Compact);
+        record.templateApplications={"privateApplications"};
+        state->directory=record;
+    }
     void addRecord(const QString &revision, const QJsonObject &payload)
     { state->records.insert(revision + u'/' + payload.value("screenId").toString(), record(revision, payload)); }
 };
@@ -356,6 +544,8 @@ private slots:
         QCOMPARE(wait(h.api.saveDraft(h.saveRequest())).status,404);
         QCOMPARE(wait(h.api.pointOptions(request)).status,404);
         QCOMPARE(wait(h.api.batch(request)).status,404);
+        QCOMPARE(wait(h.api.versions(h.versionsRequest())).status,404);
+        QCOMPARE(wait(h.api.versions(h.restoreRequest())).status,404);
         QCOMPARE(h.state->factories.load(),0);
         Harness central;
         QCOMPARE(wait(central.api.locationDraft(request)).status,404);
@@ -372,8 +562,79 @@ private slots:
         QCOMPARE(wait(h.api.locationDraft(h.request(false,false,"screen-1"))).status,404);
         QCOMPARE(wait(h.api.locationPublished(h.request(false,true,"location-1"))).status,200);
         QCOMPARE(wait(h.api.locationPoints(h.request())).status,403);
+        QJsonArray values;
+        for (int index = 0; index < 33; ++index) {
+            auto value = element(QString("point-%1").arg(index));
+            value["id"] = QString("value-%1").arg(index);
+            value["equipmentId"] = "device-1";
+            values.append(value);
+        }
+        auto oversized = scene("location-2");
+        oversized["elements"] = values;
+        h.addRecord("revision-live", oversized);
+        QCOMPARE(wait(h.api.locationPublished(h.request(false,true,"location-2"))).status,404);
         h.state->authorization.bindings.clear();
         QCOMPARE(wait(h.api.locationPublished(h.request(false,true,"location-1"))).status,403);
+    }
+    void auxiliaryLocationRoutesExcludeScenesWithEditorLayers() {
+        Harness h(false);
+        auto grant = binding("equipment.edit", identity::ScopeType::Project, "project-1");
+        grant.permissions.insert("equipment.read");
+        h.state->authorization.bindings = {grant};
+        auto drawing = scene("layered-location");
+        auto marker = element();
+        marker["equipmentId"] = "device-1";
+        drawing["elements"] = QJsonArray{marker};
+        // Even unreferenced editor layers put this drawing outside the fixed location API.
+        drawing["drawingLayers"] = drawingLayers();
+        h.addRecord("revision-draft", drawing);
+        h.addRecord("revision-live", drawing);
+        const auto list = wait(h.api.locationDraft(h.request()));
+        QCOMPARE(list.status, 200);
+        QVERIFY(json(list)["screens"].toArray().isEmpty());
+        QCOMPARE(wait(h.api.locationDraft(h.request(false, false, "layered-location"))).status, 404);
+        QCOMPARE(wait(h.api.locationPublished(h.request(false, true, "layered-location"))).status, 404);
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(drawing, "4", "1"))).status, 422);
+        QVERIFY(!h.state->saves.load());
+    }
+    void auxiliaryLocationRoutesExcludeDynamicDisplayPanelsAndElectricalTopology() {
+        Harness h(false);
+        auto grant = binding("equipment.edit", identity::ScopeType::Project, "project-1");
+        grant.permissions.insert("equipment.read");
+        h.state->authorization.bindings = {grant};
+        auto marker = element();
+        marker["equipmentId"] = "device-1";
+        auto panel = element();
+        panel["id"] = "history";
+        panel["kind"] = "rectangle";
+        panel["panel"] = QJsonObject{{"type", "history"}, {"minutes", 60}};
+        auto dynamic = marker;
+        const QJsonObject condition{{"source", "primary"}, {"op", "eq"}, {"value", "on"}};
+        dynamic["displayRules"] = QJsonArray{QJsonObject{{"match", "any"}, {"conditions", QJsonArray{condition}},
+            {"effect", "hide"}, {"color", "#334455"}, {"text", ""}}};
+        auto electrical = marker;
+        electrical["kind"] = "junction";
+        electrical["electrical"] = QJsonObject{{"role","node"},{"terminal",1},{"voltageV",10000}};
+        auto managed = marker;
+        managed["modelRef"] = QJsonObject{{"schemaVersion",1},{"role","symbol"},{"baseline","0123456789abcdef"}};
+        auto primary = marker;
+        primary["kind"] = "breaker";
+        primary["primaryRef"] = QJsonObject{{"schemaVersion",1},{"role","device"}};
+        for (const auto &elements : {QJsonArray{marker, panel}, QJsonArray{dynamic}, QJsonArray{electrical},
+                                     QJsonArray{managed}, QJsonArray{primary}}) {
+            const QString id = elements.size() == 2 ? "location-history"
+                : elements.first().toObject().contains("primaryRef") ? "location-primary"
+                : elements.first().toObject().contains("modelRef") ? "location-model"
+                : elements.first().toObject().contains("electrical") ? "location-electrical" : "location-rules";
+            auto drawing = scene(id);
+            drawing["elements"] = elements;
+            h.addRecord("revision-live", drawing);
+            h.addRecord("revision-draft", drawing);
+            QCOMPARE(wait(h.api.locationPublished(h.request(false, true, id))).status, 404);
+            QCOMPARE(wait(h.api.locationDraft(h.request(false, false, id))).status, 404);
+            QCOMPARE(wait(h.api.saveLocation(h.saveRequest(drawing, "4", "1"))).status, 422);
+        }
+        QVERIFY(!h.state->saves.load());
     }
     void publishedPdfLocationListShortensGeneratedNamesWithoutChangingTheScene() {
         Harness h(false);
@@ -541,6 +802,528 @@ private slots:
         h.state->unknownCommit=false;h.state->revokeDuringBinding=true;
         QCOMPARE(wait(h.api.historySelection(request)).status,403);QCOMPARE(h.state->historySaves.load(),0);
     }
+    void graphVersionsRequireCompleteSameProjectGrantAtReadAndWrite()
+    {
+        Harness h;
+        h.prepareVersions();
+        const auto all=wiringGrant();
+        for (const auto &permission : all.permissions) {
+            auto reduced=all;
+            reduced.permissions.remove(permission);
+            h.state->authorization.bindings={reduced,binding(permission,identity::ScopeType::Project,"project-1")};
+            QCOMPARE(wait(h.api.versions(h.versionsRequest())).status,403);
+            QCOMPARE(wait(h.api.versions(h.versionsRequest("revision-history"))).status,403);
+            QCOMPARE(wait(h.api.versions(h.checkRequest())).status,403);
+            QCOMPARE(wait(h.api.versions(h.restoreRequest())).status,403);
+        }
+        auto scoped=all;
+        scoped.scopeType=identity::ScopeType::Station;
+        scoped.scopeId="station";
+        h.state->authorization.bindings={scoped};
+        QCOMPARE(wait(h.api.versions(h.versionsRequest())).status,403);
+        QCOMPARE(h.state->factories.load(),0);
+        h.state->authorization.bindings={all};
+        auto csrf=h.restoreRequest(); csrf.headers.remove("x-csrf-token");
+        QCOMPARE(wait(h.api.versions(csrf)).status,403);
+        auto origin=h.restoreRequest(); origin.headers["origin"]="https://other.example.com";
+        QCOMPARE(wait(h.api.versions(origin)).status,403);
+        auto anonymous=h.versionsRequest(); anonymous.headers.remove("cookie");
+        QCOMPARE(wait(h.api.versions(anonymous)).status,401);
+        QCOMPARE(h.state->factories.load(),0);
+        h.state->revokeAfterList=true;
+        const auto result=wait(h.api.versions(h.versionsRequest()));
+        QCOMPARE(result.status,403);
+        QVERIFY(!json(result).contains("versions"));
+    }
+
+    void graphVersionRequestRejectsUnsupportedFieldsAndNonCanonicalNumbers()
+    {
+        Harness h;
+        h.prepareVersions();
+        for (const auto &suffix : QStringList{"&revisionId=", "&revisionId=a&beforeRevisionNumber=2",
+                "&beforeRevisionNumber=0","&beforeRevisionNumber=01","&beforeRevisionNumber=-3",
+                "&beforeRevisionNumber=18446744073709551616","&projectId=project-1","&revisionId=bad%0A",
+                "&screenId=a","&revisionId=history&revisionId=draft","&checkPublication=true",
+                "&revisionId=revision-draft&checkPublication=","&revisionId=revision-draft&checkPublication=false",
+                "&revisionId=revision-draft&checkPublication=1","&revisionId=revision-draft&checkPublication=TRUE",
+                "&revisionId=revision-draft&checkPublication=true&checkPublication=true"}) {
+            auto get=h.versionsRequest(); get.query+=suffix;
+            QCOMPARE(wait(h.api.versions(get)).status,400);
+        }
+        auto request=h.restoreRequest(); request.method="PUT";
+        QCOMPARE(wait(h.api.versions(request)).status,400);
+        request=h.restoreRequest(); request.query="checkPublication=true";
+        QCOMPARE(wait(h.api.versions(request)).status,400);
+        request=h.restoreRequest(); request.query="projectId=project-1";
+        QCOMPARE(wait(h.api.versions(request)).status,400);
+        const QJsonObject invalid{{"schemaVersion",2},{"projectId","bad/id"},{"expectedSourceRowVersion",3},
+            {"expectedProjectRowVersion","05"},{"sourceRevisionId","restored"},{"revisionId","revision-live"},
+            {"expectedActiveRevisionId",QJsonValue::Null},{"changeNote",QString(501,'a')},{"directory",QJsonObject{}}};
+        for (auto it=invalid.begin(); it!=invalid.end(); ++it) {
+            auto body=graphRequestBody(); body.insert(it.key(),it.value());
+            QCOMPARE(wait(h.api.versions(h.restoreRequest(body))).status,400);
+        }
+        QCOMPARE(h.state->factories.load(),0);
+    }
+
+    void graphVersionsUseExclusiveCursorAndNeverIncludeRuntimeArtifacts()
+    {
+        Harness h;
+        h.prepareVersions();
+        h.state->graphPage.versions.removeLast();
+        h.state->graphPage.nextBeforeRevisionNumber=2;
+        auto get=h.versionsRequest();
+        auto response=wait(h.api.versions(get));
+        QCOMPARE(response.status,200);
+        QVERIFY(response.headers.contains({"Cache-Control","no-store"}));
+        auto body=json(response);
+        QCOMPARE(body["projectRowVersion"].toString(),QString("5"));
+        QCOMPARE(body["activeRevisionId"].toString(),QString("revision-live"));
+        QCOMPARE(body["versions"].toArray().size(),2);
+        QCOMPARE(body["versions"].toArray().first().toObject()["status"].toString(),QString("draft"));
+        QCOMPARE(body["nextBeforeRevisionNumber"].toString(),QString("2"));
+        get.query+="&beforeRevisionNumber=2";
+        QCOMPARE(wait(h.api.versions(get)).status,503); // storage did not apply the cursor
+        QCOMPARE(h.state->graphCursor,quint64(2));
+        h.state->graphPage.versions={h.state->archive};
+        h.state->graphPage.nextBeforeRevisionNumber=0;
+        response=wait(h.api.versions(get));
+        QCOMPARE(response.status,200);
+        QVERIFY(!response.body.contains("privateArtifact"));
+        body=json(response);
+        QVERIFY(body["nextBeforeRevisionNumber"].isNull());
+        const auto archived=body["versions"].toArray().first().toObject();
+        QCOMPARE(archived.size(),7);
+        QCOMPARE(archived["status"].toString(),QString("published"));
+        QCOMPARE(archived["revisionRowVersion"].toString(),QString("3"));
+        QVERIFY(archived["updatedAtUtc"].toString().endsWith("Z"));
+        QVERIFY(archived["basedOnRevisionId"].isNull());
+        h.state->graphPage.versions.append(h.state->archive);
+        QCOMPARE(wait(h.api.versions(get)).status,503);
+        h.state->graphPage.versions={h.state->archive};
+        h.state->graphPage.versions.first().projectId="other";
+        QCOMPARE(wait(h.api.versions(get)).status,503);
+        h.state->graphPage.projectRowVersion=4;
+        QCOMPARE(wait(h.api.versions(get)).status,409);
+    }
+
+    void graphSnapshotUsesRequestedRevisionAndChecksBothHeaders()
+    {
+        Harness h;
+        h.prepareVersions();
+        h.addRecord("revision-history",scene("old","point-1"));
+        h.addRecord("revision-live",scene("live"));
+        h.addRecord("revision-draft",scene("edited"));
+        const auto history=h.versionsRequest("revision-history");
+        const auto read=wait(h.api.versions(history));
+        QCOMPARE(read.status,200);
+        QVERIFY(read.headers.contains({"Cache-Control","no-store"}));
+        QVERIFY(!read.body.contains("privateArtifact"));
+        const auto body=json(read);
+        QCOMPARE(body["screens"].toArray().size(),1);
+        QCOMPARE(body["screens"].toArray().first().toObject()["scene"].toObject(),scene("old","point-1"));
+        QVERIFY(body["directory"].isNull());
+        QCOMPARE(body["directoryRowVersion"].toString(),QString("0"));
+        const auto directory=jointBody()["wiringUpdate"].toObject()["directory"].toObject();
+        h.graphDirectory("revision-history",directory);
+        const auto withDirectory=wait(h.api.versions(history));
+        QCOMPARE(withDirectory.status,200);
+        QCOMPARE(json(withDirectory)["directory"].toObject(),directory);
+        QCOMPARE(json(withDirectory)["directoryRowVersion"].toString(),QString("2"));
+        QVERIFY(!withDirectory.body.contains("privateApplications"));
+        h.state->directory->revisionId="revision-live";
+        QCOMPARE(wait(h.api.versions(history)).status,503);
+        h.state->directory.reset();
+        QCOMPARE(wait(h.api.versions(h.versionsRequest("unknown"))).status,404);
+        h.state->archive.projectId="other";
+        QCOMPARE(wait(h.api.versions(history)).status,404);
+        const auto current=h.versionsRequest("revision-draft");
+        h.state->staleProjectDuringRead=true;
+        QCOMPARE(wait(h.api.versions(current)).status,409);
+        h.state->staleProjectDuringRead=false;
+        h.state->staleDraftDuringRead=true;
+        QCOMPARE(wait(h.api.versions(current)).status,409);
+        h.state->staleDraftDuringRead=false;
+        h.state->draft.basedOnRevisionId="expired";
+        QCOMPARE(wait(h.api.versions(current)).status,409);
+        h.state->draft.basedOnRevisionId="revision-live";
+        h.state->revokeAfterDirectory=true;
+        const auto revoked=wait(h.api.versions(current));
+        QCOMPARE(revoked.status,403);
+        QVERIFY(!json(revoked).contains("screens"));
+    }
+
+    void graphSnapshotRejectsPartialOrCorruptContent()
+    {
+        Harness h;
+        h.prepareVersions();
+        const auto current=h.versionsRequest("revision-draft");
+        h.addRecord("revision-draft",scene("valid"));
+        h.state->records["another"]=record("revision-draft",scene("valid"));
+        QCOMPARE(wait(h.api.versions(current)).status,503);
+        h.state->records["another"].screenId="another";
+        QCOMPARE(wait(h.api.versions(current)).status,503);
+        h.state->records.remove("another");
+        for (int i=0;i<100;++i) h.addRecord("revision-draft",scene("screen-"+QString::number(i)));
+        const auto oversized=wait(h.api.versions(current));
+        QCOMPARE(oversized.status,503);
+        QVERIFY(!json(oversized).contains("screens"));
+        h.state->records.clear();
+        h.state->project.status=project::ProjectStatus::PendingActivation;
+        h.state->project.activeRevisionId.clear();
+        h.state->draft.basedOnRevisionId.clear();
+        const auto pending=wait(h.api.versions(current));
+        QCOMPARE(pending.status,200);
+        QVERIFY(json(pending)["activeRevisionId"].isNull());
+    }
+
+    void graphSnapshotAndRestoreRespectTemplateLibraryVisibility()
+    {
+        Harness h;
+        h.prepareVersions();
+        auto directory=jointBody()["wiringUpdate"].toObject()["directory"].toObject();
+        const QJsonObject definition{{"schemaVersion",1},{"name","工程模板"},{"category","general"},
+            {"attributeDefinitions",QJsonArray{}},{"slots",QJsonArray{}},{"roles",QJsonArray{}},{"suggestions",QJsonArray{}}};
+        const QJsonObject version{{"templateId","template"},{"disabled",false},{"definition",definition},
+            {"versionId",equipment::projectTemplateDefinitionDigest(definition)}};
+        directory["projectTemplates"]=QJsonObject{{"schemaVersion",1},{"versions",QJsonArray{version}}};
+        h.graphDirectory("revision-history",directory);
+        auto role=wiringGrant();
+        h.state->authorization.bindings={role,binding("equipment.template.read",identity::ScopeType::Project,"project-1")};
+        QCOMPARE(wait(h.api.versions(h.versionsRequest("revision-history"))).status,403);
+        QCOMPARE(wait(h.api.versions(h.restoreRequest())).status,403);
+        QVERIFY(!h.state->restore);
+        role.permissions.insert("equipment.template.read");
+        h.state->authorization.bindings={role};
+        QCOMPARE(wait(h.api.versions(h.versionsRequest("revision-history"))).status,200);
+        h.graphDirectory("revision-draft",directory);
+        h.state->authorization.bindings={wiringGrant(),binding("equipment.template.read",identity::ScopeType::Project,"project-1")};
+        QCOMPARE(wait(h.api.versions(h.checkRequest())).status,403);
+        QCOMPARE(h.state->publicationChecks,0);
+        h.state->authorization.bindings={role};
+        QCOMPARE(wait(h.api.versions(h.checkRequest())).status,200);
+        QCOMPARE(h.state->publicationChecks,1);
+    }
+
+    void graphPublicationCheckIsOptInAndReportsOnlyDomainErrors()
+    {
+        Harness h;
+        h.prepareVersions();
+        h.addRecord("revision-draft",scene("main"));
+        const auto read=wait(h.api.versions(h.versionsRequest("revision-draft")));
+        QCOMPARE(read.status,200);
+        QVERIFY(!json(read).contains("publicationCheck"));
+        QCOMPARE(wait(h.api.versions(h.checkRequest("revision-history"))).status,409);
+        QCOMPARE(wait(h.api.versions(h.checkRequest("revision-live"))).status,409);
+        QCOMPARE(h.state->publicationChecks,0);
+
+        const auto request=h.checkRequest();
+        auto result=wait(h.api.versions(request));
+        QCOMPARE(result.status,200);
+        auto body=json(result);
+        const auto check=body.take("publicationCheck").toObject();
+        QCOMPARE(body,json(read));
+        QCOMPARE(check["ready"],QJsonValue(true));
+        QCOMPARE(check["message"],QJsonValue(""));
+        QCOMPARE(h.state->publicationChecks,1);
+
+        using Code=persistence::DbErrorCode;
+        h.state->publicationError=persistence::DbError{Code::InvalidData,"跨图接线目标不存在","privateDiagnostic",false};
+        result=wait(h.api.versions(request));
+        QCOMPARE(result.status,200);
+        const auto blocked=json(result)["publicationCheck"].toObject();
+        QCOMPARE(blocked["ready"],QJsonValue(false));
+        QCOMPARE(blocked["message"].toString(),QString("跨图接线目标不存在"));
+        QVERIFY(!result.body.contains("privateDiagnostic"));
+        h.state->publicationError->userMessage=QString(501,'a');
+        result=wait(h.api.versions(request));
+        QCOMPARE(json(result)["publicationCheck"].toObject()["message"].toString(),QString(500,'a'));
+
+        h.state->publicationError=persistence::DbError{Code::Unavailable,"sensitive SQL path","privateDiagnostic",true};
+        result=wait(h.api.versions(request));
+        QCOMPARE(result.status,503);
+        QVERIFY(!result.body.contains("sensitive SQL path"));
+        QVERIFY(!result.body.contains("privateDiagnostic"));
+        QVERIFY(!json(result).contains("publicationCheck"));
+        QVERIFY(!json(result).contains("screens"));
+        h.state->publicationError->code=Code::Conflict;
+        QCOMPARE(wait(h.api.versions(request)).status,409);
+        h.state->publicationError->code=Code::PermissionDenied;
+        QCOMPARE(wait(h.api.versions(request)).status,403);
+        QVERIFY(!h.state->restore);
+    }
+
+    void graphPublicationCheckRechecksGrantAndDraftAfterValidation()
+    {
+        Harness h;
+        h.prepareVersions();
+        const auto request=h.checkRequest();
+        h.state->staleDuringCheck=true;
+        const auto changed=wait(h.api.versions(request));
+        QCOMPARE(changed.status,409);
+        QVERIFY(!json(changed).contains("publicationCheck"));
+        h.state->staleDuringCheck=false;
+        h.state->revokeDuringCheck=true;
+        const auto revoked=wait(h.api.versions(request));
+        QCOMPARE(revoked.status,403);
+        QVERIFY(!json(revoked).contains("publicationCheck"));
+        QCOMPARE(h.state->publicationChecks,2);
+
+        Harness early;
+        early.prepareVersions();
+        early.state->revokeAfterDirectory=true;
+        QCOMPARE(wait(early.api.versions(early.checkRequest())).status,403);
+        QCOMPARE(early.state->publicationChecks,0);
+    }
+
+    void graphRestoreMakesNewDraftWithoutSwitchingTheActiveVersion()
+    {
+        Harness h;
+        h.prepareVersions();
+        for (const auto &field : QStringList{"expectedSourceRowVersion","expectedProjectRowVersion","expectedActiveRevisionId"}) {
+            auto body=graphRequestBody(); body[field]="7";
+            QCOMPARE(wait(h.api.versions(h.restoreRequest(body))).status,409);
+        }
+        auto draft=graphRequestBody(); draft["sourceRevisionId"]="revision-draft"; draft["expectedSourceRowVersion"]="4";
+        QCOMPARE(wait(h.api.versions(h.restoreRequest(draft))).status,409);
+        QVERIFY(!h.state->restore);
+        h.state->conflictOnSave=true;
+        QCOMPARE(wait(h.api.versions(h.restoreRequest())).status,409);
+        h.state->conflictOnSave=false;
+        const auto response=wait(h.api.versions(h.restoreRequest()));
+        QCOMPARE(response.status,201);
+        QVERIFY(h.state->restore);
+        QCOMPARE(h.state->restore->sourceRevisionId,QString("revision-history"));
+        QCOMPARE(h.state->restore->revisionId,QString("restored"));
+        QCOMPARE(h.state->project.activeRevisionId,QString("revision-live"));
+        const auto version=json(response)["version"].toObject();
+        QCOMPARE(json(response).size(),3);
+        QCOMPARE(version["basedOnRevisionId"].toString(),QString("revision-live"));
+        QCOMPARE(version["status"].toString(),QString("draft"));
+        QCOMPARE(version["changeNote"].toString(),QString("历史图模"));
+        QCOMPARE(version["revisionRowVersion"].toString(),QString("1"));
+        QCOMPARE(wait(h.api.versions(h.restoreRequest())).status,409);
+    }
+
+    void graphRestoreRechecksAuthorizationAndRetainsUnknownOutcome()
+    {
+        Harness revoked;
+        revoked.prepareVersions();
+        revoked.state->revokeDuringRestore=true;
+        QCOMPARE(wait(revoked.api.versions(revoked.restoreRequest())).status,403);
+        QVERIFY(!revoked.state->restore);
+        for (int i=0; i<3; ++i) {
+            Harness h;
+            h.prepareVersions();
+            h.state->revokeAfterRestore=i==0;
+            h.state->staleRestoreReceipt=i==1;
+            h.state->unknownCommit=i==2;
+            const auto result=wait(h.api.versions(h.restoreRequest()));
+            QCOMPARE(result.status,503);
+            QVERIFY(h.state->restore);
+            QVERIFY(!json(result).contains("version"));
+            QVERIFY(result.body.contains("SCREEN_SAVE_RESULT_UNKNOWN"));
+        }
+    }
+
+    void completeListRejectsPartialVisibilityWithoutChangingTheFilteredList()
+    {
+        Harness h;
+        h.addRecord("revision-draft",scene("a"));
+        auto protectedScene=scene("b");
+        auto item=element(); item["equipmentId"]="device-1";
+        protectedScene["elements"]=QJsonArray{item};
+        h.addRecord("revision-draft",protectedScene);
+        const auto ordinary=json(wait(h.api.draft(h.request())));
+        QCOMPARE(ordinary.value("screens").toArray().size(),1);
+        QVERIFY(!ordinary.contains("complete"));
+        auto all=h.request();
+        all.query+="&requireComplete=true";
+        const auto denied = wait(h.api.draft(all));
+        QCOMPARE(denied.status,403);
+        QVERIFY(!json(denied).contains("screens"));
+        h.state->authorization.bindings.append(binding("equipment.read",identity::ScopeType::Project,"project-1"));
+        QCOMPARE(wait(h.api.draft(all)).status,403);
+        h.state->authorization.bindings[0].permissions.insert("equipment.read");
+        const auto response=wait(h.api.draft(all));
+        QCOMPARE(response.status,200);
+        QCOMPARE(json(response).value("complete"),QJsonValue(true));
+        QCOMPARE(json(response).value("screens").toArray().size(),2);
+        for (const auto &suffix : QStringList{"false","1","True","true&screenId=a","true&requireComplete=true"}) {
+            auto invalid=h.request();
+            invalid.query+="&requireComplete="+suffix;
+            QCOMPARE(wait(h.api.draft(invalid)).status,400);
+        }
+        auto live=h.request(false,true); live.query+="&requireComplete=true";
+        QCOMPARE(wait(h.api.published(live)).status,400);
+        QCOMPARE(wait(h.api.pointOptions(all)).status,400);
+        QCOMPARE(wait(h.api.historySelection(all)).status,400);
+        Harness auxiliary(false);
+        auto location=auxiliary.request(); location.query+="&requireComplete=true";
+        QCOMPARE(wait(auxiliary.api.locationDraft(location)).status,400);
+    }
+    void jointSaveRequiresOneProjectGrantAndChecksItAgainBeforeCommit()
+    {
+        Harness h;
+        auto req=h.jointRequest();
+        auto grant=wiringGrant();
+        for (const auto &permission : grant.permissions) {
+            auto split=grant; split.permissions.remove(permission);
+            h.state->authorization.bindings={split,binding(permission,identity::ScopeType::Project,"project-1")};
+            QCOMPARE(wait(h.api.batch(req)).status,403);
+        }
+        grant.scopeType=identity::ScopeType::Station;
+        grant.scopeId="station-1";
+        h.state->authorization.bindings={grant,binding("screen.edit",identity::ScopeType::Project,"project-1")};
+        QCOMPARE(wait(h.api.batch(req)).status,403);
+        QCOMPARE(h.state->factories.load(),0);
+        h.state->authorization.bindings={wiringGrant()};
+        auto csrf=req; csrf.headers.remove("x-csrf-token");
+        QCOMPARE(wait(h.api.batch(csrf)).status,403);
+        h.state->revokeDuringBinding=true;
+        QCOMPARE(wait(h.api.batch(req)).status,403);
+        QCOMPARE(h.state->saves.load(),0);
+    }
+    void jointSaveRejectsNonCanonicalOrAmbiguousRequests()
+    {
+        Harness h;
+        h.state->authorization.bindings={wiringGrant()};
+        const auto body=jointBody();
+        const auto update=body.value("wiringUpdate").toObject();
+        const auto badUpdate=[&](const QJsonObject &u) {
+            auto invalid=body; invalid["wiringUpdate"]=u;
+            QCOMPARE(wait(h.api.batch(h.jointRequest(invalid))).status,400);
+        };
+        auto invalid=body;
+        invalid["screens"]=QJsonArray{};
+        QCOMPARE(wait(h.api.batch(h.jointRequest(invalid))).status,400);
+        invalid["screens"]=QJsonArray{QJsonObject{{"scene",scene("a")},{"expectedScreenRowVersion","0"}}};
+        QCOMPARE(wait(h.api.batch(h.jointRequest(invalid))).status,400);
+        invalid=body; invalid["expectedRevisionRowVersion"]="18446744073709551615";
+        QCOMPARE(wait(h.api.batch(h.jointRequest(invalid))).status,400);
+        for (const auto &v : QStringList{"0","02","+1","18446744073709551615"}) {
+            auto bad=update; bad["expectedDirectoryRowVersion"]=v; badUpdate(bad);
+        }
+        auto mixed=update; mixed["rollbackOf"]="orig"; badUpdate(mixed);
+        mixed.remove("directory"); badUpdate(mixed);
+        auto version=update; version["schemaVersion"]=2; badUpdate(version);
+        auto wrong=update; auto d=update.value("directory").toObject();
+        d["projectId"]="other"; wrong["directory"]=d; badUpdate(wrong);
+        d["projectId"]="project-1"; d["primaryWiring"]=QJsonObject{}; wrong["directory"]=d; badUpdate(wrong);
+        d.remove("primaryWiring"); wrong["directory"]=d; badUpdate(wrong);
+        QCOMPARE(h.state->saves.load(),0);
+    }
+    void jointReceiptNeverDisclosesTheArchiveAndRollbackRequiresTheOriginalActor()
+    {
+        Harness h;
+        h.state->authorization.bindings={wiringGrant()};
+        auto post=h.jointRequest();
+        post.requestId="request-1";
+        post.peerAddress="127.0.0.1";
+        const auto first=wait(h.api.batch(post));
+        QCOMPARE(first.status,200);
+        QCOMPARE(json(first).size(),7);
+        QCOMPARE(json(first).value("directoryRowVersion").toString(),QString("3"));
+        QVERIFY(!first.body.contains("wiringBefore") && !first.body.contains("private-point"));
+        QVERIFY(h.state->operation->result.contains("wiringBefore"));
+        QCOMPARE(h.state->batchAudit.requestId,post.requestId);
+        QCOMPARE(h.state->batchAudit.sessionId,h.state->session.record.sessionId);
+        QCOMPARE(h.state->batchAudit.authzVersion,h.state->user.authzVersion);
+        QVERIFY(h.state->batchAudit.sourceId.startsWith("http.peer:"));
+        QVERIFY(!h.state->batchAudit.sourceId.contains(post.peerAddress));
+        QCOMPARE(json(wait(h.api.batch(post))),json(first));
+        QCOMPARE(h.state->saves.load(),1);
+        auto read=h.request(); read.path=post.path; read.query="projectId=project-1&operationId=joint-1";
+        QCOMPARE(json(wait(h.api.batch(read))),json(first));
+        auto rollback=jointBody();
+        rollback["expectedRevisionRowVersion"]="6"; rollback["operationId"]="undo-1"; rollback["screens"]=QJsonArray{};
+        rollback["wiringUpdate"]=QJsonObject{{"schemaVersion",1},{"expectedDirectoryRowVersion","3"},{"rollbackOf","joint-1"}};
+        h.state->authorization.bindings[0].permissions.remove("equipment.edit");
+        QCOMPARE(wait(h.api.batch(read)).status,403);
+        QCOMPARE(wait(h.api.batch(h.jointRequest(rollback))).status,403);
+        h.state->authorization.bindings={wiringGrant()};
+        h.state->operation->actorUserId="other";
+        QCOMPARE(wait(h.api.batch(read)).status,403);
+        QCOMPARE(wait(h.api.batch(h.jointRequest(rollback))).status,403);
+        h.state->operation->actorUserId="user-1";
+        auto stale=rollback; stale["expectedRevisionRowVersion"]="7";
+        QCOMPARE(wait(h.api.batch(h.jointRequest(stale))).status,409);
+        QCOMPARE(h.state->saves.load(),1);
+        const auto result=wait(h.api.batch(h.jointRequest(rollback)));
+        QCOMPARE(result.status,200);
+        QCOMPARE(json(result).value("rollbackOf").toString(),QString("joint-1"));
+        QCOMPARE(json(result).value("directoryRowVersion").toString(),QString("4"));
+        QVERIFY(!json(result).contains("wiringBefore"));
+        QCOMPARE(h.state->saves.load(),2);
+    }
+    void jointCreateRequiresExplicitNewRowsAndKeepsRemovalServerOwned()
+    {
+        Harness h;
+        auto body=jointBody();
+        auto update=body.value("wiringUpdate").toObject();
+        update["createScreens"]=true;
+        body["wiringUpdate"]=update;
+        h.state->authorization.bindings={wiringGrant()};
+        QCOMPARE(wait(h.api.batch(h.jointRequest(body))).status,400);
+        const QJsonObject item{{"scene",scene("a","point-1")},{"expectedScreenRowVersion","0"}};
+        body["screens"]=QJsonArray{item,QJsonObject{{"scene",scene("b")},{"expectedScreenRowVersion","1"}}};
+        QCOMPARE(wait(h.api.batch(h.jointRequest(body))).status,400);
+        body["screens"]=QJsonArray{item};
+        for (const auto &flag : {QJsonValue(false),QJsonValue(1),QJsonValue("true"),QJsonValue(QJsonValue::Null)}) {
+            auto invalid=body;
+            auto options=update;
+            options["createScreens"]=flag;
+            invalid["wiringUpdate"]=options;
+            QCOMPARE(wait(h.api.batch(h.jointRequest(invalid))).status,400);
+        }
+        h.state->authorization.bindings[0].permissions.remove("equipment.edit");
+        const auto post=h.jointRequest(body);
+        QCOMPARE(wait(h.api.batch(post)).status,403);
+        QCOMPARE(h.state->saves.load(),0);
+        h.state->authorization.bindings={wiringGrant()};
+        const auto first=wait(h.api.batch(post));
+        QCOMPARE(first.status,200);
+        QVERIFY(json(first).value("createdScreens").toBool());
+        QCOMPARE(json(first)["screens"].toArray().first().toObject()["rowVersion"].toString(),QString("1"));
+        QVERIFY(!first.body.contains("wiringBefore"));
+        auto read=h.request(); read.path=post.path; read.query="projectId=project-1&operationId=joint-1";
+        QCOMPARE(json(wait(h.api.batch(read))),json(first));
+        auto rollback=body;
+        rollback["operationId"]="undo-1";
+        rollback["expectedRevisionRowVersion"]="6";
+        auto undo=QJsonObject{{"schemaVersion",1},{"expectedDirectoryRowVersion","3"},{"rollbackOf","joint-1"}};
+        rollback["wiringUpdate"]=undo;
+        QCOMPARE(wait(h.api.batch(h.jointRequest(rollback))).status,400);
+        rollback["screens"]=QJsonArray{};
+        undo["createScreens"]=true;
+        rollback["wiringUpdate"]=undo;
+        QCOMPARE(wait(h.api.batch(h.jointRequest(rollback))).status,400);
+        undo.remove("createScreens");
+        rollback["wiringUpdate"]=undo;
+        h.state->authorization.bindings[0].permissions.remove("point.edit");
+        QCOMPARE(wait(h.api.batch(read)).status,403);
+        QCOMPARE(wait(h.api.batch(h.jointRequest(rollback))).status,403);
+        h.state->authorization.bindings={wiringGrant()};
+        const auto removed=wait(h.api.batch(h.jointRequest(rollback)));
+        QCOMPARE(removed.status,200);
+        QVERIFY(json(removed).value("createdScreens").toBool());
+        QCOMPARE(json(removed).value("rollbackOf").toString(),QString("joint-1"));
+        QCOMPARE(json(removed)["screens"].toArray().first().toObject()["rowVersion"].toString(),QString("0"));
+        QVERIFY(!removed.body.contains("wiringBefore"));
+        QCOMPARE(h.state->saves.load(),2);
+    }
+
+    void jointSaveRetainsUnknownResultWhenRevokedAfterCommit()
+    {
+        Harness h;
+        h.state->authorization.bindings={wiringGrant()};
+        h.state->revokeAfterBatch=true;
+        const auto result=wait(h.api.batch(h.jointRequest()));
+        QCOMPARE(result.status,503);
+        QCOMPARE(h.state->saves.load(),1);
+        QVERIFY(!result.body.contains("directoryRowVersion"));
+        QVERIFY(!result.body.contains("private-point"));
+    }
     void atomicBatchApiChecksScopeCsrfAndOriginalOwner() {
         Harness h;auto request=h.request(true);request.method="POST";request.path="/api/v1/screens/batch";
         const QJsonObject body{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},{"operationId","operation-1"},{"expectedRevisionRowVersion","4"},{"screens",QJsonArray{QJsonObject{{"scene",scene("a","point-1")},{"expectedScreenRowVersion","0"}},QJsonObject{{"scene",scene("b","point-2")},{"expectedScreenRowVersion","0"}}}}};
@@ -555,12 +1338,14 @@ private slots:
     void collectorPublishedSceneUsesPointStateSemantics() {
         Harness h;
         auto value=scene();auto e=element("point-1");e["kind"]="breaker";e["groupId"]="group-1";
+        value["drawingLayers"]=drawingLayers();e["drawingLayerId"]="status";
         auto binding=e["binding"].toObject();binding["property"]="state";binding["unit"]="";binding["states"]=QJsonArray{};e["binding"]=binding;
         value["elements"]=QJsonArray{e};value["collector"]=QJsonObject{{"schemaVersion",1},{"stationName","测试站"},{"source","configured"},{"requiredElementIds",QJsonArray{}},{"devices",QJsonArray{QJsonObject{{"key","device-1"},{"code","A01"},{"line","A"},{"branchBox",""},{"groupId","group-1"},{"anchorId","element-1"},{"detailElementIds",QJsonArray{}}}}}};
         h.addRecord("revision-live",value);
         project::LogicalPoint point;point.projectId="project-1";point.revisionId="revision-live";point.pointId="point-1";point.type=project::LogicalPointType::SinglePoint;point.name="开关";
         point.stateSemantics=project::SinglePointStateSemantics{QStringLiteral("合"),QStringLiteral("分")};h.state->points.append(point);
         auto response=wait(h.api.published(h.request(false,true,"screen-1")));QCOMPARE(response.status,200);
+        QCOMPARE(json(response)["scene"].toObject()["drawingLayers"].toArray(), drawingLayers());
         auto states=json(response)["scene"].toObject()["elements"].toArray()[0].toObject()["binding"].toObject()["states"].toArray();
         QCOMPARE(states.size(),2);QCOMPARE(states[0].toObject()["meaning"].toString(),QStringLiteral("closed"));
         for(auto &entry:h.state->points)if(entry.revisionId=="revision-live"&&entry.pointId=="point-1")entry.stateSemantics.reset();response=wait(h.api.published(h.request(false,true,"screen-1")));QCOMPARE(response.status,200);
@@ -571,6 +1356,90 @@ private slots:
         response=wait(h.api.published(h.request(false,true,"screen-1")));QCOMPARE(response.status,200);
         states=json(response)["scene"].toObject()["elements"].toArray()[0].toObject()["binding"].toObject()["states"].toArray();
         QCOMPARE(states.size(),2);QCOMPARE(states[0].toObject()["value"].toString(),QString("on"));QCOMPARE(states[0].toObject()["meaning"].toString(),QString("open"));
+    }
+    void ordinaryScreenWebSocketUsesPublishedBindingsAndTracksPointRevocation()
+    {
+        Harness h;
+        auto value = scene();
+        QJsonArray elements;
+        auto image = std::make_shared<realtime::PointPartitionSnapshot>();
+        image->identity = {"project-1", "node-1", "instance-1", "revision-live", "stream-1"};
+        image->sessionEpoch = 1;
+        image->nextSequence = 2;
+        image->availability = realtime::PartitionAvailability::Current;
+        image->coverage = realtime::PointCoverageSnapshot{QByteArray(32, 'a'), {}};
+        for (int index = 0; index < 256; ++index) {
+            const auto id = QString("point-%1").arg(index);
+            auto item = element(id);
+            item["id"] = QString("element-%1").arg(index);
+            elements.append(item);
+            realtime::PointState point;
+            point.pointId = id;
+            point.bindingId = QString("binding-%1").arg(index);
+            point.channelId = "input";
+            point.sourceGeneration = 1;
+            point.value = true;
+            point.quality.validity = realtime::Validity::Good;
+            point.quality.freshness = realtime::Freshness::Fresh;
+            image->points.insert(id, point);
+            image->coverage->entries.insert(id, {{id, point.bindingId, point.channelId, "iec104", "singlePoint", 1},
+                realtime::PointAvailability::Current, 1});
+        }
+        value["elements"] = elements;
+        h.addRecord("revision-live", value);
+        app::RealtimePointSetHttpApi points(h.auth, [image](QStringView, QStringView) { return realtime::PointPartitionView(image); });
+        app::ScreenWebSocketApi stream(h.api, points, {"https://scada.example.com"});
+        auto request = h.request(false, true);
+        request.path = "/api/v1/screens/subscribe";
+        request.query = "projectId=project-1&screenId=screen-1&revisionId=revision-live&rowVersion=1";
+        auto extra = request;
+        extra.query += "&points=point-1";
+        QVERIFY(!stream.canAccept(extra));
+        extra = request;
+        extra.query += "&deviceKey=unexpected";
+        ScreenPeer invalidDevice;
+        stream.accept(extra, &invalidDevice);
+        QTRY_VERIFY_WITH_TIMEOUT(invalidDevice.closed, 3000);
+        QVERIFY(invalidDevice.messages.isEmpty());
+
+        // The default grants contain screen.view and point.read, without equipment.read.
+        ScreenPeer peer;
+        stream.accept(request, &peer);
+        QTRY_VERIFY_WITH_TIMEOUT(!peer.messages.isEmpty(), 3000);
+        const auto snapshot = QJsonDocument::fromJson(peer.messages.first()).object();
+        QCOMPARE(snapshot["messageType"].toString(), QString("ScreenSnapshot"));
+        QCOMPARE(snapshot["deviceKey"].toString(), QString(""));
+        QCOMPARE(snapshot["points"].toArray().size(), 256);
+        for (const auto &entry : snapshot["points"].toArray()) {
+            const auto item = entry.toObject(), state = item["state"].toObject();
+            QCOMPARE(item["availability"].toString(), QString("current"));
+            QCOMPARE(item["configRevision"].toString(), QString("revision-live"));
+            QCOMPARE(state["schemaVersion"].toInt(), 2);
+            QCOMPARE(state["coverage"].toObject(), item["coverage"].toObject());
+            QVERIFY(!state.contains("nextSequence"));
+        }
+        { QMutexLocker lock(&h.state->mutex); h.state->authorization.bindings[2].permissions.clear(); }
+        QTRY_VERIFY_WITH_TIMEOUT(peer.closed, 1500);
+    }
+    void ordinaryEquipmentScreenWebSocketTracksEquipmentRevocation()
+    {
+        Harness h;
+        h.state->authorization.bindings[1].permissions.insert("equipment.read");
+        auto value = scene();
+        auto item = element("point-1");
+        item["equipmentId"] = "device-1";
+        value["elements"] = QJsonArray{item};
+        h.addRecord("revision-live", value);
+        app::RealtimePointSetHttpApi points(h.auth, [](QStringView, QStringView) { return realtime::PointPartitionView{}; });
+        app::ScreenWebSocketApi stream(h.api, points, {"https://scada.example.com"});
+        auto request = h.request(false, true);
+        request.path = "/api/v1/screens/subscribe";
+        request.query = "projectId=project-1&screenId=screen-1&revisionId=revision-live&rowVersion=1";
+        ScreenPeer peer;
+        stream.accept(request, &peer);
+        QTRY_VERIFY_WITH_TIMEOUT(!peer.messages.isEmpty(), 3000);
+        { QMutexLocker lock(&h.state->mutex); h.state->authorization.bindings[1].permissions.remove("equipment.read"); }
+        QTRY_VERIFY_WITH_TIMEOUT(peer.closed, 1500);
     }
     void collectorWebSocketFullSnapshotDeltaAuthorizationAndQueue() {
         Harness h;h.state->authorization.bindings[1].permissions.insert("equipment.read");
@@ -633,6 +1502,42 @@ private slots:
         QCOMPARE(wait(h.api.saveDraft(h.saveRequest(input))).status,200);
         QCOMPARE(h.state->saves.load(),1);
     }
+    void modelReferencesRequireEquipmentReadOnTheEditingGrant()
+    {
+        Harness h;
+        auto drawing = scene();
+        auto value = element();
+        value["equipmentId"] = "device-1";
+        value["kind"] = "value";
+        value["modelRef"] = QJsonObject{{"schemaVersion",1},{"role","slotValue"},
+                                        {"slotId","temperature"},{"baseline","0123456789abcdef"}};
+        drawing["elements"] = QJsonArray{value};
+        h.state->authorization.bindings.append(binding("equipment.read",identity::ScopeType::Project,"project-1"));
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(drawing))).status, 403);
+        h.state->authorization.bindings[0].permissions.insert("equipment.read");
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(drawing))).status, 200);
+        h.state->authorization.bindings[0].permissions.remove("equipment.read");
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(drawing))).status, 403);
+        QCOMPARE(h.state->saves.load(), 1);
+    }
+    void primaryNodeWithoutEquipmentIdRequiresEquipmentRead()
+    {
+        Harness h;
+        auto input = scene();
+        auto bus = element();
+        bus["kind"] = "busbar";
+        bus["electrical"] = QJsonObject{{"role","node"},{"terminal",0},{"voltageV",10000}};
+        bus["primaryRef"] = QJsonObject{{"schemaVersion",1},{"role","node"},{"nodeId","bus-node"}};
+        input["elements"] = QJsonArray{bus};
+        QVERIFY(app::ScreenHttpApi::requiresEquipmentRead(input));
+        h.state->authorization.bindings.append(binding("equipment.read",identity::ScopeType::Project,"project-1"));
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(input))).status, 403);
+        h.state->authorization.bindings[0].permissions.insert("equipment.read");
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(input))).status, 200);
+        h.state->authorization.bindings[0].permissions.remove("equipment.read");
+        QCOMPARE(wait(h.api.draft(h.request(false, false, "screen-1"))).status, 403);
+        QCOMPARE(h.state->saves.load(), 1);
+    }
     void rejectsOversizeAndUnknownFields()
     {
         Harness h;
@@ -666,6 +1571,10 @@ private slots:
             Harness h;
             auto payload = scene("status-screen", primary ? QStringLiteral("point-1") : QString{});
             auto symbol = payload["elements"].toArray().first().toObject();
+            if (primary) {
+                payload["drawingLayers"] = drawingLayers();
+                symbol["drawingLayerId"] = "status";
+            }
             auto secondary = element("point-2")["binding"].toObject();
             secondary["property"] = "state"; secondary["unit"] = "";
             symbol["statusBindings"] = QJsonObject{{"trip", secondary}};

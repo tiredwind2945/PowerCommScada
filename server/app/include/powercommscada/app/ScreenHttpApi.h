@@ -3,7 +3,9 @@
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/SessionHttpSecurity.h"
+#include "powercommscada/equipment/EquipmentDirectory.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
+#include "powercommscada/project/IProjectRevisionRepository.h"
 #include "powercommscada/project/Project.h"
 #include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/project/LogicalPoint.h"
@@ -24,6 +26,16 @@ class IScreenHttpBackend
 {
 public:
     virtual ~IScreenHttpBackend() = default;
+    virtual persistence::DbResult<project::GraphVersionPage> graphVersions(
+        QStringView projectId, quint64 beforeRevisionNumber) = 0;
+    virtual persistence::DbResult<std::optional<project::ProjectRevision>> graphVersion(
+        QStringView projectId, QStringView revisionId) = 0;
+    virtual persistence::DbResult<std::optional<equipment::EquipmentDirectoryRecord>> graphDirectory(
+        QStringView projectId, QStringView revisionId) = 0;
+    virtual persistence::DbResult<void> checkGraphPublication(
+        QStringView projectId, QStringView revisionId, quint64 expectedRevisionRowVersion) = 0;
+    virtual persistence::DbResult<project::ProjectRevision> restoreGraphVersion(
+        const project::GraphRestoreRequest &, std::function<bool()> authorize) = 0;
     virtual persistence::DbResult<screens::ScreenBatchOperation> saveBatch(const screens::ScreenBatchRequest &, std::function<bool()> = {}) { return persistence::DbResult<screens::ScreenBatchOperation>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("批次不可用"), QStringLiteral("SCREEN_BATCH_UNAVAILABLE"), false}); }
     virtual persistence::DbResult<std::optional<screens::ScreenBatchOperation>> batchOperation(QStringView, QStringView) { return persistence::DbResult<std::optional<screens::ScreenBatchOperation>>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("批次不可用"), QStringLiteral("SCREEN_BATCH_UNAVAILABLE"), false}); }
     virtual persistence::DbResult<project::HistorySelectionPreview> historySelection(QStringView, QStringView) { return persistence::DbResult<project::HistorySelectionPreview>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("留史选点不可用"), QStringLiteral("HISTORY_SELECTION_UNAVAILABLE"), false}); }
@@ -61,6 +73,7 @@ ScreenHttpBackendFactory createMySqlScreenHttpBackendFactory(
 class ScreenHttpApi final
 {
 public:
+    static bool requiresEquipmentRead(const QJsonObject &scene);
     static constexpr qsizetype MaximumInFlight = 16;
     static constexpr qsizetype MaximumBodyBytes = 2 * 1024 * 1024 + 4096;
     ScreenHttpApi(identity::BoundedAuthenticationWorker &auth, AuthenticationHttpPolicy policy,
@@ -71,6 +84,7 @@ public:
     QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> pointOptions(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> batch(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> versions(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> historySelection(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> locationDraft(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> locationPublished(const transport::HttpRequest &request);
@@ -82,7 +96,9 @@ public:
     quint64 rejectedCount() const;
 
 private:
-    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, bool published, bool save, bool pointList = false, bool batch = false, bool historySelection = false, bool location = false);
+    enum class Route { Draft, Published, Save, Points, Batch, Versions, HistorySelection,
+                       LocationDraft, LocationPublished, LocationSave, LocationPoints };
+    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Route route);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;
     ScreenHttpBackendFactory m_backend;
