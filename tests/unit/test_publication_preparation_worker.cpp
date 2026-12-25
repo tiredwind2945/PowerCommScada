@@ -323,17 +323,19 @@ void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
     QCOMPARE(deniedCreation.result.result().error().code,
              persistence::DbErrorCode::PermissionDenied);
     QCOMPARE(activity->creations.load(), 1);
-    auto first = worker.submit(QStringLiteral("publication-1"), session(now),
-                               welcome(), {QStringLiteral("configFirstApply")});
+    auto node = welcome();
+    node.negotiatedCapabilities.insert(QStringLiteral("pointSnapshotCompactV2"));
+    const QSet<QString> capabilities{QStringLiteral("configFirstApply"), QStringLiteral("pointSnapshotCompactV2")};
+    auto first = worker.submit(QStringLiteral("publication-1"), session(now), node, capabilities);
     QVERIFY(first.accepted());
     QTRY_VERIFY_WITH_TIMEOUT(activity->reading.load(), 1000);
-    const auto overflow = worker.submit(QStringLiteral("publication-1"), session(now),
-                                        welcome(), {QStringLiteral("configFirstApply")});
+    const auto overflow = worker.submit(QStringLiteral("publication-1"), session(now), node, capabilities);
     QCOMPARE(overflow.status,
              project::PublicationPreparationSubmitStatus::CapacityExceeded);
     QCOMPARE(worker.metrics().rejectedCapacity, quint64{1});
     first.result.waitForFinished();
     QVERIFY(first.result.result());
+    QVERIFY(first.result.result().value().publication.requiredCapabilities.contains(QStringLiteral("pointSnapshotCompactV2")));
     QCOMPARE(worker.metrics().processed, quint64{3});
     QTRY_COMPARE(worker.metrics().inFlight, qsizetype{0});
     const quintptr mainThread = reinterpret_cast<quintptr>(QThread::currentThreadId());
