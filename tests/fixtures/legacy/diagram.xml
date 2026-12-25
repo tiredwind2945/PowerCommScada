@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MCurveMeta>
+  <g version="V2.14" logic_width="600" logic_height="300" m_bBackgroundColor="1" m_colorBackground.red="247" m_colorBackground.green="250" m_colorBackground.blue="253">
+    <plane_list>
+      <MPlane plane_name="标注"/>
+      <region_obj_list>
+        <MString text="示例站 · 进线"><MDrawCore x="150" y="28" width="220" height="32" color_id.red="29" color_id.green="54" color_id.blue="86"/></MString>
+        <MRectangle><MDrawCore x="300" y="154" width="520" height="194" z="-1" is_fill_style="1" fill_color.red="255" fill_color.green="255" fill_color.blue="255"/></MRectangle>
+      </region_obj_list>
+    </plane_list>
+    <plane_list>
+      <MPlane plane_name="主回路" showing="1"/>
+      <region_obj_list>
+        <MBus><MPolyline>
+          <MDrawCore rno="7" x="300" y="104" line_width="5" color_id.blue="150"/>
+          <MPoint x="-210" y="0"/><MPoint x="210" y="0"/>
+        </MPolyline></MBus>
+        <MLinkLine m_bAbsFlag="0" connect_node="7"><MPolyline>
+          <MDrawCore rno="8" x="300" y="144" line_width="2"/>
+          <MPoint x="0" y="-40"/><MPoint x="0" y="40"/>
+        </MPolyline></MLinkLine>
+        <MEllipse><MDrawCore rno="9" x="300" y="204" width="40" height="40" line_width="2"/></MEllipse>
+      </region_obj_list>
+    </plane_list>
+  </g>
+</MCurveMeta>

@@ -1,5 +1,6 @@
 import {validateScene} from './model.mjs';
-import {resizeElement, elementBounds} from './geometry.mjs';
+import {resizeGeometry, elementBounds} from './geometry.mjs';
+import {syncWireAnchors} from './wire-anchors.mjs';
 import {ScreenEditError} from './editing.mjs';
 import {canEditElementProperty, getSymbolCapabilities} from './symbol-capabilities.mjs';
 
@@ -22,6 +23,8 @@ export function updateElementProperty(scene, ids, key, value) {
   const selected = new Set(ids);
   const elements = scene.elements.filter(element => selected.has(element.id));
   if (!elements.length) return scene;
+  if (key === 'rotation' && value !== 0 && elements.some(element => element.startAnchor || element.endAnchor))
+    throw new ScreenEditError('WIRE_ROTATION_LOCKED', '已接线的导线不能旋转。请旋转设备或先解除端点连接。');
   if (elements.some(element => !canEditElementProperty(element, key, value)))
     throw new ScreenEditError('PROPERTY_LOCKED', '选区包含固定外观图元，不能修改配色、线宽或旋转；本次操作未应用。');
   if (key === 'width' || key === 'height') {
@@ -32,7 +35,7 @@ export function updateElementProperty(scene, ids, key, value) {
     let next = scene;
     for (const element of elements) {
       const box = elementBounds(element);
-      next = resizeElement(next, element.id, key === 'width' ? 'e' : 's',
+      next = resizeGeometry(next, element.id, key === 'width' ? 'e' : 's',
         key === 'width' ? value - Math.max(1, box.width) : 0,
         key === 'height' ? value - Math.max(1, box.height) : 0, false);
       // Numeric size edits keep the configured origin. Drag handles retain their
@@ -40,7 +43,7 @@ export function updateElementProperty(scene, ids, key, value) {
       if (getSymbolCapabilities(element).aspectLocked) next = {...next,
         elements: next.elements.map(item => item.id === element.id ? {...item, x: element.x, y: element.y} : item)};
     }
-    return valid(next);
+    return valid(syncWireAnchors(next));
   }
   const next = {...scene, elements: scene.elements.map(element => {
     if (!selected.has(element.id)) return element;
@@ -51,5 +54,5 @@ export function updateElementProperty(scene, ids, key, value) {
     if (key === 'fill') delete changed.fillGradient;
     return changed;
   })};
-  return valid(next);
+  return valid(['x', 'y', 'rotation'].includes(key) ? syncWireAnchors(next) : next);
 }

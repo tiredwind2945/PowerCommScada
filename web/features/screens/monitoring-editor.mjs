@@ -29,7 +29,7 @@ export function updateMonitoringProperty(scene, ids, key, value) {
 /** Numeric meters and flows bind as values; non-contact symbols never guess switch semantics. */
 export function defaultElementBinding(element, point, nodeId) {
   const symbol = stationSymbolMap.get(element.kind) || monitoringSymbolMap.get(element.kind);
-  const property = symbol?.bindingProperty || (['value', 'bar', 'gauge', 'trend'].includes(element.kind) ? 'value' : 'state');
+  const property = symbol?.bindingProperty || (element.electrical?.role === 'source' || element.panel?.type === 'history' || ['value', 'bar', 'gauge', 'trend'].includes(element.kind) ? 'value' : 'state');
   const generic = (!!symbol && !symbol.contact) || (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
     || (!!element.bindingSlot && !contactKinds.has(element.kind) && !isometricSymbolMap.get(element.kind)?.contact);
   const result = {pointId: point.pointId, nodeId, property, unit: point.unit || '', decimals: 2,

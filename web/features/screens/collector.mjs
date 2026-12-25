@@ -2,6 +2,8 @@
 // remain ordinary scene elements so authorization and package rewriting stay shared.
 export const COLLECTOR_OVERVIEW_POINTS = 256;
 export const COLLECTOR_DETAIL_POINTS = 32;
+export const ORDINARY_SCREEN_POINTS = 256;
+export const screenPointLimit = scene => scene.collector ? 1280 : ORDINARY_SCREEN_POINTS;
 const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 const text = (value, max, empty = false) => typeof value === 'string' && value.length <= max && (empty || !!value.trim());
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -54,11 +56,12 @@ export function validateCollector(scene) {
   if (elementReferences((scene.elements || []).filter(e => !details.has(e.id))).length > 256) errors.push('总览超过256点');
   return errors;
 }
-export function collectorReadiness(scene) {
+export function collectorReadiness(scene,{serverChecksMappings=false}={}) {
   if (!scene.collector) return [];
   const errors = [], elements = new Map(scene.elements.map(e => [e.id,e]));
   if (scene.collector.source === 'sample') errors.push('隔离样板不能发布为现场画面');
   for (const device of scene.collector.devices) if (!elements.get(device.anchorId)?.equipmentId) errors.push(`${device.code}：尚未关联真实设备`);
+  if (serverChecksMappings) return errors;
   for (const ref of scene.collector.requiredElementIds) {
     const e = elements.get(ref);
     if (e?.binding?.property === 'state' && !e.binding.states.some(s => s.meaning === 'open')

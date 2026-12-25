@@ -1,0 +1,27 @@
+.sc-component-dialog:has(.sc-bays) { width: min(1120px, 100%); max-height: 92dvh; }
+.sc-component-dialog:has(.sc-bays) > .sc-dialog-body { display: flex; }
+.sc-component-dialog:has(.sc-bays) > .sc-dialog-footer button { min-height: 42px; font-size: 14px; }
+.sc-bays { display: flex; flex-direction: column; gap: 10px; min-width: 0; width: 100%; color: var(--pc-ink, #102e57); font-size: 13px; }
+.sc-bays-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.sc-bays-directory { display: grid; gap: 6px; align-content: start; }
+.sc-component-dialog .sc-bays label { margin: 0; gap: 6px; min-width: 0; color: inherit; font-size: 13px; }
+.sc-component-dialog .sc-bays label :is(input:not([type='checkbox']),select,textarea) { min-width: 0; width: 100%; border-color: var(--pc-control-border, #748aa7); font-size: 13px; }
+.sc-bays label textarea { box-sizing: border-box; min-height: 98px; resize: vertical; max-height: 24dvh; font: 13px/1.5 monospace; }
+.sc-bays-search, .sc-bays-summary { display: flex; align-items: end; gap: 8px; }
+.sc-bays-search label { flex: 1; }
+.sc-bays-directory :is(input,button,select), .sc-bays-summary button { height: 34px; }
+.sc-bays small { display: block; color: var(--pc-muted, #60718a); font-size: 12px; }
+.sc-bays-error { color: var(--pc-danger, #bd414c); overflow-wrap: anywhere; }
+.sc-bays-warning { color: #8b4f09; }
+.sc-bays-summary { align-items: center; min-height: 34px; }
+.sc-bays-summary span { margin-left: auto; }
+.sc-bays label.sc-bays-reuse { display: flex; align-items: center; }
+.sc-bays-list { min-height: 126px; max-height: 42dvh; overflow: auto; border: 1px solid var(--pc-border, #d7e2f2); border-radius: 6px; }
+.sc-bays table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.sc-bays :is(th,td) { box-sizing: border-box; padding: 8px; text-align: left; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; border-bottom: 1px solid var(--pc-border, #d7e2f2); }
+.sc-bays th { position: sticky; top: 0; height: 40px; font-weight: 600; background: var(--pc-surface-subtle, #f6f8fc); }
+.sc-bays th:first-child { width: 72px; }
+.sc-bays th:nth-child(2), .sc-bays th:last-child { width: 16%; }
+.sc-bays td button { min-width: 40px; height: 34px; padding: 0 8px; }
+.sc-bays tr[data-current='true'] { background: var(--pc-accent-soft, #e9f0ff); scroll-margin-top: 42px; }
+.sc-bays .pc-table-pagination { padding: 0; border: 0; }

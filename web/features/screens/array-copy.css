@@ -1,0 +1,31 @@
+.sc-array-dialog .sc-component-dialog { width: min(1030px, 100%); max-height: 92dvh; }
+.sc-array-body { display: grid; grid-template-columns: 292px minmax(0, 1fr); gap: 24px; color: #52647c; font-size: 12px; }
+.sc-array-settings { min-width: 0; }
+.sc-array-settings h3, .sc-array-key { display: flex; align-items: center; gap: 12px; }
+.sc-array-dialog .sc-array-settings h3 { color: #253f60; font-size: 13px; margin: 15px 0 9px; }
+.sc-array-dialog .sc-array-settings h3:first-child { margin-top: 0; }
+.sc-array-settings small, .sc-array-key small { color: #60718a; font-weight: 400; font-size: 12px; margin-left: auto; }
+.sc-array-settings p { overflow-wrap: anywhere; line-height: 1.6; margin: 0 0 9px; }
+.sc-array-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
+.sc-array-serial { grid-template-columns: 1.45fr 1fr 1fr; }
+.sc-array-dialog .sc-array-settings label { color: #52647c; min-width: 0; font-size: 12px; margin-bottom: 8px; }
+.sc-array-dialog .sc-array-settings input { min-width: 0; box-sizing: border-box; font-variant-numeric: tabular-nums; }
+.sc-array-dialog .sc-array-check { display: flex; gap: 7px; align-items: center; }
+.sc-array-dialog .sc-array-quick { margin: 23px 0 8px; height: 33px; color: #1768e8; }
+.sc-array-settings .sc-array-note { padding-top: 12px; margin: 14px 0 0; border-top: 1px solid #e1e7f0; }
+.sc-array-preview { min-width: 0; }
+.sc-array-key { margin-bottom: 10px; }
+.sc-array-key strong { color: #253f60; font-size: 13px; margin-right: 4px; }
+.sc-array-key span, .sc-array-canvas { color: #1768e8; }
+.sc-array-key span::before { content: ''; display: inline-block; width: 10px; height: 9px; border: 1.5px solid currentColor; margin-right: 5px; }
+.sc-array-preview .is-original { color: #52647c; stroke-dasharray: 5 3; }
+.sc-array-preview .is-error { color: #b52d39; }
+.sc-array-canvas { display: block; width: 100%; height: clamp(205px, 32dvh, 360px); background: #edf2f8; border: 1px solid #dbe4ee; border-radius: 6px; }
+.sc-array-canvas .sc-scene { background: transparent; margin: 0; box-shadow: none; overflow: visible; }
+.sc-array-report { padding: 9px 0; overflow-wrap: anywhere; }
+.sc-array-report b { color: #9a560b; font-weight: 500; }
+.sc-array-list { max-height: 142px; overflow: auto; scrollbar-width: thin; border-block: 1px solid #e1e7f0; }
+.sc-array-list table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.sc-array-list th, .sc-array-list td { text-align: left; padding: 6px 9px; font-size: 12px; overflow-wrap: anywhere; }
+.sc-array-list th { position: sticky; top: 0; background: #f3f6fa; color: #425c7d; font-weight: 550; white-space: nowrap; }
+.sc-array-list td { border-top: 1px solid #edf1f7; }

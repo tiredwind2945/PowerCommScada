@@ -1,4 +1,5 @@
 import {collectBindings, kinds, validateScene} from './model.mjs';
+import {screenPointLimit} from './collector.mjs';
 import {selectedElementIds, selectionBounds} from './geometry.mjs';
 import {normalizeSelectionSnippet, pasteSelection, ScreenEditError, serializeSelection} from './editing.mjs';
 
@@ -88,6 +89,8 @@ export function captureComponent(scene, ids, name) {
   const chosen = selection(scene, ids);
   if (!chosen.length || chosen.length > 200)
     throw new ScreenEditError('COMPONENT_ELEMENT_LIMIT', '组件需要 1～200 个图元，选中组也计入。');
+  if (chosen.some(e => e.electrical)) throw new ScreenEditError('COMPONENT_PORT','电气角色由单张画面维护，请从选区中移除。');
+  if (chosen.some(e => e.panel)) throw new ScreenEditError('COMPONENT_PANEL','运行面板需要保留在画面上，请从选区中移除。');
   const chosenIds = new Set(chosen.map(element => element.id));
   const usedKeys = new Set(chosen.filter(element => element.bindingSlot).map(element => element.bindingSlot.key));
   const automatic = new Map();
@@ -95,8 +98,11 @@ export function captureComponent(scene, ids, name) {
   const transformed = {...scene, elements: scene.elements.map(element => {
     if (!chosenIds.has(element.id)) return element;
     const result = clone(element);
+    delete result.displayRules;
     delete result.equipmentId;
     delete result.placementStatus;
+    delete result.modelRef;
+    delete result.primaryRef;
     if (result.binding && !result.bindingSlot) {
       const binding = result.binding;
       const signature = JSON.stringify([binding.nodeId, binding.pointId, binding.property, binding.unit, binding.decimals]);
@@ -133,6 +139,12 @@ export function templateToScene(template) {
 export function instantiateComponent(scene, template, x, y, options = {}) {
   assertScene(scene);
   assertComponent(template);
+  if (template.master) {
+    const snapshot = scene.componentTemplates?.find(t => t.id === template.id &&
+      t.master?.id === template.master.id && t.master.version === template.master.version);
+    if (!snapshot) throw new ScreenEditError('COMPONENT_SNAPSHOT_MISSING', '画面中没有对应的母版快照，请先导入该版本。');
+    template = snapshot;
+  }
   if (!plain(options) || Object.keys(options).some(key => key !== 'name')
     || (own(options, 'name') && (typeof options.name !== 'string' || !options.name.trim() || options.name.length > 128)))
     throw new ScreenEditError('COMPONENT_NAME_INVALID', '组件实例名称需要 1～128 个字符。');
@@ -144,11 +156,17 @@ export function instantiateComponent(scene, template, x, y, options = {}) {
     if (element.kind === 'text' && !element.bindingSlot && element.text === template.name) element.text = options.name.trim();
   }
   const pasted = pasteSelection(scene, snippet, x, y);
-  const inserted = new Set(pasted.ids);
+  // Paste orders by layer. Track explicit IDs so reordering never swaps member identities.
+  const members = new Map([...pasted.idMap].map(([memberId, id]) => [id, memberId]));
   const existingGroups = new Set(pasted.scene.elements.map(element => element.groupId).filter(Boolean));
   let groupId;
   do { groupId = freshId('component-group'); } while (existingGroups.has(groupId));
-  const result = {...pasted.scene, elements: pasted.scene.elements.map(element => inserted.has(element.id) ? {...element, groupId} : element)};
+  const result = {...pasted.scene, elements: pasted.scene.elements.map(element => {
+    if (!members.has(element.id)) return element;
+    const instance = {...element, groupId};
+    if (template.master) instance.componentRef = {templateId: template.id, memberId: members.get(element.id)};
+    return instance;
+  })};
   assertScene(result);
   return result;
 }
@@ -190,8 +208,8 @@ export function applyComponentBindings(scene, ids, assignments, visiblePointChoi
     else copied.binding = clone(binding);
     return copied;
   })};
-  if (collectBindings(result).length > (result.collector ? 1280 : 32))
-    throw new ScreenEditError('COMPONENT_BINDING_CAPACITY', '整幅画面最多绑定 32 个不同来源点，本次映射未应用。');
+  if (collectBindings(result).length > screenPointLimit(result))
+    throw new ScreenEditError('COMPONENT_BINDING_CAPACITY', `整幅画面最多绑定 ${screenPointLimit(result)} 个不同来源点，本次映射未应用。`);
   assertScene(result);
   return result;
 }

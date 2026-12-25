@@ -12,10 +12,12 @@ const simple = Object.freeze({appearance: 'simple', colorEditable: true,
   lineWidthEditable: true, rotationEditable: true, aspectLocked: false});
 const complex = Object.freeze({appearance: 'complex', colorEditable: false,
   lineWidthEditable: false, rotationEditable: false, aspectLocked: true});
+const fixedPanel = Object.freeze({...complex, aspectLocked:false});
 const gradientKinds = new Set(['rectangle', 'roundRectangle', 'polygon', 'ellipse']);
 
 export function getSymbolCapabilities(elementOrKind) {
   const kind = typeof elementOrKind === 'string' ? elementOrKind : elementOrKind?.kind;
+  if (elementOrKind?.panel) return fixedPanel;
   return fixedKinds.has(kind) ? complex : simple;
 }
 

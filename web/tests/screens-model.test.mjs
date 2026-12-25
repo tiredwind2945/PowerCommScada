@@ -109,7 +109,7 @@ test('electrical symbols match the contract enum and start without a binding or 
   const schema = JSON.parse(readFileSync(new URL('../../contracts/screens/v1/scene.schema.json', import.meta.url), 'utf8'));
   assert.deepEqual(kinds.map(item => item.kind).sort(), [...schema.properties.elements.items.properties.kind.enum].sort());
   const additions = ['earthingSwitch', 'loadSwitch', 'fuse', 'currentTransformer', 'voltageTransformer',
-    'threeWindingTransformer', 'capacitor', 'reactor', 'surgeArrester', 'battery', 'acSource', 'dcSource', 'relay', 'terminal'];
+    'threeWindingTransformer', 'capacitor', 'reactor', 'surgeArrester', 'battery', 'acSource', 'dcSource', 'relay', 'terminal', 'junction'];
   const value = scene();
   value.elements = additions.map(kind => createElement(kind, 120, 160));
   assert.deepEqual(validateScene(value), []);

@@ -192,6 +192,67 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_screens_components
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-components.test.mjs")
+    add_test(NAME powercommscada_web_screens_component_masters
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-component-instances.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-master-adopt.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-master-merge.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-master-updates.test.mjs")
+    add_test(NAME powercommscada_web_screens_scheme_versions
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-scheme-compiler.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-scheme-layout.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-scheme-validation.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-scheme-versions.test.mjs")
+    add_test(NAME powercommscada_web_screens_standard_schemes
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-standard-schemes.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-standard-layout.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-standard-update.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-standard-editor.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-standard-matching.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-standard-measurements.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-standard-points.test.mjs")
+    add_test(NAME powercommscada_web_screens_power_analysis
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-power-analysis.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-power-network.test.mjs")
+    add_test(NAME powercommscada_web_screens_graph_versions
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-graph-versions.test.mjs")
+    add_test(NAME powercommscada_web_screens_station_split
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-station-split.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-station-template.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-station-book.test.mjs")
+    add_test(NAME powercommscada_web_screens_station_wiring
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-station-audit.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-station-plan.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-station-data.test.mjs")
+    add_test(NAME powercommscada_web_screens_primary_wiring
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-primary-layout.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-primary-direct.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-primary-reverse.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-primary-retarget.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-primary-sync.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-primary-update.test.mjs")
+    add_test(NAME powercommscada_web_screens_equipment_model
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-equipment-audit.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-equipment-drawing.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-legacy-fidelity.test.mjs")
+    add_test(NAME powercommscada_web_screens_electrical
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-electrical-graph.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-electrical-edit.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-legacy-conversion.test.mjs")
+    add_test(NAME powercommscada_web_screens_dynamic_panels
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-display-rules.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-panel-data.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-scene-composition.test.mjs")
     add_test(NAME powercommscada_web_screens_isometric_model
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-isometric-model.test.mjs")
@@ -213,6 +274,21 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_screens_geometry
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-geometry.test.mjs")
+    add_test(NAME powercommscada_web_screens_wire_anchors
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-wire-anchors.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-wiring.test.mjs")
+    add_test(NAME powercommscada_web_screens_line_tools
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-wire-operations.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-wire-routing.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-wire-editing.test.mjs")
+    add_test(NAME powercommscada_web_screens_batch_tools
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-drawing-layers.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-array-copy.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-paint-tools.test.mjs"
+            "${PROJECT_SOURCE_DIR}/web/tests/screens-bay-bindings.test.mjs")
     add_test(NAME powercommscada_web_screens_editing
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-editing.test.mjs")

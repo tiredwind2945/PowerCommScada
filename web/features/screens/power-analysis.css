@@ -1,0 +1,38 @@
+.sc-power-layout {
+  flex:1;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(450px,39%);
+  min-height:0;
+  gap:20px;
+}
+.sc-power-summary {display:flex;align-items:center;gap:32px;padding:10px 14px;border-radius:5px;background:#f1f6fc}
+.sc-power-summary b {color:#1a548f;font-size:16px;margin-left:6px;font-variant-numeric:tabular-nums}
+.sc-power-summary b[data-warn=true] {color:#bb3225}
+.sc-power-layout strong {color:#203c5d}
+.sc-power-layout .sc-primary-paper {background:white}
+.sc-power-layout .sc-primary-actions select {max-width:58%}
+.sc-power-results>.sc-primary-actions select:not(:last-child) {flex:1;min-width:0}
+.sc-power-results small,.sc-power-results>span {display:block;font-size:13px;color:#526a87;line-height:1.55}
+.sc-power-results small {margin-top:3px}
+.sc-power-conditions {display:grid;grid-template-columns:minmax(0,1fr) 23% 23%;align-items:center;gap:10px;padding:7px 12px}
+.sc-power-results>.sc-power-conditions {background:#f4f7fb}
+.sc-primary-scroll .sc-power-conditions {border-bottom:1px solid #e0e7ef}
+.sc-primary-scroll .sc-power-conditions[data-edited=true] {background:#f1f7ff;box-shadow:inset 3px 0 #1e70da}
+.sc-app .sc-power-conditions button {
+  text-align:left;white-space:normal;height:auto;overflow-wrap:anywhere;
+  border:0;background:transparent;color:#163a60;font-weight:550;
+}
+.sc-app .sc-power-conditions button:hover {color:#1d65bd;background:#f4f8ff}
+.sc-power-path {flex:1}
+.sc-power-selection {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:22px}
+.sc-power-study [data-power-focus=true] {filter:drop-shadow(0 0 3px #008cff)}
+.sc-power-study .sc-energy-key {justify-content:center}
+.sc-power-study .sc-primary-actions input[type=search] {max-width:60%;margin-left:auto}
+.sc-app .sc-power-layout .sc-primary-change {justify-content:flex-start}
+.sc-app .sc-power-conditions button {display:block}
+.sc-power-layout .sc-primary-scroll .sc-power-conditions {padding:7px 12px}
+.sc-power-study .sc-primary-actions .sc-power-side {margin-left:auto}
+.sc-power-layout .sc-primary-scroll button[aria-pressed=true] {background:#eef5ff;box-shadow:inset 3px 0 #246bc9}
+.sc-power-results .sc-primary-actions {flex-wrap:wrap}
+.sc-power-study .sc-power-results select {max-width:100%}
+.sc-power-results .sc-primary-actions select:first-of-type:not(:last-child) {max-width:65%}

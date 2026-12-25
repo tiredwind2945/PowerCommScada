@@ -1,0 +1,26 @@
+.sc-component-dialog:has(.sc-display-rules) { width: min(1100px, 96vw); }
+.sc-display-rules { display:grid; grid-template-columns:185px minmax(0,1fr); gap:20px; color:#213955; font-size:13px; }
+.sc-display-rules > section { display:flex; flex-direction:column; gap:6px; }
+.sc-app .sc-display-rules button[aria-pressed] {
+  display:grid; grid-template-columns:auto 1fr; gap:5px 8px; text-align:left; padding:10px; font-size:12px;
+}
+.sc-app .sc-display-rules button[aria-pressed=true] { border-color:#8bb4ef; background:#eff6ff; color:#1454ad; }
+.sc-display-rules button small { grid-column:1/-1; font-size:12px; color:#526986; }
+.sc-display-rules p { font-size:12px; line-height:1.6; margin:8px 0; color:#7c4a00; }
+.sc-display-tools { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
+.sc-display-tools > span { font-size:12px; line-height:1.5; color:#526986; }
+.sc-display-tools > select { margin-right:auto; }
+.sc-display-tools > button, .sc-display-tools > strong { flex-shrink:0; }
+.sc-display-condition, .sc-display-effect, .sc-display-sample { display:grid; align-items:end; gap:10px; }
+.sc-display-condition { grid-template-columns:minmax(0,1.4fr) minmax(0,1.4fr) 112px minmax(100px,1fr) auto; margin-bottom:12px; }
+.sc-display-effect { grid-template-columns:172px 68px minmax(0,1fr); padding:15px 0; border-top:1px solid #dbe4f0; }
+.sc-app .sc-component-dialog .sc-display-rules label { min-width:0; margin:0; color:#526986; font-size:12px; }
+.sc-app .sc-component-dialog .sc-display-rules :is(button,input,select) { box-sizing:border-box; height:34px; min-height:34px; font-size:13px; }
+.sc-app .sc-component-dialog .sc-display-rules button[aria-pressed] { height:auto; }
+.sc-app .sc-display-rules label input[type=color] { padding:3px; }
+.sc-display-rules :is(select,input) { min-width:0; border:1px solid #ccd8e7; border-radius:5px; background:white; color:#203750; padding:6px 8px; }
+.sc-display-trial { border-top:1px solid #dbe4f0; padding-top:14px; }
+.sc-display-trial output { margin-right:auto; overflow-wrap:anywhere; color:#31557f; }
+.sc-display-trial i { display:inline-block; width:12px; height:12px; margin-right:6px; border:1px solid #c5d1df; border-radius:2px; }
+.sc-display-sample { grid-template-columns:minmax(0,1fr) 105px minmax(120px,1fr); align-items:center; margin-top:7px; }
+.sc-display-sample span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

@@ -1,0 +1,25 @@
+.sc-component-dialog:has(.sc-legacy-import) { width:min(1160px,94vw); }
+.sc-legacy-import { display:grid; gap:14px; font-size:13px; color:#314b68; min-width:0; }
+.sc-legacy-file, .sc-legacy-heading, .sc-legacy-diff > div > div {
+  display:flex; align-items:center; gap:12px; justify-content:space-between;
+}
+.sc-component-dialog .sc-legacy-file label, .sc-legacy-heading button {
+  position:relative; padding:7px 12px; border:1px solid #bfd1e7; border-radius:5px;
+  background:#fff; color:#175ba0; font:inherit; cursor:pointer; margin:0;
+}
+.sc-legacy-file label:hover, .sc-legacy-heading button:hover { background:#edf5ff; }
+.sc-legacy-file label:focus-within { outline:2px solid #2563eb; outline-offset:2px; }
+.sc-legacy-file input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.sc-legacy-file > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sc-legacy-import small { font-size:12px; color:#60718a; }
+.sc-legacy-body { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:18px; height:clamp(310px,51vh,570px); }
+.sc-legacy-preview { display:flex; align-items:center; padding:14px; border:1px solid #d4deec; border-radius:6px; background:#edf2f8; min-height:0; }
+.sc-legacy-preview > svg.sc-scene { width:100%; height:auto; max-height:100%; box-shadow:none; }
+.sc-legacy-summary { display:flex; flex-direction:column; gap:12px; min-height:0; }
+.sc-legacy-counts { display:grid; grid-template-columns:repeat(4,1fr); row-gap:8px; padding:10px 0; background:#f3f7fc; border-radius:5px; }
+.sc-legacy-counts span { display:grid; text-align:center; gap:3px; color:#536b86; font-size:12px; }
+.sc-legacy-counts b { font-size:19px; font-variant-numeric:tabular-nums; color:#183e6b; }
+.sc-legacy-note { padding:8px 12px; background:#fff7e8; color:#874610; border-radius:5px; line-height:1.5; }
+.sc-legacy-diff { overflow:auto; min-height:0; }
+.sc-legacy-diff > div { display:grid; gap:4px; padding:10px 6px 10px 0; border-top:1px solid #dde6f0; overflow-wrap:anywhere; }
+.sc-legacy-diff strong { flex:1; }

@@ -243,16 +243,16 @@ test('batch mapping cannot accidentally bind two instances sharing slot names to
   assert.deepEqual(both, before);
 });
 
-test('the 32 distinct-point budget covers existing scene bindings and counts duplicate visuals only once', () => {
+test('the 256 distinct-point budget covers existing scene bindings and counts duplicate visuals only once', () => {
   const base = scene();
-  base.elements = Array.from({length: 32}, (_, i) => ({...createElement('value', 0, 0),
+  base.elements = Array.from({length: 256}, (_, i) => ({...createElement('value', 0, 0),
     binding: binding({pointId: `existing-${i}`, nodeId: 'node-1'})}));
   const placed = instantiateComponent(base, template(), 200, 200);
   const ids = insertedIds(base, placed);
   assert.throws(() => applyComponentBindings(placed, ids,
-    {temperature: {pointId: 'temperature-1', nodeId: 'node-1'}}, choices), /32/);
+    {temperature: {pointId: 'temperature-1', nodeId: 'node-1'}}, choices), /256/);
   const sameSource = applyComponentBindings(placed, ids,
     {temperature: {pointId: 'existing-0', nodeId: 'node-1'}}, [{pointId: 'existing-0', nodes: ['node-1']}]);
-  assert.equal(collectBindings(sameSource).length, 32);
-  assert.equal(collectBindings(placed).length, 32);
+  assert.equal(collectBindings(sameSource).length, 256);
+  assert.equal(collectBindings(placed).length, 256);
 });

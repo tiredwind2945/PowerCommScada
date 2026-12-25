@@ -31,7 +31,7 @@ export function measurementRatio(element, reading) {
   return Math.max(0, Math.min(1, (value - range.minimum) / (range.maximum - range.minimum)));
 }
 
-// 64 updates per point, bounded to the already-authorized 32 subscriptions.
+// 64 updates per point, bounded to the already-authorized screen subscription.
 // Reconnect, resync, stale or failed-quality updates discard the old trail.
 export function advanceMeasurementReadings(previous, next) {
   const result = {};

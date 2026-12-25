@@ -1,65 +1,69 @@
-import {drawiconCatalog} from './assets/drawicon-catalog.mjs';
+import catalog from '../../../contracts/screens/v1/terminals.json' with {type: 'json'};
 
-const finite = value => typeof value === 'number' && Number.isFinite(value);
-const symbols = new Map(drawiconCatalog.symbols.map(symbol => [symbol.kind, symbol]));
-const fixedTerminals = new Map([
-  ['arrowLine', [[0, .5], [1, .5]]], ['flowLine', [[0, .5], [1, .5]]],
-  ['feederLine', [[.5, 0], [.5, 1]]], ['tieLine', [[0, .5], [1, .5], [.5, 1]]],
-  ...['stationNode', 'deviceNode', 'bayNode'].map(kind => [kind, [[.5, 0], [1, .5], [.5, 1], [0, .5]]]),
-]);
+const terminals = new Map(Object.entries(catalog.terminals));
+const validElement = element => typeof element?.id === 'string' && element.id.length > 0
+  && [element.x, element.y, element.width, element.height, element.rotation].every(Number.isFinite)
+  && element.width > 0 && element.height > 0;
 
-/** Fixed monitoring symbols use the same explicit, numbered terminals as electrical symbols. */
-export function monitoringTerminalPositions(element) {
-  const terminals = fixedTerminals.get(element?.kind);
-  if (!terminals || typeof element.id !== 'string' || !element.id
-    || ![element.x, element.y, element.width, element.height, element.rotation].every(finite)
-    || element.width <= 0 || element.height <= 0) return [];
-  const angle = element.rotation * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle);
-  return terminals.map(([u, v], index) => {
-    const dx = (u - .5) * element.width, dy = (v - .5) * element.height;
-    return {x: element.x + element.width / 2 + dx * cos - dy * sin,
-      y: element.y + element.height / 2 + dx * sin + dy * cos, elementId: element.id, number: index + 1};
-  });
+// Terminal coordinates and the SVG transform use the same box center, including after resizing.
+function toWorld(element, u, v) {
+  const angle = ((element.rotation % 360 + 360) % 360) * Math.PI / 180;
+  const dx = (u - .5) * element.width, dy = (v - .5) * element.height;
+  const x = element.x + element.width / 2 + dx * Math.cos(angle) - dy * Math.sin(angle);
+  const y = element.y + element.height / 2 + dx * Math.sin(angle) + dy * Math.cos(angle);
+  return Number.isFinite(x) && Number.isFinite(y) ? {x, y} : null;
 }
 
-/** World coordinates for builtin drawicon connection terminals. No scene or topology mutation. */
-export function drawiconTerminalPositions(element) {
-  if (fixedTerminals.has(element?.kind)) return monitoringTerminalPositions(element);
-  const symbol = symbols.get(element?.kind);
-  const box = symbol?.viewBox;
-  if (!symbol || !box || typeof element.id !== 'string' || !element.id
-    || ![element.x, element.y, element.width, element.height, element.rotation,
-      box.x, box.y, box.width, box.height].every(finite)
-    || element.width <= 0 || element.height <= 0 || box.width <= 0 || box.height <= 0
-    || !Array.isArray(symbol.terminals)) return [];
+export function terminalPosition(element, number) {
+  if (!validElement(element) || !Number.isInteger(number)) return null;
+  const position = terminals.get(element.kind)?.[number];
+  return position ? toWorld(element, ...position) : null;
+}
 
-  const angle = ((element.rotation % 360 + 360) % 360) * Math.PI / 180;
-  const cos = Math.cos(angle), sin = Math.sin(angle);
-  const halfWidth = element.width / 2, halfHeight = element.height / 2;
-  const positions = [];
-  for (const terminal of symbol.terminals) {
-    if (!terminal || terminal.center !== false || !finite(terminal.x) || !finite(terminal.y)
-      || !Number.isInteger(terminal.number) || terminal.number < 0) continue;
-    const localX = (terminal.x - box.x) / box.width * element.width - halfWidth;
-    const localY = (terminal.y - box.y) / box.height * element.height - halfHeight;
-    const x = element.x + halfWidth + localX * cos - localY * sin;
-    const y = element.y + halfHeight + localX * sin + localY * cos;
-    if (!finite(x) || !finite(y)) continue;
-    positions.push({x, y, elementId: element.id, number: terminal.number});
+export function busbarPosition(element, ratio) {
+  if (!validElement(element) || element.kind !== 'busbar' || !Number.isFinite(ratio) || ratio < 0 || ratio > 1)
+    return null;
+  return toWorld(element, ratio, .5);
+}
+
+export function drawiconTerminalPositions(element) {
+  const definition = terminals.get(element?.kind);
+  if (!definition || !validElement(element)) return [];
+  const result = [];
+  for (const [key, [u, v]] of Object.entries(definition)) {
+    const point = toWorld(element, u, v);
+    if (point) result.push({...point, elementId: element.id, number: Number(key)});
   }
-  return positions;
+  return result;
+}
+
+export const monitoringTerminalPositions = drawiconTerminalPositions;
+
+// Orthogonal projection onto the finite, possibly rotated, busbar centerline.
+function busbarCandidate(element, point) {
+  const start = busbarPosition(element, 0), end = busbarPosition(element, 1);
+  if (!start || !end) return [];
+  const dx = end.x - start.x, dy = end.y - start.y;
+  const t = ((point.x - start.x) * dx + (point.y - start.y) * dy) / (dx * dx + dy * dy);
+  const busRatio = Math.max(0, Math.min(1, t));
+  const snap = busbarPosition(element, busRatio);
+  return snap ? [{...snap, elementId: element.id, busRatio}] : [];
 }
 
 /** Nearest visible connection terminal, measured in scene units rather than grid or screen pixels. */
 export function nearestDrawiconTerminal(scene, point, radius = 12) {
-  if (!Array.isArray(scene?.elements) || !finite(point?.x) || !finite(point?.y)
-    || !finite(radius) || radius <= 0) return null;
+  if (!Array.isArray(scene?.elements) || !Number.isFinite(point?.x) || !Number.isFinite(point?.y)
+    || !Number.isFinite(radius) || radius <= 0) return null;
   let nearest = null;
   for (const element of scene.elements) {
-    if (element?.kind === 'wire') continue;
-    for (const terminal of drawiconTerminalPositions(element)) {
+    const candidates = element?.kind === 'busbar' ? busbarCandidate(element, point) : drawiconTerminalPositions(element);
+    for (const terminal of candidates) {
       const distance = Math.hypot(terminal.x - point.x, terminal.y - point.y);
-      if (!finite(distance) || distance > radius || (nearest && distance >= nearest.distance)) continue;
+      if (nearest && Math.abs(terminal.x - nearest.x) <= 1e-5 && Math.abs(terminal.y - nearest.y) <= 1e-5) {
+        nearest.ambiguous = true;
+        continue;
+      }
+      if (distance > radius || (nearest && distance >= nearest.distance)) continue;
       nearest = {...terminal, distance};
     }
   }

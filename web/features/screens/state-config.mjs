@@ -1,4 +1,6 @@
 // Declarative display semantics only; never commands or executable conditions.
+export const twoTerminalSwitches = Object.freeze(['breaker', 'disconnector', 'loadSwitch',
+  'drawiconSwitch', 'drawiconDisconnector', 'drawiconTruckSwitch']);
 export const stateMeanings = Object.freeze(['open', 'closed', 'intermediate', 'invalid', 'earthed',
   'rackedIn', 'rackedOut', 'test', 'active', 'inactive']);
 export const meaningLabels = Object.freeze({open: '断开', closed: '闭合', intermediate: '中间位',

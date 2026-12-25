@@ -24,6 +24,28 @@ def run(args):
     root = Path(tempfile.mkdtemp(prefix="powercommscada-screen-scene-"))
     server = None
     try:
+        schemes = root / "standard-schemes.json"
+        measured = root / "standard-measurements.json"
+        fixtures = []
+        versions = args.standard_versions or args.station_split
+        if args.standard_schemes or args.standard_measurements or versions:
+            fixtures.append(("POWERCOMMSCADA_TEST_STANDARD_SCHEMES", schemes))
+            generator = Path(__file__).resolve().with_name("generate_standard_schemes.mjs")
+            subprocess.run(["node", str(generator), str(schemes)], check=True, timeout=20)
+            if args.standard_measurements or versions:
+                fixtures.append(("POWERCOMMSCADA_TEST_STANDARD_MEASUREMENTS", measured))
+                subprocess.run(["node", str(generator), str(measured), "--measurements"], check=True, timeout=20)
+            if versions:
+                generator = generator.with_name("generate_scheme_versions.mjs")
+                for template in ("double", "innerBridge", "outerBridge"):
+                    path = root / f"version-{template}.json"
+                    fixtures.append((f"POWERCOMMSCADA_TEST_STANDARD_{template.upper()}", path))
+                    subprocess.run(["node", str(generator), str(path), template], check=True, timeout=20)
+            if args.station_split:
+                path = root / "station-split.json"
+                fixtures.append(("POWERCOMMSCADA_TEST_STATION_SPLIT", path))
+                subprocess.run(["node", str(generator.with_name("generate_station_split.mjs")), str(path)],
+                               check=True, timeout=20)
         data = root / "data"
         data.mkdir()
         with (root / "initialize.log").open("w") as log:
@@ -51,11 +73,21 @@ def run(args):
             subprocess.run(client + ["-e", f"CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"], check=True, timeout=10)
             env = os.environ.copy()
             env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
+            env.pop("POWERCOMMSCADA_TEST_STATION_SPLIT", None)
+            for key in tuple(env):
+                if key.startswith("POWERCOMMSCADA_TEST_STANDARD_"):
+                    env.pop(key)
+            for key, path in fixtures:
+                env[key] = str(path)
             env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
                        POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1",
                        POWERCOMMSCADA_TEST_SCREEN_STATUS_ONLY="1" if args.status_only else "0")
             print("Screen fixture: status-only" if args.status_only else "Screen fixture: primary binding", flush=True)
-            subprocess.run([str(binary)], env=env, check=True, timeout=60)
+            # Includes a second project for equipment / drawing reconciliation.
+            subprocess.run([str(binary)], env=env, check=True, timeout=120)
+            for _, path in fixtures:
+                if not Path(f"{path}.ok").is_file():
+                    raise RuntimeError(f"{path.stem} did not run; rebuild powercommscada_integration_mysql_screen_scene")
         finally:
             subprocess.run(client + ["-e", "SHUTDOWN"], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=10)
@@ -78,6 +110,14 @@ if __name__ == "__main__":
     parser.add_argument("--mysql", default="mysql")
     parser.add_argument("--status-only", action="store_true",
                         help="Use an auxiliary trip status binding with no primary binding")
+    parser.add_argument("--standard-schemes", action="store_true",
+                        help="Also generate, expand and roll back a standard single-line diagram (requires Node.js)")
+    parser.add_argument("--standard-measurements", action="store_true",
+                        help="Run --standard-schemes plus its variant with switch positions, currents and active powers")
+    parser.add_argument("--standard-versions", action="store_true",
+                        help="Run --standard-measurements and upgrade double-bus and bridge feeder bays from v1 to v2")
+    parser.add_argument("--station-split", action="store_true",
+                        help="Run --standard-versions plus generated station template creation and rollback")
     try:
         run(parser.parse_args())
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:

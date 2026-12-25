@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import {drawiconCatalog} from '../features/screens/assets/drawicon-catalog.mjs';
 import {drawiconTerminalPositions, nearestDrawiconTerminal} from '../features/screens/drawicon-geometry.mjs';
 
@@ -13,16 +12,6 @@ const makeElement = fields => ({id: 'symbol-a', kind: connectable.kind,
   x: 100, y: 200, width: 120, height: 80, rotation: 0, ...fields});
 const normalized = (symbol, terminal) => ({x: (terminal.x - symbol.viewBox.x) / symbol.viewBox.width,
   y: (terminal.y - symbol.viewBox.y) / symbol.viewBox.height});
-
-// Isolate the static catalog dependency without changing product data or requiring
-// experimental Node module-mocking flags in the normal Web test command.
-async function geometryWithCatalog(catalog) {
-  const source = await readFile(new URL('../features/screens/drawicon-geometry.mjs', import.meta.url), 'utf8');
-  const dependency = "import {drawiconCatalog} from './assets/drawicon-catalog.mjs';";
-  assert.ok(source.includes(dependency));
-  const isolated = source.replace(dependency, `const drawiconCatalog = ${JSON.stringify(catalog)};`);
-  return import(`data:text/javascript;base64,${Buffer.from(isolated).toString('base64')}`);
-}
 
 test('drawicon terminals scale independently on both axes and translate into scene coordinates', () => {
   const element = makeElement({width: 300, height: 70});
@@ -75,24 +64,29 @@ test('nearest terminal wins independently of element order and is inclusive at t
   assert.equal(nearestDrawiconTerminal({elements: [element]}, {x: point.x + 10000, y: point.y + 10000}), null);
 });
 
-test('center terminals and malformed terminal coordinates cannot become snap candidates', async () => {
-  const symbol = {kind: 'drawiconYY', viewBox: {x: 0, y: 0, width: 100, height: 100},
-    terminals: [{number: 0, x: 50, y: 0, center: false},
-      {number: 1, x: 50, y: 50, center: true}, {number: 2, x: 50, y: 100, center: false},
-      null, {number: 3, x: '50', y: 50, center: false}, {number: 4, x: null, y: 50, center: false},
-      {number: -1, x: 50, y: 50, center: false}, {number: '5', x: 50, y: 50, center: false},
-      {number: 6, x: 50, y: 50, center: 'false'}]};
-  const geometry = await geometryWithCatalog({schemaVersion: 1, symbols: [symbol]});
-  const element = makeElement({kind: symbol.kind, width: 100, height: 100});
-  const positions = geometry.drawiconTerminalPositions(element);
-  assert.deepEqual(positions, [{x: 150, y: 200, elementId: element.id, number: 0},
-    {x: 150, y: 300, elementId: element.id, number: 2}]);
-  assert.equal(geometry.nearestDrawiconTerminal({elements: [element]}, {x: 150, y: 250}), null);
-  assert.equal(geometry.nearestDrawiconTerminal({elements: [element]}, {x: 150, y: 200}).number, 0);
+test('the shared terminal table matches all non-center terminals of the redrawn artwork', () => {
+  for (const symbol of drawiconCatalog.symbols) {
+    const element = makeElement({kind: symbol.kind, width: 100, height: 100});
+    const positions = drawiconTerminalPositions(element);
+    const expected = symbol.terminals.filter(terminal => !terminal.center);
+    assert.equal(positions.length, expected.length, symbol.kind);
+    for (const terminal of expected) {
+      const point = positions.find(candidate => candidate.number === terminal.number);
+      const local = normalized(symbol, terminal);
+      near(point.x, element.x + local.x * element.width);
+      near(point.y, element.y + local.y * element.height);
+    }
+  }
 });
 
-test('legacy symbols, wires and unknown kinds have no builtin drawicon terminals', () => {
-  for (const kind of ['breaker', 'transformer', 'terminal', 'wire', 'not-a-catalog-symbol', undefined])
+test('ordinary electrical symbols snap too, while buses use continuous projection and wires have no terminals', () => {
+  for (const kind of ['breaker', 'transformer', 'terminal']) {
+    const element = makeElement({kind});
+    const positions = drawiconTerminalPositions(element);
+    assert.deepEqual(positions.map(p => p.number), [1, 2]);
+    assert.equal(nearestDrawiconTerminal({elements: [element]}, positions[0]).number, 1);
+  }
+  for (const kind of ['busbar', 'wire', 'not-a-catalog-symbol', undefined])
     assert.deepEqual(drawiconTerminalPositions(makeElement({kind})), []);
   assert.equal(nearestDrawiconTerminal({elements: [makeElement({kind: 'wire'})]}, {x: 100, y: 200}), null);
 });

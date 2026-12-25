@@ -1,9 +1,9 @@
 import {getSymbolCapabilities} from './symbol-capabilities.mjs';
+import {anchorPosition, reshapeWire, sameWireAnchor, syncWireAnchors} from './wire-anchors.mjs';
 
 // Geometry operates on scene configuration only; it never reads or writes live point data.
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const finite = value => typeof value === 'number' && Number.isFinite(value);
-const same = (a, b) => a.x === b.x && a.y === b.y;
 const rotatePoint = (point, angle, center) => {
   const rad = angle * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
   const x = point.x - center.x, y = point.y - center.y;
@@ -87,6 +87,11 @@ function resizeLockedElement(element, handle, dx, dy, snapEdge) {
 
 /** Drag deltas are relative to the initial scene, in world units. Rotated resizing is disabled. */
 export function resizeElement(scene, id, handle, dx, dy, snap = true) {
+  return syncWireAnchors(resizeGeometry(scene, id, handle, dx, dy, snap), scene);
+}
+
+// A multi-object inspector edit resolves its wire ends once all objects have been resized.
+export function resizeGeometry(scene, id, handle, dx, dy, snap) {
   const element = scene.elements.find(e => e.id === id);
   if (!element || !resizeHandles.includes(handle) || !finite(dx) || !finite(dy)
     || element.rotation % 360 !== 0) return scene;
@@ -137,34 +142,31 @@ export function moveWireEndpoint(scene, id, index, world, snap = true) {
   const e = scene.elements.find(item => item.id === id);
   if (!e || e.kind !== 'wire' || ![0, e.points.length - 1].includes(index)
     || !finite(world?.x) || !finite(world?.y) || e.rotation % 360 !== 0) return scene;
-  const grid = scene.gridSize || 1;
-  const align = n => snap ? Math.round(n / grid) * grid : n;
-  const endpoint = {x: clamp(align(world.x) - e.x, -100000, 100000),
-    y: clamp(align(world.y) - e.y, -100000, 100000)};
-  const points = e.points.map(p => ({...p}));
-  const neighborIndex = index === 0 ? 1 : index - 1;
-  const original = points[index], neighbor = points[neighborIndex];
-  if (same(original, endpoint)) return scene;
-  const horizontal = original.y === neighbor.y, vertical = original.x === neighbor.x;
-  points[index] = endpoint;
-  if (horizontal || vertical) {
-    const bend = horizontal ? {x: neighbor.x, y: endpoint.y} : {x: endpoint.x, y: neighbor.y};
-    if (points.length === 2) {
-      if (!same(bend, neighbor) && !same(bend, endpoint)) points.splice(1, 0, bend);
-    } else points[neighborIndex] = bend;
+  const key = index === 0 ? 'startAnchor' : 'endAnchor';
+  const other = index === 0 ? e.endAnchor : e.startAnchor;
+  const wire = {...e};
+  let target;
+  if (world.anchor) {
+    const element = scene.elements.find(item => item.id === world.anchor.elementId);
+    target = anchorPosition(element, world.anchor);
+    if (!target || e.rotation !== 0 || sameWireAnchor(other, world.anchor)) return scene;
+    wire[key] = {...world.anchor};
+  } else {
+    delete wire[key];
+    const grid = scene.gridSize || 1;
+    const align = n => snap ? Math.round(n / grid) * grid : n;
+    target = {x: align(world.x), y: align(world.y)};
   }
-  if (points.length > 128) return scene;
-  const width = Math.max(...points.map(p => p.x)) - Math.min(...points.map(p => p.x));
-  const height = Math.max(...points.map(p => p.y)) - Math.min(...points.map(p => p.y));
-  if (width > 10000 || height > 10000) return scene;
-  const result = {...e, points, width: Math.max(1, width), height: Math.max(1, height)};
+  const result = reshapeWire(wire, index === 0 ? target : null, index === 0 ? null : target);
+  if (!result || (result === wire && (sameWireAnchor(wire[key], e[key]) || (!wire[key] && !e[key])))) return scene;
   return {...scene, elements: scene.elements.map(item => item.id === id ? result : item)};
 }
 
-export function reorderElements(scene, ids, direction) {
+export function reorderElements(scene, ids, direction, protectedIds = new Set()) {
   if (!['front', 'back', 'up', 'down'].includes(direction)) throw new RangeError('未知图层方向');
   const selected = new Set(selectedElementIds(scene, ids));
   if (!selected.size) return scene;
+  if ([...selected].some(id => protectedIds.has(id))) throw new Error('无法调整受保护图元的叠放顺序。');
   let ordered = scene.elements.map((e, index) => ({e, index}))
     .sort((a, b) => a.e.layer - b.e.layer || a.index - b.index).map(({e}) => e);
   if (direction === 'front') ordered = [...ordered.filter(e => !selected.has(e.id)), ...ordered.filter(e => selected.has(e.id))];
@@ -174,6 +176,16 @@ export function reorderElements(scene, ids, direction) {
   }
   if (direction === 'down') for (let i = 1; i < ordered.length; i++) {
     if (selected.has(ordered[i].id) && !selected.has(ordered[i - 1].id)) [ordered[i], ordered[i - 1]] = [ordered[i - 1], ordered[i]];
+  }
+  // With a locked layer, use stable array order within a z-index instead of renumbering
+  // unselected items (including locked wires) as a side effect of moving a single item.
+  if (protectedIds.size) {
+    let z = ordered.find(e => !selected.has(e.id))?.layer ?? 0;
+    return {...scene, elements: ordered.map(e => {
+      if (selected.has(e.id)) return {...e, layer: z};
+      z = e.layer;
+      return e;
+    })};
   }
   // Normalize instead of repeatedly incrementing layer values past the v1 schema bound.
   return {...scene, elements: ordered.map((e, layer) => ({...e, layer}))};

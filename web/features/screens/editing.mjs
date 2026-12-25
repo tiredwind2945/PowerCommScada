@@ -1,6 +1,8 @@
+import {remapDisplaySources} from './scene-composition.mjs';
 import {validateScene} from './model.mjs';
 import {selectedElementIds, selectionBounds} from './geometry.mjs';
 import {getSymbolCapabilities} from './symbol-capabilities.mjs';
+import {remapWireAnchors, syncWireAnchors} from './wire-anchors.mjs';
 
 const clone = value => structuredClone(value);
 const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -25,12 +27,12 @@ function validScene(scene) {
   return scene;
 }
 
-function selection(scene, ids) {
+function selection(scene, ids, {expandGroups = true} = {}) {
   if (!Array.isArray(ids) || ids.length > 2000 || ids.some(id => typeof id !== 'string'))
     throw new ScreenEditError('SELECTION_INVALID', '选择需要有界的图元 ID 列表。');
   const available = new Set(scene.elements.map(element => element.id));
   if (ids.some(id => !available.has(id))) throw new ScreenEditError('SELECTION_INVALID', '选择的图元已不存在，请重新选择。');
-  const selected = new Set(selectedElementIds(scene, ids));
+  const selected = new Set(expandGroups ? selectedElementIds(scene, ids) : ids);
   return scene.elements.filter(element => selected.has(element.id));
 }
 
@@ -128,7 +130,7 @@ export function arrangeElements(scene, ids, mode, referenceId = ids?.[0]) {
     }
   }
   if (!changes.size) return scene;
-  return validScene({...scene, elements: scene.elements.map(element => changes.get(element.id) ?? element)});
+  return validScene(syncWireAnchors({...scene, elements: scene.elements.map(element => changes.get(element.id) ?? element)}));
 }
 
 function snippetScene(snippet) {
@@ -151,7 +153,7 @@ export function normalizeSelectionSnippet(input) {
     || !Array.isArray(value.elements) || !value.elements.length || value.elements.length > 2000
     || !Array.isArray(value.resources) || value.resources.length > 16)
     throw new ScreenEditError('SNIPPET_INVALID', '剪贴板需要版本 1 的有界图形选区。');
-  if (value.elements.some(element => !plain(element) || Object.hasOwn(element, 'binding') || Object.hasOwn(element, 'statusBindings') || Object.hasOwn(element, 'linkScreenId')))
+  if (value.elements.some(element => !plain(element) || Object.hasOwn(element, 'primaryRef') || Object.hasOwn(element, 'modelRef') || Object.hasOwn(element, 'binding') || Object.hasOwn(element, 'statusBindings') || Object.hasOwn(element, 'linkScreenId')))
     throw new ScreenEditError('SNIPPET_BINDING_FORBIDDEN', '图形剪贴板不能携带真实点位绑定或画面跳转。');
   let bytes;
   try { bytes = new TextEncoder().encode(JSON.stringify(value)).length; }
@@ -165,14 +167,25 @@ export function normalizeSelectionSnippet(input) {
 }
 
 /** Copy a whole selected group, retaining layout slots while removing live project references. */
-export function serializeSelection(scene, ids) {
+export function serializeSelection(scene, ids, options) {
   validScene(scene);
-  const elements = selection(scene, ids).map(element => {
+  const selected = selection(scene, ids, options);
+  const idMap = new Map(selected.map(element => [element.id, element.id]));
+  const elements = selected.map(element => {
     const copied = clone(element);
+    if (element.electrical?.role === 'port') throw new ScreenEditError('PORT_COPY','请先解除跨图接线，再复制或剪切端口。');
+    if (element.panel?.type === 'embed')
+      throw new ScreenEditError('SNIPPET_EMBED', '子画面引用不能带到其他画面。请用复制副本，或在目标画面重新选择嵌入对象。');
     delete copied.binding;
     delete copied.statusBindings;
     delete copied.linkScreenId;
-    return copied;
+    delete copied.drawingLayerId;
+    delete copied.componentRef;
+    delete copied.modelRef;
+    delete copied.primaryRef;
+    delete copied.equipmentId;
+    delete copied.placementStatus;
+    return remapDisplaySources(remapWireAnchors(copied, idMap),idMap,false);
   });
   if (!elements.length) throw new ScreenEditError('SELECTION_EMPTY', '请先选择需要复制的图元。');
   const resourceIds = new Set(elements.filter(element => element.kind === 'image').map(element => element.resourceId));
@@ -207,17 +220,23 @@ export function pasteSelection(scene, input, x, y) {
     resourceMap.set(resource.id, id);
     return {...resource, id};
   });
+  const idMap = new Map(snippet.elements.map(element => [element.id, freshId('element', elementIds)]));
   const inserted = [...snippet.elements].sort((a, b) => a.layer - b.layer).map(element => {
-    const copied = {...element, id: freshId('element', elementIds), x: element.x + dx, y: element.y + dy};
+    const copied = {...element, id: idMap.get(element.id), x: element.x + dx, y: element.y + dy};
     if (element.groupId) {
       if (!groupMap.has(element.groupId)) groupMap.set(element.groupId, freshId('group', groupIds));
       copied.groupId = groupMap.get(element.groupId);
     }
     if (element.kind === 'image') copied.resourceId = resourceMap.get(element.resourceId);
-    return copied;
+    return remapDisplaySources(remapWireAnchors(copied, idMap),idMap,false);
   });
-  const elements = [...[...scene.elements].sort((a, b) => a.layer - b.layer), ...inserted]
-    .map((element, layer) => ({...element, layer}));
+  // Layered drawings can contain locked or temporarily isolated objects. Keep their
+  // z-indices untouched. Equal indices at the upper bound use stable scene order.
+  const top = Math.max(-1, ...scene.elements.map(e => e.layer)) + 1;
+  const elements = scene.drawingLayers
+    ? [...scene.elements, ...inserted.map((e, i) => ({...e, layer: Math.min(10000, top + i)}))]
+    : [...[...scene.elements].sort((a, b) => a.layer - b.layer), ...inserted]
+        .map((element, layer) => ({...element, layer}));
   const result = validScene({...scene, elements, resources: [...scene.resources, ...resources]});
-  return {scene: result, ids: inserted.map(element => element.id)};
+  return {scene: result, ids: inserted.map(element => element.id), idMap};
 }

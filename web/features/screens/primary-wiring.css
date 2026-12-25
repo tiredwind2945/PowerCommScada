@@ -1,0 +1,39 @@
+.sc-component-dialog:has(.sc-primary-wiring) {width:min(1450px,97vw); max-height:94dvh}
+.sc-component-dialog:has(.sc-primary-wiring) > .sc-dialog-body {padding:16px 22px}
+.sc-primary-wiring {color:#354f6d; font-size:13px; min-width:0}
+.sc-primary-content {margin:0; padding:0; border:0; min-width:0; height:min(68dvh,760px); display:flex; flex-direction:column; gap:14px}
+.sc-primary-tables,.sc-primary-result {min-height:0; flex:1; display:grid; grid-template-columns:minmax(445px,38%) minmax(0,1fr); gap:22px}
+.sc-primary-result {grid-template-columns:minmax(0,1fr) minmax(300px,29%)}
+.sc-primary-column,.sc-primary-canvas {display:flex; flex-direction:column; gap:10px; min-height:0; min-width:0}
+.sc-primary-actions,.sc-primary-column header {display:flex; align-items:center; gap:8px}
+.sc-primary-column header {justify-content:space-between; padding:6px 0}
+.sc-primary-column header strong {font-size:15px; color:#203c5d}
+.sc-primary-column header span,.sc-primary-actions>span {color:#5a718d; font-size:13px}
+.sc-primary-actions>span:last-child {margin-left:auto}
+.sc-primary-canvas .sc-primary-actions {justify-content:space-between}
+.sc-component-dialog .sc-primary-content label {display:flex; align-items:center; margin:0; gap:8px; white-space:nowrap; color:inherit; font-size:13px}
+.sc-component-dialog .sc-primary-content :is(select,button,input:not([type=checkbox])) {min-height:33px; min-width:0; font-size:13px; padding:6px 8px}
+.sc-component-dialog .sc-primary-content .sc-primary-actions label select {width:230px}
+.sc-component-dialog .sc-primary-content .sc-primary-actions label input {width:96px}
+.sc-primary-actions input[type=search] {flex:1}
+.sc-app .sc-primary-wiring button[aria-pressed=true] {color:#165db6; background:#eaf3ff; border-color:#9fc3f7}
+.sc-primary-scroll {min-height:0; overflow:auto; flex:1; scrollbar-width:thin; border:1px solid #dce5ef; border-radius:5px}
+.sc-primary-scroll p {padding:8px 12px; margin:0; line-height:1.6}
+.sc-primary-scroll table {width:100%; table-layout:fixed; text-align:left; line-height:1.55; border-spacing:0; font-size:13px}
+.sc-primary-scroll table :is(th,td) {padding:7px; border-bottom:1px solid #e6edf6; overflow-wrap:anywhere}
+.sc-primary-scroll th {background:#f2f6fa; position:sticky; top:0; color:#46607e; font-weight:550}
+.sc-primary-scroll tr:hover td {background:#f8fbff}
+.sc-primary-scroll :is(input,select) {width:100%}
+.sc-primary-column:first-child th:nth-child(2) {width:96px}
+.sc-primary-column:first-child th:nth-child(3) {width:104px}
+.sc-primary-column:first-child th:nth-child(4) {width:50px}
+.sc-primary-column:first-child th:last-child {width:66px}
+.sc-primary-column:last-child th:last-child {width:33%}
+.sc-primary-wiring [role=alert],.sc-primary-warning,.sc-primary-change strong[data-warn=true] {color:#985111}
+.sc-primary-wiring [role=status] {color:#245e93}
+.sc-primary-paper {flex:1; overflow:auto; background:#edf2f9; min-height:0; border:1px solid #d6e0ed; border-radius:6px}
+.sc-primary-paper svg.sc-scene {width:100%; height:100%; margin:0; box-shadow:none}
+.sc-app .sc-primary-wiring button.sc-primary-change {display:flex; gap:12px; align-items:baseline; width:100%; white-space:normal; text-align:left; overflow-wrap:anywhere; border:none; border-bottom:1px solid #e6edf6; border-radius:0; min-height:39px; padding:10px 12px; line-height:1.5}
+.sc-primary-change strong {color:#2061ab; flex:none}
+.sc-app .sc-primary-wiring button.sc-primary-change:disabled {opacity:1; background:#fafbfc; cursor:default}
+.sc-primary-wiring input[type=checkbox] {accent-color:#1768e8}

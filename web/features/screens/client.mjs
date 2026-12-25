@@ -21,10 +21,11 @@ function createSceneClient(context, fetcher, basePath) {
     return body;
   }
   return {
-    async saveBatch(operationId, screens, expectedRevisionRowVersion, signal) {
-      if(!Array.isArray(screens)||!screens.length||screens.length>16)throw new Error('每批需要1～16张画面');
+    async saveBatch(operationId, screens, expectedRevisionRowVersion, signal, wiringUpdate) {
+      if(!Array.isArray(screens)||screens.length>16||(wiringUpdate?.rollbackOf ? !!screens.length : !screens.length))
+        throw new Error('联合回滚使用原批次，其他批次需要1～16张画面');
       for(const entry of screens){const errors=validateScene(entry.scene);if(errors.length)throw new Error(errors[0]);}
-      const body=JSON.stringify({schemaVersion:1,projectId:context.projectId,revisionId:context.revisionId,operationId,expectedRevisionRowVersion,screens});
+      const body=JSON.stringify({schemaVersion:1,projectId:context.projectId,revisionId:context.revisionId,operationId,expectedRevisionRowVersion,screens,wiringUpdate});
       if(new TextEncoder().encode(body).length>8*1024*1024)throw new Error('画面批次超过8MiB');
       return request('/api/v1/screens/batch',{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body});
     },
@@ -35,6 +36,12 @@ function createSceneClient(context, fetcher, basePath) {
       return check(await request(path(published), {
         signal
       }), '', published);
+    },
+    async completeList(signal) {
+      const body = check(await request(path(false)+'&requireComplete=true',{signal}),'',false);
+      if (body.complete!==true || new Set(body.screens.map(s => s.screenId)).size!==body.screens.length)
+        throw new ScadaApiError(502,'无法确认画面列表完整，请核对授权和服务端版本。');
+      return body;
     },
     async get(screenId, published = false, signal) {
       return check(await request(path(published, screenId), {

@@ -1,0 +1,29 @@
+.sc-editor .sc-line-tools {
+  display: flex; flex-wrap: wrap; padding: 10px; gap: 6px; border-bottom: 1px solid var(--sc-border);
+  background: var(--pc-surface-subtle, #f7faff);
+}
+.sc-editor .sc-line-tools button { min-height: 32px; font-size: 12px; gap: 5px; padding: 4px 8px; }
+.sc-editor .sc-line-tools p { color: #536784; margin: 0; font-size: 12px; line-height: 1.6; }
+.sc-routing .sc-component-dialog { width: min(980px, 100%); max-height: 92dvh; }
+.sc-route-body {
+  display: grid; grid-template-columns: 256px minmax(0, 1fr); gap: 12px 22px; color: #223c5e;
+  font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.sc-routing .sc-route-settings { min-width: 0; }
+.sc-routing .sc-route-settings h3 { margin: 6px 0 16px; font-size: 14px; color: #15365a; }
+.sc-routing .sc-route-settings label { font-size: 13px; color: #354c6d; min-width: 0; }
+.sc-routing .sc-route-settings :is(input,select) { min-width: 0; max-width: 100%; font-size: 13px; box-sizing: border-box; }
+.sc-routing .sc-route-settings input[type=range] { width: 100%; accent-color: var(--sc-blue); cursor: pointer; }
+.sc-route-settings p { color: #52647c; margin: 10px 0; line-height: 1.65; }
+.sc-routing label.sc-keep-bends { display: flex; align-items: center; gap: 8px; }
+.sc-route-preview { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.sc-route-preview > div { display: flex; gap: 8px; align-items: center; }
+.sc-route-preview strong { flex: 1; }
+.sc-routing .sc-route-preview button { min-height: 32px; font-size: 12px; }
+.sc-route-preview > svg {
+  box-sizing: border-box; width: 100%; height: clamp(250px, 38dvh, 400px); background: #eef3f9;
+  border: 1px solid #dbe4ef; border-radius: 6px; overflow: hidden;
+}
+.sc-route-preview .sc-scene { margin: 0; overflow: visible; background: transparent; box-shadow: none; }
+.sc-route-feedback { grid-column: 1/-1; padding: 11px 12px; border-radius: 6px; background: #eff6ff; color: #194f92; }
+.sc-route-feedback[role=alert] { color: #ac2837; background: #fff1f2; }

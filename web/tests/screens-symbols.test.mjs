@@ -29,7 +29,7 @@ try {
   ({ElementGraphic} = await import(pathToFileURL(modulePath).href));
 } finally { await rm(temporary, {recursive: true, force: true}); }
 const electricalKinds = ['earthingSwitch', 'loadSwitch', 'fuse', 'currentTransformer', 'voltageTransformer',
-  'threeWindingTransformer', 'capacitor', 'reactor', 'surgeArrester', 'battery', 'acSource', 'dcSource', 'relay', 'terminal'];
+  'threeWindingTransformer', 'capacitor', 'reactor', 'surgeArrester', 'battery', 'acSource', 'dcSource', 'relay', 'terminal', 'junction'];
 const binding = {pointId: 'switch-point', nodeId: 'node-1', property: 'state', unit: '', decimals: 0, states: []};
 const live = (value = {kind: 'doublePoint', value: 'on'}, overrides = {}) => ({confirmed: true,
   state: {availability: 'current', point: {value, quality: {validity: 'good', freshness: 'fresh', test: false,
@@ -181,5 +181,17 @@ test('new symbols preserve common rotation, escaped labels and source-time quali
     assert.doesNotMatch(markup, /<script>/);
     const strokes = nodes(tree).filter(node => ['path', 'circle', 'rect'].includes(node.type)).map(node => node.props.stroke);
     assert.ok(strokes.length > 0 && strokes.every(color => color === '#dc2626'), `${kind}: bound colour follows current contact`);
+  }
+});
+
+test('an unconfigured switch slot stays unknown after replacement across terminal numbering schemes', () => {
+  for (const kind of ['breaker','disconnector','loadSwitch','drawiconSwitch','drawiconDisconnector','drawiconTruckSwitch']) {
+    const element = {...createElement(kind),binding,
+      bindingSlot:{key:'position',label:'位置',property:'state',unit:'',decimals:0}};
+    const reading = live({kind:'singlePoint',value:true});
+    const render = e => ElementGraphic({element:e,reading,connected:true}).props['data-switch-state'];
+    assert.equal(render(element),'unknown',kind);
+    const inverted = {...binding,states:[{value:'1',label:'分',meaning:'open',color:'#16803c'}]};
+    assert.equal(render({...element,binding:inverted}),'open',kind);
   }
 });

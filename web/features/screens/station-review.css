@@ -1,0 +1,14 @@
+.sc-station-review {min-height:0;flex:1;display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);gap:20px}
+.sc-station-review .sc-primary-canvas .sc-primary-actions select {flex:1;max-width:70%}
+.sc-station-review .sc-primary-column header {min-height:33px;padding:0}
+.sc-station-review .sc-primary-column {min-width:0;overflow-wrap:anywhere}
+.sc-station-summary {color:#425c77;background:#f1f6fb;padding:10px 12px;border-radius:5px}
+.sc-station-review .sc-primary-change small {display:block;color:#4a6582;font-size:13px;margin-top:4px}
+.sc-station-review .sc-primary-change b,.sc-station-review label b {font-weight:550;color:#213d5d}
+.sc-station-review .sc-station-row>.sc-primary-actions {padding:8px 12px;background:#f1f6fb}
+.sc-station-review .sc-station-choices {flex-wrap:wrap}
+.sc-station-review .sc-station-choices label:first-of-type {margin-left:auto}
+.sc-component-dialog .sc-station-review label.sc-station-confirm,.sc-component-dialog .sc-station-row label {white-space:normal}
+.sc-station-review .sc-station-row button.sc-primary-change {padding:7px 12px;min-height:33px}
+.sc-station-review .sc-primary-column>[role=alert] {max-height:17%;overflow:auto}
+.sc-station-review [role=status] {font-weight:500}

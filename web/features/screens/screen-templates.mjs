@@ -1,3 +1,4 @@
+import {connectPorts} from './wiring.mjs';
 import {createElement, createScene, validateScene} from './model.mjs';
 import {builtInComponents} from './components.mjs';
 
@@ -476,50 +477,53 @@ function electrical(p, ids, highVoltage) {
   const voltage = highVoltage ? '110 kV' : '10 kV';
   p.box(40, 206, 1110, 666);
   p.text(62, 221, 1048, 34, `${voltage} ${highVoltage ? '双母线 / 两回进线 / 两台主变' : '单母线分段 / 母联 / 四回出线'}`);
-  if (highVoltage) p.add('busbar', 150, 358, 840, 8, {stroke: '#475569', strokeWidth: 6});
-  else {
-    p.add('busbar', 150, 358, 370, 8, {stroke: '#475569', strokeWidth: 6});
-    p.add('busbar', 650, 358, 340, 8, {stroke: '#475569', strokeWidth: 6});
-    p.text(167, 315, 250, 28, 'Ⅰ段母线', {stroke: colors.muted});
-  }
+  const connect = (...ports) => {
+    const path = connectPorts(...ports);
+    p.add('wire', path.x, path.y, path.width, path.height, {...path, strokeWidth: 2});
+  };
+  const bus = (x, y, width) => p.add('busbar', x, y, width, 8, {stroke: '#475569', strokeWidth: 6});
+  const first = bus(150, 358, highVoltage ? 840 : 370);
+  const second = highVoltage ? bus(150, 413, 840) : bus(650, 358, 340);
+  const tap = (bar, x, device) => connect(bar, (x - bar.x) / bar.width, device, 1);
+  if (!highVoltage) p.text(167, 315, 250, 28, 'Ⅰ段母线', {stroke: colors.muted});
   p.text(997, 344, 130, 30, highVoltage ? 'Ⅰ段母线' : 'Ⅱ段母线', {stroke: colors.muted});
   if (highVoltage) {
-    p.add('busbar', 150, 413, 840, 8, {stroke: '#475569', strokeWidth: 6});
     p.text(997, 399, 130, 30, 'Ⅱ段母线', {stroke: colors.muted});
     for (let index = 0; index < 2; index++) {
       const x = 310 + index * 530;
       p.text(x - 95, 277, 190, 29, `${index + 1} 号 110 kV 进线`);
-      p.line(x, 306, 0, 2);
-      p.add('breaker', x - 14, 308, 28, 42,
+      const incoming = p.add('breaker', x - 14, 308, 28, 42,
         {bindingSlot: p.slot(`incoming-breaker-${index + 1}`, `${index + 1} 号 110 kV 进线开关`, 'state', '', 0)});
-      p.line(x, 350, 0, 8);
-      // Two bus selectors form a static branch; each has its own future state point.
-      p.line(x - 70, 362, 0, 104); p.line(x + 70, 417, 0, 49);
-      p.add('disconnector', x - 92, 466, 44, 56, {bindingSlot: p.slot(`bus1-selector-${index + 1}`, `${index + 1} 号Ⅰ母隔离`, 'state', '', 0)});
-      p.add('disconnector', x + 48, 466, 44, 56, {bindingSlot: p.slot(`bus2-selector-${index + 1}`, `${index + 1} 号Ⅱ母隔离`, 'state', '', 0)});
-      p.line(x - 70, 522, 0, 20); p.line(x + 70, 522, 0, 20);
-      p.line(x - 70, 542, 140, 0); p.line(x, 542, 0, 24);
-      p.add('breaker', x - 22, 566, 44, 62, {bindingSlot: p.slot(`hv-breaker-${index + 1}`, `${index + 1} 号主变高压开关`, 'state', '', 0)});
+      connect(incoming, 2, first, (x - first.x) / first.width);
+      const left = p.add('disconnector', x - 92, 466, 44, 56, {bindingSlot: p.slot(`bus1-selector-${index + 1}`, `${index + 1} 号Ⅰ母隔离`, 'state', '', 0)});
+      const right = p.add('disconnector', x + 48, 466, 44, 56, {bindingSlot: p.slot(`bus2-selector-${index + 1}`, `${index + 1} 号Ⅱ母隔离`, 'state', '', 0)});
+      tap(first, x - 70, left);
+      tap(second, x + 70, right);
+      const tee = p.add('tieLine', x - 70, 530, 140, 24, {text: '', strokeWidth: 2});
+      connect(left, 2, tee, 1);
+      connect(right, 2, tee, 2);
+      const breaker = p.add('breaker', x - 22, 566, 44, 62, {bindingSlot: p.slot(`hv-breaker-${index + 1}`, `${index + 1} 号主变高压开关`, 'state', '', 0)});
       p.text(x + 40, 582, 142, 27, `${index + 1}01 QF`);
-      p.line(x, 628, 0, 25);
-      p.add('transformer', x - 42, 653, 84, 99);
+      connect(tee, 3, breaker, 1);
+      const transformer = p.add('transformer', x - 42, 653, 84, 99);
+      connect(breaker, 2, transformer, 1);
       p.text(x - 110, 773, 220, 30, `${index + 1} 号主变 / 110-10 kV`);
     }
     p.button(434, 822, 310, 34, '进入 10 kV 配电接线图  →', ids.mv10);
   } else {
-    p.line(520, 362, 30, 0);
-    p.add('breaker', 558, 332, 44, 60, {rotation: 90,
+    const tie = p.add('breaker', 558, 332, 44, 60, {rotation: 90,
       bindingSlot: p.slot('bus-tie-position', '母联开关位置', 'state', '', 0)});
-    p.line(610, 362, 40, 0);
+    connect(first, 1, tie, 2);
+    connect(tie, 1, second, 0);
     p.text(516, 405, 145, 28, '母联 QF');
     for (let index = 0; index < 4; index++) {
       const x = [225, 425, 745, 945][index];
-      p.line(x, 362, 0, 50);
-      p.add('disconnector', x - 22, 412, 44, 52, {bindingSlot: p.slot(`mv-isolator-${index + 1}`, `${index + 1} 号出线隔离`, 'state', '', 0)});
-      p.line(x, 464, 0, 24);
-      p.add('breaker', x - 22, 488, 44, 60, {bindingSlot: p.slot(`mv-breaker-${index + 1}`, `${index + 1} 号出线开关`, 'state', '', 0)});
-      p.line(x, 548, 0, 53);
-      p.add(index % 2 ? 'transformer' : 'motor', x - 36, 601, 72, 86);
+      const isolator = p.add('disconnector', x - 22, 412, 44, 52, {bindingSlot: p.slot(`mv-isolator-${index + 1}`, `${index + 1} 号出线隔离`, 'state', '', 0)});
+      const breaker = p.add('breaker', x - 22, 488, 44, 60, {bindingSlot: p.slot(`mv-breaker-${index + 1}`, `${index + 1} 号出线开关`, 'state', '', 0)});
+      const load = p.add(index % 2 ? 'transformer' : 'motor', x - 36, 601, 72, 86);
+      tap(index < 2 ? first : second, x, isolator);
+      connect(isolator, 2, breaker, 1);
+      connect(breaker, 2, load, 1);
       p.text(x - 100, 707, 200, 31, ['动力出线', '站用变', '辅机出线', '配电出线'][index]);
       p.add('value', x - 90, 748, 180, 38, {text: '— A', bindingSlot: p.slot(`mv-current-${index + 1}`, `${index + 1} 号出线电流`, 'value', 'A', 1)});
     }

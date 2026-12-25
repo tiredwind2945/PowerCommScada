@@ -1,0 +1,15 @@
+.sc-component-dialog .sc-versions .sc-primary-content .sc-scheme-nav label:first-child select,
+.sc-component-dialog .sc-versions .sc-primary-content .sc-scheme-nav label input:not([type=checkbox]) {width:225px}
+.sc-versions .sc-scheme-nav strong {overflow-wrap:anywhere;max-width:55%}
+.sc-versions .sc-scheme-nav label input[type=checkbox] {width:auto}
+.sc-versions .sc-scheme-sections span {color:#526b89;line-height:1.6}
+.sc-versions .sc-scheme-counts {gap:12px}
+.sc-versions .sc-scheme-sections input[type=number] {padding-inline:5px}
+.sc-versions .sc-version-accept {border-bottom:1px solid #edf2f9;padding:12px}
+.sc-versions .sc-version-accept span {margin-left:auto;color:#245e93}
+.sc-versions .sc-version-accept:hover {background:#f8fbff}
+.sc-versions .sc-primary-column table.sc-version-devices th {width:16%}
+.sc-versions .sc-primary-column table.sc-version-devices th:nth-child(2) {width:22%}
+.sc-versions .sc-primary-column table.sc-version-devices th:last-child {width:auto}
+.sc-version-devices small {display:block;color:#607693}
+.sc-versions .sc-scheme-layout .sc-primary-paper {max-width:100%}

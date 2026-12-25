@@ -1,8 +1,10 @@
 import {discreteMeaning} from '../features/screens/equipment-status.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {generateCollectorPack,sampleCollectorRows,parseCollectorCsv,collectorCsvHeader} from '../features/screens/collector-generator.mjs';
 import {validateScene,displayState} from '../features/screens/model.mjs';
+import {inspectWiring} from '../features/screens/wiring.mjs';
 import {collectorElements,collectorReadiness,elementReferences,collectorDetailIds,collectorNavigationEntries,validCollectorNavigation} from '../features/screens/collector.mjs';
 import {saveScreenBatch,readScreenBatch,reconcileScreenBatch,findScreenBatches} from '../features/screens/batch-save.mjs';
 import {subscribeCollector} from '../features/screens/collector-live.mjs';
@@ -30,11 +32,62 @@ test('line continuation does not truncate and independent generation does not mu
 });
 test('collector metadata rejects hidden reference overlap, broken group, required slot removal and cap overflow',()=>{
  for(const corrupt of [s=>s.collector.devices[0].anchorId='missing',s=>s.collector.devices[1].detailElementIds=s.collector.devices[0].detailElementIds,s=>s.collector.requiredElementIds.push('missing'),s=>s.collector.extra=true]){const s=boundScene();corrupt(s);assert.ok(validateScene(s).length);}
- const scene=boundScene();delete scene.collector;assert.ok(validateScene(scene).length,'legacy cap remains 32');
+ const scene=boundScene();delete scene.collector;assert.ok(validateScene(scene).length,'288 bindings exceed the ordinary 256-point limit');
 });
-test('CSV preserves quoted labels and demands explicit source identities and polarity',()=>{
+test('CSV preserves quoted labels and source identities without inferring polarity',()=>{
  const line='dev,A01,"A,线路",F01,e1,dual,isolator,n1,p1,false';const rows=parseCollectorCsv(collectorCsvHeader+'\r\n'+line);assert.equal(rows[0].line,'A,线路');assert.deepEqual(rows[0].bindings.isolator.states,[]);
  assert.throws(()=>parseCollectorCsv(collectorCsvHeader+'\n'+line+'\n'+line));
+});
+test('unbound CSV example generates two buses with fully anchored dual branches',()=>{
+ const csv=readFileSync(new URL('../../contracts/screens/v1/examples/collector-unbound.csv',import.meta.url),'utf8');
+ const rows=parseCollectorCsv(csv);
+ assert.deepEqual(rows,sampleCollectorRows());
+ const scene=make(rows).scenes[0];
+ const buses=scene.elements.filter(e=>e.kind==='busbar');
+ const {items,wires,issues,plain}=inspectWiring(scene);
+ assert.equal(buses.length,2);
+ assert.equal(wires.length,32*6);
+ assert.deepEqual(issues,[]);
+ assert.deepEqual(plain,[]);
+ for(const [i,device] of scene.collector.devices.entries()){
+  const links=wires.filter(w=>w.groupId===device.groupId);
+  const bus=buses[Math.floor(i/16)];
+  const taps=links.filter(w=>w.startAnchor.elementId===bus.id);
+  assert.equal(taps.length,1);
+  const isolator=items.get(taps[0].endAnchor.elementId);
+  assert.equal(isolator.kind,'disconnector');
+  assert.equal(taps[0].startAnchor.busRatio,(isolator.x+isolator.width/2-bus.x)/bus.width);
+  assert.equal(taps[0].y,bus.y+bus.height/2);
+  assert.equal(links.length,6);
+  const slot=role=>scene.elements.find(e=>e.bindingSlot?.key===device.groupId+'-'+role);
+  const expectLink=(from,terminal,to)=>assert.ok(links.some(w=>w.startAnchor.elementId===from.id
+    && w.startAnchor.terminal===terminal && w.endAnchor.elementId===to.id && w.endAnchor.terminal===1));
+  const transformer=items.get(device.anchorId);
+  expectLink(isolator,2,transformer);
+  expectLink(transformer,2,slot('lv1'));
+  expectLink(transformer,3,slot('lv2'));
+  assert.ok(slot('lv1').x<slot('lv2').x);
+  expectLink(slot('lv1'),2,slot('out1'));
+  expectLink(slot('lv2'),2,slot('out2'));
+ }
+});
+test('omitted switches are bypassed only when a downstream device exists',()=>{
+ for(const [variant,notApplicable,expected] of [
+  ['single',['isolator','lv1'],['busbar → transformer','transformer T2 → out1']],
+  ['dual',['lv1','out1','lv2'],['busbar → isolator','isolator T2 → threeWindingTransformer','threeWindingTransformer T3 → out2']],
+  ['single',['isolator','lv1','out1'],['busbar → transformer']],
+ ]){
+  const scene=make([{...sampleCollectorRows()[0],variant,notApplicable}]).scenes[0];
+  const {items,wires,issues,plain}=inspectWiring(scene);
+  assert.deepEqual(issues,[]);
+  assert.deepEqual(plain,[]);
+  const label=id=>items.get(id).bindingSlot?.key.split('-').at(-1)??items.get(id).kind;
+  const paths=wires.map(({startAnchor:a,endAnchor:b})=>{
+   assert.equal(b.terminal,1);
+   return label(a.elementId)+(a.terminal?' T'+a.terminal:'')+' → '+label(b.elementId);
+  });
+  assert.deepEqual(paths,expected);
+ }
 });
 const memory=()=>{const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};};
 test('lost save response survives remount, never resends and only original operation proof unlocks',async()=>{

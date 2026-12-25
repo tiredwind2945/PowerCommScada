@@ -9,6 +9,7 @@ file(GLOB_RECURSE _powercomm_web_sources CONFIGURE_DEPENDS
     "${POWERCOMM_WEB_ROOT}/shared/*"
     "${POWERCOMM_WEB_ROOT}/scripts/*")
 file(GLOB _powercomm_web_contracts CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/equipment/v1/*.json"
+    "${PROJECT_SOURCE_DIR}/contracts/screens/v1/terminals.json"
     "${PROJECT_SOURCE_DIR}/contracts/point-recognition/v1/*.json")
 file(GLOB _powercomm_web_shared_manifests CONFIGURE_DEPENDS "${POWERCOMM_WEB_ROOT}/shared/*/package.json")
 add_custom_command(OUTPUT "${POWERCOMM_WEB_OUTPUT}/dependencies.stamp"

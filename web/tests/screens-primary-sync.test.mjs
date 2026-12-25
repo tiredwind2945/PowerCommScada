@@ -1,0 +1,253 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import directory from '../../contracts/equipment/v1/primary-wiring.example.json' with {type:'json'};
+import diagram from '../../contracts/screens/v1/examples/primary-wiring.scene.json' with {type:'json'};
+import {planPrimarySync,readSyncSources,commitPrimarySync} from '../features/screens/primary-sync.mjs';
+import {retargetPrimaryLead,primaryIssues} from '../features/screens/primary-references.mjs';
+import {validateScene} from '../features/screens/model.mjs';
+import {validateDirectory} from '../features/equipment/model.mjs';
+
+const stationId='station-1';
+const plan = (scene=diagram,d=directory,saved=diagram,options={}) => planPrimarySync(scene,saved,d,stationId,options);
+const only = predicate => ({...diagram,elements:diagram.elements.filter(predicate)});
+const withoutLead = only(e => e.id!=='lead-m1-in');
+const resolve = (...values) => ({resolutions:new Map(values)});
+const motor = w => w.devices.find(d => d.equipmentId==='m1').terminals[0];
+const wire = s => s.elements.find(e => e.id==='lead-m1-in');
+const edit = retargetPrimaryLead(diagram,'lead-m1-in','node-bus-10');
+const valid = p => {
+  assert.equal(p.ready,true,JSON.stringify(p.issues));
+  assert.equal(p.unresolved,0);
+  assert.deepEqual(validateScene(p.scene),[]);
+  const merged = {...directory,primaryWiring:p.wiring};
+  assert.deepEqual(validateDirectory(merged),[]);
+  assert.deepEqual(primaryIssues(p.scene,merged).filter(i => i.severity==='error'),[]);
+};
+
+test('repeating a sync creates neither a directory operation nor a drawing edit',() => {
+  const p = plan();
+  assert.deepEqual(p.rows,[]);
+  assert.deepEqual(p.scene,diagram);
+  assert.equal(p.ready,false);
+  assert.throws(() => plan(diagram,directory,{...diagram,screenId:'other'}),/基准/);
+});
+test('diagram-only changes preserve a different terminal edited in the directory',() => {
+  const d = structuredClone(directory);
+  d.primaryWiring.devices[0].terminals[0].nodeId='';
+  const p = plan(edit,d);
+  valid(p);
+  assert.deepEqual(p.rows.map(r => r.choice).sort(),['drawing','model']);
+  assert.equal(motor(p.wiring).nodeId,'bus-10');
+  assert.equal(motor(d.primaryWiring).nodeId,'motor-in');
+  assert.deepEqual(wire(p.scene),wire(edit));
+  assert(!p.scene.elements.some(e => e.id==='lead-t1-high'));
+  assert(!plan(p.scene,{...d,primaryWiring:p.wiring},p.scene).ready);
+});
+test('a divergent edit to one pin cannot be applied before an explicit choice',() => {
+  const d = structuredClone(directory);
+  motor(d.primaryWiring).nodeId='';
+  const pending = plan(edit,d);
+  assert.equal(pending.unresolved,1);
+  assert.equal(pending.ready,false);
+  assert.equal(pending.rows[0].status,'双方改动');
+  assert.equal(pending.rows[0].ids.before,'motor-in');
+  assert.equal(plan(edit,d,diagram,resolve(['pin/m1/in','keep'])).unresolved,1);
+  const push = plan(edit,d,diagram,resolve(['pin/m1/in','drawing']));
+  valid(push);
+  assert.equal(motor(push.wiring).nodeId,'bus-10');
+  assert.equal(push.sceneChanged,false);
+  const pull = plan(edit,d,diagram,resolve(['pin/m1/in','model']));
+  valid(pull);
+  assert.equal(pull.modelChanged,false);
+  assert(!wire(pull.scene));
+});
+test('without a shared baseline do not silently overwrite a different active connection',() => {
+  const pending = plan(edit,directory,null);
+  assert.equal(pending.unresolved,1);
+  assert.equal(pending.rows[0].status,'无共同基准');
+  const p = plan(edit,directory,null,resolve(['pin/m1/in','model']));
+  valid(p);
+  assert.equal(wire(p.scene).primaryRef.nodeId,'motor-in');
+});
+test('removing a saved lead is an explicit disconnection, missing on both drawings is a partial view',() => {
+  const removed = plan(withoutLead);
+  valid(removed);
+  assert.equal(motor(removed.wiring).nodeId,'');
+  const partial = plan(withoutLead,directory,withoutLead);
+  assert.equal(partial.ready,false);
+  assert.equal(partial.rows[0].choice,'keep');
+  assert.equal(motor(partial.wiring).nodeId,'motor-in');
+  assert(!wire(partial.scene));
+  const fill = plan(withoutLead,directory,withoutLead,{includeMissing:true});
+  valid(fill);
+  assert.equal(fill.modelChanged,false);
+  assert.equal(fill.scene.elements.length,diagram.elements.length);
+  assert(!fill.rows.some(r => r.conflict));
+});
+test('removing a symbol is sheet-local by default, including on a partial sheet',() => {
+  const partial=only(e => e.equipmentId!=='m1');
+  const ignored = plan(partial);
+  assert.equal(ignored.ready,false);
+  assert.equal(ignored.rows[0].choice,'keep');
+  const remove = plan(partial,directory,diagram,resolve(['device/m1','drawing']));
+  valid(remove);
+  assert(!remove.wiring.devices.some(d => d.equipmentId==='m1'));
+  const add = plan(partial,directory,diagram,resolve(['device/m1','model']));
+  valid(add);
+  assert(add.scene.elements.some(e => e.equipmentId==='m1' && e.primaryRef.role==='device'));
+  assert.equal(plan(partial,directory,partial,resolve(['device/m1','drawing'])).ready,false);
+});
+test('hand-drawn diagram recovers all five leads in place with stable node and pin identities',() => {
+  const {primaryWiring,...d} = directory;
+  const scene = {...diagram,elements:diagram.elements.map(({primaryRef,...e}) => {
+    if (primaryRef.role.endsWith('Label') || e.kind==='wire') delete e.equipmentId;
+    if (e.id==='lead-m1-in') {
+      e.points=[...e.points].reverse();
+      [e.startAnchor,e.endAnchor]=[e.endAnchor,e.startAnchor];
+    }
+    return e;
+  })};
+  const options={idCache:new Map()};
+  const p = plan(scene,d,scene,options);
+  valid(p);
+  assert.deepEqual(plan(scene,d,scene,options).wiring,p.wiring);
+  assert.equal(p.reverse.adopted.length,11);
+  assert.deepEqual(scene.elements.map(e => e.id),p.scene.elements.map(e => e.id));
+  assert.deepEqual(wire(p.scene).points,wire(diagram).points);
+  assert.equal(p.wiring.nodes.length,3);
+  assert.equal(p.wiring.devices.length,3);
+  const locked = {...scene,drawingLayers:[{id:'base',name:'底图',hidden:false,locked:true}]};
+  const reject = plan(locked,d,locked);
+  assert(!reject.ready);
+  assert(reject.issues.some(i => i.blocking && /保护/.test(i.message)));
+});
+test('choose which side to retain after an identity change, validate the result before writing',() => {
+  const d=structuredClone(directory);
+  motor(d.primaryWiring).terminalId='new';
+  assert.equal(plan(diagram,d).unresolved,1);
+  const replace = plan(diagram,d,diagram,resolve(['device/m1','model']));
+  valid(replace);
+  assert(replace.scene.elements.some(e => e.equipmentId==='m1' && e.primaryRef.terminalId==='new'));
+  const restore = plan(diagram,d,diagram,resolve(['device/m1','drawing']));
+  valid(restore);
+  assert.equal(motor(restore.wiring).terminalId,'in');
+});
+test('individually valid choices may short two pins and must be checked together',() => {
+  const d=structuredClone(directory), s=structuredClone(diagram);
+  d.primaryWiring.nodes.push({...d.primaryWiring.nodes[1],nodeId:'second',name:'第二段'});
+  s.elements.push({...s.elements.find(e => e.id==='node-bus-10'),id:'second',x:380,
+    groupId:'secondg',primaryRef:{schemaVersion:1,role:'node',nodeId:'second'}});
+  const local=retargetPrimaryLead(s,'lead-qf1-in','second');
+  d.primaryWiring.devices[1].terminals[1].nodeId='second';
+  const reject=plan(local,d,s);
+  assert(!reject.ready);
+  assert(reject.issues.some(i => i.blocking && /短接/.test(i.message)));
+  valid(plan(local,d,s,resolve(['pin/qf1/in','model'])));
+});
+test('incidental scene and directory changes at a second station never enter this station’s merge',() => {
+  const d=structuredClone(directory);
+  d.stations.push({...d.stations[0],code:'X',stationId:'other'});
+  d.equipment.push({...d.equipment[2],stationId:'other',equipmentId:'x',code:'X'});
+  const w=d.primaryWiring;
+  w.nodes.push({...w.nodes[1],stationId:'other',nodeId:'xn'});
+  w.devices.push({...w.devices[2],equipmentId:'x',terminals:[{...motor(w),nodeId:'xn'}]});
+  const extra={...diagram.elements[0],id:'xn',groupId:'gx',primaryRef:{schemaVersion:1,role:'node',nodeId:'xn'},
+    electrical:{...diagram.elements[0].electrical,voltageV:10000}};
+  const p=plan({...edit,elements:[...edit.elements,extra]},d);
+  assert.equal(p.ready,true,JSON.stringify(p.issues));
+  assert.equal(p.rows.length,1);
+  assert.deepEqual(p.scene.elements.at(-1),extra);
+  assert.deepEqual(p.wiring.devices.at(-1),w.devices.at(-1));
+  assert.deepEqual(p.wiring.nodes.at(-1),w.nodes.at(-1));
+  const cross=retargetPrimaryLead(p.scene,'lead-m1-in','xn');
+  assert(!plan(cross,d).ready);
+});
+test('read and apply reject a replaced screen, mixed revisions, and stale comparison without issuing a write',async () => {
+  const source={base:{projectId:diagram.projectId,revisionId:'draft',rowVersion:'12',revisionRowVersion:'10',directory}};
+  const page={projectId:diagram.projectId,revisionId:'draft',screens:[{screenId:diagram.screenId,rowVersion:'1'}],revisionRowVersion:'10'};
+  const signal = new AbortController().signal;
+  let writes=0;
+  const client={draft:async()=>source.base,save:async()=>{writes++;}};
+  const screens={list:async()=>page};
+  await assert.rejects(readSyncSources(client,screens,diagram,'2',signal),/画面已变更/);
+  await assert.rejects(readSyncSources(client,screens,diagram,'0',signal),/画面已变更/);
+  const args={client,screens,scene:edit,source,plan:plan(edit),rowVersion:'1',signal};
+  client.draft=async()=>({...source.base,rowVersion:'13',revisionRowVersion:'11'});
+  await assert.rejects(commitPrimarySync(args),/版本不一致/);
+  page.revisionRowVersion='11';
+  await assert.rejects(commitPrimarySync(args),/重新比对/);
+  assert.equal(writes,0);
+});
+test('deleting a device while its model is rewired requires a decision even with includeMissing enabled',() => {
+  const partial=only(e => e.equipmentId!=='m1');
+  const d=structuredClone(directory);
+  motor(d.primaryWiring).nodeId='bus-10';
+  const p=plan(partial,d,diagram,{includeMissing:true});
+  assert.equal(p.unresolved,1);
+  assert(!p.ready);
+  assert.equal(p.rows[0].status,'移除与修改冲突');
+  const restore=plan(partial,d,diagram,resolve(['device/m1','model']));
+  valid(restore);
+  assert.equal(restore.scene.elements.find(e => e.primaryRef?.role==='lead' && e.equipmentId==='m1').primaryRef.nodeId,'bus-10');
+});
+test('the model side of a voltage conflict can be pulled without writing the directory',() => {
+  const d=structuredClone(directory);
+  d.primaryWiring.nodes[0].voltageV=220000;
+  const scene=structuredClone(diagram);
+  scene.elements.find(e => e.id==='node-bus-110').electrical.voltageV=330000;
+  const p=plan(scene,d);
+  assert.equal(p.unresolved,1);
+  const pull=plan(scene,d,diagram,resolve(['node/bus-110','model']));
+  valid(pull);
+  assert.equal(pull.scene.elements.find(e => e.id==='node-bus-110').electrical.voltageV,220000);
+  assert(!pull.modelChanged);
+  const push=plan(scene,d,diagram,resolve(['node/bus-110','drawing']));
+  valid(push);
+  assert.equal(push.wiring.nodes[0].voltageV,330000);
+});
+test('an out-of-scope stale station is reported without blocking a repair to the selected station',() => {
+  const d=structuredClone(directory);
+  d.stations.push({...d.stations[0],code:'X',stationId:'other'});
+  d.primaryWiring.nodes.push({...d.primaryWiring.nodes[1],stationId:'other',nodeId:'xn'});
+  const extra={...diagram.elements[0],id:'xn',groupId:'gx',primaryRef:{schemaVersion:1,role:'node',nodeId:'xn'}};
+  const p=plan({...edit,elements:[...edit.elements,extra]},d);
+  assert(p.ready);
+  assert(p.issues.some(i => !i.blocking && /范围外/.test(i.message)));
+  assert.deepEqual(p.scene.elements.at(-1),extra);
+});
+test('explicit pending creation from an unassociated symbol never changes the original equipment or its points',() => {
+  const original = diagram.elements.find(e => e.equipmentId==='m1' && e.kind==='motor');
+  const {equipmentId,primaryRef,...manual} = original;
+  const {primaryWiring,...d} = structuredClone(directory);
+  d.equipment=d.equipment.filter(e => e.equipmentId!==equipmentId);
+  const s={...diagram,elements:[manual]};
+  const entry={...directory.equipment.at(-1),equipmentId:'new-motor',code:'new-code'};
+  const options = {newEquipment:new Map([[manual.id,entry]])};
+  const p=plan(s,d,s,options);
+  assert(p.ready);
+  assert.equal(p.additions[0].equipmentId,'new-motor');
+  assert.equal(p.scene.elements[0].equipmentId,'new-motor');
+  assert.equal(p.wiring.devices[0].equipmentId,'new-motor');
+  assert.equal(p.wiring.devices[0].terminals[0].nodeId,'');
+  assert.equal(d.equipment.length,2);
+  assert.equal(s.elements[0].equipmentId,undefined);
+  entry.code=d.equipment[0].code;
+  const collision=plan(s,d,s,options);
+  assert(!collision.ready);
+  assert(collision.issues.some(i => /编码重复/.test(i.message)));
+  entry.configurationStatus='ready';
+  assert.throws(() => plan(s,d,s,options),/待组态/);
+});
+test('revoked directory access or an aborted read cannot commit a proposed wiring change',async () => {
+  const page={projectId:diagram.projectId,revisionId:'draft',screens:[{screenId:diagram.screenId,rowVersion:'1'}],revisionRowVersion:'10'};
+  const source={base:{projectId:diagram.projectId,revisionId:'draft',rowVersion:'12',revisionRowVersion:'10',directory}};
+  const control = new AbortController();
+  let writes=0;
+  const client = {draft:async()=>{throw Object.assign(new Error('拒绝访问'),{status:403});},save:()=>writes++};
+  const args = {client,screens:{list:async()=>page},scene:edit,source,plan:plan(edit),rowVersion:'1',signal:control.signal};
+  await assert.rejects(commitPrimarySync(args),{status:403});
+  client.draft=async()=>source.base;
+  control.abort();
+  await assert.rejects(commitPrimarySync(args),{name:'AbortError'});
+  assert.equal(writes,0);
+});

@@ -1,0 +1,30 @@
+.sc-graph-layout {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr)) minmax(310px,29%);
+  min-height:0;
+  flex:1;
+  gap:16px;
+}
+.sc-graph-layout[data-mode="0"] {grid-template-columns:minmax(360px,33%) minmax(0,1fr)}
+.sc-graph-layout[data-mode="2"] {grid-template-columns:minmax(0,1fr) minmax(440px,40%)}
+.sc-graph-layout .sc-primary-canvas header {display:flex;align-items:center;gap:12px;justify-content:space-between}
+.sc-graph-layout .sc-primary-canvas header span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-graph-layout header {min-height:31px}
+.sc-graph-layout header strong {flex:none;color:#203c5d}
+.sc-graph-layout .sc-primary-scroll small,
+.sc-graph-layout .sc-version-row span {display:block;color:#536d8b;overflow-wrap:anywhere;line-height:1.55;margin-top:5px;font-size:13px}
+.sc-graph-layout .sc-version-row {padding:12px;border-bottom:1px solid #dce5ef}
+.sc-graph-layout .sc-version-row[data-current="true"] {background:#edf5ff;box-shadow:inset 3px 0 #256ac5}
+.sc-app .sc-graph-layout .sc-version-row>button {display:block;text-align:left;width:100%;height:auto;background:none;border:0;white-space:normal;padding:0}
+.sc-graph-layout .sc-version-row time {float:right;font-size:12px;color:#526983}
+.sc-graph-layout .sc-version-row .sc-primary-actions {margin-top:10px}
+.sc-graph-summary {background:#f1f6fb;padding:7px 12px;border-radius:5px;gap:18px}
+.sc-graph-summary select {max-width:320px}
+.sc-graph-layout select {max-width:58%}
+.sc-graph-versions .sc-restore-note,.sc-graph-versions .sc-restore-note input {flex:1}
+.sc-graph-versions .sc-primary-content label.sc-graph-confirm {white-space:normal;line-height:1.55}
+.sc-graph-layout .sc-primary-scroll table th {width:auto}
+.sc-graph-layout .sc-primary-column .sc-primary-scroll table th:first-child {width:38%}
+.sc-app .sc-graph-layout .sc-version-row>button:hover {color:#165db6}
+.sc-graph-versions [role=alert] {overflow-wrap:anywhere}
+.sc-graph-layout .sc-primary-paper {background:white}

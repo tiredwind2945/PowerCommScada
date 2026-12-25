@@ -1,0 +1,43 @@
+.sc-component-dialog:has(.sc-master-review) { width: min(1080px, 96vw); }
+.sc-master-controls, .sc-master-fields, .sc-master-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.sc-master-controls { margin-bottom:12px; color:#526986; font-size:12px; }
+.sc-master-controls span { margin-right:auto; }
+.sc-master-controls strong { max-width:60%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#213955; }
+.sc-master-controls button[aria-pressed=true] { color:#1454ad; background:#eaf3ff; border-color:#90baf4; }
+.sc-master-layout { display:grid; grid-template-columns:minmax(210px, 28%) minmax(0, 1fr); height:min(55vh, 560px); gap:16px; }
+.sc-master-list, .sc-master-changes, .sc-master-compare figure { border:1px solid #dbe4f0; border-radius:6px; min-width:0; overflow:auto; scrollbar-width:thin; }
+.sc-component-dialog .sc-master-list h3 { margin:0; padding:9px 12px; background:#f2f6fb; position:sticky; top:0; overflow-wrap:anywhere; }
+.sc-master-list > div { display:flex; align-items:center; gap:9px; padding:0 12px; border-top:1px solid #e7edf5; }
+.sc-master-list > div:is(.is-active,:hover) { background:#eef6ff; }
+.sc-master-list > div.is-active { box-shadow:inset 3px 0 #2474d6; }
+.sc-app .sc-master-list button, .sc-master-list button { display:grid; grid-template-columns:minmax(0,1fr) auto; flex:1; min-width:0; text-align:left; border:none; background:transparent; padding:9px 0; gap:4px; color:#254567; }
+.sc-master-list button span { grid-column:1/-1; font-size:11px; white-space:normal; color:#60718a; }
+.sc-master-list button strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; }
+.sc-master-detail { display:flex; flex-direction:column; min-height:0; }
+.sc-master-compare { display:flex; gap:10px; margin-bottom:12px; }
+.sc-master-compare figure { flex:1; margin:0; overflow:hidden; }
+.sc-master-compare figcaption { padding:7px 10px; color:#516886; font-size:12px; background:#f4f8fc; }
+.sc-master-compare figure .sc-scene { display:block; width:100%; height:clamp(140px,24vh,260px); }
+.sc-master-changes { min-height:80px; }
+.sc-master-table { width:100%; font-size:12px; color:#304866; border-spacing:0; }
+.sc-master-table td, .sc-master-table th { padding:8px; text-align:left; border-bottom:1px solid #e5edf7; overflow-wrap:anywhere; }
+.sc-master-table th { background:#f3f7fb; color:#546b89; font-weight:500; position:sticky; top:0; }
+.sc-master-diff { table-layout:fixed; }
+.sc-master-diff :is(td,th) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sc-master-diff th:first-child { width:24%; }
+.sc-master-diff th:nth-child(2), .sc-master-diff th:last-child { width:14%; }
+.sc-master-diff i { display:inline-block; width:10px; height:10px; border-radius:2px; border:1px solid #8193a6; margin-right:4px; }
+.sc-master-table .is-kept { color:#995200; }
+.sc-master-table .is-change { color:#1463bc; }
+.sc-master-pick { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:12px 0; }
+.sc-component-dialog :is(.sc-master-table,.sc-master-pick) label { display:flex; align-items:center; gap:8px; color:#234260; margin:0; font-size:12px; overflow-wrap:anywhere; }
+.sc-master-empty { padding:22px; color:#60718a; font-size:12px; }
+.sc-master-fields label { flex:1; min-width:70px; }
+.sc-master-fields label:first-child, .sc-master-fields label:last-child { flex:2; }
+.sc-master-fields select { max-width:100%; }
+.sc-master-toolbar { padding:6px; gap:4px; }
+.sc-app .sc-master-toolbar button { flex:1 1 42%; font-size:11px; padding:4px; }
+.sc-app .sc-master-caption { display:flex; flex-wrap:wrap; align-items:center; margin:8px 0; gap:6px; color:#17579f; font-size:12px; }
+.sc-master-caption strong { flex-basis:100%; overflow-wrap:anywhere; }
+.sc-app .sc-component-library .sc-master-creation { display:grid; grid-template-columns:1fr 1fr; gap:5px; padding:0 10px 8px; }
+.sc-app .sc-component-library .sc-master-creation button { white-space:normal; font-size:11px; padding:4px; }

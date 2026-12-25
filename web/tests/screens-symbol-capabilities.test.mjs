@@ -29,9 +29,9 @@ const appearance = element => [element.kind, element.width, element.height, elem
   element.stroke, element.fill, element.strokeWidth, element.text];
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, `${a} ≈ ${b}`);
 
-test('all 170 built-in kinds belong to one editing class, including exactly 49 fixed illustrations and images', () => {
-  assert.equal(kinds.length, 170);
-  assert.equal(new Set(kinds.map(item => item.kind)).size, 170);
+test('all 171 built-in kinds belong to one editing class, including exactly 49 fixed illustrations and images', () => {
+  assert.equal(kinds.length, 171);
+  assert.equal(new Set(kinds.map(item => item.kind)).size, 171);
   assert.equal(fixedKinds.length, 49);
   assert.equal(fixedSet.size, 49);
   assert.equal(isometricSymbols.length, 40);
@@ -113,7 +113,7 @@ test('explicit selection of a simple member within a mixed component keeps its s
   assert.deepEqual(scene, before);
 });
 
-test('all 121 simple kinds keep editable colours, line width and rotation', () => {
+test('all 122 simple kinds keep editable colours, line width and rotation', () => {
   for (const {kind} of kinds.filter(item => !fixedSet.has(item.kind))) {
     const element = elementOf(kind), scene = sceneWith(element), before = structuredClone(scene);
     let result = scene;

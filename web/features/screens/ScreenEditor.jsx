@@ -1,3 +1,36 @@
+import {GraphVersionDialog} from './GraphVersionDialog.jsx';
+import {pendingGraphRestore} from './graph-versions.mjs';
+import {ElectricalActions, ElectricalDialog, PortDialog, TopologyDialog} from './ElectricalTools.jsx';
+import {ensureSamePorts} from './electrical-model.mjs';
+import {PowerAnalysisDialog} from './PowerAnalysisDialog.jsx';
+import {StationBookDialog} from './StationBookDialog.jsx';
+import {StationDialog} from './StationDialog.jsx';
+import {PrimarySyncDialog} from './PrimarySyncDialog.jsx';
+import {PrimaryWiringDialog} from './PrimaryWiringDialog.jsx';
+import {primaryEditError,retargetPrimaryLead} from './primary-references.mjs';
+import {EquipmentModelDialog} from './EquipmentModelDialog.jsx';
+import {LegacyImportDialog} from './LegacyImportDialog.jsx';
+import {DisplayRulesDialog} from './DisplayRulesDialog.jsx';
+import {PanelTile, PanelSettings, EmbedDialog, createPanel, withPanel, panelDragType} from './PanelTools.jsx';
+import {panelTitles} from './scene-composition.mjs';
+import {useDraftPanels} from './useScenePanels.jsx';
+import {randomUuid} from '../../shared/crypto/browser-crypto.mjs';
+import {BayBindingDialog} from './BayBindingDialog.jsx';
+import {alignmentTargets, guidedMove} from './alignment-guides.mjs';
+import {editorLayers, layerOf, placeOnCurrentLayer, protectedEditError} from './drawing-layers.mjs';
+import {LayerPanel} from './LayerPanel.jsx';
+import {captureStyle, applyStyle} from './paint-tools.mjs';
+import {TextReplaceDialog} from './TextReplaceDialog.jsx';
+import {ArrayCopyDialog} from './ArrayCopyDialog.jsx';
+import {PaintRoller, SquaresFour, MagnifyingGlass, Stack} from '@phosphor-icons/react';
+import {snappedEndpoint, wirePath, wireEndPosition} from './wiring.mjs';
+import {WireTools, WireEditDialog, useWirePreview} from './WireTools.jsx';
+import {insertKinds} from './wire-operations.mjs';
+import {checkWireEdit, segmentAt, wireDropTarget, routeMovedEnds} from './wire-editing.mjs';
+import {routeWire} from './wire-routing.mjs';
+import {anchorPosition} from './wire-anchors.mjs';
+import {WiringInspector} from './WiringInspector.jsx';
+import {screenPointLimit} from './collector.mjs';
 import {CollectorDialog} from './CollectorDialog.jsx';
 import {readScreenBatch,saveScreenBatch,reconcileScreenBatch} from './batch-save.mjs';
 import {createEquipmentClient} from '../equipment/client.mjs';
@@ -33,20 +66,28 @@ import { nearestDrawiconTerminal, monitoringTerminalPositions } from './drawicon
 import {arrangeElements, serializeSelection, normalizeSelectionSnippet, pasteSelection} from './editing.mjs';
 import {builtInComponents, captureComponent, instantiateComponent, componentBindingSlots, applyComponentBindings, validateComponent} from './components.mjs';
 import {ComponentLibrary, SaveComponentDialog, BatchBindingDialog, EditorDialog} from './ComponentPanels.jsx';
+import {deleteMaster, detachInstance, fromSelection, fromTemplate, includeSnapshot, masterHeads} from './master-library.mjs';
+import {MasterHistoryDialog, MasterEditDialog, MasterAdoptDialog, MasterImportDialog, MasterUpdateDialog} from './MasterDialogs.jsx';
 import './screens.css';
 import './editor-monitoring.css';
 let localClipboard = null;
 let clipboardInMemory = false;
 const arrangementLabels = {left: '左对齐', right: '右对齐', top: '顶对齐', bottom: '底对齐', center: '水平居中', middle: '垂直居中', width: '等宽', height: '等高', size: '等尺寸', distributeX: '水平等间距', distributeY: '垂直等间距'};
+const primaryNotice = '已在图上更改一次接线。请在“一次接线模型”的“图模同步”中核对后保存。';
 const formalTemplate = template => {const {builtin, ...data} = template;return data;};
 const clone = object => structuredClone(object);
 const validId = value => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
+// Normal clicks expand groups. Alt and the wiring inspector target a specific member.
+function selectionOptions(scene, ids) {
+  return {expandGroups: ids.length !== 1 || !scene.elements.some(e => e.id === ids[0] && (e.kind === 'wire' || e.groupId))};
+}
 const kindLabel = kind => kinds.find(item => item.kind === kind)?.label || kind;
+const elementLabel = element => element?.panel ? panelTitles[element.panel.type] : kindLabel(element?.kind);
 const drawiconSymbols = new Map(drawiconCatalog.symbols.map(symbol => [symbol.kind, symbol]));
 const drawiconKinds = [...drawiconSymbols.keys()];
 const electricalGroups = [
   {id: 'all', label: '全部电气图元'},
-  {id: 'switches', label: '开关与连接', kinds: ['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'busbar', 'ground', 'terminal', 'wire', 'arrowLine', 'flowLine', 'feederLine', 'tieLine']},
+  {id: 'switches', label: '开关与连接', kinds: ['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'busbar', 'ground', 'terminal', 'junction', 'wire', 'arrowLine', 'flowLine', 'feederLine', 'tieLine']},
   {id: 'transformers', label: '测量与变压', kinds: ['transformer', 'currentTransformer', 'voltageTransformer', 'threeWindingTransformer']},
   {id: 'sources', label: '电源与电机', kinds: ['generator', 'motor', 'battery', 'acSource', 'dcSource']},
   {id: 'protection', label: '保护与无功', kinds: ['fuse', 'capacitor', 'reactor', 'surgeArrester', 'relay']},
@@ -103,6 +144,8 @@ export function ScreenEditor({
     [fitVersion, setFitVersion] = useState(0),
     [grid, setGrid] = useState(true),
     [snap, setSnap] = useState(true),
+    [alignSnap, setAlignSnap] = useState(false),
+    [avoid, setAvoid] = useState(false),
     [showTerminals, setShowTerminals] = useState(false),
     [focusMode, setFocusMode] = useState(false),
     [preview, setPreview] = useState(false);
@@ -147,7 +190,16 @@ export function ScreenEditor({
     [paletteSearch, setPaletteSearch] = useState('');
   const [componentDraft, setComponentDraft] = useState(null), [batchDraft, setBatchDraft] = useState(null),
     [componentError, setComponentError] = useState(''), [clipboardOpen, setClipboardOpen] = useState(false), [clipboardText, setClipboardText] = useState('');
-  const modalOpen = newOpen || layoutOpen || !!componentDraft || !!batchDraft || clipboardOpen;
+  const [currentLayer, setCurrentLayer] = useState('base'), [soloLayer, setSoloLayer] = useState('');
+  const [batchTool, setBatchTool] = useState(''), [brush, setBrush] = useState(null);
+  const [wireEdit, setWireEdit] = useState(null);
+  const wireHit = useRef(null);
+  const [masterTool, setMasterTool] = useState(null);
+  const [panelEdit, setPanelEdit] = useState(null);
+  const [versionsOpen,setVersionsOpen]=useState(false);
+  const graphAction=useRef(null);
+  const graphPending=context.business==='central' && !!pendingGraphRestore(context);
+  const modalOpen = versionsOpen || !!panelEdit || !!masterTool || !!wireEdit || !!batchTool || newOpen || layoutOpen || !!componentDraft || !!batchDraft || clipboardOpen;
   const dialogId = useId();
   const editorRoot = useRef(null), saveAction = useRef(null), latestHistory = useRef(history);
   latestHistory.current = history;
@@ -165,28 +217,64 @@ export function ScreenEditor({
   const client = useMemo(() => createScreenClient(context), [context.projectId, context.revisionId, context.csrfToken]);
   const equipmentClient = useMemo(() => createEquipmentClient(context), [context.projectId, context.revisionId, context.csrfToken]);
   const scene = history?.present;
+  const draftPanels = useDraftPanels(scene, client, page, preview && context.visible, context.onSessionExpired);
+  useEffect(() => {
+    if (panelEdit && (panelEdit.source !== scene || panelEdit.page !== page || panelEdit.client !== client ||
+      !context.editable || !context.visible)) setPanelEdit(null);
+  }, [panelEdit,scene,page,client,context.editable,context.visible]);
+  const wirePreview = useWirePreview(scene, wireStart, wireCursor, avoid);
+  useEffect(() => {
+    if (wireEdit && (scene !== wireEdit.source || !context.editable || !context.visible)) setWireEdit(null);
+  }, [scene, wireEdit, context.editable, context.visible]);
+  const layerState = useMemo(() => editorLayers(scene, currentLayer, soloLayer), [scene, currentLayer, soloLayer]);
+  useEffect(() => {
+    if (masterTool && (masterTool.source !== scene || masterTool.page !== page || masterTool.client !== client ||
+        !context.editable || !context.visible)) setMasterTool(null);
+  }, [masterTool, scene, page, client, context.editable, context.visible]);
+  const canSelect = element => !layerState.protectedIds.has(element.id);
+  useEffect(() => {
+    setWireEdit(null); wireHit.current = null;
+    setCurrentLayer('base'); setSoloLayer(''); setBatchTool(''); setBrush(null); setTool('select');
+  }, [scene?.screenId, client]);
+  useEffect(() => {
+    if (soloLayer !== layerState.isolated) setSoloLayer('');
+    if (currentLayer !== (layerState.current?.id ?? '')) setCurrentLayer(layerState.current?.id ?? '');
+  }, [layerState, soloLayer, currentLayer]);
+  const primaryOpen = versionsOpen || graphPending || ['primary','sync','station','power','book'].includes(panelEdit?.mode);
   const dirty = !!scene && !semanticEqual(scene, stored ? JSON.parse(stored) : null);
   saveAction.current = save;
-  const editable = context.editable && !preview && !busy && !conflict && !newOpen && !layoutOpen && !collectorOpen && !batchIntent && !equipmentPending;
+  const editable = context.editable && !graphPending && !preview && !busy && !conflict && !newOpen && !layoutOpen && !collectorOpen && !batchIntent && !equipmentPending;
   useEffect(() => {
-    callbacks.current.onPendingChange?.(dirty || installing || layoutOpen || collectorOpen || !!batchIntent || !!equipmentPending || packBlocked);
-  }, [dirty, installing, layoutOpen,collectorOpen,batchIntent,equipmentPending,packBlocked]);
+    callbacks.current.onPendingChange?.(dirty || primaryOpen || installing || layoutOpen || collectorOpen || !!batchIntent || !!equipmentPending || packBlocked);
+  }, [dirty, primaryOpen, installing, layoutOpen,collectorOpen,batchIntent,equipmentPending,packBlocked]);
+  // Release the editor's pending flag before the host verifies the draft or starts publication.
+  useEffect(()=>{
+    if (versionsOpen || !graphAction.current) return;
+    const {client:origin,draft,publish}=graphAction.current;
+    graphAction.current=null;
+    if (origin!==client || !context.visible || graphPending || dirty) return;
+    if (draft) callbacks.current.onGraphDraft?.(draft);
+    if (publish) callbacks.current.onGraphPublish?.(publish);
+  },[versionsOpen,client,context.visible,graphPending,dirty]);
+  useEffect(()=>{if (!context.visible) setVersionsOpen(false);},[context.visible]);
   useEffect(() => {
-    const existing = new Set(scene?.elements.map(element => element.id) || []);
+    setWireStart(null);
+    setWireCursor(null);
+    const existing = new Set(layerState.editableIds);
     setSelection(current => {
       const next = current.filter(id => existing.has(id));
       return next.length === current.length ? current : next;
     });
-  }, [scene]);
+  }, [layerState]);
   useEffect(() => {if (!scene) setFocusMode(false);}, [!!scene]);
   useEffect(() => {setPointerPosition(null);setComponentDraft(null);setBatchDraft(null);setClipboardOpen(false);}, [scene?.screenId, client]);
   useEffect(() => {setLayoutOpen(false);}, [client, context.visible, context.editable, context.business]);
   useEffect(() => {
-    if (!dirty && !installing && !layoutOpen && !collectorOpen && !batchIntent && !equipmentPending && !packBlocked) return;
+    if (!dirty && !primaryOpen && !installing && !layoutOpen && !collectorOpen && !batchIntent && !equipmentPending && !packBlocked) return;
     const warn = event => {event.preventDefault(); event.returnValue = '';};
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty, installing, layoutOpen,collectorOpen,batchIntent,equipmentPending,packBlocked]);
+  }, [dirty, primaryOpen, installing, layoutOpen,collectorOpen,batchIntent,equipmentPending,packBlocked]);
   useEffect(() => () => {
     request.current++;
     abort.current?.abort();
@@ -311,6 +399,14 @@ export function ScreenEditor({
   }
   function change(next, label = '编辑画面', options) {
     if (!editable || !history) return;
+    ensureSamePorts(workingScene(),next);
+    const blocked = protectedEditError(workingScene(), next, layerState) ||
+      (!options?.primary && primaryEditError(workingScene(),next));
+    if (blocked) throw new Error(blocked);
+    if (!options?.primary && next.elements.length < workingScene().elements.length) {
+      const retained = new Set(next.elements.map(e => e.id));
+      if (workingScene().elements.some(e => e.primaryRef?.role === 'lead' && !retained.has(e.id))) setMessage(primaryNotice);
+    }
     if (drag.current) pointerUp();
     setHistory(current => current ? commit(current, next, label, options) : current);
     setFailure(false);
@@ -324,7 +420,8 @@ export function ScreenEditor({
   }
   function mutateSelected(fn, label) {
     if (!scene || !editable || modalOpen) return;
-    try {change(fn(workingScene(), selection), label || ({duplicateElements: '复制副本', deleteElements: '删除图元', groupElements: '组合图元', ungroupElements: '解组图元'}[fn.name] || '移动图元'));}
+    const source = workingScene();
+    try {change(fn(source, selection, selectionOptions(source, selection)), label || ({duplicateElements: '复制副本', deleteElements: '删除图元', groupElements: '组合图元', ungroupElements: '解组图元'}[fn.name] || '移动图元'));}
     catch (reason) {operationError(reason);}
   }
   function arrange(mode) {
@@ -337,12 +434,75 @@ export function ScreenEditor({
       const center = bounds ? pointOf({clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2}) : {x: 200, y: 160};
       let x = Math.max(0, center.x - template.width / 2), y = Math.max(0, center.y - template.height / 2);
       if (snap) {x = Math.round(x / scene.gridSize) * scene.gridSize;y = Math.round(y / scene.gridSize) * scene.gridSize;}
-      const next = instantiateComponent(source, formalTemplate(template), x, y);
+      const next = placeOnCurrentLayer(source, instantiateComponent(source, formalTemplate(template), x, y), layerState);
       const oldIds = new Set(source.elements.map(e => e.id));
       change(next, `插入组件：${template.name}`);
       setSelection(next.elements.filter(e => !oldIds.has(e.id)).map(e => e.id));
       chooseTool('select');setPropertyTab('bindings');
       setMessage('组件已插入，选择“组件批量绑定”为各插槽关联逻辑点。');
+    } catch (reason) {operationError(reason);}
+  }
+  function openMaster(mode, template, groupId) {
+    if (!editable || !page || modalOpen) return;
+    try {
+      const source = workingScene();
+      const edit = mode === 'capture' ? fromSelection(source, selection, template) :
+        mode === 'edit' ? fromTemplate(template) : null;
+      setMasterTool({mode, source, page, client, template, groupId, edit});
+    } catch (reason) {operationError(reason);}
+  }
+  function applyMasterLocal(next, label) {
+    if (!editable || masterTool.source !== workingScene()) throw new Error('画面已变化，请重新预览。');
+    change(next, label);setMasterTool(null);setLeftTab('components');
+    setMessage(label + '，保存草稿后保留。');
+  }
+  async function applyDraftBatch(updated,ports = false) {
+    const toolState = ports ? panelEdit : masterTool;
+    if (installingRef.current || !editable || dirty || toolState.source !== workingScene() || toolState.page !== page || toolState.client !== client)
+      throw new Error('草稿已变化，请保存后重新预览。');
+    if (!page.screens.some(s => s.screenId === scene.screenId && s.rowVersion === rowVersion))
+      throw new Error('画面已变化，请重新读取后再预览。');
+    const n = begin();
+    installingRef.current = true;
+    let pending = null;
+    try {
+      const saved = await saveScreenBatch(client, context, updated.map(r => r.scene), page.revisionRowVersion, {
+        signal:abort.current.signal, expectedVersions:new Map(updated.map(r => [r.scene.screenId, r.rowVersion])),
+        onPending:intent => {pending = intent;if (request.current === n) setBatchIntent(intent);}
+      });
+      if (n !== request.current) return;
+      const versions = new Map(saved.screens.map(s => [s.screenId,s.rowVersion]));
+      setPage(p => ({...p,revisionRowVersion:saved.revisionRowVersion,
+        screens:p.screens.map(s => versions.has(s.screenId) ? {...s,rowVersion:versions.get(s.screenId)} : s)}));
+      setMasterTool(null);
+      if (ports) {
+        const next = updated.find(doc => doc.scene.screenId === scene.screenId).scene;
+        // Reset the local baseline after a two-sided commit.
+        setPanelEdit(null);setHistory(createHistory(next));setStored(JSON.stringify(next));
+        setRowVersion(versions.get(scene.screenId));
+        setPoints([]);setPointCursor('');setPointsLoaded(false);pointVersion.current = null;
+        setMessage('两张画面的跨图接线已同时保存到草稿，尚未发布。');
+      } else setMessage('已在 ' + updated.length + ' 张画面草稿中更新 ' + updated.reduce((n, r) => n + r.count, 0) + ' 个实例，尚未发布。');
+      callbacks.current.onChanged?.(context.revisionId);
+    } catch (reason) {
+      if (n !== request.current) return;
+      if (pending) {
+        setPanelEdit(null);setMasterTool(null);setFailure(true);
+        setMessage((ports ? '跨图接线' : '实例批量更新')+'结果待核验，请核查原保存操作。');
+        callbacks.current.onChanged?.(context.revisionId, {resultUnknown:true});
+      } else if ([401,403,409].includes(reason.status)) {
+        setPanelEdit(null);setMasterTool(null);error(reason);
+      } else throw reason;
+    } finally {
+      installingRef.current = false;
+      if (n === request.current) setBusy(false);
+    }
+  }
+  function removeComponent(template) {
+    try {
+      const next = template.master ? deleteMaster(scene, template.master.id)
+        : {...scene, componentTemplates:scene.componentTemplates.filter(t => t.id !== template.id)};
+      change(next, '删除组件 · ' + template.name);
     } catch (reason) {operationError(reason);}
   }
   function captureSelected() {
@@ -372,8 +532,9 @@ export function ScreenEditor({
       if (!data || Object.keys(data).sort().join(',') !== 'schemaVersion,template,type' || data.schemaVersion !== 1 || data.type !== 'powercomm-component-template') throw new Error('请选择有效的组件模板文件。');
       const errors = validateComponent(data.template);
       if (errors.length) throw new Error(errors.slice(0, 3).join('；'));
-      const template = {...data.template, id: `component-${crypto.randomUUID()}`};
-      const next = {...source, componentTemplates: [...(source.componentTemplates || []), template]};
+      const template = data.template.master ? data.template : {...data.template, id: `component-${randomUuid()}`};
+      const next = template.master ? includeSnapshot(source,template) : {...source, componentTemplates: [...(source.componentTemplates || []), template]};
+      if (next === source) throw new Error('此母版版本已存在。');
       const failures = validateScene(next);if (failures.length) throw new Error(failures.slice(0, 3).join('；'));
       change(next, `导入组件：${template.name}`);setMessage('组件模板已导入；保存草稿后保留。');
     } catch (reason) {if (n === request.current) operationError(reason);}
@@ -401,13 +562,14 @@ export function ScreenEditor({
     if (!scene || !selection.length || !editable || modalOpen) return;
     const n = begin(), source = workingScene(), ids = [...selection];
     try {
-      const snippet = serializeSelection(source, ids);
+      const options = selectionOptions(source, ids);
+      const snippet = serializeSelection(source, ids, options);
       localClipboard = JSON.stringify(snippet);
       let system = true;
       try {await navigator.clipboard.writeText(localClipboard);} catch {system = false;}
       clipboardInMemory = !system;
       if (n !== request.current) return;
-      if (cut) change(deleteElements(source, ids), '剪切选区');
+      if (cut) change(deleteElements(source, ids, options), '剪切选区');
       if (cut) setSelection([]);
       setMessage(`${cut ? '已剪切' : '已复制'}选区${system ? '到剪贴板' : '到本次编辑会话'}，可跨画面粘贴后重新绑定逻辑点。`);
     } catch (reason) {if (n === request.current) operationError(reason);}
@@ -418,8 +580,9 @@ export function ScreenEditor({
     const location = (pointerPosition && pointerPosition.x >= 0 && pointerPosition.y >= 0 && pointerPosition.x <= scene.width && pointerPosition.y <= scene.height ? pointerPosition : null) || (bounds ? pointOf({clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2}) : {x: 80, y: 80});
     const x = snap ? Math.round(location.x / scene.gridSize) * scene.gridSize : location.x;
     const y = snap ? Math.round(location.y / scene.gridSize) * scene.gridSize : location.y;
-    const result = pasteSelection(workingScene(), snippet, x, y);
-    change(result.scene, '粘贴选区');setSelection(result.ids);setClipboardOpen(false);chooseTool('select');
+    const source = workingScene();
+    const result = pasteSelection(source, snippet, x, y);
+    change(placeOnCurrentLayer(source, result.scene, layerState), '粘贴选区');setSelection(result.ids);setClipboardOpen(false);chooseTool('select');
     setMessage('选区已粘贴，图元、组与资源使用独立 ID；请重新选择逻辑点绑定。');
   }
   async function pasteClipboard() {
@@ -478,7 +641,7 @@ export function ScreenEditor({
     setFitVersion(v => v + 1);
     setStored(null);
     setRowVersion('0');
-    setSelection([]);
+    setSelection(template === 'feeder' ? next.elements.filter(e => e.groupId).map(e => e.id) : []);
     setNewOpen(false);
     setConflict(false);
     setPreview(false);
@@ -486,7 +649,7 @@ export function ScreenEditor({
     setWireCursor(null);
     setTool('select');
     setPropertyTab('properties');
-    setMessage('新画面尚未保存。');
+    setMessage(template === 'feeder' ? '已选中 101 间隔，点击“间隔复制”设置回数。需要接入同一母线时，请勾选“沿原母线接线”。' : '新画面尚未保存。');
   }
   function generateLayoutScene(next) {
     if (!context.editable || busy || dirty || conflict || !page || page.projectId !== context.projectId
@@ -527,9 +690,26 @@ export function ScreenEditor({
     }catch(reason){error(reason);setMessage(`设备操作尚未核清：${reason.message}。请继续核查原操作，不重复创建。`);}
     finally{setBusy(false);}
   }
+  function closeRemovedDocument() {
+    setHistory(null);setStored(null);setRowVersion('0');setSelection([]);setConflict(false);
+    setPreview(false);setWireStart(null);setWireCursor(null);setMarquee(null);
+    setPoints([]);setPointCursor('');setPointsLoaded(false);pointVersion.current=null;
+    chooseTool('select');setFocusMode(false);
+  }
+  const pendingStation = useRef(null);
   async function reconcileBatch(){
     if(!batchIntent||busy)return;setBusy(true);
-    try{await reconcileScreenBatch(client,context,batchIntent);setBatchIntent(null);setPackBlocked(false);setCollectorOpen(false);setNewOpen(false);callbacks.current.onChanged?.(context.revisionId);await loadList();setMessage('原批次已确认完整保存，已重新读取画面列表。');}
+    try{
+      const resumed = pendingStation.current?.operationId===batchIntent.operationId &&
+        pendingStation.current.scene===scene;
+      const reload = scene && (!dirty || resumed) && batchIntent.screens?.some(s => s.screenId === scene.screenId);
+      const receipt=await reconcileScreenBatch(client,context,batchIntent);
+      const removed=receipt.rollbackOf && receipt.createdScreens;
+      if (removed && reload) closeRemovedDocument();
+      pendingStation.current=null;
+      setBatchIntent(null);setPackBlocked(false);setCollectorOpen(false);setNewOpen(false);callbacks.current.onChanged?.(context.revisionId);await loadList();
+      if (reload && !removed) await load(scene.screenId);
+      setMessage(removed?'已确认联合回滚，新建画面已移除。':'原批次已确认完整保存，已重新读取画面列表。');}
     catch(reason){error(reason);setMessage(`原批次尚未核清：${reason.message}。保留编辑及发布保护，不重复提交。`);}finally{setBusy(false);}
   }
   async function makeTemplatePack() {
@@ -623,6 +803,84 @@ export function ScreenEditor({
       if (n === request.current) setBusy(false);
     }
   }
+  function editPanel(mode,element) {
+    if (editable && !modalOpen) setPanelEdit({mode,element,source:scene,page,client});
+  }
+  function finishStation({page:latest,records,receipt}) {
+    if (workingScene() !== panelEdit.source || page !== panelEdit.page || client !== panelEdit.client)
+      return stationFailure({committed:receipt,message:'批次已提交，编辑上下文已变化。请重新读取草稿。'});
+    const removed=receipt.createdScreens && receipt.rollbackOf;
+    const row=receipt.createdScreens && !removed ? records[0] : records.find(r=>r.scene.screenId===scene?.screenId);
+    if (removed && receipt.screens.some(s=>s.screenId===scene?.screenId)) closeRemovedDocument();
+    setPanelEdit(null);setPage(latest);setSelection([]);setFailure(false);
+    if (row) {
+      setHistory(createHistory(row.scene));setStored(JSON.stringify(row.scene));setRowVersion(row.rowVersion);
+      fitted.current=true;setFitActive(true);setFitVersion(v=>v+1);chooseTool('select');
+    }
+    setPoints([]);setPointCursor('');setPointsLoaded(false);pointVersion.current=null;
+    setMessage(removed?'已联合回滚 · 已移除 '+receipt.screens.length+' 张新建画面并恢复目录，尚未发布。操作号 '+receipt.operationId:
+      (receipt.rollbackOf?'已联合回滚':receipt.directoryRowVersion?'图模已联合保存':'已批量同步')+
+      ' · '+records.length+' 张画面草稿已读回，尚未发布。操作号 '+receipt.operationId);
+    callbacks.current.onChanged?.(context.revisionId);
+  }
+  function stationFailure(reason,pending) {
+    setPanelEdit(null);setFailure(true);
+    if (pending) {
+      pendingStation.current={operationId:pending.operationId,scene};
+      setBatchIntent(pending);setMessage('全站批次结果待核验，请核查原保存操作，不要重复提交。');
+      callbacks.current.onChanged?.(context.revisionId,{resultUnknown:true});
+    } else {
+      setMessage(reason.message);setConflict(true);callbacks.current.onChanged?.(context.revisionId);
+    }
+  }
+  const stationTools={screens:client,client:equipmentClient,context,local:scene,rowVersion,layers:layerState,dirty,
+    onPending:setBatchIntent,onDone:finishStation,onFailure:stationFailure};
+  function applySync(plan,latest) {
+    if (!editable || workingScene() !== panelEdit.source || page !== panelEdit.page || client !== panelEdit.client)
+      throw new Error('编辑上下文已变化，请重新读取接线模型与画面。');
+    if (plan.sceneChanged) change(plan.scene,'同步一次接线',{primary:true});
+    setPage(latest);
+    setPoints([]);setPointCursor('');setPointsLoaded(false);pointVersion.current = null;
+    setPanelEdit(null);setSelection([]);setFailure(false);chooseTool('select');
+    setMessage((plan.modelChanged ? '接线模型已保存到工程草稿。' : '接线模型未修改。')+
+      (plan.sceneChanged || dirty ? '请核对编辑区并保存画面草稿。' : '本图已与所选接线一致。'));
+    if (plan.modelChanged) callbacks.current.onChanged?.(context.revisionId);
+  }
+  function applyPanel(next) {
+    if (!editable || workingScene() !== panelEdit.source || page !== panelEdit.page || client !== panelEdit.client) return;
+    change(next,({primary:'应用一次接线模型',rules:'配置动态显示',electrical:'设置电气属性',legacy:'旧图转换',link:'修改设备关联',model:'按设备模型成图与更新',audit:'按设备模型成图与更新',embed:'嵌入子画面'})[panelEdit.mode],{primary:primaryOpen});
+    setPanelEdit(null);
+    setSelection(panelEdit.element ? [panelEdit.element.id] : []);
+    if (primaryOpen) {
+      fitted.current=true;setFitActive(true);setFitVersion(v => v+1);chooseTool('select');
+      setMessage('一次接线已应用到编辑区。请复核端子接线后保存画面草稿。');
+    }
+    if (['model','audit'].includes(panelEdit.mode)) {
+      fitted.current=true;setFitActive(true);setFitVersion(v => v+1);chooseTool('select');
+      setMessage('已应用图模变更。可撤销，保存草稿前请复核模型和接线。');
+    }
+    if (panelEdit.mode === 'legacy') {
+      fitted.current=true;setFitActive(true);setFitVersion(v => v+1);
+      setCurrentLayer('base');setSoloLayer('');chooseTool('select');
+      setMessage('旧图已转换到编辑区。请核对接线和绑定，再保存草稿。');
+    }
+    setPropertyTab('properties');
+  }
+  function insertPanel(type,point) {
+    if (!scene || scene.collector || !editable || modalOpen) return;
+    if (!layerState.current) return operationError(new Error('请先显示并解锁一个图层。'));
+    try {
+      const box = host.current.getBoundingClientRect();
+      const offset = (addition.current++ % 5)*scene.gridSize;
+      const center = point || pointOf({clientX:box.left+box.width/2+offset,clientY:box.top+box.height/2+offset});
+      const element = createPanel(scene,type,center,snap,layerState.current.id);
+      chooseTool('select');
+      if (type === 'embed') return editPanel('embed',element);
+      change(withPanel(scene,element),'添加'+panelTitles[type]);
+      setSelection([element.id]);
+      setPropertyTab('properties');
+    } catch (e) {operationError(e);}
+  }
   function add(kind, x, y) {
     if (!scene || !editable) return;
     const source = workingScene();
@@ -635,7 +893,9 @@ export function ScreenEditor({
       y = Math.max(0, center.y - size.height / 2 + offset);
     }
     if (snap) {x = Math.round(x / scene.gridSize) * scene.gridSize;y = Math.round(y / scene.gridSize) * scene.gridSize;}
+    if (!layerState.current) return operationError(new Error('请先显示并解锁一个图层。'));
     const e = createElement(kind, x, y);
+    if (layerState.current.id !== 'base') e.drawingLayerId = layerState.current.id;
     e.layer = Math.min(10000, Math.max(0, ...source.elements.map(e => e.layer)) + 1);
     change({
       ...source,
@@ -663,8 +923,9 @@ export function ScreenEditor({
   }
   function connectionPoint(event, source = scene) {
     if (snap) {
-      const terminal = nearestDrawiconTerminal(source, pointOf(event), 12 / Math.max(.05, zoom));
-      if (terminal) return {x: terminal.x, y: terminal.y, terminal: true};
+      const visible = layerState.hidden.size ? {elements: source.elements.filter(e => !layerState.hidden.has(e.id))} : source;
+      const terminal = nearestDrawiconTerminal(visible, pointOf(event), 12 / Math.max(.05, zoom));
+      if (terminal) return snappedEndpoint(terminal);
     }
     return pointOf(event, true);
   }
@@ -737,7 +998,7 @@ export function ScreenEditor({
     prepareCanvasInput();
     const currentScene = workingScene();
     if (tool === 'pan' || spaceHeld || event.button === 1) {startPan(event);return;}
-    if (preview || busy || modalOpen) return;
+    if (preview || busy || modalOpen || tool === 'brush') return;
     if (!editable || tool !== 'wire') {
       const p = pointOf(event);
       drag.current = {type: 'marquee', start: p, scene: currentScene, selection: event.shiftKey ? selection : []};
@@ -746,34 +1007,119 @@ export function ScreenEditor({
       capture(event);
       return;
     }
-    const p = connectionPoint(event);
+    const p = connectionPoint(event, currentScene);
     if (!wireStart) {
       setWireStart(p);
       setWireCursor(p);
-      setMessage('再点击一次确定正交连线终点。');
+      setFailure(false);
+      setMessage(p.ambiguous ? '起点有多个重合接点，画完后请确认关联。' : p.anchor ? '已吸附起点，请选择终点。' : '起点未关联，请选择终点。');
       return;
     }
-    const e = createElement('wire', wireStart.x, wireStart.y);
-    e.width = Math.max(1, Math.abs(p.x - wireStart.x));
-    e.height = Math.max(1, Math.abs(p.y - wireStart.y));
-    e.points = [{
-      x: 0,
-      y: 0
-    }, {
-      x: p.x - wireStart.x,
-      y: 0
-    }, {
-      x: p.x - wireStart.x,
-      y: p.y - wireStart.y
-    }];
-    e.layer = Math.min(10000, Math.max(0, ...currentScene.elements.map(item => item.layer)) + 1);
-    change({
-      ...currentScene,
-      elements: [...currentScene.elements, e]
-    });
-    setWireStart(null);
-    setWireCursor(null);
-    setSelection([e.id]);
+    try {
+      const path = wirePath(wireStart, p);
+      if (!layerState.current) throw new Error('请先显示并解锁一个图层。');
+      const e = {...createElement('wire', path.x, path.y), ...path};
+      if (layerState.current.id !== 'base') e.drawingLayerId = layerState.current.id;
+      e.layer = Math.min(10000, Math.max(0, ...currentScene.elements.map(item => item.layer)) + 1);
+      const next = {...currentScene, elements: [...currentScene.elements, avoid ? routeWire(currentScene,e) : e]};
+      const errors = validateScene(next);
+      if (errors.length) throw new Error(errors[0]);
+      change(next, '绘制连线');
+      setWireStart(null);
+      setWireCursor(null);
+      setSelection([e.id]);
+      if (wireStart.ambiguous || p.ambiguous) {
+        chooseTool('select');
+        setRightCollapsed(false);
+        setPropertyTab('wiring');
+        setMessage('有多个重合接点，请在接线检查中选择需要关联的对象。');
+      } else setMessage(e.startAnchor && e.endAnchor ? '两端均已关联。' : e.startAnchor || e.endAnchor
+        ? '仅一端已关联，可在接线检查中核对。' : '已绘制普通线条，未关联接点。');
+    } catch (reason) {operationError(reason);}
+  }
+  function openWireEdit(job) {
+    if (!editable || modalOpen) return;
+    chooseTool('select');
+    const hit = wireHit.current;
+    if (hit && hit.id === job.id && job.segment === undefined) job = {...job, segment:hit.segment};
+    setWireEdit({...job, source:scene});
+  }
+  function applyWireEdit(result, label) {
+    if (!editable || workingScene() !== wireEdit.source) throw new Error('画面已改变，请关闭预览后重新操作。');
+    change(result.scene, label);
+    setWireEdit(null);
+    if (result.deviceId) {
+      setSelection([result.deviceId]);
+      setRightCollapsed(false);
+      setPropertyTab('wiring');
+    }
+    setMessage(wireEdit.mode === 'branch' ? '已添加分支节点。点击“从此节点接线”可继续引出支路。'
+      : label + '完成，可整体撤销。');
+  }
+  function startBranch(node) {
+    if (!editable || !canSelect(node)) return;
+    if (!layerState.current) return operationError(new Error('请先显示并解锁一个图层。'));
+    const anchor = {elementId:node.id, terminal:1};
+    const point = {...anchorPosition(node,anchor), anchor};
+    chooseTool('wire');
+    setWireStart(point);
+    setWireCursor(point);
+    setFailure(false);
+    setMessage('已选中分支接点，请点击支路终点。按 Esc 取消。');
+  }
+  function locateWire(wire, key) {
+    wireHit.current = null;
+    if (!canSelect(wire)) {
+      setLeftCollapsed(false);
+      setLeftTab('layers');
+      return operationError(new Error('连线或同组图元受保护，请先显示并解锁相关图层。'));
+    }
+    chooseTool('select');
+    setSelection([wire.id]);
+    centerOn(wireEndPosition(wire,key));
+  }
+  function locateEquipment(id) {
+    setPanelEdit(null);
+    const element = scene.elements.find(e => e.id === id);
+    if (!element || !canSelect(element)) {
+      setLeftCollapsed(false);setLeftTab('layers');
+      return operationError(new Error('图元受保护，请先显示并解锁相关图层。'));
+    }
+    chooseTool('select');setSelection([id]);setPropertyTab('properties');
+    const box = elementBounds(element);
+    centerOn({x:box.x+box.width/2,y:box.y+box.height/2});
+  }
+  function centerOn({x,y}) {
+    const viewport = host.current, svg = viewport?.querySelector('svg.sc-scene');
+    const transform = svg?.getScreenCTM();
+    if (!transform) return;
+    const target = new DOMPoint(x, y).matrixTransform(transform);
+    const rect = viewport.getBoundingClientRect();
+    viewport.scrollBy(target.x - rect.left - viewport.clientWidth / 2, target.y - rect.top - viewport.clientHeight / 2);
+    viewport.focus({preventScroll: true});
+    editorRoot.current?.querySelector('.sc-property-content')?.scrollTo(0, 0);
+  }
+  function updateWire(wire) {
+    if (!editable) return;
+    const source = workingScene();
+    const next = {...source, elements: source.elements.map(e => e.id === wire.id ? wire : e)};
+    const errors = validateScene(next);
+    if (errors.length) return operationError(new Error(errors[0]));
+    const block = primaryEditError(source,next);
+    if (block) return operationError(new Error(block));
+    change(next, '更新连线接点');
+    setMessage('已更新连线接点。');
+  }
+  function retargetWire(wireId,targetId) {
+    if (!editable || drag.current || modalOpen) return;
+    const source = workingScene();
+    try {
+      const next = retargetPrimaryLead(source,wireId,targetId,layerState);
+      if (next === source) return;
+      if (!avoid) checkWireEdit(source,next,layerState);
+      change(avoid ? routeMovedEnds(source,next,layerState) : next,'改接一次引线',{primary:true});
+      setMessage(primaryNotice);
+    } catch (reason) {operationError(reason);}
   }
   function elementPointer(event, e) {
     event.stopPropagation();
@@ -786,20 +1132,26 @@ export function ScreenEditor({
     if (!keyActivation && event.button !== 0 && event.button !== 1) return;
     if (!keyActivation && (tool === 'pan' || spaceHeld || event.button === 1)) {startPan(event);return;}
     if (preview) {
-      if (e.linkScreenId && !dirty) void load(e.linkScreenId, true);
+      if (e.linkScreenId && !dirty && (e.panel?.type !== 'embed' || draftPanels?.children.has(e.linkScreenId)))
+        void load(e.linkScreenId, true);
       return;
     }
     if (tool === 'wire') {
       if (!keyActivation) canvasPointer(event);
       return;
     }
-    let ids = event.altKey ? [e.id] : currentScene.elements.filter(item => item.id === e.id || e.groupId && item.groupId === e.groupId).map(item => item.id);
+    wireHit.current = e.kind === 'wire' && !keyActivation ? segmentAt(e, pointOf(event)) : null;
+    const exact = event.altKey || (propertyTab === 'wiring' && !event.shiftKey);
+    let ids = exact ? [e.id] : currentScene.elements.filter(item => item.id === e.id || e.groupId && item.groupId === e.groupId).map(item => item.id);
+    if (!canSelect(e)) return;
+    if (tool === 'brush') {paint(ids); return;}
     const removing = event.shiftKey && ids.every(id => selection.includes(id));
-    if (event.shiftKey) ids = removing ? selection.filter(id => !ids.includes(id)) : [...new Set([...selection, ...ids])];else if (!event.altKey && selection.includes(e.id)) ids = selection;
+    if (event.shiftKey) ids = removing ? selection.filter(id => !ids.includes(id)) : [...new Set([...selection, ...ids])];else if (!exact && selection.includes(e.id)) ids = selection;
     setSelection(ids);
     if (!editable || removing || keyActivation || event.button !== 0 || !ids.length) return;
     drag.current = {
       type: 'move',
+      targets: alignSnap && selectionOptions(currentScene, ids).expandGroups ? alignmentTargets(layerState.canvas, ids) : null,
       start: pointOf(event),
       scene: currentScene,
       history: currentHistory,
@@ -824,7 +1176,8 @@ export function ScreenEditor({
     const currentHistory = latestHistory.current, currentScene = currentHistory?.present;
     e = currentScene?.elements.find(item => item.id === e.id);
     if (!e || e.rotation % 360 !== 0) return;
-    drag.current = {type: 'wire-point', scene: currentScene, history: currentHistory, id: e.id, index};
+    drag.current = {type: 'wire-point', scene: currentScene, history: currentHistory, id: e.id, index,
+      lead:e.primaryRef?.role === 'lead' ? e : null};
     capture(event);
   }
   function pointerMove(event) {
@@ -842,28 +1195,64 @@ export function ScreenEditor({
     if (d.type === 'marquee') {
       const box = {x: Math.min(p.x, d.start.x), y: Math.min(p.y, d.start.y), width: Math.abs(p.x - d.start.x), height: Math.abs(p.y - d.start.y)};
       setMarquee(box);
-      if (box.width > 2 || box.height > 2) setSelection([...new Set([...d.selection, ...marqueeSelection(d.scene, box)])]);
+      if (box.width > 2 || box.height > 2) setSelection([...new Set([...d.selection, ...marqueeSelection(layerState.selectable, box)])]);
       return;
     }
     if (!editable) return;
     const endpoint = d.type === 'wire-point' ? connectionPoint(event, d.scene) : null;
+    if (d.lead) {
+      d.blocked = !d.index ? '一次引线起点绑定设备端子，请拖动终点改接。' :
+        endpoint.ambiguous ? '有多个重合接点，请在接线检查中指定改接节点。' :
+        !endpoint.anchor ? '请开启吸附，将终点拖到一次母线或连接点。' : '';
+      d.present = d.scene;
+      if (!d.blocked) {
+        try {d.present = retargetPrimaryLead(d.scene,d.id,endpoint.anchor,layerState);}
+        catch (reason) {d.blocked = reason.message;}
+      }
+      setHistory({...d.history,present:d.present});
+      return;
+    }
+    const movement = d.type === 'move' ? guidedMove(d.scene, d.ids, p.x - d.start.x, p.y - d.start.y,
+      snap, selectionOptions(d.scene, d.ids), d.targets, zoom) : null;
     const present = d.type === 'resize' ? resizeElement(d.scene, d.id, d.handle, p.x - d.start.x, p.y - d.start.y, snap)
-      : d.type === 'wire-point' ? moveWireEndpoint(d.scene, d.id, d.index, endpoint, snap && !endpoint.terminal)
-      : moveElements(d.scene, d.ids, p.x - d.start.x, p.y - d.start.y, snap);
-    d.present = present;
-    setHistory({
-      ...d.history,
-      present
-    });
+      : d.type === 'wire-point' ? moveWireEndpoint(d.scene, d.id, d.index, endpoint, snap && !endpoint.anchor && !endpoint.ambiguous)
+      : movement.scene;
+    d.ambiguous = endpoint?.ambiguous;
+    d.blocked = protectedEditError(d.scene, present, layerState) || primaryEditError(d.scene,present);
+    d.present = d.blocked ? d.scene : present;
+    d.guides = d.blocked ? [] : movement?.guides;
+    setHistory({...d.history, present: d.present});
   }
   function pointerUp(event) {
     if (!drag.current) return;
     const d = drag.current;
     if (event && d.pointerId !== event.pointerId) return;
+    // A click on the endpoint handle selects its junction. Dragging still reconnects the wire.
+    if (event && d.type === 'wire-point' && !d.present) {
+      const wire = d.scene.elements.find(e => e.id === d.id);
+      const anchor = d.index ? wire.endAnchor : wire.startAnchor;
+      const node = d.scene.elements.find(e => e.id === anchor?.elementId && e.kind === 'junction');
+      if (node && canSelect(node)) setSelection([node.id]);
+    }
+    if ((avoid || d.lead) && editable && !d.blocked && d.present && d.present !== d.scene) {
+      try {
+        if (avoid) d.present = routeMovedEnds(d.scene,d.present,layerState);
+        else checkWireEdit(d.scene,d.present,layerState);
+      } catch (reason) {d.blocked = (avoid ? '自动避障失败，已保留原图。' : '') + reason.message; d.present = d.scene;}
+    }
+    const retargeted = editable && d.lead && d.present &&
+      d.present.elements.find(e => e.id === d.id).primaryRef.nodeId !== d.lead.primaryRef.nodeId;
+    if (d.blocked) operationError(new Error(d.blocked));
+    else if (retargeted) {setFailure(false);setMessage(primaryNotice);}
+    else if (d.ambiguous) {
+      setRightCollapsed(false);
+      setPropertyTab('wiring');
+      setMessage('有多个重合接点，请在接线检查中确认关联。');
+    }
     drag.current = null;
     setMarquee(null);
     if (host.current?.hasPointerCapture(d.pointerId)) host.current.releasePointerCapture(d.pointerId);
-    if (['move', 'resize', 'wire-point'].includes(d.type)) setHistory(editable ? commit(d.history, d.present || d.scene, ({move: '移动图元', resize: '调整尺寸', 'wire-point': '调整连线端点'}[d.type])) : d.history);
+    if (['move', 'resize', 'wire-point'].includes(d.type)) setHistory(editable ? commit(d.history, d.present || d.scene, ({move: '移动图元', resize: '调整尺寸', 'wire-point': retargeted ? '改接一次引线' : '调整连线端点'}[d.type])) : d.history);
   }
   function cancelPointer(event) {
     const d = drag.current;
@@ -874,12 +1263,71 @@ export function ScreenEditor({
     if (d?.history) setHistory(d.history);
   }
   function selectObject(event, e) {
-    if (preview) return;
-    const ids = event.altKey ? [e.id] : scene.elements.filter(item => item.id === e.id || e.groupId && item.groupId === e.groupId).map(item => item.id);
+    if (preview || !canSelect(e)) return;
+    wireHit.current = null;
+    const ids = event.altKey || (propertyTab === 'wiring' && !event.shiftKey) ? [e.id] : scene.elements.filter(item => item.id === e.id || e.groupId && item.groupId === e.groupId).map(item => item.id);
+    if (tool === 'brush') {paint(ids); return;}
     setSelection(event.shiftKey ? ids.every(id => selection.includes(id)) ? selection.filter(id => !ids.includes(id)) : [...new Set([...selection, ...ids])] : ids);
+  }
+  function updateLayers(next, label) {
+    const errors = validateScene(next);
+    if (errors.length) throw new Error(errors[0]);
+    chooseTool('select');
+    change(next, label);
+    setMessage(label + '已完成。');
+  }
+  function switchLayer(id) {
+    setCurrentLayer(id);
+    setSoloLayer('');
+    chooseTool('select');
+  }
+  function toggleBrush() {
+    if (tool === 'brush') {chooseTool('select'); return;}
+    if (!editable || selection.length !== 1) return;
+    try {
+      setBrush(captureStyle(selected));
+      chooseTool('brush');
+      setFailure(false);
+      setMessage('已提取外观，单击图元应用，按 Esc 退出。');
+    } catch (reason) {operationError(reason);}
+  }
+  function paint(ids) {
+    if (!editable || !brush) return;
+    try {
+      change(applyStyle(workingScene(), ids, brush), '格式刷');
+      setSelection(ids);
+      setMessage('已应用外观，可继续单击其他图元。');
+    } catch (reason) {operationError(reason);}
+  }
+  function openBatchTool(name) {
+    if (!editable || modalOpen) return;
+    chooseTool('select');
+    setComponentError('');
+    setBatchTool(name);
+  }
+  function finishBatch({scene: next, ids}, label) {
+    if (!editable || !batchTool) return;
+    try {
+      const errors = validateScene(next);
+      if (errors.length) throw new Error(errors[0]);
+      change(next, label);
+      setSelection(ids);
+      setBatchTool('');
+      const changed = next.elements.filter((e, i) => !semanticEqual(scene.elements[i], e)).length;
+      const selectedIds = new Set(ids);
+      const bays = batchTool === 'array' && new Set(next.elements.filter(e =>
+        e.bindingSlot && e.groupId && selectedIds.has(e.id)).map(e => e.groupId)).size;
+      if (bays > 1) {
+        setRightCollapsed(false);
+        setPropertyTab('bindings');
+        setMessage('已选中 ' + bays + ' 个间隔，可在右侧选择“跨间隔批量改绑”。副本尚未关联点位。');
+      } else setMessage(label + '完成，已更新 ' + changed + ' 个图元，可整体撤销。');
+    } catch (reason) {operationError(reason);}
   }
   function chooseTool(next) {
     if (drag.current) pointerUp();
+    if (next !== 'brush') setBrush(null);
+    if (next === 'wire') setSelection([]);
     setTool(next);
     setWireStart(null);
     setWireCursor(null);
@@ -891,9 +1339,25 @@ export function ScreenEditor({
       return;
     }
     if (!editable) return;
+    const type = event.dataTransfer.getData(panelDragType);
+    if (Object.hasOwn(panelTitles,type)) {
+      event.preventDefault();
+      insertPanel(type,pointOf(event,true));
+      return;
+    }
     const kind = event.dataTransfer.getData('application/x-powercomm-screen-element');
     if (!kinds.some(item => item.kind === kind && kind !== 'image' && kind !== 'wire')) return;
     event.preventDefault();
+    if (!event.shiftKey && (kind === 'junction' || insertKinds.includes(kind))) {
+      try {
+        const hit = wireDropTarget(layerState.canvas, pointOf(event), 6/zoom);
+        if (hit) {
+          if (layerState.protectedIds.has(hit.id)) throw new Error('目标连线受保护，请先显示并解锁图层。');
+          openWireEdit({...hit, mode:kind === 'junction' ? 'branch' : 'insert', kind});
+          return;
+        }
+      } catch (reason) {operationError(reason); return;}
+    }
     const p = pointOf(event, true);
     chooseTool('select');
     add(kind, p.x, p.y);
@@ -906,6 +1370,7 @@ export function ScreenEditor({
       if (editorRoot.current?.contains(document.activeElement)) document.activeElement?.blur?.();
       requestAnimationFrame(() => void saveAction.current?.());return;}
     if (event.key === 'Escape' && !newOpen) {
+      if (tool === 'brush') {event.preventDefault();chooseTool('select');setMessage('已退出格式刷。');return;}
       if (drag.current || wireStart) {
         event.preventDefault();
         if (drag.current) cancelPointer();
@@ -935,7 +1400,7 @@ export function ScreenEditor({
       setTool('select');
       setSelection([]);
     } else if (mod && event.key.toLowerCase() === 'a') {
-      setSelection(scene.elements.map(item => item.id));
+      setSelection(layerState.editableIds);
     } else if (mod && event.key.toLowerCase() === 'g') {
       mutateSelected(event.shiftKey ? ungroupElements : groupElements);
     } else if (event.key.toLowerCase() === 'v' && !mod) {
@@ -944,7 +1409,7 @@ export function ScreenEditor({
       chooseTool('wire');
     } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       const n = event.shiftKey ? scene.gridSize : 1;
-      mutateSelected((s, ids) => moveElements(s, ids, event.key === 'ArrowLeft' ? -n : event.key === 'ArrowRight' ? n : 0, event.key === 'ArrowUp' ? -n : event.key === 'ArrowDown' ? n : 0, false));
+      mutateSelected((s, ids, options) => moveElements(s, ids, event.key === 'ArrowLeft' ? -n : event.key === 'ArrowRight' ? n : 0, event.key === 'ArrowUp' ? -n : event.key === 'ArrowDown' ? n : 0, false, options));
     } else handled = false;
     if (handled) event.preventDefault();
   }
@@ -1014,7 +1479,9 @@ export function ScreenEditor({
       for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
       const id = `res-${sha256.slice(0, 16)}`;
       if (n !== request.current) return;
+      if (!layerState.current) throw new Error('请先显示并解锁一个图层。');
       const e = createElement('image', 80, 80);
+      if (layerState.current.id !== 'base') e.drawingLayerId = layerState.current.id;
       e.layer = Math.min(10000, Math.max(0, ...source.elements.map(e => e.layer)) + 1);
       e.resourceId = id;
       const next = {
@@ -1086,33 +1553,50 @@ export function ScreenEditor({
   const selectedIsometric = isometricSymbolMap.get(selected?.kind);
   const selectedMonitoring = monitoringSymbolMap.get(selected?.kind);
   const selectedMonitoringTerminals = selected ? monitoringTerminalPositions(selected) : [];
-  const componentTemplates = [...builtInComponents.map(t => ({...t, builtin: true})), ...(scene?.componentTemplates || [])];
-  const referenceName = selected?.groupId ? scene.elements.find(e => e.groupId === selected.groupId && e.kind === 'text')?.text || '首选组' : selected?.text || kindLabel(selected?.kind);
+  const heads = scene ? masterHeads(scene) : [];
+  const componentTemplates = [...heads, ...builtInComponents.map(t => ({...t, builtin: true})), ...(scene?.componentTemplates || []).filter(t => !t.master)];
+  const selectedRef = selected?.groupId && scene.elements.find(e => e.groupId === selected.groupId && e.componentRef)?.componentRef;
+  const selectedBase = selectedRef && scene.componentTemplates.find(t => t.id === selectedRef.templateId);
+  const selectedHead = selectedBase && heads.find(t => t.master.id === selectedBase.master.id);
+  const masterProps = masterTool && {scene, page, client, dirty, saving:busy, onClose:() => setMasterTool(null),
+    onLocal:applyMasterLocal, onBatch:applyDraftBatch, onExpired:context.onSessionExpired, groupId:masterTool.groupId,
+    editableIds:layerState.editableIds, template:masterTool.template};
+  const referenceName = selected?.groupId ? scene.elements.find(e => e.groupId === selected.groupId && e.kind === 'text')?.text || '首选组' : selected?.text || elementLabel(selected);
   const selectedHasSlots = !!selected?.groupId && scene?.elements.some(e => e.groupId === selected.groupId && e.bindingSlot);
   const selectedMembers = scene?.elements.filter(e => selection.includes(e.id)) || [];
+  const hasPanels = selectedMembers.some(e => e.panel);
+  const hasElectrical = selectedMembers.some(e => e.electrical);
+  const numericBinding = selected?.electrical?.role === 'source' || selected?.panel?.type === 'history';
+  const panelElement = selection.length === 1 && selected?.panel ? selected : null;
   const capabilities = selectionCapabilities(selectedMembers);
   const layoutOnly = capabilities.appearance === 'mixed';
+  const anchoredSelection = selectedMembers.some(element => element.startAnchor || element.endAnchor);
   const rotatedSelection = selectedMembers.some(element => element.rotation % 360 !== 0);
   const selectedGroups = new Set(selectedMembers.map(e => e.groupId).filter(Boolean));
+  const selectedSnapshots = new Set(selectedMembers.map(e => e.componentRef?.templateId).filter(Boolean));
+  const multiBays = !scene?.collector && new Set(scene?.elements.filter(e => e.bindingSlot && selectedGroups.has(e.groupId)).map(e => e.groupId)).size > 1;
   const selectionHasSlots = scene?.elements.some(e => e.bindingSlot && (selection.includes(e.id) || selectedGroups.has(e.groupId)));
-  const bindingSelectionHint = selection.length <= 1 ? '' : selectionHasSlots
+  const bindingSelectionHint = selection.length <= 1 ? '' : hasElectrical ? '电气角色的绑定请逐个设置。' : multiBays ? '选择“跨间隔批量改绑”可按绑定槽核对多个间隔。' : selectionHasSlots
     ? '请仅选择一个组件组，通过组件批量绑定设置插槽；Alt 点击可选择组内单个图元。'
     : selectedMembers.some(e => e.kind !== selected?.kind) ? '不同类型的图元请分别绑定，以保留各自的显示方式和状态含义。' : '';
-  const selectedBounds = scene && selection.length ? selectionBounds(scene, selection) : null;
-  const options = points.flatMap(p => (p.nodes || []).map(nodeId => ({point: p, nodeId})));
+  const selectedBounds = selection.length === 1 && selected ? elementBounds(selected)
+    : scene && selection.length ? selectionBounds(scene, selection) : null;
+  const options = points.filter(p => !numericBinding || ['analog','counter'].includes(p.type)).flatMap(p => (p.nodes || []).map(nodeId => ({point: p, nodeId})));
   const selectionKey = `${scene?.screenId}:${selection.join(',')}`;
   const common = key => commonSelectionValue(selectedMembers, key);
   const fieldValue = key => common(key).value;
   const fieldMixed = key => common(key).mixed;
   const category = categories.find(item => item.id === paletteCategory);
   const electricalCategory = ['electrical', 'drawicon'].includes(paletteCategory) ? electricalGroups.find(item => item.id === electricalGroup) : null;
+  const panelKinds = !scene?.collector && ['all','data','monitoring'].includes(paletteCategory)
+    ? Object.keys(panelTitles).filter(type => (panelTitles[type]+' '+type).includes(paletteSearch.trim().toLowerCase())) : [];
   const paletteKinds = kinds.filter(item => item.kind !== 'image' && (!category?.kinds || category.kinds.includes(item.kind))
     && (!electricalCategory?.kinds || electricalCategory.kinds.includes(item.kind) || drawiconSymbols.get(item.kind)?.category === electricalCategory.id)
     && (paletteCategory !== 'isometric' || isometricGroup === 'all' || isometricSymbolMap.get(item.kind)?.category === isometricGroup)
     && (paletteCategory !== 'station' || stationGroup === 'all' || stationSymbolMap.get(item.kind)?.category === stationGroup)
     && (paletteCategory !== 'monitoring' || monitoringGroup === 'all' || monitoringSymbolMap.get(item.kind)?.category === monitoringGroup)
     && `${item.label} ${item.kind} ${isometricSymbolMap.get(item.kind)?.keywords || ''} ${monitoringSymbolMap.get(item.kind)?.label || ''} ${stationSymbolMap.get(item.kind)?.label || ''}`.toLowerCase().includes(paletteSearch.toLowerCase()));
-  const objects = scene ? [...scene.elements].sort((a, b) => b.layer - a.layer).filter(e => `${e.text} ${kindLabel(e.kind)} ${e.id} ${e.binding?.pointId || ''} ${e.groupId || ''}`.toLowerCase().includes(paletteSearch.toLowerCase())) : [];
+  const objects = scene ? [...scene.elements].reverse().sort((a, b) => b.layer - a.layer).filter(e => `${e.text} ${elementLabel(e)} ${e.id} ${e.binding?.pointId || ''} ${e.groupId || ''}`.toLowerCase().includes(paletteSearch.toLowerCase())) : [];
   const bindingCount = scene ? collectBindings(scene).length : 0;
   const templates = useMemo(() => [
     ...screenTemplatePacks.map(pack => ({id: pack.id, label: pack.label, detail: pack.description,
@@ -1120,13 +1604,14 @@ export function ScreenEditor({
       .map(item => ({...item, scene: item.pack.scenes[0]})),
     {id: 'blank', label: '空白画面', detail: '从空白画布开始自由绘制', scene: createScene('template', 'blank', '空白画面', 'blank')},
     {id: 'electrical', label: '电气主接线图', detail: '母线、开关与出线设备', scene: createScene('template', 'electrical', '电气主接线图', 'electrical')},
+    {id: 'feeder', label: '标准出线间隔', detail: '按回复制 · 每回 3 个绑定槽', defaultName: '10 kV 出线监视', scene: createScene('template', 'feeder', '标准出线间隔', 'feeder')},
     {id: 'monitor', label: '监控概览', detail: '设备状态与关键测量值', scene: createScene('template', 'monitor', '监控概览', 'monitor')},
     {id: 'substation', label: '变电站设备总览', detail: '立体设备、量测与命名绑定槽', scene: createScene('template', 'substation', '变电站设备总览', 'substation')}
   ], []);
   const selectedTemplate = templates.find(item => item.id === template);
   const selectedPackScene = selectedTemplate?.pack?.scenes[templatePage] || selectedTemplate?.scene;
   const centralFirstScreen = context.business === 'central' && page && !page.screens.length && !scene;
-  const creationBlocked = !page || busy || dirty || conflict || modalOpen || batchIntent || equipmentPending || packBlocked || !context.editable;
+  const creationBlocked = graphPending || !page || busy || dirty || conflict || modalOpen || batchIntent || equipmentPending || packBlocked || !context.editable;
   function openCollector() {setFailure(false);collectorEquipmentVersion.current=null;setCollectorOpen(true);}
   function bindingControls(detailed = false) {
     if (!selected) return null;
@@ -1149,10 +1634,10 @@ export function ScreenEditor({
       {pointCursor && <button type="button" disabled={!editable || pointsBusy || pointSearch.trim() !== pointQuery.current} onClick={() => void loadPoints(true)}>读取更多匹配点位</button>}
       {!detailed && selected.binding && <button type="button" className="sc-text-button" onClick={() => setPropertyTab('bindings')}>设置显示与状态映射</button>}
       {detailed && selection.length === 1 && selected.binding && <>
-        <div className="sc-property-section"><h3>显示方式</h3><label>绑定属性<select disabled={!editable} value={selected.binding.property} onChange={e => property('binding', {...selected.binding, property: e.target.value})}><option value="value">数值</option><option value="state">设备状态</option></select></label>
+        <div className="sc-property-section"><h3>显示方式</h3><label>绑定属性<select disabled={!editable || numericBinding} value={selected.binding.property} onChange={e => property('binding', {...selected.binding, property: e.target.value})}><option value="value">数值</option><option value="state">设备状态</option></select></label>
           <div className="sc-field-grid"><label>单位<input value={selected.binding.unit} maxLength="32" disabled={!editable} onChange={e => property('binding', {...selected.binding, unit: e.target.value})} /></label><label>小数位<NumericField aria-label="绑定小数位" resetKey={selectionKey} min={0} max={6} integer value={selected.binding.decimals} disabled={!editable} onCommit={value => commitProperty('binding', {...selected.binding, decimals: value})} /></label></div>
         </div>
-        {scene?.collector && selected.binding.property==='state' ? <p className="sc-field-hint">开关状态含义由采集点统一配置，发布后用于画面显示。</p> : <details className="sc-property-section sc-state-mapping"><summary>状态文字与颜色 <span>{selected.binding.states.length} 条</span></summary>
+        {numericBinding ? null : scene?.collector && selected.binding.property==='state' ? <p className="sc-field-hint">开关状态含义由采集点统一配置，发布后用于画面显示。</p> : <details className="sc-property-section sc-state-mapping"><summary>状态文字与颜色 <span>{selected.binding.states.length} 条</span></summary>
           <p className="sc-field-hint">按源值匹配文字、颜色和显示语义；枚举开关需配置断开、闭合或接地等语义。</p>
           {selected.binding.states.map((state, i) => <div className="sc-state" key={i}>
             <input aria-label={`状态值 ${i + 1}`} placeholder="源值" value={state.value} disabled={!editable} onChange={e => {const binding = clone(selected.binding);binding.states[i].value = e.target.value;property('binding', binding);}} />
@@ -1169,19 +1654,33 @@ export function ScreenEditor({
       </>}
     </>;
   }
+  const graphButton=context.business==='central' && context.projectId &&
+    <button type="button" disabled={busy || dirty || conflict || modalOpen || !!batchIntent || !!equipmentPending ||
+      packBlocked || installing || collectorOpen || context.entryLoading || !graphPending && context.graphLocked}
+      title="比对历史图模、校验发布和回滚" onClick={()=>setVersionsOpen(true)}>
+      {graphPending?'核查回滚草稿':'图模版本'}</button>;
+  const graphDialog=versionsOpen && context.visible &&
+    <GraphVersionDialog context={context} screens={client} preferred={scene?.screenId}
+      onClose={()=>setVersionsOpen(false)}
+      onAction={action=>{graphAction.current={client,...action};setVersionsOpen(false);}}/>;
+  const stationBookButton=context.business==='central' && <button type="button" onClick={()=>editPanel('book')}
+    title={dirty?'请先保存当前画面':'按本站方案拆图，或从站型模板重新匹配设备和测点'}
+    disabled={!editable || !page || dirty || modalOpen || packBlocked}>整站拆图与复用</button>;
   if (!context.projectId || !context.revisionId) {
-    if (context.business==='central') return <section className="pc-module-page" aria-label="接线图配置"><header className="pc-module-header"><h2>接线图配置</h2></header><div className="sc-config-entry pc-module-body pc-module-body--inset">{context.chooseDraft?<p>请选择上方要继续的草稿。</p>:context.projectId?<><button type="button" className="sc-config-start" disabled={!context.canStartEditing} onClick={context.onStartEditing}>{context.entryLoading?'正在读取配置…':context.hasSavedDraft?'继续配置':'开始配置'}</button>{!context.entryLoading&&!context.canStartEditing&&<p>当前无法开始配置，请先处理未完成操作或检查权限。</p>}</>:context.entryLoading?<p role="status">正在读取工程…</p>:null}</div></section>;
+    if (context.business==='central') return <section className="pc-module-page" aria-label="接线图配置"><header className="pc-module-header"><h2>接线图配置</h2>{graphButton}</header>{graphDialog && <div className="sc-app">{graphDialog}</div>}<div className="sc-config-entry pc-module-body pc-module-body--inset">{context.chooseDraft?<p>请选择上方要继续的草稿。</p>:context.projectId?<><button type="button" className="sc-config-start" disabled={!context.canStartEditing} onClick={context.onStartEditing}>{context.entryLoading?'正在读取配置…':context.hasSavedDraft?'继续配置':'开始配置'}</button>{!context.entryLoading&&!context.canStartEditing&&<p>当前无法开始配置，请先处理未完成操作或检查权限。</p>}</>:context.entryLoading?<p role="status">正在读取工程…</p>:null}</div></section>;
     return <div className="sc-empty"><Icon name="layers" size={32} /><h2>监控图与电气接线图</h2><p>选择工程并点击“开始编辑”，即可建立画面草稿。</p></div>;
   }
   return <section ref={editorRoot} className={`sc-app sc-editor ${focusMode ? 'sc-editor-focus' : ''}${context.business==='central'&&collectorOpen?' sc-editor--central-wizard':!focusMode?' pc-module-page':''}`} onKeyDown={keyboard} tabIndex="0" aria-label="图形编辑器">
     {context.business !== 'central' && <header className="sc-heading"><div className="sc-heading-copy"><span className="sc-heading-icon"><Icon name="layers" size={22} /></span><div><h1>监控图与接线图</h1><p>画面设计、逻辑点绑定与工程发布</p></div></div><div className="sc-heading-state"><span className={`sc-tag ${dirty ? 'sc-tag-dirty' : ''}`}>{preview ? '只读预览' : conflict ? '保存结果待核验' : dirty ? '有未保存修改' : '工程草稿'}</span><span className="sc-revision-label" title={context.revisionId}>{context.revisionId}</span></div></header>}
-    {centralFirstScreen && <header className="pc-module-header"><h2>接线图配置</h2></header>}
+    {graphDialog}
+    {centralFirstScreen && <header className="pc-module-header"><h2>接线图配置</h2>{stationBookButton}{graphButton}</header>}
     {!centralFirstScreen && <header className={`sc-toolbar sc-documentbar${focusMode?'':' pc-module-header'}`}>
       {!focusMode && context.business === 'central' && <h2>接线图配置</h2>}
-      <div className="sc-document-picker"><label>画面<select aria-label="选择画面" value={scene?.screenId || ''} disabled={dirty || busy} onChange={e => e.target.value && void load(e.target.value)}><option value="">选择画面…</option>{page?.screens.map(s => <option key={s.screenId} value={s.screenId}>{s.name}</option>)}{scene && !page?.screens.some(s => s.screenId === scene.screenId) && <option value={scene.screenId}>{scene.name} · 新画面</option>}</select></label><ToolButton icon="refresh" label="刷新列表" disabled={dirty || busy} onClick={() => void loadList()} /><button type="button" ref={newButton} disabled={!page || dirty || busy || !!equipmentPending || !context.editable} onClick={openDialog}><Icon name="plus" size={17} /><span>新建画面</span></button><button type="button" disabled={!page || dirty || busy || conflict || !!equipmentPending || !context.editable || modalOpen} onClick={() => {setFailure(false);setLayoutOpen(true);}}><Icon name="layers" size={17} /><span>生成 2.5D 子页面</span></button></div>
+      <div className="sc-document-picker"><label>画面<select aria-label="选择画面" value={scene?.screenId || ''} disabled={dirty || busy || graphPending} onChange={e => e.target.value && void load(e.target.value)}><option value="">选择画面…</option>{page?.screens.map(s => <option key={s.screenId} value={s.screenId}>{s.name}</option>)}{scene && !page?.screens.some(s => s.screenId === scene.screenId) && <option value={scene.screenId}>{scene.name} · 新画面</option>}</select></label><ToolButton icon="refresh" label="刷新列表" disabled={dirty || busy} onClick={() => void loadList()} /><button type="button" ref={newButton} disabled={!page || dirty || busy || graphPending || !!equipmentPending || !context.editable} onClick={openDialog}><Icon name="plus" size={17} /><span>新建画面</span></button><button type="button" disabled={!page || dirty || busy || conflict || graphPending || !!equipmentPending || !context.editable || modalOpen} onClick={() => {setFailure(false);setLayoutOpen(true);}}><Icon name="layers" size={17} /><span>生成 2.5D 子页面</span></button></div>
       <div className="sc-document-actions">
+        {graphButton}
         {context.business === 'central' && <span className={`sc-tag ${dirty ? 'sc-tag-dirty' : ''}`}>{preview ? '只读预览' : conflict ? '保存结果待核验' : dirty ? '有未保存修改' : '工程草稿'}</span>}
-        {scene && <><ToolButton icon={focusMode ? 'back' : 'expand'} aria-pressed={focusMode} className={focusMode ? 'is-active' : ''} disabled={busy} onClick={() => setFocusMode(value => !value)}>{focusMode ? '退出专注' : '专注编辑'}</ToolButton><ToolButton icon={preview ? 'back' : 'preview'} disabled={busy} onClick={() => {setPreview(!preview);setWireStart(null);setWireCursor(null);}}>{preview ? '返回编辑' : '只读预览'}</ToolButton><ToolButton icon="download" label="导出场景" onClick={() => download(scene)} /><label className={`sc-upload sc-icon-upload ${!editable ? 'sc-disabled' : ''}`} title="导入场景"><Icon name="upload" size={17} /><span className="sc-visually-hidden">导入场景</span><input aria-label="导入场景" type="file" accept="application/json,.json" disabled={!editable} onChange={importScene} /></label>
+        {scene && <><ToolButton icon={focusMode ? 'back' : 'expand'} aria-pressed={focusMode} className={focusMode ? 'is-active' : ''} disabled={busy} onClick={() => setFocusMode(value => !value)}>{focusMode ? '退出专注' : '专注编辑'}</ToolButton><ToolButton icon={preview ? 'back' : 'preview'} disabled={busy} onClick={() => {setPreview(!preview);chooseTool('select');}}>{preview ? '返回编辑' : '只读预览'}</ToolButton><ToolButton icon="download" label="导出场景" onClick={() => download(scene)} /><label className={`sc-upload sc-icon-upload ${!editable ? 'sc-disabled' : ''}`} title="导入场景"><Icon name="upload" size={17} /><span className="sc-visually-hidden">导入场景</span><input aria-label="导入场景" type="file" accept="application/json,.json" disabled={!editable} onChange={importScene} /></label>
         {(dirty || conflict) && <button type="button" disabled={busy} onClick={() => {if (rowVersion === '0' && !conflict) {setHistory(null);setStored(null);setSelection([]);} else void load(scene.screenId);}}>{conflict ? '重新读取核验' : '放弃修改'}</button>}
         {conflict && <button type="button" disabled={busy} onClick={() => {setHistory(null);setStored(null);setRowVersion('0');setSelection([]);setConflict(false);void loadList();}}>丢弃本地编辑并刷新列表</button>}</>}
         <ToolButton icon="save" className="sc-primary" disabled={!dirty || !editable || !page} onClick={() => void save()}>保存草稿</ToolButton>
@@ -1189,7 +1688,7 @@ export function ScreenEditor({
     </header>}
     <div className={focusMode?"pc-module-content-inline":"sc-editor-body pc-module-body"}>
     <p className={failure ? 'sc-message sc-error' : 'sc-message'} role={failure ? 'alert' : 'status'}><span className={`sc-message-dot ${busy ? 'is-busy' : ''}`} />{busy ? '正在处理，请稍候…' : message}{conflict ? ' 编辑内容已保留，请导出后重新读取画面核对。' : ''}</p>
-    {(!centralFirstScreen || batchIntent || equipmentPending) && <div className="sc-toolbar sc-collector-entry">{!centralFirstScreen && <><div><strong>从图片生成接线图</strong><span>先配置采集点，再导入接线图图片并核对装置。</span></div><button type="button" disabled={!page||busy||dirty||batchIntent||equipmentPending||packBlocked||!context.editable} onClick={openCollector}>导入图片生成</button></>}{batchIntent&&<><span role="alert">整套画面保存结果待核验，编辑和发布暂锁定。</span><button type="button" disabled={busy} onClick={()=>void reconcileBatch()}>核查原保存操作</button></>}{equipmentPending&&!collectorOpen&&<><span role="alert">设备保存结果待核验，编辑和发布暂锁定。</span><button type="button" disabled={busy} onClick={()=>void reconcileEquipment()}>核查原设备操作</button></>}</div>}
+    {(!centralFirstScreen || batchIntent || equipmentPending) && <div className="sc-toolbar sc-collector-entry">{!centralFirstScreen && <><div><strong>批量生成接线图</strong><span>按站型拆分画面，或导入接线图图片并核对装置。</span></div>{stationBookButton}<button type="button" disabled={!page||busy||dirty||graphPending||batchIntent||equipmentPending||packBlocked||!context.editable} onClick={openCollector}>导入图片生成</button></>}{batchIntent&&<><span role="alert">整套画面保存结果待核验，编辑和发布暂锁定。</span><button type="button" disabled={busy} onClick={()=>void reconcileBatch()}>核查原保存操作</button></>}{equipmentPending&&!collectorOpen&&<><span role="alert">设备保存结果待核验，编辑和发布暂锁定。</span><button type="button" disabled={busy} onClick={()=>void reconcileEquipment()}>核查原设备操作</button></>}</div>}
     {!scene ? centralFirstScreen ? <div className="sc-first-screen"><p>选择一种方式开始。保存草稿后，还需要发布工程才能在运行中心查看。</p><div className="sc-first-screen-options"><div className="sc-first-screen-option"><h3>已有接线图图片</h3><p>识别部分装置，连线和采集点需要人工核对。</p><button type="button" className="sc-primary" disabled={creationBlocked} onClick={openCollector}>从图片创建</button></div><div className="sc-first-screen-option"><h3>使用模板创建</h3><p>选择现成画面，创建后可调整图形并关联采集点。</p><button type="button" ref={newButton} disabled={creationBlocked} onClick={openDialog}>选择模板</button></div></div><details className="sc-first-screen-other"><summary>其他创建方式</summary><button type="button" disabled={creationBlocked} onClick={() => {setFailure(false);setLayoutOpen(true);}}>生成 2.5D 子页面</button></details></div> : <div className="sc-empty sc-editor-empty"><span className="sc-empty-symbol"><Icon name="layers" size={42} /></span>{context.business !== 'central' && <h2>建立你的第一张监控画面</h2>}<p>{context.business === 'central' ? '导入图片生成接线图，或从模板开始创建。' : '选择辅控或集控整套画面，也可以从单张模板开始。'}<br />画面草稿保存后，随工程发布到运行工作区。</p><ToolButton icon="plus" className="sc-primary" disabled={!page || busy || !!equipmentPending || !context.editable} onClick={openDialog}>从模板创建画面</ToolButton>{!!page?.screens.length && <p>也可以从上方列表读取已有画面。</p>}</div> : <>
       <div className="sc-toolbar sc-editbar">
         <div className="sc-toolgroup sc-mode-tools" role="group" aria-label="绘制工具"><ToolButton icon="select" label="选择工具" title="选择 · V / Shift 多选" aria-pressed={tool === 'select' && !spaceHeld} className={tool === 'select' && !spaceHeld ? 'is-active' : ''} disabled={preview || busy} onClick={() => chooseTool('select')} /><ToolButton icon="pan" label="平移工具" title="平移 · H / 按住空格拖动画布" aria-pressed={tool === 'pan' || spaceHeld} className={tool === 'pan' || spaceHeld ? 'is-active' : ''} onClick={() => chooseTool('pan')} /><ToolButton icon="wire" label="连线工具" title="正交连线 · W / 依次点击起点与终点" aria-pressed={tool === 'wire'} className={tool === 'wire' ? 'is-active' : ''} disabled={!editable} onClick={() => chooseTool(tool === 'wire' ? 'select' : 'wire')} /></div>
@@ -1199,20 +1698,46 @@ export function ScreenEditor({
           <ToolButton icon="document" label="粘贴选区" title="粘贴选区 · Ctrl+V" disabled={!editable} onClick={() => void pasteClipboard()} />
           <details className="sc-history-menu"><summary>历史 <span>{history.past.length}</span></summary><div role="group" aria-label="操作历史">{historySteps(history).map(step => <button type="button" key={step.index} disabled={!editable || step.current} aria-current={step.current ? 'step' : undefined} onClick={event => {setHistory(jumpHistory(history, step.index));event.currentTarget.closest('details').open = false;}}><span>{step.current ? '●' : step.index}</span>{step.label}</button>)}</div></details>
         </div>
-        <div className="sc-toolgroup" role="group" aria-label="组合与排列"><ToolButton icon="group" label="分组" title="分组 · Ctrl+G" disabled={!editable || selection.length < 2} onClick={() => mutateSelected(groupElements)} /><ToolButton icon="ungroup" label="解组" title="解组 · Ctrl+Shift+G" disabled={!editable || !selection.length} onClick={() => mutateSelected(ungroupElements)} /><label className="sc-toolbar-select"><Icon name="align" size={17} /><select aria-label="对齐图元" disabled={!editable || selection.length < 2} value="" title="对齐到首选对象或首选组" onChange={e => arrange(e.target.value)}><option value="">对齐</option>{[['left', '左对齐'], ['right', '右对齐'], ['top', '顶对齐'], ['bottom', '底对齐'], ['center', '水平居中'], ['middle', '垂直居中']].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><label className="sc-toolbar-select"><Icon name="layers" size={17} /><select aria-label="排列图元" disabled={!editable || !selection.length} value="" onChange={e => mutateSelected((s, ids) => reorderElements(s, ids, e.target.value))}><option value="">图层</option><option value="front">置于顶层</option><option value="back">置于底层</option><option value="up">上移一层</option><option value="down">下移一层</option></select></label></div>
+        {context.business === 'central' && <div className="sc-toolgroup" aria-label="设备模型">
+          {!scene.collector && <button type="button" disabled={!editable} onClick={() => editPanel('primary')}>一次接线模型</button>}
+          {!scene.collector && <button type="button" disabled={!editable} onClick={() => editPanel('sync')}>图模同步</button>}
+          <button type="button" disabled={!editable} onClick={() => editPanel('audit')}>图模校验</button>
+          <button type="button" disabled={!editable || rowVersion==='0'} title="核对全站接线、批量同步和联合回滚" onClick={() => editPanel('station')}>全站校验</button>
+          {!scene.collector && <button type="button" disabled={!editable} onClick={() => editPanel('model')}>
+            {scene.elements.some(e => e.modelRef) ? '增量更新' : '模型成图'}
+          </button>}
+        </div>}
+        {!scene.collector && context.business === 'central' && <div className="sc-toolgroup" aria-label="电气分析与转换">
+          <button type="button" disabled={!editable} onClick={() => editPanel('topology')}>拓扑分析</button>
+          <button type="button" disabled={!editable || dirty || rowVersion==='0'} title={dirty || rowVersion==='0'?'请先保存画面草稿':'追踪供电、分析孤岛与反送电、模拟停电并校核全站'} onClick={()=>editPanel('power')}>全站电气分析</button>
+          <button type="button" disabled={!editable} onClick={() => editPanel('legacy')}>旧图转换</button>
+        </div>}
+        <div className="sc-toolgroup sc-batch-tools"  role="group" aria-label="批量制图">
+          <button type="button" aria-pressed={tool === 'brush'} disabled={!editable || (tool !== 'brush' && (selection.length !== 1 || hasPanels))}
+            title="选一个图元提取外观，再单击目标图元。Esc 退出" onClick={toggleBrush}><PaintRoller size={16}/>格式刷</button>
+          <button type="button" disabled={!editable || !selection.length || !!scene.collector}
+            title={scene.collector ? '集电图请通过装置清单生成' : '等距复制选区并预览编号和接线'} onClick={() => openBatchTool('array')}><SquaresFour size={16}/>间隔复制</button>
+          <button type="button" disabled={!editable || !layerState.editableIds.length}
+            title="预览并批量替换普通文字" onClick={() => openBatchTool('replace')}><MagnifyingGlass size={16}/>查找替换</button>
+        </div>
+        <div className="sc-toolgroup" role="group" aria-label="组合与排列"><ToolButton icon="group" label="分组" title="分组 · Ctrl+G" disabled={!editable || selection.length < 2} onClick={() => mutateSelected(groupElements)} /><ToolButton icon="ungroup" label="解组" title="解组 · Ctrl+Shift+G" disabled={!editable || !selection.length} onClick={() => mutateSelected(ungroupElements)} /><label className="sc-toolbar-select"><Icon name="align" size={17} /><select aria-label="对齐图元" disabled={!editable || selection.length < 2} value="" title="对齐到首选对象或首选组" onChange={e => arrange(e.target.value)}><option value="">对齐</option>{[['left', '左对齐'], ['right', '右对齐'], ['top', '顶对齐'], ['bottom', '底对齐'], ['center', '水平居中'], ['middle', '垂直居中']].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><label className="sc-toolbar-select"><Icon name="layers" size={17} /><select aria-label="排列图元" disabled={!editable || !selection.length} value="" onChange={e => mutateSelected((s, ids) => reorderElements(s, ids, e.target.value, layerState.protectedIds))}><option value="">叠放</option><option value="front">置于顶层</option><option value="back">置于底层</option><option value="up">上移一层</option><option value="down">下移一层</option></select></label></div>
         <div className="sc-toolgroup"><label className="sc-toolbar-select"><Icon name="fit" size={17} /><select aria-label="尺寸与间距" disabled={!editable || selection.length < 2} value="" onChange={e => arrange(e.target.value)}><option value="">尺寸 / 间距</option>{['width', 'height', 'size', 'distributeX', 'distributeY'].map(mode => <option key={mode} value={mode}>{arrangementLabels[mode]}</option>)}</select></label></div>
-        <div className="sc-toolgroup sc-canvas-options"><label><input type="checkbox" checked={grid} onChange={e => setGrid(e.target.checked)} />网格</label><label><input type="checkbox" checked={snap} onChange={e => setSnap(e.target.checked)} />吸附</label><label><input type="checkbox" checked={showTerminals} onChange={e => setShowTerminals(e.target.checked)} />端子</label></div>
+        <div className="sc-toolgroup sc-canvas-options"><label><input type="checkbox" checked={grid} onChange={e => setGrid(e.target.checked)} />网格</label><label><input type="checkbox" checked={snap} onChange={e => setSnap(e.target.checked)} />吸附</label><label><input type="checkbox" checked={alignSnap} onChange={e => setAlignSnap(e.target.checked)} />智能对齐</label><label title="画线或拖动接点时自动规划正交路径，可能改变折点"><input type="checkbox" checked={avoid} onChange={e => setAvoid(e.target.checked)} />自动避障</label><label><input type="checkbox" checked={showTerminals} onChange={e => setShowTerminals(e.target.checked)} />端子</label></div>
         <div className="sc-zoom-control"><ToolButton icon="zoomOut" label="缩小画布" onClick={() => zoomBy(1 / 1.2)} /><select aria-label="画布缩放" value={zoom} onChange={e => setCanvasZoom(Number(e.target.value))}>{[...new Set([.1, .25, .5, .75, 1, 1.5, 2, 3, zoom])].sort((a, b) => a - b).map(n => <option key={n} value={n}>{Math.round(n * 100)}%</option>)}</select><ToolButton icon="zoomIn" label="放大画布" onClick={() => zoomBy(1.2)} /><ToolButton icon="fit" label="适应画布" title="适应画布 · 0" aria-pressed={fitActive} className={fitActive ? 'is-active' : ''} onClick={fitCanvas} /></div>
       </div>
       {preview && <p className="sc-preview"><Icon name="preview" size={16} />编辑预览 · 未发布 · 未连接实时数据 · 所有图元仅展示</p>}
       <div className={`sc-workbench ${leftCollapsed ? 'sc-left-collapsed' : ''} ${rightCollapsed ? 'sc-right-collapsed' : ''}`} style={{'--sc-left-width': `${leftWidth}px`, '--sc-right-width': `${rightWidth}px`}}>
         <aside className="sc-palette" aria-label="图元与对象面板"><button type="button" className="sc-panel-toggle" aria-label={leftCollapsed ? '展开图库' : '收起图库'} aria-expanded={!leftCollapsed} onClick={() => setLeftCollapsed(value => !value)}>{leftCollapsed ? '图' : '‹'}</button>{!leftCollapsed && <PanelResizeHandle side="left" value={leftWidth} onChange={setLeftWidth} />}
-          <EditorTabs id={`${dialogId}-left`} label="左侧面板" items={[{id: 'palette', label: '图元库'}, {id: 'components', label: '组件库'}, {id: 'objects', label: `对象 ${scene.elements.length}`}]} value={leftTab} onChange={setLeftTab} />
-          {['palette', 'components', 'objects'].filter(item => item !== leftTab).map(item => <div key={item} role="tabpanel" hidden id={`${dialogId}-left-panel-${item}`} aria-labelledby={`${dialogId}-left-tab-${item}`} />)}
+          <EditorTabs id={`${dialogId}-left`} label="左侧面板" items={[{id: 'palette', label: '图元库'}, {id: 'components', label: '组件库'}, {id: 'objects', label: '对象'}, {id: 'layers', label: '图层'}]} value={leftTab} onChange={setLeftTab} />
+          {['palette', 'components', 'objects', 'layers'].filter(item => item !== leftTab).map(item => <div key={item} role="tabpanel" hidden id={`${dialogId}-left-panel-${item}`} aria-labelledby={`${dialogId}-left-tab-${item}`} />)}
           <div className="sc-left-panel-body" role="tabpanel" id={`${dialogId}-left-panel-${leftTab}`} aria-labelledby={`${dialogId}-left-tab-${leftTab}`}>
-          {leftTab !== 'components' && <label className="sc-search-field sc-palette-search"><Icon name="search" size={16} /><input aria-label={leftTab === 'palette' ? '搜索图元' : '搜索对象'} placeholder={leftTab === 'palette' ? '搜索图元…' : '名称、类型或点位…'} value={paletteSearch} onChange={e => setPaletteSearch(e.target.value)} /></label>}
-          {leftTab === 'components' ? <ComponentLibrary templates={componentTemplates} editable={editable} canCapture={!!selection.length} onInsert={addComponent} onCapture={captureSelected} onImport={importComponent}
-            onDelete={template => change({...scene, componentTemplates: scene.componentTemplates.filter(t => t.id !== template.id)}, `删除组件：${template.name}`)}
+          {(leftTab === 'objects' || leftTab === 'palette') && <label className="sc-search-field sc-palette-search"><Icon name="search" size={16} /><input aria-label={leftTab === 'palette' ? '搜索图元' : '搜索对象'} placeholder={leftTab === 'palette' ? '搜索图元…' : '名称、类型或点位…'} value={paletteSearch} onChange={e => setPaletteSearch(e.target.value)} /></label>}
+          {leftTab === 'layers' ? <LayerPanel key={scene.screenId} scene={scene} state={layerState} editable={editable} selection={selection}
+            onChange={updateLayers} onCurrent={switchLayer} onSolo={id => {chooseTool('select');setSoloLayer(id);}}
+            onSelect={ids => {chooseTool('select');setSelection(ids);}} />
+            : leftTab === 'components' ? <ComponentLibrary templates={componentTemplates} editable={editable} canCapture={!!selection.length && !hasPanels && !hasElectrical} onInsert={addComponent} onCapture={captureSelected} onImport={importComponent}
+            onMaster={scene.collector ? null : openMaster} canImportMaster={page?.screens.some(s => s.screenId !== scene.screenId)}
+            canRevise={t => selectedSnapshots.size === 1 && selectedSnapshots.has(t.id)} onDelete={removeComponent}
             onExport={template => download({schemaVersion: 1, type: 'powercomm-component-template', template: formalTemplate(template)}, `${template.id}.component.json`)} /> : leftTab === 'palette' ? <>
             <div className="sc-palette-categories" role="group" aria-label="图元分类">{categories.map(item => <button type="button" key={item.id} aria-pressed={paletteCategory === item.id} className={paletteCategory === item.id ? 'is-active' : ''} onClick={() => setPaletteCategory(item.id)}>{item.label}</button>)}</div>
             {['electrical', 'drawicon'].includes(paletteCategory) && <label className="sc-palette-subcategory">电气分类<select aria-label="电气图元分类" value={electricalGroup} onChange={event => setElectricalGroup(event.target.value)}>{electricalGroups.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
@@ -1220,46 +1745,73 @@ export function ScreenEditor({
             {paletteCategory === 'monitoring' && <><label className="sc-palette-subcategory">监控分类<select aria-label="监控图元分类" value={monitoringGroup} onChange={event => setMonitoringGroup(event.target.value)}><option value="all">全部监控图元</option>{monitoringGroups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</select></label><div className="sc-symbol-library-note"><strong>{monitoringSymbols.length} 种监控图元</strong><span>流向 · 挂牌 · 仪表 · 电网节点 · 自定义绘图</span></div></>}
             {paletteCategory === 'station' && <><label className="sc-palette-subcategory">变电站分类<select aria-label="变电站图元分类" value={stationGroup} onChange={event => setStationGroup(event.target.value)}><option value="all">全部变电站图元</option>{stationGroups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}</select></label><div className="sc-symbol-library-note"><strong>{stationSymbols.length} 种二维图元</strong><span>环境消防 · 安防 · 多状态开关 · 电源 · 二次通信 · 辅控工艺</span></div></>}
             {paletteCategory === 'drawicon' && <div className="sc-symbol-library-note"><strong>{drawiconKinds.length} 种自绘图元</strong><span>绕组接法 · 开关设备 · 无功补偿</span></div>}
-            <div className="sc-symbol-grid">{paletteKinds.map(item => <button type="button" className={`sc-symbol-card ${tool === 'wire' && item.kind === 'wire' ? 'is-active' : ''}`} key={item.kind} disabled={!editable} aria-label={item.label} aria-pressed={item.kind === 'wire' ? tool === 'wire' : undefined} title={item.kind === 'wire' ? '点击后在画布选择连线起点与终点' : `点击添加${item.label}，也可拖到画布`} draggable={editable && item.kind !== 'wire'} onDragStart={event => {event.dataTransfer.setData('application/x-powercomm-screen-element', item.kind);event.dataTransfer.effectAllowed = 'copy';}} onClick={() => {if (item.kind === 'wire') chooseTool(tool === 'wire' ? 'select' : 'wire');else {chooseTool('select');add(item.kind);}}}><SymbolThumbnail kind={item.kind} /><span>{item.label}</span></button>)}</div>
-            {!paletteKinds.length && <p className="sc-panel-empty">没有匹配的图元</p>}
+            <div className="sc-symbol-grid">{panelKinds.map(type =>
+              <PanelTile key={type} type={type} editable={editable} insert={insertPanel}/>)}{paletteKinds.map(item => <button type="button" className={`sc-symbol-card ${tool === 'wire' && item.kind === 'wire' ? 'is-active' : ''}`} key={item.kind} disabled={!editable} aria-label={item.label} aria-pressed={item.kind === 'wire' ? tool === 'wire' : undefined} title={item.kind === 'wire' ? '点击后在画布选择连线起点与终点' : item.kind === 'junction' || insertKinds.includes(item.kind) ? `拖到连线上可插入${item.label}，按 Shift 拖动可独立放置` : `点击添加${item.label}，也可拖到画布`} draggable={editable && item.kind !== 'wire'} onDragStart={event => {event.dataTransfer.setData('application/x-powercomm-screen-element', item.kind);event.dataTransfer.effectAllowed = 'copy';}} onClick={() => {if (item.kind === 'wire') chooseTool(tool === 'wire' ? 'select' : 'wire');else {chooseTool('select');add(item.kind);}}}><SymbolThumbnail kind={item.kind} /><span>{item.label}</span></button>)}</div>
+            {!paletteKinds.length && !panelKinds.length && <p className="sc-panel-empty">没有匹配的图元</p>}
             <div className="sc-palette-resource"><label className={`sc-upload ${!editable ? 'sc-disabled' : ''}`}><Icon name="upload" size={16} /><span>添加图片资源</span><input aria-label="添加图片" type="file" accept="image/png,image/jpeg" disabled={!editable} onChange={resourceUpload} /></label><p>PNG / JPEG · 不超过 512 KiB</p></div>
-          </> : <div className="sc-object-list" aria-label="画面对象">{objects.map(e => <button type="button" className={`sc-object-item ${selection.includes(e.id) ? 'is-selected' : ''}`} aria-label={`${kindLabel(e.kind)} ${e.text || e.id}`} aria-pressed={selection.includes(e.id)} key={e.id} disabled={preview} onClick={event => selectObject(event, e)}><span className="sc-object-icon"><SymbolThumbnail element={e} /></span><span className="sc-object-detail"><strong>{e.text || kindLabel(e.kind)}</strong><span>{kindLabel(e.kind)} · 图层 {e.layer}</span>{e.binding && <span className="sc-object-binding"><Icon name="link" size={11} />{e.binding.pointId}</span>}</span>{e.groupId && <span className="sc-object-badge" title={e.groupId}><Icon name="group" size={12} /></span>}</button>)}{!objects.length && <p className="sc-panel-empty">{scene.elements.length ? '没有匹配的对象' : '画布中还没有图元'}</p>}<p className="sc-object-hint">按图层从上到下排列 · Shift 点击可多选</p></div>}
+          </> : <div className="sc-object-list" aria-label="画面对象">{objects.map(e => <button type="button" className={`sc-object-item ${selection.includes(e.id) ? 'is-selected' : ''}`} aria-label={`${elementLabel(e)} ${e.text || e.id}`} aria-pressed={selection.includes(e.id)} key={e.id} disabled={preview || !canSelect(e)} onClick={event => selectObject(event, e)}><span className="sc-object-icon"><SymbolThumbnail element={e} /></span><span className="sc-object-detail"><strong>{e.text || elementLabel(e)}</strong><span>{layerState.byId.get(layerOf(e)).name} · 叠放 {e.layer}{!canSelect(e) && ' · 受保护'}</span>{e.binding && <span className="sc-object-binding"><Icon name="link" size={11} />{e.binding.pointId}</span>}</span>{e.groupId && <span className="sc-object-badge" title={e.groupId}><Icon name="group" size={12} /></span>}</button>)}{!objects.length && <p className="sc-panel-empty">{scene.elements.length ? '没有匹配的对象' : '画布中还没有图元'}</p>}<p className="sc-object-hint">按叠放顺序从上到下排列 · Shift 点击可多选</p></div>}
           </div>
         </aside>
         <div className="sc-stage">
-          <div className="sc-canvas-header"><div><span className="sc-canvas-document"><Icon name="layers" size={14} />{scene.name}</span><span>{scene.width} × {scene.height}</span></div><span>{preview ? '只读预览' : wireStart ? '点击确定连线终点 · Esc 取消' : tool === 'wire' ? '点击连线起点' : tool === 'pan' || spaceHeld ? '拖动平移画布' : '拖动框选 · Shift 多选'}</span></div>
-          <div className={`sc-canvas ${tool === 'pan' || spaceHeld ? 'sc-tool-pan' : tool === 'wire' ? 'sc-tool-wire' : ''} ${drag.current?.type === 'pan' ? 'is-panning sc-panning' : ''}`} ref={host} data-tool={spaceHeld ? 'pan' : tool} tabIndex="0" aria-label="画布工作区" onPointerDown={event => {if (event.target === event.currentTarget) canvasPointer(event);}} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={cancelPointer} onLostPointerCapture={() => {if (drag.current) cancelPointer();}} onDragOver={event => {if (event.dataTransfer.types.includes('Files')) {event.preventDefault();event.dataTransfer.dropEffect = 'none';} else if (editable && event.dataTransfer.types.includes('application/x-powercomm-screen-element')) {event.preventDefault();event.dataTransfer.dropEffect = 'copy';}}} onDrop={canvasDrop}>
-            <SceneSvg scene={scene} selection={preview ? [] : selection} showGrid={grid && !preview} showTerminals={!preview && (showTerminals || tool === 'wire')} zoom={zoom} onElementPointer={elementPointer} onCanvasPointer={canvasPointer} onResizePointer={editable ? resizePointer : undefined} onWirePointPointer={editable ? wirePointPointer : undefined} marquee={preview ? null : marquee} wirePreview={wireStart && wireCursor ? {start: wireStart, end: wireCursor} : null} />
+          <div className="sc-canvas-header"><div><span className="sc-canvas-document"><Icon name="layers" size={14} />{scene.name}</span><span>{scene.width} × {scene.height}</span>
+            {!preview && <button type="button" className="sc-current-layer" title="打开图层面板" onClick={() => {setLeftCollapsed(false);setLeftTab('layers');}}>
+              <Stack size={14}/><span>{layerState.isolated && '独显 · '}{layerState.current?.name ?? '无可绘制图层'}</span>
+            </button>}</div><span>{preview ? '只读预览' : tool === 'brush' ? '单击套用外观 · Esc 退出' : wireStart ? wirePreview?.blocked ? '当前位置无法避障 · Esc 取消' : '点击确定连线终点 · Esc 取消' : tool === 'wire' ? '点击连线起点' : tool === 'pan' || spaceHeld ? '拖动平移画布' : '拖动框选 · Shift 多选'}</span></div>
+          <div className={`sc-canvas ${tool === 'pan' || spaceHeld ? 'sc-tool-pan' : tool === 'wire' ? 'sc-tool-wire' : tool === 'brush' ? 'sc-tool-brush' : ''} ${drag.current?.type === 'pan' ? 'is-panning sc-panning' : ''}`} ref={host} data-tool={spaceHeld ? 'pan' : tool} tabIndex="0" aria-label="画布工作区" onPointerDown={event => {if (event.target === event.currentTarget) canvasPointer(event);}} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={cancelPointer} onLostPointerCapture={() => {if (drag.current) cancelPointer();}} onDragOver={event => {if (event.dataTransfer.types.includes('Files')) {event.preventDefault();event.dataTransfer.dropEffect = 'none';} else if (editable && (event.dataTransfer.types.includes('application/x-powercomm-screen-element') || event.dataTransfer.types.includes(panelDragType))) {event.preventDefault();event.dataTransfer.dropEffect = 'copy';}}} onDrop={canvasDrop}>
+            <SceneSvg scene={preview ? scene : layerState.canvas} panels={draftPanels} isElementInteractive={preview ? undefined : canSelect}
+              guides={drag.current?.guides} selection={preview ? [] : selection} showGrid={grid && !preview} showTerminals={!preview && (showTerminals || tool === 'wire' || propertyTab === 'wiring' || drag.current?.type === 'wire-point')} zoom={zoom} onElementPointer={elementPointer} onCanvasPointer={canvasPointer} onResizePointer={editable && tool === 'select' ? resizePointer : undefined} onWirePointPointer={editable && tool === 'select' ? wirePointPointer : undefined} marquee={preview ? null : marquee} wirePreview={wirePreview} />
           </div>
         </div>
         <aside className="sc-properties" aria-label="属性与绑定面板"><button type="button" className="sc-panel-toggle" aria-label={rightCollapsed ? '展开属性' : '收起属性'} aria-expanded={!rightCollapsed} onClick={() => setRightCollapsed(value => !value)}>{rightCollapsed ? '属' : '›'}</button>{!rightCollapsed && <PanelResizeHandle side="right" value={rightWidth} onChange={setRightWidth} />}
-          <EditorTabs id={`${dialogId}-right`} label="右侧面板" items={[{id: 'properties', label: '属性'}, {id: 'bindings', label: '绑定'}]} value={propertyTab} onChange={setPropertyTab} />
-          {['properties', 'bindings'].filter(item => item !== propertyTab).map(item => <div key={item} role="tabpanel" hidden id={`${dialogId}-right-panel-${item}`} aria-labelledby={`${dialogId}-right-tab-${item}`} />)}
+          <EditorTabs id={`${dialogId}-right`} label="右侧面板" items={[{id: 'properties', label: '属性'}, {id: 'bindings', label: '绑定'}, {id: 'wiring', label: '接线检查'}]} value={propertyTab} onChange={setPropertyTab} />
+          {['properties', 'bindings', 'wiring'].filter(item => item !== propertyTab).map(item => <div key={item} role="tabpanel" hidden id={`${dialogId}-right-panel-${item}`} aria-labelledby={`${dialogId}-right-tab-${item}`} />)}
           <div className="sc-property-content" role="tabpanel" id={`${dialogId}-right-panel-${propertyTab}`} aria-labelledby={`${dialogId}-right-tab-${propertyTab}`}>
-            {!selected ? propertyTab === 'bindings' ? <div className="sc-panel-empty"><Icon name="link" size={28} /><strong>选择一个图元</strong><p>将状态与数值关联到工程逻辑点。</p></div> : <>
+            {selection.length === 1 && propertyTab === 'wiring' && <ElectricalActions scene={scene} element={selected} editable={editable} open={editPanel}/>}
+            {editable && propertyTab !== 'bindings' && <WireTools layers={layerState} members={selectedMembers}
+              wiring={propertyTab === 'wiring'} open={openWireEdit} startBranch={startBranch}/>}
+            {propertyTab === 'wiring' ? <WiringInspector scene={scene} candidateScene={layerState.canvas} selected={selection.length === 1 ? selected : null}
+              editable={editable} locate={locateWire} update={updateWire} kindLabel={kindLabel} layers={layerState} retarget={retargetWire} /> : !selected ? propertyTab === 'bindings' ? <div className="sc-panel-empty"><Icon name="link" size={28} /><strong>选择一个图元</strong><p>将状态与数值关联到工程逻辑点。</p></div> : <>
               <div className="sc-property-title"><Icon name="settings" size={17} /><div><h2>画面属性</h2><p>{scene.screenId}</p></div></div>
               <section className="sc-property-section"><h3>基本信息</h3><label>画面名称<input aria-label="画面名称" maxLength="128" value={scene.name} disabled={!editable} onChange={e => change({...scene, name: e.target.value})} /></label><div className="sc-field-grid">{['width', 'height'].map(key => <label key={key}>{key === 'width' ? '画布宽' : '画布高'}<NumericField aria-label={key === 'width' ? '画布宽度' : '画布高度'} resetKey={scene.screenId} value={scene[key]} min={100} max={10000} disabled={!editable} onCommit={value => commitSceneField(key, value)} /></label>)}</div></section>
               <section className="sc-property-section"><h3>画布外观</h3><label className="sc-color-field">背景颜色<div><input type="color" value={scene.background} disabled={!editable} onChange={e => change({...scene, background: e.target.value})} /><code>{scene.background}</code></div></label><label>网格间距<NumericField aria-label="网格间距" resetKey={scene.screenId} value={scene.gridSize} min={1} max={100} integer disabled={!editable} onCommit={value => commitSceneField('gridSize', value)} /></label></section>
-              <div className="sc-property-summary"><span><strong>{scene.elements.length}</strong> 个图元</span><span><strong>{bindingCount}</strong> 个逻辑点</span><span><strong>{scene.resources.length}</strong> 个资源</span></div>
+              <div className="sc-property-summary"><span><strong>{scene.elements.length}</strong> 个图元</span><span><strong>{bindingCount} / {screenPointLimit(scene)}</strong> 个来源点</span><span><strong>{scene.resources.length}</strong> 个资源</span></div>
               <div className="sc-selection-hint"><Icon name="select" size={22} /><p>选择图元编辑外观、位置与点位绑定。</p></div>
             </> : <>
-              <div className="sc-property-title"><span className="sc-property-symbol"><SymbolThumbnail element={selected} /></span><div><h2>{selection.length > 1 ? `已选择 ${selection.length} 个图元` : kindLabel(selected.kind)}</h2><p className="sc-element-id" title={selected.id}>{selection.length > 1 ? '修改属性将应用到全部选中图元' : selected.id}</p></div></div>
-              <div className={`sc-appearance-badge sc-appearance-${capabilities.appearance}`} aria-label="选区外观类型">{capabilities.appearance === 'simple' ? '简单图元 · 可改色' : capabilities.appearance === 'complex' ? '复杂图元 · 固定外观' : '混合选区 · 共有布局属性'}</div>
-              <div className="sc-component-actions"><button type="button" disabled={!editable} onClick={captureSelected}>保存为组件</button>{selectedHasSlots && <button type="button" disabled={!editable} onClick={openBatchBinding}>组件批量绑定</button>}</div>
+              <div className="sc-property-title"><span className="sc-property-symbol"><SymbolThumbnail element={selected} /></span><div><h2>{selection.length > 1 ? `已选择 ${selection.length} 个图元` : elementLabel(selected)}</h2><p className="sc-element-id" title={selected.id}>{selection.length > 1 ? '修改属性将应用到全部选中图元' : selected.id}</p></div></div>
+              {!hasPanels && <><div className={`sc-appearance-badge sc-appearance-${capabilities.appearance}`} aria-label="选区外观类型">{capabilities.appearance === 'simple' ? '简单图元 · 可改色' : capabilities.appearance === 'complex' ? '复杂图元 · 固定外观' : '混合选区 · 共有布局属性'}</div>
+              <div className="sc-component-actions"><button type="button" disabled={!editable || hasElectrical} onClick={captureSelected}>保存为组件</button>{multiBays
+                ? <button type="button" disabled={!editable} onClick={() => openBatchTool('bays')}>跨间隔批量改绑</button>
+                : selectedHasSlots && <button type="button" disabled={!editable} onClick={openBatchBinding}>组件批量绑定</button>}
+                {context.business === 'central' && !scene.collector && !selectedMembers.some(e => e.primaryRef || scene.navigation && e.groupId === scene.navigation.groupId) &&
+                  <button type="button" disabled={!editable} onClick={() => editPanel('link')}>关联设备</button>}
+                {selection.length === 1 && !scene.collector && !(scene.navigation && scene.navigation.groupId === selected.groupId) &&
+                  <button type="button" disabled={!editable} onClick={() => editPanel('rules',selected)}>动态显示{selected.displayRules && ' · '+selected.displayRules.length}</button>}
+              </div></>}
+              {selection.length === 1 && <ElectricalActions scene={scene} element={selected} editable={editable} open={editPanel}/>}
+              {selectedHead && selectedGroups.size === 1 && <div className="sc-master-caption">
+                <strong>{selectedHead.name} · v{selectedBase.master.version}{selectedBase !== selectedHead && ' → v' + selectedHead.master.version}</strong>
+                <button type="button" disabled={!editable} onClick={() => openMaster('review',selectedHead,selected.groupId)}>版本差异</button>
+                <button type="button" disabled={!editable} onClick={() => change(detachInstance(scene,selected.groupId),'解除母版关联')}>解除关联</button>
+              </div>}
               {selection.length > 1 && <p className="sc-layout-reference">对齐 / 等尺寸参照：{referenceName}</p>}
+              {selected.equipmentId && <p className="sc-field-hint">设备 {selected.equipmentId}{selected.modelRef?.slotId && ' · 槽 '+selected.modelRef.slotId}</p>}
               {selected.bindingSlot && <p className="sc-field-hint">绑定槽：{selected.bindingSlot.label} · {selected.bindingSlot.key}</p>}
-              {propertyTab === 'bindings' ? <><section className="sc-property-section"><h3>逻辑点绑定</h3>{bindingControls(true)}</section>{selection.length === 1 && <StatusBindingPanel key={selectionKey} element={selected} options={options} editable={editable} pointsLoaded={pointsLoaded && pointSearch.trim() === pointQuery.current} pointsBusy={pointsBusy} onLoadPoints={() => void loadPoints()} onChange={(role, binding) => {
+              {propertyTab === 'bindings' && (!hasPanels || panelElement?.panel.type === 'history') ? <><section className="sc-property-section"><h3>逻辑点绑定</h3>{bindingControls(true)}</section>{!hasPanels && selection.length === 1 && <StatusBindingPanel key={selectionKey} element={selected} options={options} editable={editable} pointsLoaded={pointsLoaded && pointSearch.trim() === pointQuery.current} pointsBusy={pointsBusy} onLoadPoints={() => void loadPoints()} onChange={(role, binding) => {
                 try {change(updateStatusBinding(workingScene(), selected.id, role, binding), '修改设备组合状态');} catch (reason) {operationError(reason);}
               }} />}</> : <>
-                <section className="sc-property-section"><h3>{capabilities.colorEditable ? '外观' : '固定外观'}</h3>
+                {panelElement ? <PanelSettings element={panelElement} editable={editable} onBinding={() => setPropertyTab('bindings')}
+                  onEmbed={() => editPanel('embed',panelElement)} onChange={e => {
+                    try {change(withPanel(scene,e),'修改'+panelTitles[e.panel.type],
+                      e.text !== panelElement.text ? {mergeKey:'panel-title-'+e.id} : undefined);} catch (reason) {operationError(reason);}
+                  }}/> : !hasPanels && <section className="sc-property-section"><h3>{capabilities.colorEditable ? '外观' : '固定外观'}</h3>
                   {!layoutOnly && <label>文字<input aria-label="图元文字" value={fieldValue('text') ?? ''} disabled={!editable} maxLength="512" placeholder={fieldMixed('text') ? '多个值' : '图元显示文字'} onChange={e => property('text', e.target.value)} /></label>}
                   {capabilities.colorEditable ? <>
                     {selection.length === 1 && <FillStyleFields element={selected} disabled={!editable} onChange={value => property('fillGradient', value)} />}
                     <div className="sc-field-grid"><label className="sc-color-field">线条<div><input aria-label="线条颜色" type="color" value={fieldValue('stroke') && fieldValue('stroke') !== 'none' ? fieldValue('stroke') : '#64748b'} disabled={!editable} onChange={e => property('stroke', e.target.value)} /><code>{fieldMixed('stroke') ? '多个值' : fieldValue('stroke') === 'none' ? '透明' : fieldValue('stroke')}</code></div></label><label className="sc-color-field">填充<div><input aria-label="填充颜色" type="color" value={fieldValue('fill') && fieldValue('fill') !== 'none' ? fieldValue('fill') : '#ffffff'} disabled={!editable} onChange={e => property('fill', e.target.value)} /><code>{fieldMixed('fill') ? '多个值' : fieldValue('fill') === 'none' ? '透明' : fieldValue('fill')}</code></div></label></div>
                     {capabilities.lineWidthEditable && <div className="sc-field-grid"><label>线宽<NumericField aria-label="图元线宽" resetKey={selectionKey} min={0} max={20} value={fieldValue('strokeWidth')} mixed={fieldMixed('strokeWidth')} disabled={!editable} onCommit={value => commitProperty('strokeWidth', value)} /></label><button type="button" className="sc-transparent-button" disabled={!editable} onClick={() => property('fill', 'none')}>透明填充</button></div>}
                   </> : <p className="sc-field-hint">{layoutOnly ? '选区包含两类图元，仅开放共有的位置、尺寸与图层属性；分别选择可编辑各自属性。' : '设备配色、描边与视角固定，可调整位置和大小；已保存画面的配色保留。点位绑定与状态显示仍可配置。'}</p>}
-                </section>
-                {!layoutOnly && <>
+                </section>}
+                {!hasPanels && !layoutOnly && <>
                 {selectedMembers.every(e => ['bar', 'gauge', ...monitoringRangeKinds].includes(e.kind)) && <section className="sc-property-section"><h3>显示量程</h3><div className="sc-field-grid">{['minimum', 'maximum'].map(key => <label key={key}>{key === 'minimum' ? '最小值' : '最大值'}<NumericField aria-label={`量程${key === 'minimum' ? '最小值' : '最大值'}`} resetKey={selectionKey} min={-1e12} max={1e12} value={common(e => e.range?.[key]).value} mixed={common(e => e.range?.[key]).mixed} disabled={!editable} onCommit={value => {const source = workingScene();let next = source;for (const member of source.elements.filter(e => selection.includes(e.id))) next = updateMonitoringProperty(next, [member.id], 'range', {...member.range, [key]: value});change(next, '修改量程');}} /></label>)}</div><p className="sc-field-hint">最小值须小于最大值；无有效数据时显示未知状态。</p></section>}
                 {selection.length === 1 && selected.kind === 'flowLine' && <section className="sc-property-section"><h3>流向设置</h3><label>方向模式<select aria-label="流向模式" disabled={!editable} value={selected.flow.mode} onChange={event => property('flow', {...selected.flow, mode: event.target.value})}><option value="value">随绑定值正负</option><option value="forward">正向</option><option value="reverse">反向</option><option value="both">双向</option></select></label><label className="sc-monitoring-toggle"><input type="checkbox" aria-label="流向动画" checked={selected.flow.animated} disabled={!editable} onChange={event => property('flow', {...selected.flow, animated: event.target.checked})} />显示流向动画</label><p className="sc-field-hint">绑定值为零时停止；陈旧、坏质量或未取得当前值时显示未知。</p></section>}
                 {selection.length === 1 && monitoringZoneKinds.includes(selected.kind) && <section className="sc-property-section"><h3>警戒区间</h3><label className="sc-monitoring-toggle"><input type="checkbox" aria-label="启用警戒区间" checked={!!selected.zones} disabled={!editable} onChange={event => property('zones', event.target.checked ? {warning: selected.range.minimum + (selected.range.maximum - selected.range.minimum) * .7, danger: selected.range.minimum + (selected.range.maximum - selected.range.minimum) * .9} : null)} />显示警戒区间</label>{selected.zones && <div className="sc-field-grid">{['warning', 'danger'].map(key => <label key={key}>{key === 'warning' ? '警戒值' : '危险值'}<NumericField aria-label={key === 'warning' ? '警戒值' : '危险值'} resetKey={selectionKey} value={selected.zones[key]} min={selected.range.minimum} max={selected.range.maximum} disabled={!editable} onCommit={value => commitProperty('zones', {...selected.zones, [key]: value})} /></label>)}</div>}<p className="sc-field-hint">警戒值 &lt; 危险值，且均须位于量程内；用于画面显示。</p></section>}
@@ -1269,25 +1821,80 @@ export function ScreenEditor({
                 {selection.length === 1 && selectedMonitoring?.category === 'tags' && <p className="sc-field-hint">挂牌为状态显示图元，可编辑文字与状态映射；绑定无效时显示未知。</p>}
                 {selected.kind === 'trend' && <p className="sc-field-hint">显示本次连接最近 64 次有效更新；断线、陈旧或坏质量后清空。</p>}
                 </>}
-                <section className="sc-property-section"><h3>位置与尺寸{selection.length > 1 && <small> · 统一设置</small>}</h3><div className="sc-field-grid">{['x', 'y', 'width', 'height', 'rotation', 'layer'].filter(key => key !== 'rotation' || capabilities.rotationEditable).map(key => <label key={key}>{{x: 'X', y: 'Y', width: '宽度', height: '高度', rotation: '旋转角度', layer: '图层'}[key]}<NumericField aria-label={{x: '图元 X 坐标', y: '图元 Y 坐标', width: '图元宽度', height: '图元高度', rotation: '图元旋转角度', layer: '图元图层'}[key]} resetKey={selectionKey} value={fieldValue(key)} mixed={fieldMixed(key)} min={['width', 'height'].includes(key) ? 1 : key === 'layer' ? -10000 : key === 'rotation' ? -360 : -100000} max={['width', 'height', 'layer'].includes(key) ? 10000 : key === 'rotation' ? 360 : 100000} integer={key === 'layer'} disabled={!editable || (['width', 'height'].includes(key) && rotatedSelection)} onCommit={value => commitProperty(key, value)} /></label>)}</div>
+                <section className="sc-property-section"><h3>位置与尺寸{selection.length > 1 && <small> · 统一设置</small>}</h3><div className="sc-field-grid">{['x', 'y', 'width', 'height', 'rotation', 'layer'].filter(key => key !== 'rotation' || capabilities.rotationEditable).map(key => <label key={key}>{{x: 'X', y: 'Y', width: '宽度', height: '高度', rotation: '旋转角度', layer: '叠放顺序'}[key]}<NumericField aria-label={{x: '图元 X 坐标', y: '图元 Y 坐标', width: '图元宽度', height: '图元高度', rotation: '图元旋转角度', layer: '图元叠放顺序'}[key]} resetKey={selectionKey} value={fieldValue(key)} mixed={fieldMixed(key)} min={['width', 'height'].includes(key) ? 1 : key === 'layer' ? -10000 : key === 'rotation' ? -360 : -100000} max={['width', 'height', 'layer'].includes(key) ? 10000 : key === 'rotation' ? 360 : 100000} integer={key === 'layer'} disabled={!editable || (['width', 'height'].includes(key) && rotatedSelection) || (anchoredSelection && key === 'rotation')} onCommit={value => commitProperty(key, value)} /></label>)}</div>
                   {selection.length > 1 && <><p className="sc-field-hint">多个值表示选区属性不同。上方坐标会统一设为同一个值；整体平移请使用下方偏移。</p><div className="sc-field-grid"><label>水平偏移<NumericField aria-label="选区水平偏移" value={moveX} min={-100000} max={100000} disabled={!editable} onCommit={setMoveX} /></label><label>垂直偏移<NumericField aria-label="选区垂直偏移" value={moveY} min={-100000} max={100000} disabled={!editable} onCommit={setMoveY} /></label></div><button type="button" disabled={!editable || (!moveX && !moveY)} onClick={() => {try {const next = moveElements(workingScene(), selection, moveX, moveY, false);const errors = validateScene(next);if (errors.length) throw new Error(errors[0]);change(next, '整体平移选区');setMoveX(0);setMoveY(0);} catch (reason) {operationError(reason);}}}>整体平移</button></>}
                   {capabilities.aspectLocked && <p className="sc-field-hint">等比缩放：调整宽度或高度会同步另一边，拖动控制点保持比例。</p>}
-                  {!capabilities.rotationEditable && <p className="sc-field-hint">{layoutOnly ? '选区包含固定视角图元，旋转已锁定。' : '固定视角，旋转已锁定。'}</p>}
+                  {anchoredSelection && <p className="sc-field-hint">关联连线的角度已锁定，可旋转连接的设备。</p>}
+                  {!hasPanels && !capabilities.rotationEditable && <p className="sc-field-hint">{layoutOnly ? '选区包含固定视角图元，旋转已锁定。' : '固定视角，旋转已锁定。'}</p>}
                   {rotatedSelection && <div className="sc-rotation-reset"><p className="sc-field-hint">选区含已旋转图元，恢复 0° 后可调整尺寸。</p><button type="button" disabled={!editable} onClick={() => property('rotation', 0)}>恢复旋转为 0°</button></div>}
                   {selected.kind === 'wire' && <p className="sc-field-hint">拖动连线端点调整走向，保持正交连接。</p>}
                 </section>
                 {!layoutOnly && selectedIsometric && <section className="sc-property-section"><h3>立体设备</h3><p className="sc-field-hint">固定等轴视角与材质配色，按原比例缩放。数据质量与设备状态沿用逻辑点绑定。</p></section>}
+                {selection.length === 1 && selected.kind === 'wire' && <section className="sc-property-section"><h3>连线接点</h3>
+                  <p className="sc-field-hint">起点{selected.startAnchor ? '已关联' : '未关联'} · 终点{selected.endAnchor ? '已关联' : '未关联'}</p>
+                  <button type="button" onClick={() => setPropertyTab('wiring')}>查看接线检查</button></section>}
+                {selection.length === 1 && selected.kind === 'busbar' && <section className="sc-property-section"><h3>母线接点</h3>
+                  <p className="sc-field-hint">开启吸附后可沿母线引接。改变母线长度时，接点保留相对位置。</p></section>}
                 {!layoutOnly && (selectedSymbol || selectedMonitoringTerminals.length > 0) && <section className="sc-property-section"><h3>连接端子</h3><div className="sc-terminal-list">{(selectedSymbol ? selectedSymbol.terminals.filter(term => !term.center) : selectedMonitoringTerminals).map(term => <span key={term.number}>T{term.number}</span>)}</div><p className="sc-field-hint">开启吸附后，绘制连线和拖动端点会优先对准端子。</p></section>}
-                {!layoutOnly && <section className="sc-property-section"><h3>关联</h3>{bindingControls()}<label>跳转画面<select disabled={!editable} value={fieldMixed('linkScreenId') ? '__mixed__' : fieldValue('linkScreenId') || ''} onChange={e => {if (e.target.value) property('linkScreenId', e.target.value);else {const next = clone(scene);for (const item of next.elements) if (selection.includes(item.id)) delete item.linkScreenId;change(next);}}}><option value="">无跳转</option>{fieldMixed('linkScreenId') && <option value="__mixed__" disabled>多个值</option>}{page?.screens.filter(s => s.screenId !== scene.screenId).map(s => <option key={s.screenId} value={s.screenId}>{s.name}</option>)}</select></label></section>}
+                {!hasPanels && !layoutOnly && <section className="sc-property-section"><h3>关联</h3>{bindingControls()}<label>跳转画面<select disabled={!editable || hasElectrical} value={fieldMixed('linkScreenId') ? '__mixed__' : fieldValue('linkScreenId') || ''} onChange={e => {if (e.target.value) property('linkScreenId', e.target.value);else {const next = clone(scene);for (const item of next.elements) if (selection.includes(item.id)) delete item.linkScreenId;change(next);}}}><option value="">无跳转</option>{fieldMixed('linkScreenId') && <option value="__mixed__" disabled>多个值</option>}{page?.screens.filter(s => s.screenId !== scene.screenId).map(s => <option key={s.screenId} value={s.screenId}>{s.name}</option>)}</select></label></section>}
               </>}
             </>}
           </div>
         </aside>
       </div>
-      <footer className="sc-statusbar"><div><span className="sc-status-indicator" />{preview ? '只读预览' : editable ? '编辑就绪' : conflict ? '等待核验' : '只读'}<span className="sc-status-divider" />{scene.elements.length} 个图元<span>{bindingCount} 个绑定点</span>{selection.length > 0 && <span className="sc-status-selection">已选 {selection.length} 个{selectedBounds ? ` · ${Math.round(selectedBounds.width)} × ${Math.round(selectedBounds.height)}` : ''}</span>}</div><div>{pointerPosition && <span className="sc-cursor-position">X {pointerPosition.x} · Y {pointerPosition.y}</span>}<span>{Math.round(zoom * 100)}%</span><span className="sc-status-divider" /><span>Ctrl+滚轮缩放 · 0 适应 · Ctrl+S 保存</span></div></footer>
+      <footer className="sc-statusbar"><div><span className="sc-status-indicator" />{preview ? '只读预览' : editable ? '编辑就绪' : conflict ? '等待核验' : '只读'}<span className="sc-status-divider" />{scene.elements.length} 个图元<span>绑定点 {bindingCount} / {screenPointLimit(scene)}</span>{selection.length > 0 && <span className="sc-status-selection">已选 {selection.length} 个{selectedBounds ? ` · ${Math.round(selectedBounds.width)} × ${Math.round(selectedBounds.height)}` : ''}</span>}</div><div>{pointerPosition && <span className="sc-cursor-position">X {pointerPosition.x} · Y {pointerPosition.y}</span>}<span>{Math.round(zoom * 100)}%</span><span className="sc-status-divider" /><span>Ctrl+滚轮缩放 · 0 适应 · Ctrl+S 保存</span></div></footer>
     </>}
     </div>
     {collectorOpen&&<CollectorDialog embedded={context.business==='central'} projectId={context.projectId} revisionId={context.revisionId} revisionVersion={page?.revisionRowVersion} csrfToken={context.csrfToken} actorUserId={context.actorUserId} screenClient={client} busy={busy} pending={batchIntent} equipmentPending={equipmentPending} saveError={failure?message:''} onReconcile={()=>void reconcileBatch()} onReconcileEquipment={()=>void reconcileEquipment()} onEquipmentPending={setEquipmentPending} onEquipmentSaved={(to,from)=>{collectorEquipmentVersion.current={to,from};setPage(p=>p&&p.revisionRowVersion===from?{...p,revisionRowVersion:to}:p);}} onPreflight={pack=>preflightScreenTemplatePack(pack,page,client)} onSave={saveCollector} onClose={()=>setCollectorOpen(false)}/>}
+    {wireEdit && scene === wireEdit.source && <WireEditDialog scene={scene} layers={layerState} request={wireEdit}
+      onClose={() => setWireEdit(null)} onApply={applyWireEdit}/>}
+    {batchTool === 'bays' && scene && <BayBindingDialog scene={scene} ids={selection} editableIds={layerState.editableIds}
+      choices={points} loaded={pointsLoaded && pointSearch.trim() === pointQuery.current && pointVersion.current === page?.revisionRowVersion}
+      busy={pointsBusy} search={pointSearch} onSearch={setPointSearch} more={!!pointCursor} onLoad={loadPoints}
+      error={componentError || pointError} onClose={() => setBatchTool('')} onApply={next => {
+        if (!pointsLoaded || pointsBusy || pointSearch.trim() !== pointQuery.current || pointVersion.current !== page?.revisionRowVersion)
+          throw new Error('点目录或草稿已变化，请重新核对授权点位。');
+        finishBatch({scene: next, ids: selection}, '跨间隔批量改绑');
+      }} />}
+    {batchTool === 'array' && scene && <ArrayCopyDialog scene={scene} ids={selection}
+      onClose={() => setBatchTool('')} onApply={result => finishBatch(result, '间隔复制')} />}
+    {batchTool === 'replace' && scene && <TextReplaceDialog scene={scene} ids={selection} editableIds={layerState.editableIds}
+      onClose={() => setBatchTool('')} onApply={result => finishBatch(result, '查找替换')} />}
+    {panelEdit?.mode === 'power' && context.visible && <PowerAnalysisDialog {...stationTools} selected={selected?.id} onClose={()=>setPanelEdit(null)}/>}
+    {panelEdit?.mode === 'book' && <StationBookDialog {...stationTools} download={download} onClose={()=>setPanelEdit(null)}/>}
+    {panelEdit?.mode === 'station' && <StationDialog {...stationTools} onClose={()=>setPanelEdit(null)}/>}
+    {panelEdit?.mode === 'sync' && <PrimarySyncDialog stationTools={stationTools} page={panelEdit.page} scene={panelEdit.source}
+      stored={stored} rowVersion={rowVersion} screens={panelEdit.client} client={equipmentClient}
+      context={context} layers={layerState} initialStation={panelEdit.stationId} onClose={() => setPanelEdit(null)}
+      onApply={applySync} onPending={setEquipmentPending}/>}
+    {panelEdit?.mode === 'primary' && <PrimaryWiringDialog stationTools={stationTools} onSync={stationId => setPanelEdit({...panelEdit,mode:'sync',stationId})} page={panelEdit.page} scene={panelEdit.source} client={equipmentClient}
+      context={context} layers={layerState} onClose={() => setPanelEdit(null)} onApply={applyPanel}
+      onPending={setEquipmentPending} onSaved={saved => {
+        const updated = {...page,revisionRowVersion:saved.revisionRowVersion};
+        setPage(updated);
+        setPanelEdit(current => current?.mode === 'primary' ? {...current,page:updated} : current);
+        callbacks.current.onChanged?.(context.revisionId);
+      }}/>}
+    {['audit','model','link'].includes(panelEdit?.mode) && <EquipmentModelDialog ids={selection} scene={panelEdit.source} page={panelEdit.page}
+      client={panelEdit.client} equipmentClient={equipmentClient} layers={layerState} initialTab={panelEdit.mode}
+      onClose={() => setPanelEdit(null)} onExpired={context.onSessionExpired} onApply={applyPanel} onLocate={locateEquipment}/>}
+    {panelEdit?.mode === 'topology' && <TopologyDialog scene={panelEdit.source} page={panelEdit.page}
+      client={panelEdit.client} rowVersion={rowVersion} onExpired={context.onSessionExpired} onClose={() => setPanelEdit(null)}/>}
+    {panelEdit?.mode === 'legacy' && <LegacyImportDialog scene={panelEdit.source} onApply={applyPanel} onClose={() => setPanelEdit(null)}/>}
+    {panelEdit?.mode === 'electrical' && <ElectricalDialog scene={panelEdit.source} element={panelEdit.element}
+      onApply={applyPanel} onClose={() => setPanelEdit(null)}/>}
+    {panelEdit?.mode === 'ports' && <PortDialog scene={panelEdit.source} element={panelEdit.element} page={panelEdit.page}
+      client={panelEdit.client} rowVersion={rowVersion} dirty={dirty} busy={busy} onExpired={context.onSessionExpired}
+      onBatch={updates => applyDraftBatch(updates,true)} onClose={() => setPanelEdit(null)}/>}
+    {panelEdit?.mode === 'rules' && <DisplayRulesDialog scene={panelEdit.source} element={panelEdit.element}
+      onClose={() => setPanelEdit(null)} onApply={applyPanel}/>}
+    {panelEdit?.mode === 'embed' && <EmbedDialog scene={panelEdit.source} element={panelEdit.element} client={client} page={panelEdit.page}
+      onExpired={context.onSessionExpired} onClose={() => setPanelEdit(null)} onApply={applyPanel}/>}
+    {masterTool?.edit && <MasterEditDialog {...masterProps} edit={masterTool.edit}/>}
+    {masterTool?.mode === 'history' && <MasterHistoryDialog {...masterProps}/>}
+    {masterTool?.mode === 'adopt' && <MasterAdoptDialog {...masterProps}/>}
+    {masterTool?.mode === 'import' && <MasterImportDialog {...masterProps}/>}
+    {masterTool?.mode === 'review' && <MasterUpdateDialog {...masterProps}/>}
     {componentDraft && <SaveComponentDialog template={componentDraft} error={componentError} onClose={() => setComponentDraft(null)} onSave={storeComponent} />}
     {layoutOpen && <Layout25dDialog projectId={context.projectId} csrfToken={context.csrfToken} allowCad={context.business!=='central'} onClose={() => setLayoutOpen(false)} onGenerate={generateLayoutScene} />}
     {batchDraft && <BatchBindingDialog slots={batchDraft.slots} choices={points} loaded={pointsLoaded && !pointsBusy && pointSearch.trim() === pointQuery.current} busy={pointsBusy} search={pointSearch} onSearch={setPointSearch} directoryVersion={page?.revisionRowVersion} directoryError={pointError} more={!!pointCursor} onLoad={more => {if (!pointsBusy) void loadPoints(more);}} error={componentError} onClose={() => setBatchDraft(null)} onApply={applyBatchBindings} />}

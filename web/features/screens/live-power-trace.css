@@ -1,0 +1,17 @@
+.sc-power-trace {margin:10px 0;line-height:1.55;overflow-wrap:anywhere}
+.sc-power-trace>button[aria-expanded=true] {color:#155bb7;background:#eaf3ff;border-color:#9fc3f7}
+.sc-power-trace [role=region] {margin:8px 0;font-size:12px}
+.sc-power-trace label {display:flex;gap:8px;align-items:center;margin:6px 0}
+.sc-power-trace select {min-width:0;flex:1;min-height:30px;color:#253140;border:1px solid #d6dde6;background:#fff;border-radius:5px}
+.sc-power-trace strong {display:block;color:#215cb6}
+.sc-power-trace strong[data-possible=true] {color:#994719}
+.sc-power-trace ol {max-height:294px;overflow:auto;list-style:none;padding-left:6px;margin:8px 0}
+.sc-power-trace li {position:relative;padding:0 4px 0 12px;border-left:1px solid #c4d8ee}
+.sc-power-trace li:before {content:"";position:absolute;left:-4px;bottom:12px;width:7px;height:7px;border-radius:50%;background:#5f86b7}
+.sc-power-trace li>div {padding:3px 2px;font-weight:600}
+.central-diagram-details .sc-power-trace li :is(button,span) {display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px;text-align:left;min-height:30px;line-height:1.4;white-space:normal;border:0;padding:4px 2px;color:#344054;font-size:12px}
+.central-diagram-details .sc-power-trace li button {color:#165db6}
+.central-diagram-details .sc-power-trace li button:hover {background:#eaf3ff}
+.central-diagram-details .sc-power-trace li[data-pending=true] :is(button,span) {color:#994719}
+.sc-power-trace small {flex:none;font-size:11px;color:#526983}
+.central-diagram-card:has(.sc-power-trace [aria-expanded=true]) .sc-scene>.sc-element:focus {outline:2px solid #1768e8;outline-offset:3px}

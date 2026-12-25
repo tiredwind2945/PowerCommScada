@@ -1,0 +1,120 @@
+.sc-app.sc-editor .sc-palette .sc-left-panel-body > .sc-layer-panel {
+  --pc-field-size: var(--pc-compact-size, 34px);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  color: var(--pc-ink);
+  font-size: 13px;
+}
+.sc-layer-tools, .sc-layer-form {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sc-layer-tools {
+  flex: none;
+  border-bottom: 1px solid var(--sc-border);
+}
+.sc-layer-heading, .sc-layer-actions {
+  display: grid;
+  min-width: 0;
+  align-items: center;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.sc-layer-heading {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  color: var(--pc-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sc-editor .sc-layer-panel button {
+  min-height: var(--pc-field-size);
+  padding: 0 4px;
+  font-size: 13px;
+}
+.sc-editor .sc-layer-panel .pc-control--icon {
+  padding: 0;
+  background: transparent;
+  color: var(--pc-muted);
+  border-color: transparent;
+}
+.sc-editor .sc-layer-panel .pc-control--icon:enabled:hover {
+  color: var(--pc-accent);
+  background: var(--pc-accent-soft);
+}
+.sc-editor .sc-layer-panel .sc-layer-delete:enabled:hover {
+  color: var(--pc-danger);
+  background: #fff1f2;
+}
+.sc-layer-panel p {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sc-layer-panel .sc-layer-error { color: var(--pc-danger); }
+.sc-layer-panel .sc-layer-form {
+  background: var(--pc-surface-subtle);
+  border-radius: 6px;
+  padding: 8px 6px;
+}
+.sc-editor .sc-layer-form input:not([type='checkbox']) {
+  width: 100%;
+  padding: 0 6px;
+  border-color: var(--pc-control-border);
+}
+.sc-editor .sc-layer-form input[aria-invalid='true'] { border-color: var(--pc-danger); }
+.sc-layer-list {
+  flex: 1 1 auto;
+  min-height: 76px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.sc-layer-list li { border-bottom: 1px solid var(--sc-border); }
+.sc-layer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, var(--pc-field-size));
+  padding: 3px 6px;
+}
+.sc-layer-list [aria-current] .sc-layer-row {
+  background: var(--pc-accent-soft);
+  box-shadow: inset 3px 0 var(--pc-accent);
+}
+.sc-layer-target { grid-row: span 2; }
+.sc-editor .sc-layer-panel .sc-layer-target button {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  gap: 4px;
+  padding: 0 6px;
+  text-align: left;
+  color: var(--pc-ink);
+  background: transparent;
+  border: 0;
+}
+.sc-layer-target strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.sc-layer-target button span {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--pc-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sc-editor .sc-layer-target button:disabled { color: var(--pc-muted); }
+.sc-editor .sc-layer-target button[aria-pressed='true'],
+.sc-editor .sc-layer-target button[aria-pressed='true'] span { color: var(--pc-accent); }

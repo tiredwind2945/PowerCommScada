@@ -1,0 +1,46 @@
+.sc-energy-key {display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;font-size:12px;color:#415873}
+.sc-energy-key span {display:flex;gap:5px;align-items:center;white-space:nowrap}
+.sc-energy-key svg {width:22px;height:8px;flex:none}
+.sc-energy-summary {padding:0 0 16px;margin-bottom:14px;border-bottom:1px solid #dfE6ef;line-height:1.6}
+.sc-energy-summary p,.sc-energy-summary small {font-size:12px;margin:9px 0}
+.sc-energy-summary summary {cursor:pointer;color:#215cb6;padding:6px 0}
+.sc-energy-summary details {max-height:240px;overflow:auto}
+.central-diagram-details .sc-energy-summary button {display:block;white-space:normal;height:auto;text-align:left;width:100%;padding:8px;line-height:1.5;margin:4px 0;font-size:12px}
+.central-diagram-tools button[aria-pressed=true],.sc-app .sc-topology-tabs button[aria-pressed=true] {color:#155bb7;background:#eaf3ff;border-color:#9fc3f7}
+.sc-energy-detail {font-size:13px;line-height:1.8;margin-top:8px;overflow-wrap:anywhere}
+.sc-energy-detail>div {display:flex;gap:10px;justify-content:space-between;border-bottom:1px solid #edf1f7;padding:3px 0}
+.sc-energy-detail p,.sc-energy-actions p {margin:5px 0;overflow-wrap:anywhere}
+.sc-energy-actions>div,.sc-topology-bar,.sc-topology-tabs {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sc-energy-actions button {flex:1}
+.sc-energy-warning,.sc-topology-dialog [role=alert],.sc-port-editor [role=alert] {color:#994719}
+.sc-energy-note {color:#4f6682;line-height:1.7;font-size:13px}
+.sc-port-editor,.sc-topology-dialog {display:grid;gap:14px;min-width:0;color:#294460;font-size:13px}
+.sc-electrical-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.sc-component-dialog .sc-electrical-fields label {display:grid;gap:6px;min-width:0;margin:0}
+.sc-electrical-fields select,.sc-electrical-fields input {width:100%;min-width:0}
+.sc-component-dialog:has(.sc-topology-dialog) {width:min(1360px,96vw)}
+.sc-topology-bar {justify-content:space-between}
+.sc-topology-bar select {max-width:240px}
+.sc-topology-grid {display:grid;grid-template-columns:minmax(0,1fr) 292px;gap:18px}
+.sc-topology-canvas,.sc-port-preview {height:min(46vh,480px);border:1px solid #d4deea;border-radius:6px;background:#f4f7fb;overflow:hidden}
+.sc-port-preview {height:min(35vh,320px)}
+.sc-topology-canvas>svg,.sc-port-preview>svg {width:100%;height:100%;display:block}
+.sc-topology-info {margin-top:12px;overflow-wrap:anywhere;color:#526986}
+.sc-topology-info .sc-energy-detail {display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.sc-topology-info .sc-energy-detail>div {border:0;padding:0}
+.sc-topology-side {max-height:55vh;overflow:auto;min-width:0}
+.sc-topology-tabs {position:sticky;top:0;background:white;padding-bottom:10px}
+.sc-topology-tabs button {flex:1}
+.sc-app .sc-component-dialog .sc-topology-control {display:grid;grid-template-columns:minmax(0,1fr) 90px;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #e3eaf1;margin:0}
+.sc-topology-control span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-app button.sc-topology-issue {display:block;text-align:left;padding:10px;width:100%;margin-bottom:6px;line-height:1.6;font-size:12px;white-space:normal;height:auto}
+.sc-topology-issue strong {display:block;color:#29578e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.sc-port-impact {display:grid;gap:8px;min-width:0}
+.sc-port-impact p,.sc-port-impact small {margin:0;font-size:13px;color:#4f6682}
+.sc-port-impact>div {overflow:auto;max-height:150px;border:1px solid #d4deea;border-radius:6px}
+.sc-port-impact>div>div {display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:8px;padding:9px 12px;overflow-wrap:anywhere}
+.sc-port-impact>div>div+div {border-top:1px solid #e3eaf1}
+.sc-port-impact b {font-weight:550;color:#285681}
+.sc-port-impact em {font-style:normal;color:#994719}
+.sc-port-editor:has(.sc-port-impact) .sc-port-preview {height:min(23vh,234px)}

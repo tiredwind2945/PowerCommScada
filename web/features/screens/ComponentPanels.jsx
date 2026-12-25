@@ -51,20 +51,32 @@ export function EditorDialog({title, description, onClose, children, onSubmit, a
     </form>
   </div>;
 }
-export function ComponentLibrary({templates, editable, onInsert, onDelete, onExport, onImport, onCapture, canCapture}) {
+export function ComponentLibrary({templates, editable, onInsert, onDelete, onExport, onImport, onCapture, canCapture, onMaster, canImportMaster, canRevise}) {
   const [search, setSearch] = useState('');
   return <div className="sc-component-library">
     <label className="sc-search-field"><input aria-label="搜索组件模板" placeholder="搜索设备组件…" value={search} onChange={e => setSearch(e.target.value)} /></label>
     <button type="button" disabled={!editable || !canCapture} onClick={onCapture}>将选区保存为组件</button>
+    {onMaster && <div className="sc-master-creation">
+      <button type="button" disabled={!editable || !canCapture} onClick={() => onMaster('capture')}>选区建母版</button>
+      <button type="button" disabled={!editable || !canImportMaster} title="从其他画面的草稿引入母版" onClick={() => onMaster('import')}>引入母版</button>
+    </div>}
     <div className="sc-component-library-actions"><label className={`sc-upload ${!editable ? 'sc-disabled' : ''}`}>导入组件<input aria-label="导入组件模板" type="file" accept="application/json,.json" disabled={!editable} onChange={onImport} /></label></div>
-    <div className="sc-component-cards">{templates.filter(t => t.name.toLowerCase().includes(search.toLowerCase())).map(template => <article key={template.id} className="sc-component-card">
+    <div className="sc-component-cards">{templates.filter(t => t.name.toLowerCase().includes(search.toLowerCase())).map(template => <article key={(template.builtin ? 'built:' : 'custom:') + template.id} className="sc-component-card">
       <button type="button" className="sc-component-insert" disabled={!editable} aria-label={`插入组件 ${template.name}`} onClick={() => onInsert(template)}>
         <div className="sc-component-thumbnail"><SceneSvg scene={componentPreviewScene(template)} zoom={.25} /></div>
         <strong>{template.name}</strong><span>{template.elements.length} 个图元 · {new Set(template.elements.filter(e => e.bindingSlot).map(e => e.bindingSlot.key)).size} 个绑定槽</span>
       </button>
-      <div className="sc-component-card-actions"><span>{template.builtin ? '内置组件' : '画面组件'}</span>
+      <div className="sc-component-card-actions"><span>{template.master ? '母版 v' + template.master.version : template.builtin ? '内置组件' : '画面组件'}</span>
+        {onMaster && template.master && <button type="button" disabled={!editable} onClick={() => onMaster('history', template)}>版本记录</button>}
+        {onMaster && !template.master && <button type="button" disabled={!editable} onClick={() => onMaster('edit', template)}>建母版</button>}
         <button type="button" aria-label={`导出组件 ${template.name}`} onClick={() => onExport(template)}>导出</button>
         {!template.builtin && <button type="button" aria-label={`删除组件 ${template.name}`} disabled={!editable} onClick={() => onDelete(template)}>删除</button>}</div>
+      {onMaster && template.master && <div className="sc-master-toolbar">
+        <button type="button" disabled={!editable} onClick={() => onMaster('edit', template)}>修订母版</button>
+        <button type="button" disabled={!editable || !canRevise(template)} title="选中此母版的最新实例后，将画布上的修改存为新版本" onClick={() => onMaster('capture', template)}>用实例修订</button>
+        <button type="button" disabled={!editable} onClick={() => onMaster('adopt', template)}>关联已有组</button>
+        <button type="button" disabled={!editable} onClick={() => onMaster('review', template)}>版本差异</button>
+      </div>}
     </article>)}</div>
     <p className="sc-field-hint">组件模板随画面草稿保存。插入后通过绑定槽选择工程逻辑点。</p>
   </div>;

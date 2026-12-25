@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 20 480 300">
+  <rect x="12" y="22" width="476" height="296" rx="6" stroke="#cfd9e6" fill="#f8fafc"/>
+  <text x="36" y="58" font-size="18" fill="#183c64">示例站 · Ⅰ段母线</text>
+  <g transform="translate(40,94)" stroke="#23589a" stroke-width="3" fill="none">
+    <path d="M0 0 H420 M100 0 v76 M320 0 v76"/>
+    <rect x="84" y="76" width="32" height="36"/>
+    <rect x="304" y="76" width="32" height="36"/>
+    <line x1="100" y1="112" x2="100" y2="154"/>
+    <line x1="320" y1="112" x2="320" y2="154"/>
+  </g>
+  <g fill="#183c64" text-anchor="middle">
+    <text x="140" y="280">101</text>
+    <text x="360" y="280">102</text>
+  </g>
+</svg>

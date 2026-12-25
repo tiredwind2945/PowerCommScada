@@ -247,7 +247,10 @@ test('multiline notes use individually editable text rows and both 110 kV incomi
     const x = breaker.x + breaker.width / 2, bottom = breaker.y + breaker.height;
     const output = highVoltage.elements.find(element => element.kind === 'wire' && element.x === x && element.y === bottom);
     assert.ok(output, 'incoming breaker needs a conductor to the first busbar');
-    assert.equal(output.y + output.points.at(-1).y, 358);
+    const first = highVoltage.elements.find(element => element.kind === 'busbar');
+    assert.deepEqual(output.startAnchor, {elementId: breaker.id, terminal: 2});
+    assert.deepEqual(output.endAnchor, {elementId: first.id, busRatio: (x - first.x) / first.width});
+    assert.equal(output.y + output.points.at(-1).y, first.y + first.height / 2);
     assert.equal(Object.hasOwn(breaker, 'binding'), false);
     assert.equal(breaker.bindingSlot.property, 'state');
   }

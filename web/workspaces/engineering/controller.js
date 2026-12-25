@@ -1,6 +1,8 @@
 import {recoverPublicationRead} from '../../features/project/publication-read.mjs';
 import {invalidateChangedAuthority} from '../../shared/lifecycle/authority-events.mjs';
 import {hasBundlePublication,readBundlePublication} from '../../features/publication/bundle-workflow.mjs';
+import {pendingGraphRestore} from '../../features/screens/graph-versions.mjs';
+import {verifyGraphPublication} from '../../features/screens/graph-preflight.mjs';
 import {findScreenBatches} from '../../features/screens/batch-save.mjs';
 import {findPendingEquipmentOperations} from '../../features/equipment/pending.mjs';
 import {createPublicationRecovery, createPublicationState, publicationEditingLocked, publicationRecoveryStatus, publicationStatusNames, resolvePublicationReviewFailure} from '../../features/project/publication-recovery.mjs';
@@ -459,9 +461,14 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if(host.context?.business==='central')dom.querySelector('#engineering-point-details').hidden=view!=='acquisition';
     }
   }
+  function graphRestorePending(data) {
+    return host.context?.business==='central' && !!pendingGraphRestore({
+      actorUserId:host.session?.user?.userId,projectId:data.selectedProjectId});
+  }
   function engineeringPendingChanged(pending, source = "acquisition") {
     const data = engineering;
     data.pendingSources[source] = pending;
+    data.pendingSources.graphRestore=graphRestorePending(data);
     data.pendingSources.equipmentOperation=findPendingEquipmentOperations({actorUserId:host.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.equipmentRevisionId}).length>0;
     const anyPending = Object.values(data.pendingSources).some(Boolean);
     // A restored equipment operation can mount while the simple setup view is
@@ -520,6 +527,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     const data = engineering;
     const screenOperations=host.context?.localForward?[]:findScreenBatches({actorUserId:host.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.screenRevisionId});
     const equipmentOperations=host.context?.localForward?[]:findPendingEquipmentOperations({actorUserId:host.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.equipmentRevisionId});
+    data.pendingSources.graphRestore=graphRestorePending(data);
     data.pendingSources.screenBatch=screenOperations.length>0;
     data.pendingSources.equipmentOperation=equipmentOperations.length>0;
     data.pendingEdits=Object.values(data.pendingSources).some(Boolean);
@@ -530,6 +538,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       else {data.equipmentRevisionId=revision;data.view='equipment';}
       data.browsingPublished=false;
     }
+    else if (data.pendingSources.graphRestore) data.view='screens';
     resumeAuxiliaryBuild(data);
     if (singlePageEngineering() && sharedEngineeringView(data.view)) data.view = singlePageView(data.view,host.context?.business);
     const select = dom.querySelector("#project-select");
@@ -835,9 +844,24 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       pending:!!data.pendingSources.placement,openReference:data.openReference,visible:host.context?.business!=='central'&&data.view==='placement'&&host.path==='/engineering',locked:flowLocked||data.creatingDraft||data.discoveringDrafts||Object.entries(data.pendingSources).some(([key,value])=>key!=='placement'&&value),
       onStartEditing:()=>{data.targetView='placement';void startSimpleEditing();},onReturn:()=>{if(!data.pendingEdits&&!simpleFlowLocked())runtime.returnToDevice(data.openReference);},
       onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'placement');},onSaved:()=>{if(current()){draftChanged('screen',data.screenRevisionId);renderEngineering();}}});
+    const graphContextCurrent=()=>current() && data===engineering && !disposed && host.context?.business==='central' &&
+      host.path==='/engineering' && data.view==='screens' && host.modules.has('configuration') && host.modules.has('screens') &&
+      canEditProject && !simpleFlowLocked(data) && !data.pendingEdits && !legacyPublicationBusy(data) &&
+      !data.creatingDraft && !data.discoveringDrafts && !data.loadingProjects && !graphRestorePending(data);
     ui?.updateScreens?.({...commonContext, business:host.context?.business, actorUserId:host.session?.user?.userId, revisionId: host.context?.business === 'central' && data.browsingPublished ? '' : data.screenRevisionId,
       refreshVersion: data.screenRefreshVersion, visible: data.view === "screens" && host.path === '/engineering',
       collectorRequest: data.screenCollectorRequest,
+      graphLocked:flowLocked || legacyPublicationBusy(data) || !!data.checkingPublicationImpact,
+      graphPublishBlocked:data.flow.publishDenied || data.flow.phase==='pending' || !!data.runtimeModelFile,
+      onGraphDraft:host.modules.has('configuration') && canEditProject ? version=>{
+        if (!graphContextCurrent() || version.status!=='draft') return;
+        void selectEngineeringDraft(version,'screens',true);
+      }:undefined,
+      onGraphPublish:host.modules.has('configuration') && canEditProject ? proof=>{
+        if (!graphContextCurrent() || data.flow.phase==='pending' || data.runtimeModelFile ||
+            proof.projectId!==projectId || proof.revisionId!==data.screenRevisionId || proof.revisionId!==data.channelRevisionId) return;
+        void publishSimpleConfiguration(proof.revisionId,{section:'screens',graph:proof});
+      }:undefined,
       hasSavedDraft: !!data.channelRevisionId || data.draftCandidates.length > 0 || !!data.draftNext,
       chooseDraft: !data.browsingPublished && !data.channelRevisionId && (!!data.draftCandidates.length || !!data.draftNext),
       entryLoading: data.loadingProjects || data.discoveringDrafts || data.creatingDraft,
@@ -1690,16 +1714,24 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
   }
 
-  async function selectEngineeringDraft(draft, returnView) {
+  async function selectEngineeringDraft(draft, returnView, graph=false) {
     const data = engineering;
     if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || simpleFlowLocked(data)) return;
     const client = simpleClient(); if (!client) return;
     data.creatingDraft = true; renderEngineering();
     try {
+      if (graph) {
+        if (!await loadProjects(false,false) || data!==engineering) throw Error('无法核对工程基线，请刷新图模版本。');
+      }
       const verified = await client.readDraft(draft.revisionId);
+      if (graph && (data!==engineering || verified.rowVersion!==draft.revisionRowVersion ||
+          verified.revisionNumber!==draft.revisionNumber || verified.basedOnRevisionId!==draft.basedOnRevisionId ||
+          data.view!=='screens' || data.pendingEdits || simpleFlowLocked(data)))
+        throw Error('草稿或当前编辑状态已变化，请重新打开图模版本。');
       const project = data.projects.find(item => item.projectId === data.selectedProjectId);
       if (verified.basedOnRevisionId !== (project?.activeRevisionId ?? null)) throw Error("此编辑版本的发布基线已变化，请重新选择。");
-      adoptEngineeringDraft(verified);
+      if (!adoptEngineeringDraft(verified)) return;
+      if (graph) {clearRuntimeModelFile();data.draftsLoaded=false;}
       data.browsingPublished = false;
       data.view = returnView||data.targetView||(['forward','auxiliary','central'].includes(host.context?.business)?'setup':'acquisition');
       beginMaintenanceEditing(data,singlePageView(data.view,host.context?.business));
@@ -1900,7 +1932,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
   }
 
-  async function prepareSimplePublication({includeMappingReview=true,restore,impact}={}) {
+  async function prepareSimplePublication({includeMappingReview=true,restore,impact,graph}={}) {
     const data = engineering;
     const flow = data.flow;
     if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || data.dispatchingPublication
@@ -1945,6 +1977,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
           renderEngineering();return;
         }
       }
+      if(graph && target.nodes.length>1) throw Error('图模联合发布涉及多个节点，请使用可同时发布这些节点的分区工件。');
       if(restore&&target.nodes.length>1)throw Error('还原配置涉及多个节点，当前发布格式无法同时应用这些节点。');
       flow.nodes = target.nodes;
       if (!target.channels.length) throw Error("尚未生成采集运行配置。请返回工程资料，补齐采集节点、装置连接和地址映射，再检查并生成。");
@@ -2037,7 +2070,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
   }
 
-  async function publishSimpleConfiguration(requestedRevision,{openMonitor=false,restore,section}={}) {
+  async function publishSimpleConfiguration(requestedRevision,{openMonitor=false,restore,section,graph}={}) {
     const data = engineering, flow = data.flow;
     const revisionId = requestedRevision || (flow.phase==='pending' ? flow.task?.revisionId : data.channelRevisionId);
     const originalPending = ()=>flow.phase==='pending' && flow.task?.revisionId===revisionId;
@@ -2053,7 +2086,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       try{
         impact=await readPublicationImpact(projectId,revisionId);
         if(!current())return;
-        if(needsPublicationImpactReview(impact,section)){
+        if(graph) verifyGraphPublication(graph,impact);
+        if(graph || needsPublicationImpactReview(impact,section)){
           if(!await confirmPublicationImpact(impact,section,dom.ownerDocument||document)||!current())return;
           const latest=await readPublicationImpact(projectId,revisionId);
           if(!current())return;
@@ -2066,6 +2100,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         data.checkingPublicationImpact=false;
       }
     }
+    if(graph && (!impact || graphRestorePending(data) || data.runtimeModelFile || flow.phase==='pending')) return;
     if(impact&&flow.phase==='review'&&(flow.review?.revisionRowVersion!==impact.revisionRowVersion||
         flow.review?.task.expectedActualRevision!==(impact.activeRevisionId||null))){
       showEngineeringError('原发布检查对应的草稿已变化，请返回编辑后重新检查。');
@@ -2083,7 +2118,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         // The explicit one-click path immediately dispatches the server-validated
         // artifact. Full mapping browsing remains available on its own page and
         // in manual review; it must not scan every point before this dispatch.
-        prepare:()=>flow.phase==='review' ? Promise.resolve() : prepareSimplePublication({includeMappingReview:false,restore,impact}),
+        prepare:()=>flow.phase==='review' ? Promise.resolve() : prepareSimplePublication({includeMappingReview:false,restore,impact,graph}),
         ready:()=>flow.phase==='review' && flow.review?.task.revisionId===revisionId && !flow.dispatchAttempted,
         dispatch:()=>{
           if(impact&&(flow.review?.revisionRowVersion!==impact.revisionRowVersion||

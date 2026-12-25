@@ -1,3 +1,4 @@
+import {primaryWiringErrors} from './primary-wiring.mjs';
 import {projectTemplateErrors} from './project-templates.mjs';
 import {runtimeStatisticsErrors} from './runtime-statistics-model.mjs';
 import {templateDeviceErrors} from './card-template-model.mjs';
@@ -35,7 +36,7 @@ export function validAttributeValue(definition,value) {
 function validateDirectoryUnchecked(directory) {
   const errors=[];
   if(new TextEncoder().encode(JSON.stringify(directory)).length>2*1024*1024)return ['设备目录超过 2 MiB。'];
-  if(!keys(directory,['schemaVersion','projectId','stations','areas','equipment'],['auxiliaryPresentation','projectTemplates']) || directory.schemaVersion!==1 || !validId(directory.projectId) || ['stations','areas','equipment'].some(key=>!Array.isArray(directory[key])))return ['设备目录格式或版本无效。'];
+  if(!keys(directory,['schemaVersion','projectId','stations','areas','equipment'],['auxiliaryPresentation','projectTemplates','primaryWiring']) || directory.schemaVersion!==1 || !validId(directory.projectId) || ['stations','areas','equipment'].some(key=>!Array.isArray(directory[key])))return ['设备目录格式或版本无效。'];
   if(Object.hasOwn(directory,'auxiliaryPresentation')){
     const p=directory.auxiliaryPresentation,allowed=['fire','security','monitoring','environment','lighting','water','power','general'];
     if(!keys(p,['schemaVersion','enabledModules'])||p.schemaVersion!==1||!Array.isArray(p.enabledModules)||p.enabledModules.length>8||new Set(p.enabledModules).size!==p.enabledModules.length||p.enabledModules.some(id=>!allowed.includes(id)))return ['辅控模块配置无效、重复或包含未知模块。'];
@@ -75,7 +76,7 @@ function validateDirectoryUnchecked(directory) {
   const bindingIds=equipment.flatMap(item=>item.pointBindings?.map(binding=>binding?.bindingId) || []);if(new Set(bindingIds).size!==bindingIds.length)errors.push('工程内设备绑定 ID 重复。');
   const normalized=value=>value.normalize('NFC').trim().toLowerCase();
   for(const [items,scope] of [[stations,()=> 'project'],[areas,item=>`${item.stationId}:${item.parentAreaId}`],[equipment,item=>item.stationId]]){const used=new Set();for(const item of items){if(!item.code?.trim())continue;const key=`${scope(item)}:${normalized(item.code)}`;if(used.has(key))errors.push('同一位置的编码重复。');used.add(key);}}
-  return [...new Set([...errors,...validateMonitoringDirectory(directory),...projectTemplateErrors(directory)])];
+  return [...new Set([...errors,...primaryWiringErrors(directory),...validateMonitoringDirectory(directory),...projectTemplateErrors(directory)])];
 }
 export function validateDirectory(directory){try{return validateDirectoryUnchecked(directory);}catch{return ['设备目录或属性结构无效。'];}}
 export function createDirectory(projectId){return {schemaVersion:1,projectId,stations:[],areas:[],equipment:[]};}

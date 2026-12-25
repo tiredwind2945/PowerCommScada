@@ -76,10 +76,10 @@ test('all bindings share deduplication and capacity, including status-only eleme
   assert.equal(rows.length, 1); assert.equal(rows[0].element.id, e.id); assert.equal(rows[0].state.status, 'current');
   const contactRows = sceneBindingDisplayRows(scene({...e, kind: 'scWithdrawableBreaker'}), {[readingKey(binding('alarm'))]: live()});
   assert.equal(contactRows[0].state.text, 'true', 'a trip/alarm flag is not a contact position');
-  const many = {...createScene('p', 's', '容量'), elements: Array.from({length: 32}, (_, index) => ({
+  const many = {...createScene('p', 's', '容量'), elements: Array.from({length: 256}, (_, index) => ({
     ...createElement('scCamera'), statusBindings: {alarm: binding(`point-${index}`)}}))};
   assert.deepEqual(validateScene(many), []);
-  many.elements[0].binding = binding('overflow'); assert.ok(validateScene(many).some(error => error.includes('32')));
+  many.elements[0].binding = binding('overflow'); assert.ok(validateScene(many).some(error => error.includes('256')));
 });
 
 test('invalid roles, properties, meanings, scripts and real bindings in templates are rejected', () => {
@@ -99,15 +99,21 @@ test('invalid roles, properties, meanings, scripts and real bindings in template
 test('status-only points enter the real subscription orchestration and denied authorization clears them', () => {
   const e = {...createElement('scCamera'), statusBindings: {alarm: binding('alarm')}};
   let socket, denied, last;
-  const stop = subscribeScene(scene(e), 'revision', result => {last = result;}, error => {denied = error;}, {
+  const stop = subscribeScene({scene: scene(e), revisionId: 'revision', rowVersion: '1'}, result => {last = result;}, error => {denied = error;}, {
     baseUrl: 'http://localhost/', WebSocket: class extends EventTarget {
       constructor(url) {super();this.url=new URL(url);socket=this;}
       close() {}
     },
   });
-  assert.deepEqual(JSON.parse(socket.url.searchParams.get('points')),[{nodeId:'node',pointId:'alarm'}]);
+  assert.equal(socket.url.pathname, '/api/v1/screens/subscribe');
+  assert.equal(socket.url.searchParams.has('points'), false);
+  socket.dispatchEvent(new MessageEvent('message', {data: JSON.stringify({
+    schemaVersion: 1, messageType: 'ScreenSnapshot', sequence: '1', deviceKey: '',
+    projectId: scene(e).projectId, screenId: scene(e).screenId, revisionId: 'revision', rowVersion: '1',
+    points: [{nodeId: 'node', pointId: 'alarm', availability: 'unavailable', state: null}],
+  })}));
+  assert.equal(last[readingKey(binding('alarm'))].confirmed, false);
   socket.dispatchEvent(Object.assign(new Event('close'),{code:1008}));
   assert.equal(denied.status, 403);
-  assert.equal(last[readingKey(binding('alarm'))].state, null);
-  assert.equal(last[readingKey(binding('alarm'))].confirmed, false); stop();
+  assert.deepEqual(last, {}); stop();
 });

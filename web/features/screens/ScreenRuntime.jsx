@@ -1,3 +1,7 @@
+import {LivePowerTrace} from './LivePowerTrace.jsx';
+import {EnergyDetail, EnergySummary} from './TopologyView.jsx';
+import {usePublishedPanels} from './useScenePanels.jsx';
+import {panelTitles} from './scene-composition.mjs';
 import {CollectorRuntime} from './CollectorRuntime.jsx';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createScadaRequester} from '../../shared/http/scada-http.mjs';
@@ -20,6 +24,8 @@ const validId = id => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
 const kindLabels = Object.fromEntries(kinds.map(({kind, label}) => [kind, label]));
 export function ScreenRuntime({context}) {
   const [projectId,setProjectId]=useState(''), [projects,setProjects]=useState([]), [directoryNote,setDirectoryNote]=useState('');
+  const [paint,setPaint]=useState(null);
+  const [synchronized,setSynchronized]=useState(null);
   const [collectorDevice,setCollectorDevice]=useState('');
   const [selected,setSelected]=useState(''), [page,setPage]=useState(null), [document,setDocument]=useState(null), [readings,setReadings]=useState({});
   const [message,setMessage]=useState('正在核验工程状态并读取已发布画面。'), [busy,setBusy]=useState(false), [failure,setFailure]=useState(false);
@@ -87,12 +93,15 @@ export function ScreenRuntime({context}) {
       if(result.screens.length===1||(context.autoSelectFirst&&result.screens.length>0)){const detail=await client.get(result.screens[0].screenId,true,abort.current.signal);if(n===request.current)applyDocument(detail,result.screens[0].screenId);}
     }catch(reason){if(n===request.current)error(reason);}finally{if(n===request.current)setBusy(false);}
   }
-  async function load(id,quiet=false,deviceKey=''){
+  async function load(id,quiet=false,deviceKey='',peerId=''){
     if(!quiet)setCollectorDevice(deviceKey);
     if(!id||!context.visible||!foreground)return;
     abort.current?.abort();abort.current=new AbortController();const n=++request.current;
     if(!quiet){setBusy(true);setDocument(null);setReadings({});setLastUpdated(null);}
-    try{const result=await client.get(id,true,abort.current.signal);if(n===request.current)applyDocument(result,id,quiet);}
+    try{const result=await client.get(id,true,abort.current.signal);if(n===request.current){
+      applyDocument(result,id,quiet);
+      if (peerId && result.scene.elements.some(e=>e.id===peerId && e.electrical?.role==='port')) setActiveElement(peerId);
+    }}
     catch(reason){if(n===request.current)error(reason);}finally{if(n===request.current)setBusy(false);}
   }
   // Visibility restoration reauthorizes the published scene before subscribing;
@@ -106,13 +115,16 @@ export function ScreenRuntime({context}) {
   useEffect(()=>{
     if(!document||document.scene.collector||!context.visible||!foreground)return;
     setReadings({});setLastUpdated(null);previousReadings.current={};
-    return subscribeScene(document.scene,document.revisionId,next=>{
+    return subscribeScene(document,(next,ready)=>{
+      setSynchronized(ready ? document : null);
       const advanced=Object.entries(next).some(([key,item])=>{
         const previous=previousReadings.current[key]?.state;
         return item.confirmed&&(item.state?.point!==previous?.point||item.state?.availability!==previous?.availability);
       });
       const displayed=advanceMeasurementReadings(previousReadings.current,next);
-      previousReadings.current=displayed;setReadings(displayed);if(advanced)setLastUpdated(new Date());
+      previousReadings.current=displayed;setReadings(displayed);
+      if(advanced)setLastUpdated(new Date());
+      else if(!Object.keys(next).length)setLastUpdated(null);
     },error);
   },[document,context.visible,foreground]);
   const scene=document?.scene;
@@ -122,6 +134,9 @@ export function ScreenRuntime({context}) {
     const observer=new ResizeObserver(resize);observer.observe(canvas);return()=>observer.disconnect();
   },[scene,fitted,sidebar,focus]);
   const bindings=scene?collectBindings(scene):[];
+  const panelsEnabled = scene && !scene.collector && foreground && context.visible &&
+    (!bindings.length || synchronized === document) && (paint === true || scene.elements.some(e => e.panel || e.electrical));
+  const panels = usePublishedPanels(panelsEnabled ? document : null,client,context.onSessionExpired,readings,paint);
   const rows=scene?sceneBindingDisplayRows(scene,readings):[];
   const current=rows.filter(row=>row.reading?.confirmed&&row.reading.state?.availability==='current').length;
   const abnormal=rows.filter(row=>row.reading?.confirmed&&row.reading?.state?.point&&row.state.status!=='current').length;
@@ -131,9 +146,13 @@ export function ScreenRuntime({context}) {
   const activeReading=active?.binding?readings[bindingKey(active.binding)]:null;
   const activeState=active?displayState(active,activeReading?.state,activeReading?.confirmed??false):null;
   const shown=rows.filter(row=>`${row.element.text} ${row.binding.pointId} ${row.binding.nodeId}`.toLowerCase().includes(query.toLowerCase()));
-  const connectionText=!foreground||!context.visible?'已暂停 · 返回后重新同步':bindings.length===0?'静态场景':current===bindings.length?(abnormal?'已同步 · 请核查质量':'实时同步'):'正在同步';
+  const connectionText=!foreground||!context.visible?'已暂停 · 返回后重新同步':bindings.length===0?(panels.topology?'拓扑监视':panelsEnabled?'运行面板':'静态场景'):current===bindings.length?(abnormal?'已同步 · 请核查质量':'实时同步'):synchronized === document?'已同步 · 部分点位不可用':'正在同步';
   function selectElement(event,element){
     event?.stopPropagation();
+    if(element.electrical?.role === 'port'){
+      setActiveElement(element.id);setSidebar(true);return;
+    }
+    if(element.panel?.type === 'embed' && event?.type === 'pointerdown')return;
     if(element.linkScreenId&&!element.binding&&!Object.keys(element.statusBindings||{}).length){
       if(!busy&&element.linkScreenId!==selected)void load(element.linkScreenId);
       return;
@@ -145,7 +164,14 @@ export function ScreenRuntime({context}) {
   if(scene?.collector)return <CollectorRuntime document={document} page={page} visible={context.visible&&foreground} initialDeviceKey={collectorDevice} onLoad={(id,key)=>void load(id,false,key)} onReload={()=>void load(selected)} central={context.business==='central'} onConfigure={context.onOpenScreenConfiguration}/>;
   if(context.business==='central')return <section className={`central-diagram-page${focus?' central-diagram-expanded':''}`} aria-label="已发布接线图">
     {page?.screens.length>0&&<header className="central-diagram-head"><div><strong>{scene?.name||'选择接线图'}</strong><span>已发布画面</span></div><div className="central-diagram-actions"><label>画面 <select aria-label="已发布画面" value={selected} disabled={busy} onChange={event=>void load(event.target.value)}><option value="">选择画面</option>{page.screens.map(item=><option key={item.screenId} value={item.screenId}>{item.name}</option>)}</select></label>{scene&&<button type="button" aria-pressed={focus} onClick={()=>setFocus(value=>!value)}><ArrowsOut size={16}/>{focus?'恢复大小':'放大画面'}</button>}{context.onOpenScreenConfiguration&&<button type="button" onClick={context.onOpenScreenConfiguration}><PencilSimple size={16}/>接线图配置</button>}</div></header>}
-    {failure?<div className="central-diagram-empty"><h2>画面暂不可用</h2><p role="alert">{message}</p><button type="button" disabled={busy} onClick={()=>void list()}>重新读取</button></div>:busy||!page?<div className="central-diagram-empty" role="status">正在读取已发布画面…</div>:!page.screens.length?<div className="central-diagram-empty"><h2>暂无可查看的画面</h2><p>先配置接线图并随工程发布，发布后即可在这里查看。</p>{context.onOpenScreenConfiguration&&<button type="button" onClick={context.onOpenScreenConfiguration}>前往接线图配置</button>}</div>:scene?<div className="central-diagram-card"><div className="central-diagram-stage"><div className="central-diagram-canvas" ref={viewport} style={{background:scene.background}}><SceneSvg scene={scene} readings={readings} zoom={zoom} selection={activeElement?[activeElement]:[]} hideNavigation onElementPointer={selectElement} onElementActivate={selectElement} onCanvasPointer={()=>setActiveElement('')}/></div><SceneNavigation scene={scene} disabled={busy} onNavigate={id=>void load(id)}/><div className="central-diagram-tools"><span>{connectionText}</span><button type="button" onClick={()=>adjustZoom(1/1.2)} aria-label="缩小画布">−</button><span>{Math.round(zoom*100)}%</span><button type="button" onClick={()=>adjustZoom(1.2)} aria-label="放大画布">＋</button><button type="button" onClick={fit}>适应画面</button><button type="button" onClick={()=>void load(selected)}>重新同步</button></div></div><aside className="central-diagram-details" aria-live="polite"><h2>装置详情</h2>{active?<><h3>{active.text||kindLabels[active.kind]||active.id}</h3>{active.binding?<><div className="central-diagram-value">{activeState.text||'—'}</div><p>{statusLabel(activeState.status)} · {qualityLabel(activeState.quality)}</p><p>接收时间：{formatPointTime(activeState.receivedTime)}</p>{context.onOpenHistory&&<button type="button" onClick={()=>context.onOpenHistory({projectId,nodeId:active.binding.nodeId,pointId:active.binding.pointId})}>查看历史数据</button>}</>:<p>该图元尚未关联点位。</p>}{Object.entries(activeStatuses).map(([role,state])=><p key={role}>{state.label}：{state.text} · {qualityLabel(state.quality)}</p>)}{active.linkScreenId&&<button type="button" disabled={busy} onClick={()=>void load(active.linkScreenId)}>打开关联画面</button>}</>:<p>选择画面中的装置或点位，查看实时状态和数据质量。</p>}</aside></div>:<div className="central-diagram-empty"><h2>请选择画面</h2><p>从上方列表选择已发布画面。</p></div>}
+    {failure?<div className="central-diagram-empty"><h2>画面暂不可用</h2><p role="alert">{message}</p><button type="button" disabled={busy} onClick={()=>void list()}>重新读取</button></div>:busy||!page?<div className="central-diagram-empty" role="status">正在读取已发布画面…</div>:!page.screens.length?<div className="central-diagram-empty"><h2>暂无可查看的画面</h2><p>先配置接线图并随工程发布，发布后即可在这里查看。</p>{context.onOpenScreenConfiguration&&<button type="button" onClick={context.onOpenScreenConfiguration}>前往接线图配置</button>}</div>:scene?<div className="central-diagram-card"><div className="central-diagram-stage"><div className="central-diagram-canvas" ref={viewport} style={{background:scene.background}}><SceneSvg scene={scene} readings={readings} panels={panels} zoom={zoom} selection={activeElement?[activeElement]:[]} hideNavigation onElementPointer={selectElement} onElementActivate={selectElement} onCanvasPointer={()=>setActiveElement('')}/></div><SceneNavigation scene={scene} disabled={busy} onNavigate={id=>void load(id)}/><div className="central-diagram-tools"><span>{connectionText}</span>
+        <button type="button" aria-pressed={!!panels.topology} onClick={() => setPaint(!panels.topology)}>带电着色</button><button type="button" onClick={()=>adjustZoom(1/1.2)} aria-label="缩小画布">−</button><span>{Math.round(zoom*100)}%</span><button type="button" onClick={()=>adjustZoom(1.2)} aria-label="放大画布">＋</button><button type="button" onClick={fit}>适应画面</button><button type="button" onClick={()=>void load(selected)}>重新同步</button></div></div><aside className="central-diagram-details" aria-live="polite"><EnergySummary report={panels.topology} screenId={scene.screenId} select={setActiveElement}/>
+      <h2>装置详情</h2><EnergyDetail report={panels.topology} scene={scene} element={active}/>
+      {active && document.revisionId && panels.topology?.screens.get(scene.screenId)?.has(active.id) &&
+        <LivePowerTrace key={JSON.stringify([scene.projectId,document.revisionId,scene.screenId,document.rowVersion])}
+          documents={panels.powerDocuments} topology={panels.topology} elementId={active.id} viewport={viewport}/>}
+      {active?<><h3>{active.text||panelTitles[active.panel?.type]||kindLabels[active.kind]||active.id}</h3>{active.binding?<><div className="central-diagram-value">{activeState.text||'—'}</div><p>{statusLabel(activeState.status)} · {qualityLabel(activeState.quality)}</p><p>接收时间：{formatPointTime(activeState.receivedTime)}</p>{context.onOpenHistory&&<button type="button" onClick={()=>context.onOpenHistory({projectId,nodeId:active.binding.nodeId,pointId:active.binding.pointId})}>查看历史数据</button>}</>:<p>{active.panel?.type === 'alarms' ? '显示当前授权范围内的活动告警。' :
+        active.electrical?.role === 'port' ? (panels.children?.get(active.linkScreenId)?.ready ? '跨图接线已同步。' : '对端未同步，跨图状态待核实。') : '该图元尚未关联点位。'}</p>}{Object.entries(activeStatuses).map(([role,state])=><p key={role}>{state.label}：{state.text} · {qualityLabel(state.quality)}</p>)}{active.linkScreenId&&<button type="button" disabled={busy || active.electrical?.role === 'port' && !panels.children?.get(active.linkScreenId)?.ready} onClick={()=>void load(active.linkScreenId,false,'',active.electrical?.peerId)}>打开关联画面</button>}</>:<p>选择画面中的装置或点位，查看实时状态和数据质量。</p>}</aside></div>:<div className="central-diagram-empty"><h2>请选择画面</h2><p>从上方列表选择已发布画面。</p></div>}
   </section>;
   return <section className={`sc-app sc-runtime${focus?' sc-runtime-focus':''}`} aria-label="已发布监控画面">
     <header className="sc-runtime-heading"><div><span className="sc-runtime-breadcrumb">运行监控 / 图形画面</span><h2>监控画面</h2></div><span className="sc-runtime-badge"><Icon name="monitor" size={15}/>运行只读</span></header>
@@ -166,7 +192,7 @@ export function ScreenRuntime({context}) {
       <div className="sc-runtime-body" data-sidebar={sidebar?'open':'closed'}>
         <div className="sc-runtime-stage" data-navigation={scene.navigation?.placement}>
           <div className="sc-runtime-stage-header"><div><strong>{scene.name}</strong></div><div><span className="sc-runtime-connection" data-current={valid===bindings.length&&bindings.length>0}>{connectionText}</span><button type="button" title={sidebar?'收起点值明细':'显示点值明细'} aria-label={sidebar?'收起点值明细':'显示点值明细'} aria-pressed={sidebar} onClick={()=>setSidebar(value=>!value)}><Icon name="layers" size={17}/></button></div></div>
-          <div ref={viewport} className="sc-canvas sc-runtime-canvas" style={{background:scene.background}}><SceneSvg scene={scene} readings={readings} zoom={zoom} selection={activeElement?[activeElement]:[]} hideNavigation onElementPointer={selectElement} onElementActivate={selectElement} onCanvasPointer={()=>setActiveElement('')}/></div>
+          <div ref={viewport} className="sc-canvas sc-runtime-canvas" style={{background:scene.background}}><SceneSvg scene={scene} readings={readings} panels={panels} zoom={zoom} selection={activeElement?[activeElement]:[]} hideNavigation onElementPointer={selectElement} onElementActivate={selectElement} onCanvasPointer={()=>setActiveElement('')}/></div>
           <SceneNavigation scene={scene} disabled={busy} onNavigate={id=>void load(id)}/>
           <div className="sc-runtime-zoom" aria-label="监控画布缩放"><button type="button" aria-label="缩小监控画面" onClick={()=>adjustZoom(1/1.2)}><Icon name="zoomOut" size={17}/></button><span>{Math.round(zoom*100)}%</span><button type="button" aria-label="放大监控画面" onClick={()=>adjustZoom(1.2)}><Icon name="zoomIn" size={17}/></button><button type="button" aria-pressed={fitted} aria-label="适应监控画布" onClick={fit}><Icon name="fit" size={17}/>适应画布</button></div>
         </div>
@@ -175,7 +201,7 @@ export function ScreenRuntime({context}) {
           <label className="sc-runtime-point-search"><Icon name="search" size={16}/><input aria-label="搜索画面点位" placeholder="搜索名称、逻辑点或节点" value={query} onChange={event=>setQuery(event.target.value)}/></label>
           <div className="sc-runtime-point-list">{shown.map(({binding,element,state})=><button type="button" className="sc-runtime-point" key={bindingKey(binding)} aria-pressed={activeElement===element.id} onClick={()=>setActiveElement(element.id)}><div><strong>{element.text||binding.pointId}</strong><span className="sc-quality-chip" data-status={state.status}>{statusLabel(state.status)}</span></div><div><small>{binding.pointId}</small><span className="sc-runtime-point-value" data-status={state.status}>{state.text||'—'}</span></div></button>)}{!shown.length&&<p className="sc-runtime-list-empty">{bindings.length?'没有匹配的点位。':'此画面尚未绑定点位。'}</p>}</div>
           <div className="sc-runtime-detail">{active?<>
-            <span className="sc-runtime-detail-eyebrow">{kindLabels[active.kind]||'图元'}详情</span><h4>{active.text||kindLabels[active.kind]||active.id}</h4>
+            <span className="sc-runtime-detail-eyebrow">{kindLabels[active.kind]||'图元'}详情</span><h4>{active.text||panelTitles[active.panel?.type]||kindLabels[active.kind]||active.id}</h4>
             {active.binding?<><span className="sc-quality-chip" data-status={activeState.status}>{statusLabel(activeState.status)}</span><div className="sc-runtime-detail-value" data-status={activeState.status}>{activeState.text||'—'}</div>
               {activeState.status!=='current'&&<p className="sc-runtime-value-note">{activeReading?.state?.point?'该数值仅供核查，当前不可视为有效实时值。':'尚未取得经实时订阅确认的值。'}</p>}
               <dl><dt>逻辑点 ID</dt><dd>{active.binding.pointId}</dd><dt>来源节点</dt><dd>{active.binding.nodeId}</dd><dt>数值类型</dt><dd>{pointKindLabel(activeReading?.state?.point?.value?.kind)}</dd><dt>质量</dt><dd>{qualityLabel(activeState.quality)}</dd>
@@ -187,7 +213,7 @@ export function ScreenRuntime({context}) {
               <dt>逻辑点</dt><dd>{active.statusBindings[role].pointId}</dd><dt>来源节点</dt><dd>{active.statusBindings[role].nodeId}</dd>
               <dt>质量</dt><dd>{qualityLabel(state.quality)}</dd><dt>源时间</dt><dd>{formatPointTime(state.sourceTime)}</dd><dt>接收时间</dt><dd>{formatPointTime(state.receivedTime)}</dd>
             </dl></details>)}
-            {active.linkScreenId&&<button type="button" disabled={busy} onClick={()=>void load(active.linkScreenId)}><Icon name="link" size={16}/>打开关联画面</button>}
+            {active.linkScreenId&&<button type="button" disabled={busy} onClick={()=>void load(active.linkScreenId,false,'',active.electrical?.peerId)}><Icon name="link" size={16}/>打开关联画面</button>}
           </>:<div className="sc-runtime-detail-placeholder"><Icon name="monitor" size={28}/><strong>选择图元查看详情</strong><p>点击画面图元或点值列表，查看状态、质量及来源时间。</p></div>}</div>
         </aside>}
       </div>

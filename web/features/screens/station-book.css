@@ -1,0 +1,22 @@
+.sc-book .sc-primary-column {overflow-wrap:anywhere}
+.sc-book .sc-scheme-sections span {line-height:1.65;color:#536c88}
+.sc-book .sc-book-recipes article {padding:16px 18px;border-bottom:1px solid #e0e9f3}
+.sc-book .sc-book-recipes article:hover {background:#f5f9ff}
+.sc-book .sc-book-recipes article label {white-space:normal}
+.sc-book .sc-book-recipes article span {margin-left:auto;color:#235e9b}
+.sc-book .sc-book-recipes p {padding:6px 0 0 22px;color:#506984}
+.sc-book .sc-primary-scroll table.sc-book-devices th {width:20%}
+.sc-book .sc-primary-scroll table.sc-book-devices th:nth-child(3) {width:32%}
+.sc-book .sc-primary-scroll table.sc-book-devices th:last-child {width:28%}
+.sc-book .sc-book-devices small {color:#516987;font-size:12px;display:block}
+.sc-book .sc-book-devices td[data-pending=true] {color:#97500f}
+.sc-book .sc-primary-actions.sc-book-tabs {flex-wrap:wrap}
+.sc-book .sc-book-link {padding:10px 14px;border-bottom:1px solid #e0e9f3}
+.sc-book .sc-book-link .sc-primary-actions {margin-top:8px}
+.sc-book .sc-primary-canvas strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-book .sc-primary-canvas select {flex:none}
+.sc-book .sc-primary-canvas .sc-primary-actions {flex-wrap:nowrap}
+.sc-book .sc-scheme-nav button:disabled[aria-pressed=true] {opacity:1}
+.sc-book .sc-primary-content>section.sc-primary-column {flex:1}
+.sc-book .sc-primary-scroll input[type=file] {min-width:0}
+.sc-book .sc-primary-content [role=alert] {max-height:76px;overflow:auto}

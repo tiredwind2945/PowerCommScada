@@ -1,5 +1,12 @@
+import {standardMeasurementRole} from './standard-markers.mjs';
+import {TopologyMark} from './TopologyView.jsx';
+import {parallelBusCrossings} from './scheme-crossings.mjs';
+import {evaluateDisplayRules} from './display-rules.mjs';
+import {ScenePanel, RuleDecoration} from './SceneOverlays.jsx';
+import {panelTitles} from './scene-composition.mjs';
 import {collectorDetailIds} from './collector.mjs';
-import React, { useId, memo } from 'react';
+import {wireBends} from './wiring.mjs';
+import React, { useId, useMemo, memo } from 'react';
 import {CadBackgroundSvg} from './CadBackgroundSvg.jsx';
 import {StationGraphic} from './StationGraphic.jsx';
 import {stationSymbolMap} from './station/catalog.mjs';
@@ -8,7 +15,9 @@ import {EquipmentBadges, equipmentBadgeLayout} from './EquipmentBadges.jsx';
 import { displayState, kinds } from './model.mjs';
 import { elementBounds, resizeHandles, selectedElementIds, selectionBounds } from './geometry.mjs';
 import { formatPointTime, qualityLabel, statusLabel } from './presentation.mjs';
+import {twoTerminalSwitches} from './state-config.mjs';
 import { drawiconCatalog } from './assets/drawicon-catalog.mjs';
+import { drawiconTerminalPositions } from './drawicon-geometry.mjs';
 import { DrawiconGraphic } from './DrawiconGraphic.jsx';
 import { MeasurementGraphic } from './MeasurementGraphic.jsx';
 import {IsometricGraphic} from './IsometricGraphic.jsx';
@@ -26,8 +35,30 @@ const handleLocation = (box, handle) => ({
 });
 const handleCursor = {nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
   n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize'};
+const elementTransform = e => `translate(${e.x} ${e.y}) rotate(${e.rotation} ${e.width / 2} ${e.height / 2})`;
+const wirePoints = e => e.points.map(p => `${p.x},${p.y}`).join(' ');
 
-export function ElementGraphic({element: e, reading, resource, compact = false, dense = false, showTerminals = false, readings = {}, paintId}) {
+function ElectricalTerminals({element: e, points}) {
+  const w = e.width, h = e.height;
+  if (e.kind === 'busbar') return <g data-busbar-guide="true" pointerEvents="none" aria-hidden="true">
+    <path d={`M 0 ${h / 2} H ${w}`} stroke="#1768e8" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+    <path d={`M 0 ${h / 2} H ${w}`} stroke="#ffffff" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+    {[0, w].map(x => <circle key={x} cx={x} cy={h / 2} r="3" stroke="#1768e8" fill="#ffffff"
+      strokeWidth="1.3" vectorEffect="non-scaling-stroke" />)}
+  </g>;
+  if (!points.length) return null;
+  return <g pointerEvents="none" aria-hidden="true">
+    {points.map(({x, y, number}) => <g key={number} data-terminal-number={number}>
+      <circle cx={x} cy={y} r={Math.min(3, w * .1, h * .1)} stroke="#1768e8" strokeWidth="1.3"
+        fill="#ffffff" vectorEffect="non-scaling-stroke" />
+      <text x={x < w * .75 ? x + 5 : x - 5} y={Math.max(8, Math.min(h - 4, y - 5))}
+        textAnchor={x < w * .75 ? 'start' : 'end'} fontSize={Math.min(9, w * .22, h * .22)}
+        fontWeight="600" stroke="#ffffff" strokeWidth="2" paintOrder="stroke" fill="#1768e8">{number}</text>
+    </g>)}
+  </g>;
+}
+
+export function ElementGraphic({element: e, crossing, reading, energyMode, trialContact, resource, compact = false, dense = false, connected = false, showTerminals = false, readings = {}, paintId}) {
   const state = e.binding ? displayState(e, reading?.state, reading?.confirmed ?? false) : null;
   const color = state?.color || e.stroke;
   const w = e.width, h = e.height;
@@ -35,6 +66,10 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   const stationSymbol = stationSymbolMap.get(e.kind);
   const showBadges = !compact && (stationSymbol || Object.keys(e.statusBindings || {}).length > 0);
   const badgeLayout = showBadges ? equipmentBadgeLayout(e, reading, readings, statuses) : null;
+  // The outer SVG group already applies the element's rotation and translation.
+  const terminals = !compact && !stationSymbol && showTerminals
+    ? drawiconTerminalPositions({...e, x: 0, y: 0, rotation: 0}) : [];
+  const keepGeometry = connected || (showTerminals && (terminals.length > 0 || e.kind === 'busbar'));
   const gradient = surfaceGradient(e), gradientId = paintId || `sc-surface-${e.id}`;
   const shape = {stroke: color, strokeWidth: e.strokeWidth, strokeLinecap: 'round', strokeLinejoin: 'round',
     fill: e.binding && e.fill !== 'none' ? color : gradient ? `url(#${gradientId})` : e.fill,
@@ -49,7 +84,8 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
     ? discreteMeaning(e.binding, compact ? undefined : reading) : null;
   const mappedContact = ['open', 'closed'].includes(configuredContact) ? configuredContact
     : configuredContact === 'earthed' && ['earthingSwitch', 'drawiconEarthSwitch', 'isoEarthingSwitch'].includes(e.kind) ? 'closed' : 'unknown';
-  const contactState = ['breaker','disconnector'].includes(e.kind) && e.bindingSlot && e.binding?.property === 'state' && e.binding.states?.length === 0
+  const contactState = switchKind && trialContact ? ({on:'closed',off:'open',unknown:'unknown'})[trialContact] :
+    twoTerminalSwitches.includes(e.kind) && e.bindingSlot && e.binding?.property === 'state' && e.binding.states?.length === 0
     ? 'unknown' : compact && isometricSymbolMap.has(e.kind) ? 'static' : stationSymbol?.contact ? stationContactState(e, compact ? undefined : reading)
     : configuredContact ? mappedContact : !e.binding ? (e.bindingSlot ? 'unknown' : 'static') : e.binding.property !== 'state' || state?.status !== 'current' || !contactSourceSupported ? 'unknown'
     : ['true', 'on', '1', 'closed'].includes(contactKey) ? 'closed'
@@ -58,9 +94,23 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   const closed = contactState === 'closed';
   const uncertainContact = switchKind && ['unknown', 'intermediate', 'invalid'].includes(contactState);
   const captionColor = uncertainContact ? '#64748b' : color;
-  const captionText = uncertainContact ? contactState === 'intermediate' || state?.status === 'intermediate' ? '中间位'
+  // Leave both leads free for a device inserted directly above or below a switch.
+  const sideCaption = connected && (e.bindingSlot && twoTerminalSwitches.includes(e.kind) ||
+    energyMode && switchKind && e.kind !== 'drawiconBusTieSwitch');
+  const busCaption = e.kind === 'busbar' && energyMode;
+  // Generated bus names sit over the left end. Keep the trial value at the other end.
+  const trialBus = busCaption && trialContact && e.primaryRef;
+  const captionX = trialBus ? w - 4 : busCaption ? 4 : sideCaption ? (e.x >= 70 ? -6 : w + 6) : w / 2;
+  const captionAnchor = trialBus ? 'end' : busCaption ? 'start' : sideCaption ? (e.x >= 70 ? 'end' : 'start') : 'middle';
+  const captionY = busCaption ? (trialBus ? -12 : -24) : sideCaption ? h / 2 - 2 : h + 18;
+  const captionText = trialContact ? (e.electrical?.role === 'source' || e.kind==='generator' ?
+    {on:'模拟供电',off:'模拟无供电',unknown:'电源未知'} : {on:'模拟合位',off:'模拟分位',unknown:'位置未知'})[trialContact] :
+    uncertainContact ? contactState === 'intermediate' || state?.status === 'intermediate' ? '中间位'
     : contactState === 'invalid' || state?.status === 'indeterminate' ? '矛盾／异常位' : '位置未知' : state?.text;
-  const displayText = state?.text ?? (e.text || (compact ? e.kind === 'value' ? '123.4' : 'Aa' : ''));
+  const standardRole = standardMeasurementRole(e);
+  const position = standardRole === 'position';
+  const horizontal = position && Math.abs(e.rotation)%180 === 90;
+  const displayText = (e.modelRef?.role === 'slotValue' || standardRole && !position) && e.binding?.unit && !reading ? '— '+e.binding.unit : state?.text ?? (e.text || (compact ? e.kind === 'value' ? '123.4' : 'Aa' : ''));
   let graphic;
   const symbol = drawiconSymbols.get(e.kind);
   if (stationSymbol) {
@@ -93,7 +143,8 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
       break;
     }
     case 'wire':
-      graphic = <polyline points={e.points.map(p => `${p.x},${p.y}`).join(' ')} {...shape} fill="none" />;
+      graphic = crossing ? <path data-bus-crossing={crossing.busId} d={crossing.path} {...shape} fill="none" />
+        : <polyline points={wirePoints(e)} {...shape} fill="none" />;
       break;
     case 'busbar':
       graphic = <path d={`M 0 ${h / 2} H ${w}`} {...shape} strokeWidth={Math.max(5, e.strokeWidth)} strokeLinecap="square" />;
@@ -213,6 +264,10 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
         <path d={`M ${w * .31} ${h * .67} H ${w * .42} L ${w * .64} ${h * .59} M ${w * .64} ${h * .67} H ${w * .72}`}
           {...shape} fill="none" /></>;
       break;
+    case 'junction':
+      graphic = <circle {...shape} cx={w / 2} cy={h / 2} r={Math.min(w, h) * .45}
+        fill={e.fill === 'none' ? color : shape.fill} />;
+      break;
     case 'terminal': {
       const radius = Math.min(w, h) * .22;
       graphic = <><path d={`M 0 ${h / 2} H ${w / 2 - radius} M ${w / 2 + radius} ${h / 2} H ${w}`}
@@ -229,11 +284,15 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
       graphic = <path d={`M ${w / 2} 0 V ${h * .55} M ${w * .1} ${h * .55} H ${w * .9} M ${w * .25} ${h * .72} H ${w * .75} M ${w * .4} ${h * .9} H ${w * .6}`} {...shape} fill="none" />;
       break;
     case 'motor':
-    case 'generator':
-      graphic = <><circle cx={w / 2} cy={h / 2} r={Math.min(w, h) * .42} {...shape} />
+    case 'generator': {
+      const radius = Math.min(w, h) * .42;
+      graphic = <>{keepGeometry && <path d={e.kind === 'motor' ? `M ${w / 2} 0 V ${h / 2 - radius}` : `M ${w / 2} ${h} V ${h / 2 + radius}`}
+        {...shape} fill="none" />}
+        <circle cx={w / 2} cy={h / 2} r={radius} {...shape} />
         <text x={w / 2} y={h / 2} fill={color} textAnchor="middle" dominantBaseline="middle" fontSize={Math.min(w, h) * .4}
           fontFamily="Arial, sans-serif">{e.kind === 'motor' ? 'M' : 'G'}</text></>;
       break;
+    }
     case 'image':
       graphic = resource ? <image width={w} height={h} preserveAspectRatio="xMidYMid meet" href={`data:${resource.mediaType};base64,${resource.dataBase64}`} />
         : <><rect width={w} height={h} {...shape} /><path d={`M ${w * .2} ${h * .75} L ${w * .43} ${h * .4} L ${w * .62} ${h * .62} L ${w * .78} ${h * .3}`} {...shape} fill="none" /></>;
@@ -243,17 +302,31 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   }
   const title = `${e.text || labels[e.kind]}${symbol ? ' · 自绘电气图元 v1' : ''}${e.binding ? ` · ${e.binding.pointId}（${e.binding.nodeId}）` : e.bindingSlot ? ' · 未关联采集点' : ' · 静态图元'}${switchKind && contactState === 'unknown' ? ' · 开合未知' : ''}${state
     ? ` · ${statusLabel(state.status)} · ${qualityLabel(state.quality)}\n源时间：${formatPointTime(state.sourceTime)}\n接收时间：${formatPointTime(state.receivedTime)}` : ''}`;
-  return <g transform={`translate(${e.x} ${e.y}) rotate(${e.rotation} ${w / 2} ${h / 2})`}
+  return <g transform={elementTransform(e)}
     data-switch-state={switchKind ? contactState : undefined}>
-    {!compact && <title>{title}</title>}
+    {!compact && <title>{showTerminals && e.kind === 'busbar' ? title + ' · 可沿母线任意位置接线' : title}</title>}
     {gradient && <defs><linearGradient id={gradientId} x1="0%" y1="0%" x2={gradient.x2} y2={gradient.y2}>
       <stop offset="0%" stopColor={gradient.from}/><stop offset="100%" stopColor={gradient.to}/>
     </linearGradient></defs>}
-    {badgeLayout && !stationSymbol ? <g transform={`translate(0 ${badgeLayout.header}) scale(${Math.min(badgeLayout.bodyWidth / w, badgeLayout.bodyHeight / h)})`}>{graphic}</g> : graphic}
-    {showBadges && <EquipmentBadges element={e} reading={reading} readings={readings} statuses={statuses} />}
-    {!compact && !dense && e.binding && !monitoringSymbolMap.has(e.kind) && !['value', 'text', 'bar', 'gauge', 'trend'].includes(e.kind) && <>
-      <text x={w / 2} y={h + 18} textAnchor="middle" fill={captionColor} fontSize="12" fontWeight="500">{captionText}</text>
-      {state?.status !== 'current' && <text x={w / 2} y={h + 33} textAnchor="middle" fill="#64748b" fontSize="10">{statusLabel(state?.status)}</text>}
+    {badgeLayout && !stationSymbol && !keepGeometry ? <g transform={`translate(0 ${badgeLayout.header}) scale(${Math.min(badgeLayout.bodyWidth / w, badgeLayout.bodyHeight / h)})`}>{graphic}</g> : graphic}
+    {/* Live quality changes must never move electrical pins or a wire relative to the saved route. */}
+    {showBadges && <g transform={keepGeometry ? `translate(${e.kind === 'wire' ? e.points[0].x + 6 : w + 6} ${e.kind === 'wire' ? e.points[0].y : 0})` : undefined}>
+      <EquipmentBadges element={keepGeometry ? {...e, width: Math.max(48, Math.min(96, w)), height: Math.max(48, h)} : e}
+        reading={reading} readings={readings} statuses={statuses} />
+    </g>}
+    {!compact && showTerminals && !symbol && !monitoringSymbolMap.has(e.kind)
+      && <ElectricalTerminals element={e} points={terminals} />}
+    {!compact && !dense && (e.binding || trialContact) && !monitoringSymbolMap.has(e.kind) && !['value', 'text', 'bar', 'gauge', 'trend'].includes(e.kind) && <>
+      {position ? <g transform={`translate(${w/2} ${h/2}) rotate(${-e.rotation})`}>
+        <text x={horizontal?-106:30} y={horizontal?52:28} fill={captionColor} fontSize="12" fontWeight="500">
+          {captionText}
+          {!trialContact && state?.status!=='current' && !['intermediate','indeterminate'].includes(state?.status) &&
+            <tspan dx="6" fill="#64748b" fontSize="10">{statusLabel(state?.status)}</tspan>}
+        </text>
+      </g> : <>
+        <text x={captionX} y={captionY} textAnchor={captionAnchor} fill={captionColor} fontSize="12" fontWeight="500">{captionText}</text>
+        {!trialContact && state?.status !== 'current' && <text x={captionX} y={captionY + 15} textAnchor={captionAnchor} fill="#64748b" fontSize="10">{statusLabel(state?.status)}</text>}
+      </>}
     </>}
     {!compact && e.binding && ['value', 'text'].includes(e.kind) && state?.status !== 'current'
       && <circle cx={w - 4} cy={4} r="3" fill="#64748b"><title>{statusLabel(state?.status)}</title></circle>}
@@ -262,14 +335,61 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   </g>;
 }
 
-const MemoElementGraphic = memo(ElementGraphic, (a,b)=>a.element===b.element&&a.reading===b.reading&&a.resource===b.resource&&a.compact===b.compact&&a.dense===b.dense&&a.showTerminals===b.showTerminals&&a.paintId===b.paintId&&(!a.element.statusBindings||Object.values(a.element.statusBindings).every(binding=>a.readings?.[JSON.stringify([binding.nodeId,binding.pointId])]===b.readings?.[JSON.stringify([binding.nodeId,binding.pointId])])));
+const MemoElementGraphic = memo(ElementGraphic, (a,b)=>a.crossing?.path===b.crossing?.path&&a.crossing?.busId===b.crossing?.busId&&a.energyMode===b.energyMode&&a.trialContact===b.trialContact&&a.element===b.element&&a.reading===b.reading&&a.resource===b.resource&&a.compact===b.compact&&a.dense===b.dense&&a.connected===b.connected&&a.showTerminals===b.showTerminals&&a.paintId===b.paintId&&(!a.element.statusBindings||Object.values(a.element.statusBindings).every(binding=>a.readings?.[JSON.stringify([binding.nodeId,binding.pointId])]===b.readings?.[JSON.stringify([binding.nodeId,binding.pointId])])));
 
-export function SceneSvg({scene, readings = {}, selection = [], highlightGroupId = '', showGrid = false, onElementPointer,isElementInteractive,
-  onElementActivate, onCanvasPointer, onResizePointer, onWirePointPointer, marquee, wirePreview, showTerminals = false, zoom = 1, hideNavigation = false, cadOutlineOnly = false}) {
+// The hit area follows the rotated route. The empty interior of a wide elbow stays selectable underneath.
+function ElementHitArea({element: e}) {
+  if (e.kind === 'wire' || e.kind === 'busbar') return <polyline transform={elementTransform(e)}
+    points={e.kind === 'wire' ? wirePoints(e) : `0,${e.height / 2} ${e.width},${e.height / 2}`}
+    fill="none" stroke="transparent" strokeWidth={Math.max(10, e.strokeWidth + 6)}
+    vectorEffect="non-scaling-stroke" pointerEvents="stroke" strokeLinecap="round" strokeLinejoin="round" />;
+  return <rect transform={elementTransform(e)} width={e.width} height={e.height} fill="transparent" />;
+}
+
+function WireHandles({wire, scale, onPointer}) {
+  return [0, wire.points.length - 1].map(index => {
+    const anchor = index === 0 ? wire.startAnchor : wire.endAnchor;
+    const point = wire.points[index];
+    const target = anchor?.terminal !== undefined ? `端子 T${anchor.terminal}` : '母线';
+    return <circle key={index} data-wire-endpoint={index} data-wire-connected={!!anchor}
+      cx={wire.x + point.x} cy={wire.y + point.y} r={5 / scale}
+      fill={anchor ? '#1768e8' : '#ffffff'} stroke={anchor ? '#ffffff' : '#b45309'} strokeWidth="2"
+      vectorEffect="non-scaling-stroke" style={{cursor: 'crosshair'}}
+      onPointerDown={event => {event.stopPropagation(); onPointer(event, wire, index);}}>
+      <title>{(index === 0 ? '起点' : '终点') + (anchor ? `已连接${target}，拖动可改接` : '未连接，拖动可接线')}</title>
+    </circle>;
+  });
+}
+
+export function SceneSvg({scene, panels, path = [scene.screenId], readings = {}, selection = [], highlightGroupId = '', showGrid = false, onElementPointer,isElementInteractive,
+  onElementActivate, onCanvasPointer, onResizePointer, onWirePointPointer, marquee, guides, wirePreview, showTerminals = false, zoom = 1, hideNavigation = false, cadOutlineOnly = false}) {
   const gridId = useId().replaceAll(':', '');
+  const topology = panels?.topology?.screens.get(scene.screenId);
   const detailIds=collectorDetailIds(scene);
-  const selected = new Set(selectedElementIds(scene, selection));
-  const selectedBounds = selectionBounds(scene, selection);
+  const effects = useMemo(() => {
+    const result = new Map();
+    if (!panels?.live || !scene.elements.some(e => e.displayRules)) return result;
+    const byId = new Map(scene.elements.map(e => [e.id,e]));
+    for (const e of scene.elements) if (e.displayRules) result.set(e.id,evaluateDisplayRules(e,byId,readings));
+    return result;
+  }, [scene,readings,panels?.live]);
+  if (effects.size && selection.length) selection = selection.filter(id => !effects.get(id)?.hidden);
+  const crossings = useMemo(() => parallelBusCrossings(effects.size
+    ? scene.elements.filter(e => !effects.get(e.id)?.hidden) : scene.elements), [scene.elements,effects]);
+  const connected = useMemo(() => {
+    const ids = new Set();
+    for (const wire of scene.elements) {
+      if (!wire.startAnchor && !wire.endAnchor) continue;
+      ids.add(wire.id);
+      if (wire.startAnchor) ids.add(wire.startAnchor.elementId);
+      if (wire.endAnchor) ids.add(wire.endAnchor.elementId);
+    }
+    return ids;
+  }, [scene.elements]);
+  // An explicit single selection may target an individual member of a bay.
+  const single = selection.length === 1 && scene.elements.find(e => e.id === selection[0]);
+  const selected = new Set(single ? selection : selectedElementIds(scene, selection));
+  const selectedBounds = single ? elementBounds(single) : selectionBounds(scene, selection);
   const zoomScale = Math.max(.05, zoom);
   const handleSize = 8 / zoomScale;
   const activate = (event, e) => {
@@ -278,7 +398,7 @@ export function SceneSvg({scene, readings = {}, selection = [], highlightGroupId
   };
   const interactive = Boolean(onElementPointer || onElementActivate);
   const canvasHeight = sceneCanvasHeight(scene, hideNavigation);
-  return <svg className="sc-scene" role={interactive ? 'group' : 'img'} aria-label={scene.name}
+  return <svg className={path.length === 1 ? "sc-scene" : "sc-embedded-scene"} role={interactive ? 'group' : 'img'} aria-label={scene.name}
     viewBox={`0 0 ${scene.width} ${canvasHeight}`} width={scene.width * zoom} height={canvasHeight * zoom} onPointerDown={onCanvasPointer}>
     <defs><pattern id={gridId} width={scene.gridSize} height={scene.gridSize} patternUnits="userSpaceOnUse">
       <path d={`M ${scene.gridSize} 0 L 0 0 0 ${scene.gridSize}`} fill="none" stroke="#cbd5e1" strokeWidth=".5" />
@@ -289,24 +409,34 @@ export function SceneSvg({scene, readings = {}, selection = [], highlightGroupId
     {showGrid && <rect width={scene.width} height={scene.height} fill={`url(#${gridId})`} />}
     {scene.elements.filter(e => !detailIds.has(e.id) && !(hideNavigation && scene.navigation && e.groupId === scene.navigation.groupId))
       .sort((a, b) => a.layer - b.layer).map(e => {
-      const box = elementBounds(e);
-      const acceptsInteraction = !isElementInteractive || isElementInteractive(e);
+      const display = effects.get(e.id);
+      if (display?.hidden) return null;
+      const unavailable = e.panel?.type === 'embed' && panels && !panels.children?.get(e.linkScreenId)?.ready;
+      const acceptsInteraction = !unavailable && (!isElementInteractive || isElementInteractive(e));
       const actionable = acceptsInteraction && Boolean(onElementPointer || (onElementActivate && (isElementInteractive || e.linkScreenId)));
-      return <g key={e.id} data-element-id={e.id} data-element-kind={e.kind} className={selected.has(e.id) || highlightGroupId && e.groupId === highlightGroupId ? 'sc-element sc-element-selected' : 'sc-element'}
+      return <g key={e.id} data-element-id={e.id} data-element-kind={e.kind} data-power-focus={panels?.powerFocus?.has(e.id)||undefined} className={selected.has(e.id) || highlightGroupId && e.groupId === highlightGroupId ? 'sc-element sc-element-selected' : 'sc-element'}
         tabIndex={actionable ? 0 : undefined} role={actionable ? 'button' : undefined}
-        aria-label={`${labels[e.kind]}${e.text ? ` ${e.text}` : ''}${e.binding ? `，逻辑点 ${e.binding.pointId}` : ''}${e.linkScreenId ? '，打开关联画面' : onElementPointer ? '，选择图元' : ''}`}
+        aria-label={`${e.panel ? panelTitles[e.panel.type] : labels[e.kind]}${e.text ? ` ${e.text}` : ''}${e.binding ? `，逻辑点 ${e.binding.pointId}` : ''}${unavailable ? '，子画面不可用' : e.linkScreenId ? '，打开关联画面' : onElementPointer ? '，选择图元' : ''}`}
         aria-pressed={onResizePointer ? selected.has(e.id) : undefined}
         onPointerDown={event => {if(acceptsInteraction)onElementPointer?.(event, e);}} onClick={event => {if(acceptsInteraction)onElementActivate?.(event, e);}}
         onKeyDown={event => {
           if (actionable && ['Enter', ' '].includes(event.key)) { event.preventDefault(); event.stopPropagation(); activate(event, e); }
         }}>
-        {/* Wires use their real bounds; a narrow line remains easy to select at any zoom. */}
-        <rect x={box.left - (e.kind === 'wire' ? 4 / zoomScale : 0)} y={box.top - (e.kind === 'wire' ? 4 / zoomScale : 0)}
-          width={Math.max(1, box.width) + (e.kind === 'wire' ? 8 / zoomScale : 0)} height={Math.max(1, box.height) + (e.kind === 'wire' ? 8 / zoomScale : 0)} fill="transparent" />
-        <MemoElementGraphic dense={!!scene.collector} element={e} paintId={`${gridId}-surface-${e.id}`} readings={readings} reading={readings[JSON.stringify([e.binding?.nodeId, e.binding?.pointId])]}
-          resource={scene.resources.find(r => r.id === e.resourceId)} showTerminals={showTerminals} />
+        {actionable && <ElementHitArea element={e} />}
+        {e.panel ? <ScenePanel element={e} scene={scene} panels={panels} path={path}
+          renderScene={(child, next) => <SceneSvg scene={child.scene} panels={panels} readings={child.readings} path={next} hideNavigation/>}/> :
+        <MemoElementGraphic crossing={crossings.get(e.id)} energyMode={!!topology} trialContact={panels?.simulating ? topology?.get(e.id)?.contact : undefined}
+          dense={!!scene.collector} connected={connected.has(e.id)} element={e} paintId={`${gridId}-surface-${e.id}`} readings={readings} reading={readings[JSON.stringify([e.binding?.nodeId, e.binding?.pointId])]}
+          resource={scene.resources.find(r => r.id === e.resourceId)} showTerminals={showTerminals} />}
+        {topology?.has(e.id) && <TopologyMark element={e} crossing={crossings.get(e.id)} result={topology.get(e.id)} transform={elementTransform(e)}/>}
+        {display && <RuleDecoration element={e} display={display} scene={scene}/>}
       </g>;
     })}
+    {/* A later wire's transparent hit area must not hide the node underneath it. */}
+    {onElementPointer && scene.elements.filter(e => e.kind === 'junction'
+      && (!isElementInteractive || isElementInteractive(e))).map(e =>
+      <circle key={e.id} cx={e.x + e.width/2} cy={e.y + e.height/2} r={6/zoomScale} fill="transparent"
+        onPointerDown={event => onElementPointer(event, e)} />)}
     {selectedBounds && <g className="sc-selection-overlay">
       {scene.elements.filter(e => selected.has(e.id)).map(e => {
         const box = elementBounds(e);
@@ -316,7 +446,7 @@ export function SceneSvg({scene, readings = {}, selection = [], highlightGroupId
             strokeDasharray={e.rotation % 360 ? '4 3' : undefined} vectorEffect="non-scaling-stroke" pointerEvents="none">
             {e.rotation % 360 !== 0 && <title>旋转图元可移动；将旋转角恢复为 0° 后可拖动缩放。</title>}
           </rect>
-          {onResizePointer && selected.size === 1 && e.rotation % 360 === 0 && resizeHandles.map(handle => {
+          {onResizePointer && selected.size === 1 && e.kind !== 'junction' && !e.startAnchor && !e.endAnchor && e.rotation % 360 === 0 && resizeHandles.map(handle => {
             const p = handleLocation(box, handle);
             return <rect key={handle} data-resize-handle={handle} x={p.x - handleSize / 2} y={p.y - handleSize / 2}
               width={handleSize} height={handleSize} rx={1 / zoomScale} fill="#ffffff" stroke="#2563eb" strokeWidth="1.3"
@@ -324,10 +454,7 @@ export function SceneSvg({scene, readings = {}, selection = [], highlightGroupId
               onPointerDown={event => { event.stopPropagation(); onResizePointer(event, e, handle); }} />;
           })}
           {onWirePointPointer && selected.size === 1 && e.kind === 'wire' && e.rotation % 360 === 0
-            && [0, e.points.length - 1].map(index => <circle key={index} data-wire-endpoint={index}
-              cx={e.x + e.points[index].x} cy={e.y + e.points[index].y} r={5 / zoomScale} fill="#2563eb" stroke="#ffffff" strokeWidth="1.5"
-              vectorEffect="non-scaling-stroke" style={{cursor: 'crosshair'}}
-              onPointerDown={event => { event.stopPropagation(); onWirePointPointer(event, e, index); }}><title>拖动连线端点</title></circle>)}
+            && <WireHandles wire={e} scale={zoomScale} onPointer={onWirePointPointer} />}
         </g>;
       })}
       {selected.size > 1 && <rect x={selectedBounds.left - 5 / zoomScale} y={selectedBounds.top - 5 / zoomScale}
@@ -337,11 +464,15 @@ export function SceneSvg({scene, readings = {}, selection = [], highlightGroupId
     {marquee && <rect x={Math.min(marquee.x, marquee.x + marquee.width)} y={Math.min(marquee.y, marquee.y + marquee.height)}
       width={Math.abs(marquee.width)} height={Math.abs(marquee.height)} fill="#2563eb" fillOpacity=".08" stroke="#2563eb"
       strokeWidth="1" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />}
-    {wirePreview?.start && wirePreview?.end && <g pointerEvents="none">
-      <polyline points={`${wirePreview.start.x},${wirePreview.start.y} ${wirePreview.end.x},${wirePreview.start.y} ${wirePreview.end.x},${wirePreview.end.y}`}
-        fill="none" stroke="#2563eb" strokeWidth="2" strokeDasharray="6 4" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+    {guides?.map((line, index) => <line key={index} data-alignment-guide="" {...line} stroke="#db2777"
+      strokeWidth="1.5" strokeDasharray="5 3" vectorEffect="non-scaling-stroke" pointerEvents="none"/>)}
+    {wirePreview?.start && wirePreview?.end && <g pointerEvents="none" data-wire-preview={wirePreview.blocked ? 'blocked' : wirePreview.points ? 'routed' : 'direct'}>
+      <polyline points={wirePoints({points: wirePreview.points || [wirePreview.start, ...wireBends(wirePreview.start, wirePreview.end), wirePreview.end]})}
+        fill="none" stroke={wirePreview.blocked ? '#b45309' : '#2563eb'} strokeWidth="2" strokeDasharray="6 4" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
       <circle cx={wirePreview.start.x} cy={wirePreview.start.y} r={4 / zoomScale} fill="#2563eb" />
-      <circle cx={wirePreview.end.x} cy={wirePreview.end.y} r={4 / zoomScale} fill="#ffffff" stroke="#2563eb" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+      <circle cx={wirePreview.end.x} cy={wirePreview.end.y} r={(wirePreview.end.anchor ? 5 : 4) / zoomScale}
+        fill={wirePreview.end.anchor ? '#1768e8' : '#ffffff'} stroke={wirePreview.end.anchor ? '#ffffff' : '#2563eb'}
+        strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
     </g>}
   </svg>;
 }

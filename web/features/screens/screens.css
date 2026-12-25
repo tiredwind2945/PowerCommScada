@@ -623,3 +623,22 @@ body:has(.sc-editor-focus) > footer { display: none; }
   .sc-new-editor > .sc-dialog-footer { flex-wrap: wrap; padding: 10px 12px; }
   .sc-new-editor .sc-dialog-footer > span { flex-basis: 100%; }
 }
+
+.sc-editor .sc-wire-ends > div { padding: 6px 0; border-top: 1px solid #e2e8f0; }
+.sc-editor .sc-wire-ends > div > div { display: flex; align-items: center; gap: 8px; min-height: 29px; }
+.sc-editor .sc-wire-ends span, .sc-editor .sc-wire-list span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sc-editor .sc-wire-ends > div > button { width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; margin: 3px 0; }
+.sc-editor .sc-plain-wires summary { font-weight: 600; color: #455a77; cursor: pointer; }
+.sc-editor .sc-wire-list { display: grid; gap: 5px; }
+.sc-editor .sc-wire-list button { justify-content: space-between; text-align: left; white-space: normal; height: auto; gap: 6px; }
+.sc-editor .sc-wire-list small { font-size: 11px; color: #52647e; font-variant-numeric: tabular-nums; }
+.sc-editor .sc-wire-list button[aria-pressed=true] { color: #154e9e; border-color: #93b9ed; background: #eff6ff; }
+
+.sc-editor .sc-palette .sc-panel-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: calc(100% - 16px); padding: 3px 32px 3px 3px; }
+.sc-editor .sc-palette .sc-panel-tabs button { min-width: 0; padding: 5px; min-height: 28px; }
+.sc-editor .sc-canvas-header .sc-current-layer { max-width: 170px; min-height: 22px; padding: 1px 6px; border-color: #d6e4f9; color: #325b8f; background: #fff; font-size: 11px; }
+.sc-editor .sc-current-layer span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.sc-editor .sc-batch-tools { flex-shrink: 0; }
+.sc-editor .sc-batch-tools button { gap: 4px; padding-inline: 6px; }
+.sc-editor .sc-tool-brush .sc-element { cursor: copy; }
+.sc-editor .sc-object-item:disabled { opacity: .7; }

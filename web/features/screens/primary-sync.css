@@ -1,0 +1,25 @@
+.sc-sync-view {min-height:0;flex:1;display:grid;grid-template-columns:minmax(0,39%) minmax(0,1fr);gap:20px}
+.sc-sync-view .sc-primary-column header {padding:0}
+.sc-sync-view .sc-primary-canvas>.sc-primary-actions {min-height:24px}
+.sc-sync-view .sc-primary-scroll h4 {margin:0;padding:10px 12px;background:#f2f6fa;font-size:13px;font-weight:550}
+.sc-sync-pair {display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);align-items:center;gap:8px;border-bottom:1px solid #e4edf6;padding:8px 12px}
+.sc-component-dialog .sc-sync-pair label {white-space:normal;overflow-wrap:anywhere}
+.sc-sync-fields,.sc-sync-pages {display:flex;align-items:center;gap:8px}
+.sc-sync-pair select+.sc-sync-fields {margin-top:6px}
+.sc-sync-fields input:first-child {flex:1}
+.sc-sync-fields input:last-child {max-width:125px}
+.sc-sync-pages {justify-content:center;padding:8px}
+.sc-app .sc-primary-wiring button.sc-sync-locate {display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;background:none;color:#185da8;padding:0;min-height:24px;border:0}
+.sc-app .sc-primary-wiring button.sc-sync-locate:disabled {cursor:default;color:#344f6c;opacity:1}
+.sc-app .sc-primary-wiring button.sc-sync-locate:hover:not(:disabled) {text-decoration:underline}
+.sc-sync-view .sc-primary-column:last-child th:last-child {width:22%}
+.sc-sync-view .sc-sync-diff th:first-child {width:23%}
+.sc-sync-view .sc-sync-diff tr[data-conflict=true] {background:#fff7e9}
+.sc-sync-view .sc-sync-diff td[data-use=true] {font-weight:550;color:#1559a6;background:#f1f7fe}
+.sc-sync-view .sc-sync-diff td {vertical-align:middle}
+.sc-sync-tag {color:#60718a}
+.sc-sync-issues {max-height:32%;overflow:auto;border:1px solid #dce5ef;border-radius:5px}
+.sc-sync-additions {max-height:20%;overflow:auto;overflow-wrap:anywhere;line-height:1.65}
+.sc-sync-switches {justify-content:space-between;flex-wrap:wrap}
+.sc-component-dialog .sc-primary-content label input[type=checkbox] {width:16px;min-width:16px;height:16px;min-height:16px;margin:0;flex:none}
+.sc-primary-wiring>.sc-primary-actions[role=alert] {margin-bottom:12px}

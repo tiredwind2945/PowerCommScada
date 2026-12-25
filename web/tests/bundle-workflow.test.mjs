@@ -45,3 +45,51 @@ test('restoring an applying batch only reads without repeating dispatch',async()
   assert.equal(restored.journal.batch.status,'applying');
   assert.equal(f.calls.filter(x=>x.write).length,writes);
 });
+
+const impact={projectId:'project',revisionId:'draft',revisionRowVersion:'10',projectRowVersion:'2',activeRevisionId:'live'};
+function reviewedBundle(alter=()=>{}){
+  const f=fixture(),fetch=f.fetcher;
+  f.fetcher=async(url,options)=>{
+    const path=url.split('?')[0];
+    if(path==='/api/v1/draft-revisions/list')
+      return response({schemaVersion:'1',projectId:'project',projectRowVersion:'2',activeRevisionId:'live',drafts:[],nextBeforeRevisionNumber:null});
+    if(path==='/api/v1/draft-artifacts'&&options.method!=='POST'){
+      const nodeId=new URL(url,'http://example.test').searchParams.get('nodeId');
+      return response({schemaVersion:'1',projectId:'project',revisionId:'draft',nodeId,revisionRowVersion:'10',
+        artifactRowVersion:'1',artifactCurrent:true,artifactFormat:'bundle_v1',bundlePreparationEnabled:true});
+    }
+    const body=await (await fetch(url,options)).json();
+    if(body.channels)body.channels.push({...body.channels[0],nodeId:'second',channelId:'other'});
+    if(body.nodes)body.nodes.push({...body.nodes[0],nodeId:'second',...(body.batchId?{publicationId:'task-2'}:{})});
+    if(body.batchId)alter(body);
+    return response(body);
+  };
+  return f;
+}
+
+test('reviewed graph revision requires the complete node set from the confirmed project baseline',async()=>{
+  const f=reviewedBundle(),worker=createBundlePublicationWorkflow(c,f);
+  await worker.publish('draft',undefined,{impact});
+  const writes=f.calls.filter(call=>call.write);
+  assert.deepEqual(writes.map(call=>call.path),['/api/v1/publication-batches','/api/v1/publication-batches/dispatch']);
+  assert.equal(writes[0].body.expectedProjectRowVersion,impact.projectRowVersion);
+  assert.equal(writes[0].body.expectedRevisionRowVersion,impact.revisionRowVersion);
+  assert.deepEqual(writes[0].body.nodes.map(n=>n.nodeId),['node','second']);
+  for(const patch of [{projectId:'other'},{revisionId:'other'},{activeRevisionId:'older'},
+    {projectRowVersion:'1'},{revisionRowVersion:'11'}]){
+    const stale=reviewedBundle();
+    await assert.rejects(createBundlePublicationWorkflow(c,stale).publish('draft',undefined,{impact:{...impact,...patch}}));
+    assert(!stale.calls.some(call=>call.write));
+  }
+});
+
+test('a mismatched graph batch receipt prevents dispatch and cannot be adopted after refresh',async()=>{
+  for(const alter of [b=>b.nodes.pop(),b=>b.nodes[0].artifactRowVersion='2',b=>b.revisionId='other',
+    b=>b.sourceRowVersion='9',b=>b.projectRowVersion='1']){
+    const f=reviewedBundle(alter),worker=createBundlePublicationWorkflow(c,f);
+    await assert.rejects(worker.publish('draft',undefined,{impact}),/修订或节点工件/);
+    assert.equal(worker.journal.stage,'create');
+    await assert.rejects(createBundlePublicationWorkflow(c,f).dispatchPending(),/修订或节点工件/);
+    assert.deepEqual(f.calls.filter(call=>call.write).map(call=>call.path),['/api/v1/publication-batches']);
+  }
+});
