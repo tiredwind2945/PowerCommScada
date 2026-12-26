@@ -140,6 +140,12 @@ int runInstanceMain(QCoreApplication &app){
     WebShellHttpApi web;if(!web.buildValid()){qCritical("instance Web resources unavailable");return 3;}
     transport::BeastHttpTransport http({}, [](QStringView, QStringView) { return std::size_t(64 * 1024); });
     QProcess platform,node,database,preparation;platform.setProcessChannelMode(QProcess::ForwardedChannels);node.setProcessChannelMode(QProcess::ForwardedChannels);
+#ifdef Q_OS_UNIX
+    // MySQL starts while the bootstrap listener still owns the entry port.
+    // An inherited Asio socket would keep it bound after http.stop().
+    for (auto *child : {&platform, &node, &database, &preparation})
+        child->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
+#endif
     QThreadPool pool;pool.setMaxThreadCount(1);std::atomic_int pending{0};bool stopping=false,transitioning=false,failed=false,controlledStop=false,healthInFlight=false,ready=false;
     QString launchedVersion,preparedVersion,preparationVersion;QElapsedTimer startup;QNetworkAccessManager network;
     std::function<void()> launch;
@@ -152,6 +158,9 @@ int runInstanceMain(QCoreApplication &app){
         // MySQL may be confined by AppArmor and reject process signals even
         // from its owner. Use its own private socket, verify UUID, then SHUTDOWN.
         const auto current=store.read();const QFileInfo helper(parser.value("managed-mysql-helper"));QProcess shutdown;
+#ifdef Q_OS_UNIX
+        shutdown.setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
+#endif
         shutdown.start("/usr/bin/python3",{helper.absoluteFilePath(),"--stop","--instance-dir",directory,
             "--instance-id",current.value("instanceId").toString(),"--version",current.value("version").toString(),
             "--scada-config",settings.value("scadaConfig").toString(),"--scada-secrets",settings.value("scadaSecrets").toString(),
