@@ -2,6 +2,7 @@
   "schemaVersion": 2,
   "apiVersion": "v1",
   "qtSeries": "6.10",
+  "minimumBoostVersion": "1.83",
   "frameworkRevision": "6bfb15343d0b7dfd637898dbb6cd1b4f90eabbc8",
   "compatibility": {
     "matrixId": "scada-0.1-forward-0.1-app-0.10-external-input1-model6",
