@@ -158,6 +158,33 @@ void MySqlRecoveryObservationTests::transactionsOverlapTamperAndRoundTrip(){
     QCOMPARE(duplicatePrefix.value().nextSequence,quint64(6));QCOMPARE(duplicatePrefix.value().checkpointId,largeReceipt.value().checkpointId);
     auto excessive=largeGroup;excessive.append(input(1028));QVERIFY(!repo->persist("stream-1",excessive));
     QCOMPARE(repo->stream(u"stream-1").value()->nextSequence,quint64(1028));
+
+    // Compact array accounting includes escaped text, UTF-8, brackets and
+    // commas. The single-batch entry must still enforce its own byte budget.
+    const QString text=QStringLiteral("测点\n\"\\");
+    const auto textRow=[&](quint64 n,qsizetype padding){
+        auto record=input(n);
+        auto point=record["point"].toObject();
+        point["value"]=QJsonObject{{"kind","text"},{"value",text+QString(padding,QChar('x'))}};
+        record["point"]=point;
+        return record;
+    };
+    QJsonArray exact;
+    for(quint64 n=1028;n<1284;++n)exact.append(textRow(n,0));
+    const auto padding=R::MaximumBatchBytes-QJsonDocument(exact).toJson(QJsonDocument::Compact).size();
+    QVERIFY(padding>0 && padding/exact.size()+text.size()+2<4096);
+    for(qsizetype i=0;i<exact.size();++i)
+        exact[i]=textRow(1028+quint64(i),padding/exact.size()+(i<padding%exact.size()));
+    QCOMPARE(QJsonDocument(exact).toJson(QJsonDocument::Compact).size(),R::MaximumBatchBytes);
+    auto over=exact;
+    over[0]=textRow(1028,padding/exact.size()+(padding%exact.size()!=0)+1);
+    QCOMPARE(QJsonDocument(over).toJson(QJsonDocument::Compact).size(),R::MaximumBatchBytes+1);
+    const auto tooLarge=repo->persist("stream-1",over);
+    QVERIFY(!tooLarge);QCOMPARE(tooLarge.error().diagnosticCode,QString("RECOVERY_OBSERVATION_BATCH_INVALID"));
+    const auto fits=repo->persist("stream-1",exact);
+    QVERIFY(fits);QCOMPARE(fits.value().nextSequence,quint64(1284));
+    const auto retry=repo->persist("stream-1",exact);
+    QVERIFY(retry);QCOMPARE(retry.value().checkpointId,fits.value().checkpointId);
     qInfo()<<"RAW_TRANSACTION_PHASE complete";
 }
 void MySqlRecoveryObservationTests::groupTransactionsRollbackAndExactReplay(){
@@ -188,6 +215,30 @@ void MySqlRecoveryObservationTests::groupTransactionsRollbackAndExactReplay(){
     auto changedRows=records;auto changed=changedRows[3500].toObject();auto point=changed["point"].toObject();point["value"]=QJsonObject{{"kind","int64"},{"value","-9223372036854775807"}};changed["point"]=point;changedRows[3500]=changed;
     const auto changedGroup=validatedGroup(changedRows);QVERIFY(changedGroup);const auto mismatched=repo->persistGroup(*changedGroup);QVERIFY(!mismatched);QCOMPARE(mismatched.error().diagnosticCode,QString("RECOVERY_OBSERVATION_DUPLICATE_MISMATCH"));
     QCOMPARE(repo->stream(stream).value()->nextSequence,quint64(4097));
+    // A short final page of a partially replayed prefix must verify every
+    // sequence and both stored fields before it can append the fresh suffix.
+    const auto partial=validatedGroup(groupRecords(stream,4079,36));QVERIFY(partial);
+    {
+        auto db=QSqlDatabase::addDatabase("QMYSQL",name);
+        db.setHostName(c.host);db.setPort(c.port);db.setDatabaseName(c.databaseName);
+        QVERIFY(db.open("root",{}));QSqlQuery q(db);
+        QVERIFY(q.exec("UPDATE recovery_observation_inputs SET record_sha256=REPEAT('0',64) "
+                       "WHERE stream_id='four-frame-stream' AND sequence=4095"));
+        QCOMPARE(q.numRowsAffected(),1);
+        const auto digestMismatch=repo->persistGroup(*partial);
+        QVERIFY(!digestMismatch);QCOMPARE(digestMismatch.error().diagnosticCode,QString("RECOVERY_OBSERVATION_DUPLICATE_MISMATCH"));
+        QVERIFY(q.exec("UPDATE recovery_observation_inputs SET record_sha256=LOWER(SHA2(record_bytes,256)),sequence=5000 "
+                       "WHERE stream_id='four-frame-stream' AND sequence=4095"));
+        QCOMPARE(q.numRowsAffected(),1);
+        const auto missing=repo->persistGroup(*partial);
+        QVERIFY(!missing);QCOMPARE(missing.error().diagnosticCode,QString("RECOVERY_OBSERVATION_DUPLICATE_MISSING"));
+        QVERIFY(q.exec("UPDATE recovery_observation_inputs SET sequence=4095 "
+                       "WHERE stream_id='four-frame-stream' AND sequence=5000"));
+        QCOMPARE(q.numRowsAffected(),1);db.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+    QCOMPARE(repo->stream(stream).value()->checkpointId,committed.value().checkpointId);
+    QVERIFY(repo->read(stream,4096,100).value().isEmpty());
     const auto overlap=validatedGroup(groupRecords(stream,2049,4096));QVERIFY(overlap);const auto advanced=repo->persistGroup(*overlap);QVERIFY(advanced);QCOMPARE(advanced.value().nextSequence,quint64(6145));
     // A retry returns its own frame tail while keeping the newer durable head.
     const auto prefix=repo->persistGroup(*group);QVERIFY(prefix);QCOMPARE(prefix.value().nextSequence,quint64(4097));QCOMPARE(prefix.value().checkpointId,advanced.value().checkpointId);QCOMPARE(prefix.value().rowVersion,advanced.value().rowVersion);
