@@ -296,7 +296,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
         const item = {id: state.sockets.length + 1, projectId, references, referencesKey,
           catalogId: catalog?.id || null, catalogKey: catalog?.key || null, scopeKey: catalog?.scopeKey || null,
           activeRevisionId: catalog?.activeRevisionId || null, createdAt: Date.now(), openedAt: null,
-          frames: 0, pointStateFrames: 0, firstPointStateAt: null, lastPointStateAt: null,
+          frames: 0, pointStateFrames: 0, firstPointStateAt: null, firstCurrentAt: null, lastPointStateAt: null,
           resyncRequired: 0, invalidFrames: 0, socketErrors: 0, clientCloseCalls: 0,
           clientClosedAt: null, closeCatalogId: null, closedAt: null, closeCode: null, wasClean: null};
         state.sockets.push(item);socketRecords.set(this, item);
@@ -319,6 +319,15 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
                   || point.state.configRevision !== item.activeRevisionId))) throw new Error();
             ++item.pointStateFrames;item.lastPointStateAt = Date.now();
             item.firstPointStateAt ??= item.lastPointStateAt;
+            // Require one complete, trusted frame. A successful GET, partial
+            // updates or an old page's cached values cannot establish recovery.
+            if (item.activeRevisionId && message.states.points.every(point => {
+              const quality = point.state?.point?.quality;
+              return point.availability === "current" && point.state?.availability === "current"
+                && quality?.validity === "good" && quality.freshness === "fresh"
+                && quality.test === false && quality.substituted === false;
+            }))
+              item.firstCurrentAt ??= item.lastPointStateAt;
           } catch {++item.invalidFrames;}
         });
       }
@@ -532,11 +541,28 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     const loggedIn = await response; assert.equal(loggedIn.status(), 200);
     await enterRestoredWorkspace(target, "/ops"); await showData(reader); return reader;
   };
-  const restoreReaders = async () => {
-    for (const reader of readers) {
+  const restoreReaders = async (started, deadline) => {
+    const timing = evidence.recoveryTiming;
+    await Promise.all(readers.map(async reader => {
       await reader.page.goto(origin + "/ops");
       await enterRestoredWorkspace(reader.page, "/ops"); await showData(reader);
-    }
+      const wanted = JSON.stringify(manifest.browserPointSets[reader.index].map(ref => [ref.nodeId, ref.pointId]).sort());
+      const frame = await until(async () => {
+        const {transport} = await captureReader(reader);
+        const active = transport.sockets.filter(item => !item.closedAt && item.referencesKey === wanted);
+        return active.length === 1 ? active[0] : null;
+      }, item => item?.catalogId && item.projectId === manifest.projectId
+        && item.activeRevisionId === manifest.revisionId && item.createdAt >= started
+        && item.firstCurrentAt >= item.createdAt && !item.invalidFrames && !item.resyncRequired,
+      "complete current recovery frame matching the published point set", Math.max(1, deadline - Date.now()));
+      timing.clients[reader.index] = {client: reader.index, socketId: frame.id, points: frame.references.length,
+        activeRevisionId: frame.activeRevisionId, currentMilliseconds: frame.firstCurrentAt - started};
+      save();
+    }));
+    assert.equal(timing.clients.filter(Boolean).length, targets.browserClients);
+    timing.bothCurrentMilliseconds = Math.max(...timing.clients.map(item => item.currentMilliseconds));
+    timing.targetMet = timing.bothCurrentMilliseconds <= timing.targetMilliseconds;
+    save();
   };
 
   try {
@@ -634,9 +660,13 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     const offlineFrontier = localStream(evidence.beforeRestart.runtime).nextSequence;
     phase("restart SCADA and drain while source remains running");
     const recoveryStarted = Date.now(), recoveryDeadline = recoveryStarted + profile.recoverySeconds * 1000;
+    const timing = evidence.recoveryTiming = {startedAt: new Date(recoveryStarted).toISOString(),
+      httpReadyMilliseconds: null, firstCurrentMilliseconds: null, clients: [], bothCurrentMilliseconds: null,
+      targetMilliseconds: 60000, targetMet: null, completedMilliseconds: null};
     await control("scada-start-async");
     await until(async () => {try {return (await context.request.get(origin + "/api/v1/health", {timeout: 3000})).status();} catch {return 0;}},
       code => code === 200, "SCADA restarted HTTP host", 45000);
+    timing.httpReadyMilliseconds = Date.now() - recoveryStarted; save();
     let renderStarted = 0;
     if (mode !== "overflow") {
       let nextBaselineSample = 0;
@@ -651,9 +681,11 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
           nextBaselineSample = Date.now() + 5000;
         }
         return readPoint();
-      }, value => value.availability === "current", "fresh live point snapshot after outage",
+      }, value => value.status === 200 && value.availability === "current"
+        && value.configRevision === manifest.revisionId, "fresh live point snapshot after outage",
       Math.max(1, recoveryDeadline - Date.now()));
-      await restoreReaders();
+      timing.firstCurrentMilliseconds = Date.now() - recoveryStarted; save();
+      await restoreReaders(recoveryStarted, recoveryDeadline);
       for (const reader of readers) await startRender(reader);
       renderStarted = Date.now();
     }
@@ -691,6 +723,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     evidence.liveRecoveryEnd = liveEnd;
     evidence.recovery = {startedAt: new Date(recoveryStarted).toISOString(), stoppedAt: new Date().toISOString(),
       actualMilliseconds: Date.now() - recoveryStarted};
+    timing.completedMilliseconds = evidence.recovery.actualMilliseconds; save();
     if (mode !== "overflow") {
       assert.ok(evidence.liveCatchup.actualCatchupMilliseconds <= profile.recoverySeconds * 1000);
       assert.ok(BigInt(liveEnd.raw.nextSequence) >= BigInt(offlineFrontier));

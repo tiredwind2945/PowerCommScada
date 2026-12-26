@@ -24,6 +24,9 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QHttpServer>
+#include <QPromise>
+#include <QThreadPool>
+#include <QUuid>
 #include <QHttpServerRequest>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -152,7 +155,7 @@ QJsonObject localObservationStatus(const QString &dataDirectory,bool inventory)
         QJsonObject item{{"databaseBytes",QString::number(entry.size())},
             {"walBytes",QString::number(QFileInfo(entry.absoluteFilePath()+QStringLiteral("-wal")).size())},
             {"available",false}};
-        const QString name=QStringLiteral("mixed-observation-readonly");
+        const auto name=QStringLiteral("mixed-observation-readonly-")+QUuid::createUuid().toString(QUuid::WithoutBraces);
         {
             auto db=QSqlDatabase::addDatabase("QSQLITE",name);db.setDatabaseName(entry.absoluteFilePath());
             db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=50"));
@@ -753,13 +756,7 @@ int main(int argc, char **argv)
     QHttpServer controls;
     QTcpServer controlListener;
     const QByteArray controlToken = pepper.toHex();
-    controls.route("/control", QHttpServerRequest::Method::Post,
-        [&](const QHttpServerRequest &request) -> QHttpServerResponse {
-        if (request.value("X-Test-Token") != controlToken)
-            return QHttpServerResponse(QHttpServerResponder::StatusCode::Forbidden);
-        const auto input = QJsonDocument::fromJson(request.body()).object();
-        const QString action = input.value("action").toString();
-        if (action != "status") qInfo().noquote() << "fixture:" << action;
+    const auto handleControl = [&](const QJsonObject &input, const QString &action) -> QHttpServerResponse {
         if (action == "pump-observation-state" && drainagePump && pumpStatistics != "none")
             return QHttpServerResponse(localObservationStatus(forwardData, false));
         if (action == "well-level-mm" && wellLevelAlarms) {
@@ -902,10 +899,6 @@ int main(int argc, char **argv)
             else if(action!="capacity-status")return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
             return capacityStatus();
         }
-        if((action=="aux-runtime-status"&&auxiliaryMixed)||(action=="collector-runtime-status"&&qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1))
-            return QJsonObject{{"source",capacityStatus()},{"forward",processResources(forward.processId())},
-                {"scada",processResources(scada.processId())},
-                {"observations",localObservationStatus(forwardData,input["inventory"].toBool(false))}};
         if (terminal && (action == "terminal-input" || action == "update")) {
             const bool legacyHigh = action == "update" && input.value("ioa").toInt() == 1008;
             const auto contact = legacyHigh ? QStringLiteral("high") : input.value("contact").toString();
@@ -1125,6 +1118,42 @@ int main(int argc, char **argv)
         if (wellLevelAlarms) status.insert("wellLevelRunning", secondaryDevice.isRunning());
         if (terminal) status.insert("terminal", terminal->status());
         return status;
+    };
+    // A read-only SQLite open or /proc read may block longer than the source's
+    // entire catch-up allowance. Never let a measurement suppress source ticks.
+    QThreadPool sampler;
+    sampler.setMaxThreadCount(1);
+    sampler.setExpiryTimeout(-1);
+    controls.route("/control", QHttpServerRequest::Method::Post,
+        [&](const QHttpServerRequest &request) -> QFuture<QHttpServerResponse> {
+        using Status = QHttpServerResponder::StatusCode;
+        if (request.value("X-Test-Token") != controlToken)
+            return QtFuture::makeReadyValueFuture(QHttpServerResponse(Status::Forbidden));
+        const auto input = QJsonDocument::fromJson(request.body()).object();
+        const auto action = input.value("action").toString();
+        if (action != "status") qInfo().noquote() << "fixture:" << action;
+        if (!(action == "aux-runtime-status" && auxiliaryMixed)
+            && !(action == "collector-runtime-status" && qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR") == 1))
+            return QtFuture::makeReadyValueFuture(handleControl(input, action));
+
+        QPromise<QHttpServerResponse> promise;
+        auto result = promise.future();
+        // Capture timer and QProcess state on their owner thread. One sample
+        // may be running, no queued samples. Overload fails the measurement.
+        if (!sampler.tryStart([promise = std::move(promise), source = capacityStatus(),
+                               forwardPid = forward.processId(), scadaPid = scada.processId(),
+                               forwardData, inventory = input.value("inventory").toBool()]() mutable {
+            promise.start();
+            promise.addResult(QHttpServerResponse(QJsonObject{
+                {"source", source}, {"forward", processResources(forwardPid)},
+                {"scada", processResources(scadaPid)},
+                {"observations", localObservationStatus(forwardData, inventory)}}));
+            promise.finish();
+        })) {
+            qWarning("Fixture runtime sample rejected: sampler busy");
+            return QtFuture::makeReadyValueFuture(QHttpServerResponse(Status::ServiceUnavailable));
+        }
+        return result;
     });
     if (!controlListener.listen(QHostAddress::LocalHost, 0) || !controls.bind(&controlListener)) {
         stopForward();

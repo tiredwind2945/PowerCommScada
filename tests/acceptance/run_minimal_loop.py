@@ -13,6 +13,7 @@ _test_root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_test_root / "tests/support"))
 sys.path.insert(0, str(_test_root / "tests/acceptance"))
 import argparse
+from datetime import datetime
 import json
 import math
 import os
@@ -164,6 +165,58 @@ def run_mixed_browser(command, env, timeout):
         raise subprocess.CalledProcessError(code, command)
 
 
+def validate_recovery_timing(evidence, targets, caught_up, completed):
+    """Both browser snapshots are mandatory; the 60 s objective is reported separately."""
+    timing = evidence.get("recoveryTiming")
+    if not isinstance(timing, dict):
+        raise RuntimeError("Missing auxiliary recovery timing")
+    revision = evidence.get("initial", {}).get("point", {}).get("configRevision")
+    clients = timing.get("clients")
+    if not revision or not isinstance(clients, list) or len(clients) != targets["browserClients"]:
+        raise RuntimeError("Missing recovery clients or published revision")
+    first = timing.get("firstCurrentMilliseconds")
+    http = timing.get("httpReadyMilliseconds")
+    if type(first) is not int or type(http) is not int or not 0 <= http <= first:
+        raise RuntimeError("Invalid recovery timing for HTTP and first current reading")
+    try:
+        started = datetime.strptime(timing["startedAt"], "%Y-%m-%dT%H:%M:%S.%f%z")
+    except (KeyError, TypeError, ValueError) as error:
+        raise RuntimeError("Missing recovery start time") from error
+    started_ms = round(started.timestamp() * 1000)
+    readers = evidence.get("readerSockets")
+    if not isinstance(readers, list) or len(readers) != len(clients):
+        raise RuntimeError("Missing recovery socket evidence")
+    times = []
+    for index, client in enumerate(clients):
+        if not isinstance(client, dict) or client.get("client") != index \
+                or type(client.get("socketId")) is not int or client["socketId"] < 1 \
+                or client.get("points") != targets["subscribedPointsPerClient"] \
+                or client.get("activeRevisionId") != revision \
+                or type(client.get("currentMilliseconds")) is not int \
+                or not first <= client["currentMilliseconds"] <= caught_up:
+            raise RuntimeError("Invalid recovery client snapshot")
+        reader = readers[index]
+        try:
+            sockets = reader["renderStart"]["transport"]["sockets"]
+            matches = [item for item in sockets if item["id"] == client["socketId"]]
+            socket, = matches
+            if reader["client"] != index or socket["activeRevisionId"] != revision \
+                    or len(socket["references"]) != client["points"] or socket["closedAt"] is not None \
+                    or socket["invalidFrames"] or socket["resyncRequired"] or not socket["catalogId"] \
+                    or not started_ms <= socket["createdAt"] <= socket["firstCurrentAt"] \
+                    or socket["firstCurrentAt"] != started_ms + client["currentMilliseconds"]:
+                raise ValueError()
+        except (KeyError, TypeError, ValueError) as error:
+            raise RuntimeError("Inconsistent recovery socket evidence") from error
+        times.append(client["currentMilliseconds"])
+    both = max(times)
+    if timing.get("bothCurrentMilliseconds") != both or timing.get("targetMilliseconds") != 60000 \
+            or timing.get("targetMet") is not (both <= 60000) \
+            or timing.get("completedMilliseconds") != completed or caught_up > completed \
+            or both + 30000 > completed:
+        raise RuntimeError("Inconsistent dual-client recovery timing or observation interval")
+
+
 def validate_auxiliary_mixed_evidence(filename, mode, targets):
     """Require the selected frozen workload and real durations after exit 0."""
     path = Path(filename)
@@ -216,6 +269,7 @@ def validate_auxiliary_mixed_evidence(filename, mode, targets):
         if isinstance(caught_up, bool) or not isinstance(caught_up, (int, float)) \
                 or not math.isfinite(caught_up) or caught_up < 0 or caught_up > budget or recovery > budget:
             raise RuntimeError("Auxiliary mixed recovery exceeded its frozen time budget")
+        validate_recovery_timing(evidence, targets, caught_up, recovery)
     elif not isinstance(evidence.get("overflow"), dict) \
             or not isinstance(evidence["overflow"].get("tail"), dict) \
             or evidence["overflow"]["tail"].get("kind") != "gap" \
@@ -443,6 +497,10 @@ def run(args):
                 env["POWERCOMMSCADA_LOOP_RTDB_EVIDENCE"] = str(Path(args.auxiliary_rtdb_evidence).resolve())
             if mixed_profile:
                 mixed_seconds = sum(mixed_profile.values()) + 60
+                # Diagnostic runs can partition both processes' full logs at
+                # the same wall-clock boundaries as the browser evidence.
+                if "Timing" in env.get("QT_LOGGING_RULES", ""):
+                    env.setdefault("QT_MESSAGE_PATTERN", "%{time yyyy-MM-ddTHH:mm:ss.zzzttt} %{category}: %{message}")
                 env.update(POWERCOMMSCADA_LOOP_AUX_MIXED="1", POWERCOMMSCADA_LOOP_AUX_MODE=args.auxiliary_mixed,
                            POWERCOMMSCADA_LOOP_MYSQL_CLIENT=args.mysql, POWERCOMMSCADA_LOOP_RTDB_POINTS="4096",
                            POWERCOMMSCADA_LOOP_RTDB_SECONDS=str(mixed_seconds),

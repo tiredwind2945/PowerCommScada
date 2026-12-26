@@ -6,6 +6,7 @@ from pathlib import Path
 _test_root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_test_root / "tests/support"))
 sys.path.insert(0, str(_test_root / "tests/acceptance"))
+sys.path.insert(0, str(_test_root / "tests/performance"))
 import argparse
 import contextlib
 import io
@@ -22,6 +23,7 @@ import installed_runtime as runtime
 import run_auxiliary_demo as demo
 import run_control_loop as control
 import run_minimal_loop as minimal
+import summarize_auxiliary_recovery as recovery
 
 
 class InstalledRuntimeTests(unittest.TestCase):
@@ -133,6 +135,17 @@ class InstalledRuntimeTests(unittest.TestCase):
         profile = targets["modes"]["qualified"]
         valid = {"schemaVersion": 1, "scope": "auxiliary-mixed-real-chain", "complete": True,
                  "mode": "qualified", "qualified": True, "targets": targets, "profile": profile,
+                 "initial": {"point": {"configRevision": "published-1"}},
+                 "readerSockets": [{"client": i, "renderStart": {"transport": {"sockets": [
+                     {"id": 1, "activeRevisionId": "published-1", "references": list(range(32)),
+                      "closedAt": None, "invalidFrames": 0, "resyncRequired": 0, "catalogId": 1,
+                      "createdAt": 16000, "firstCurrentAt": 20000 + i}]}}} for i in range(2)],
+                 "recoveryTiming": {"startedAt": "1970-01-01T00:00:00.000Z", "httpReadyMilliseconds": 4000, "firstCurrentMilliseconds": 15000,
+                                    "clients": [{"client": i, "points": 32, "socketId": 1,
+                                                 "activeRevisionId": "published-1", "currentMilliseconds": 20000 + i}
+                                                for i in range(2)],
+                                    "bothCurrentMilliseconds": 20001, "targetMilliseconds": 60000, "targetMet": True,
+                                    "completedMilliseconds": profile["recoverySeconds"] * 1000},
                  "liveCatchup": {"actualCatchupMilliseconds": 250000, "offlinePrefixPersisted": True,
                                  "sourceRunning": True, "pendingSequenceSpan": "1024", "steadySamples": 3,
                                  "pendingMaximum": 32768, "offlineFrontier": "1228801"},
@@ -161,6 +174,15 @@ class InstalledRuntimeTests(unittest.TestCase):
             (lambda row: row["liveCatchup"].update(offlinePrefixPersisted=False), "continuing source traffic"),
             (lambda row: row["liveCatchup"].update(steadySamples=2), "continuing source traffic"),
             (lambda row: row["liveCatchup"].update(pendingSequenceSpan="32769"), "live backlog"),
+            (lambda row: row.pop("readerSockets"), "socket evidence"),
+            (lambda row: row["readerSockets"][1]["renderStart"]["transport"]["sockets"][0].update(firstCurrentAt=33), "socket evidence"),
+            (lambda row: row.pop("recoveryTiming"), "recovery timing"),
+            (lambda row: row["recoveryTiming"]["clients"].pop(), "recovery clients"),
+            (lambda row: row["recoveryTiming"]["clients"][1].update(points=31), "client snapshot"),
+            (lambda row: row["recoveryTiming"]["clients"][0].update(activeRevisionId="old"), "client snapshot"),
+            (lambda row: row["recoveryTiming"]["clients"][0].update(currentMilliseconds=100), "client snapshot"),
+            (lambda row: row["recoveryTiming"].update(bothCurrentMilliseconds=20000), "dual-client recovery"),
+            (lambda row: row["recoveryTiming"].update(targetMet=False), "dual-client recovery"),
         ]
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "mixed.json"
@@ -185,9 +207,14 @@ class InstalledRuntimeTests(unittest.TestCase):
             receipt.write_text(json.dumps(cleanup))
             smoke_profile = targets["modes"]["smoke"]
             smoke = {**valid, "mode": "smoke", "qualified": False, "profile": smoke_profile,
-                     "liveCatchup": {**valid["liveCatchup"], "actualCatchupMilliseconds": 30000},
+                     "recoveryTiming": {**valid["recoveryTiming"], "completedMilliseconds": 120000,
+                                        "clients": [valid["recoveryTiming"]["clients"][0],
+                                                    {**valid["recoveryTiming"]["clients"][1], "currentMilliseconds": 60001}],
+                                        "bothCurrentMilliseconds": 60001, "targetMet": False},
+                     "liveCatchup": {**valid["liveCatchup"], "actualCatchupMilliseconds": 80000},
                      "durations": {phase + "Milliseconds": smoke_profile[phase + "Seconds"] * 1000
                                    for phase in ("online", "offline", "recovery")}}
+            smoke["readerSockets"][1]["renderStart"]["transport"]["sockets"][0]["firstCurrentAt"] = 60001
             path.write_text(json.dumps(smoke))
             self.assertEqual(minimal.validate_auxiliary_mixed_evidence(path, "smoke", targets), smoke)
             smoke["qualified"] = True; path.write_text(json.dumps(smoke))
@@ -203,6 +230,45 @@ class InstalledRuntimeTests(unittest.TestCase):
             overflow["overflow"]["tail"]["reason"] = "captureStarted"; path.write_text(json.dumps(overflow))
             with self.assertRaisesRegex(RuntimeError, "explicit durable capacity gap"):
                 minimal.validate_auxiliary_mixed_evidence(path, "overflow", targets)
+
+    def test_mixed_timing_summary_uses_full_logs_and_distinguishes_commit_and_ack(self):
+        def sample(second, next_sequence, center, ack):
+            stream = {"streamId": "stream-1", "nextSequence": str(next_sequence),
+                      "ackNextSequence": str(ack)}
+            return {"at": f"2026-12-26T01:00:{second:02}.000Z", "phase": "recovery",
+                    "raw": {"streamId": "stream-1", "nextSequence": str(center)},
+                    "runtime": {"source": {"completed": str(next_sequence)}, "scada": {}, "forward": {},
+                                "observations": {"databases": [{"streams": [stream]}]}}}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mixed.json"
+            path.write_text(json.dumps({"scope": "auxiliary-mixed-real-chain", "mode": "smoke",
+                "phase": "failed", "complete": False, "initial": {"raw": {"streamId": "stream-1"}},
+                "recoveryTiming": {"startedAt": "2026-12-26T01:00:00.000Z"},
+                "finishedAt": "2026-12-26T01:00:10.000Z",
+                "windows": [sample(1, 1000, 100, 50), sample(6, 1100, 900, 500)]}))
+            logs = Path(str(path) + ".diagnostics")
+            logs.mkdir()
+            stamp = "2026-12-26T09:00:05.010+08:00 "
+            (logs / "scada.log").write_text(
+                "2026-12-26T01:00:11.000Z RECOVERY_INBOX_TIMING records 10 commit_us 90000\n"
+                + "".join(f"{stamp}RECOVERY_INBOX_TIMING records 10 commit_us {i}\n" for i in range(1, 101))
+                + stamp + "RECOVERY_DISPATCH_SELECTED frames 2 records 10 wire_bytes 1234\n"
+                + stamp + "RECOVERY_INPUT_TIMING records 10 validate_us 302\n")
+            (logs / "forward.log").write_text(stamp + 'OBSERVATION_TRANSPORT_TIMING {"oldestAckMillis":51}\n')
+            result = recovery.summarize(path)
+            phase = result["diagnostics"]["phases"]["recovery"]
+            stats = phase["distributions"]
+            self.assertEqual(stats["RECOVERY_INBOX_TIMING.commit_us"],
+                             dict(count=100, mean=50.5, maximum=100, p50=50, p95=95, p99=99))
+            self.assertEqual(phase["perSecondIncludingReplay"]["committedGroups"], 10)
+            self.assertEqual(stats["OBSERVATION_TRANSPORT_TIMING.oldestAckMillis"]["mean"], 51)
+            self.assertEqual(stats["RECOVERY_INPUT_TIMING.validate_us"]["mean"], 302)
+            self.assertEqual(stats["RECOVERY_DISPATCH_SELECTED.frames"]["mean"], 2)
+            row = result["measurements"]["recovery"]["timeline"][-1]
+            self.assertEqual(row["beforeCommitSpan"], 200)
+            self.assertEqual(row["afterCommitSpan"], 400)
+            self.assertEqual(row["centerNextPerSecond"], 160)
 
     def test_mixed_browser_timeout_first_allows_owned_node_cleanup(self):
         child = Mock(pid=43210)

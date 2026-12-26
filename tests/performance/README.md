@@ -89,3 +89,23 @@ python3 tests/acceptance/run_monthly_report_capacity.py \
 运行器新建 MySQL 8，100 个点在 31 天内各产生每分钟一个整数样本，共 4,464,000 条。两份二进制共用同一份历史。120 秒为仓储到工作簿的计时窗口，超时后单列诊断全量运行。每次运行记录 SQL 准备/缓冲读取/游标和驱动取列、点值 JSON 构造、历史载荷解码、聚合、100 行批次写入、XLSX、MySQL 表计数及可用语句摘要。聚合时间包含其中的写入，剩余时间包含取列后的类型转换、交叉校验、来源归并和证据转换。最终行摘要和固定生成时刻的工作簿摘要用于比较，诊断耗时及中间行数均单列。正式 HTTP 任务的授权复核、计算依赖收集和 120 秒超时需另外用 HTTP 入口衡量。
 
 需要同库测正式 HTTP 任务时，同一命令增加 `--http-baseline <原Release集成测试>` 和 `--http-candidate <新Release集成测试>`，两份文件均为支持 `POWERCOMMSCADA_REPORT_HTTP_DATASET_UUID` 的 `powercommscada_integration_mysql_reports`。运行器在隔离实例里调用正式提交与任务查询处理器，记录原版超时或完成、候选终态与提交至读到终态的时间。身份后端采用测试会话，工作线程使用生产期限和实际 MySQL。
+
+## 辅控断线恢复
+
+使用同一 Release 构建目录中的 SCADA、Forward、模拟器和 Google Chrome。各轮串行运行，输出使用新目录。验收程序自行创建和清理私有 MySQL，不连接现有业务库。
+
+```sh
+mkdir -p .build/recovery-round-1
+python3 tests/acceptance/run_minimal_loop.py --only-browser --browser /usr/bin/google-chrome \
+  --build-dir "$BUILD" --auxiliary-mixed smoke \
+  --auxiliary-mixed-evidence "$PWD/.build/recovery-round-1/auxiliary.json"
+python3 tests/performance/summarize_auxiliary_recovery.py .build/recovery-round-1/auxiliary.json
+```
+
+从发起 SCADA 异步启动计时，分别记录 HTTP 就绪、首点 current、两个桌面端各自首个完整可信点集帧、连续三次追平以及含恢复后 30 秒观察的完成耗时。每端必须在同一帧收到订阅的全部 32 个物理点，工程、节点、逻辑点和发布修订匹配，均为 current，品质有效且新鲜，排除测试值和替代值。取两端较晚时刻与 60 秒目标比较。smoke 完整追平上限 120 秒，停源后的精确对账和清理仍须通过。超时或失败时保留未到达指标为空。
+
+诊断轮可以单独设置以下变量后运行相同命令。计时日志按时间戳分段汇总，各阶段计数包括重放，净持久进度以同一流相邻样本的中心序列水位差为准。诊断轮与关闭计时日志的正式样本分开报告，勿提交包含运行环境信息的原始日志。
+
+```sh
+export QT_LOGGING_RULES='powercommscada.recovery.dispatchTiming.debug=true;powercommscada.recovery.inputTiming.debug=true;powercommscada.recovery.inboxTiming.debug=true;powercomm.forward.observationTiming.debug=true'
+```
