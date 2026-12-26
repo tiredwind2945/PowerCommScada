@@ -19,17 +19,32 @@ QJsonObject evidence(quint64 sequence,bool value,QString execution="execution"){
     return {{"schemaVersion",1},{"sourceKind","calculated"},{"projectId","project"},{"configRevision","revision"},{"pointId","calculated"},{"definitionSha256",QString(64,'a')},{"executionId",execution},{"sequence",QString::number(sequence)},{"availability","current"},{"value",QJsonObject{{"kind","singlePoint"},{"value",value}}},{"quality",quality},{"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds",QString::number(10+sequence)},{"nanos",123}}},{"dependencies",QJsonArray{"input"}},{"evidence",QJsonArray{QJsonObject{{"pointId","input"},{"nodeId","actual-node"},{"streamId","actual-stream"},{"sourceGeneration","1"},{"evidenceKind","snapshotBoundary"},{"nextSequence","1"},{"value",QJsonObject{{"kind","singlePoint"},{"value",false}}},{"quality",quality},{"sourceTime",QJsonValue::Null},{"receivedTime",QJsonObject{{"seconds","10"},{"nanos",0}}}}}},{"errorCode",""}};
 }
 template<class T> persistence::DbResult<T> okay(T v){return persistence::DbResult<T>::success(std::move(v));}
-struct State {QMutex mutex;alarm::AlarmRule configuredRule=rule();std::optional<alarm::AlarmRuntimeRecord> record;QVector<alarm::AlarmTransition> transitions;std::atomic<int> writes{0};std::atomic<bool> failWrite{false},holdWrite{false},wrongThread{false};QSemaphore entered,release;QThread *main=QThread::currentThread();};
+struct State {QMutex mutex;alarm::AlarmRule configuredRule=rule();std::optional<alarm::AlarmRuntimeRecord> record;QVector<alarm::AlarmTransition> transitions;std::atomic<int> writes{0},reads{0},connections{0};std::atomic<bool> failWrite{false},holdWrite{false},wrongThread{false};QSemaphore entered,release;QThread *main=QThread::currentThread();
+    std::atomic<bool> failRulesOnce{false},failReadOnce{false},failBeginOnce{false},unknownCommitOnce{false};
+};
 class Runtime final:public alarm::IAlarmRuntimeRepository {
 public:
     explicit Runtime(std::shared_ptr<State> state):s(std::move(state)){}
-    persistence::DbResult<std::optional<alarm::AlarmRuntimeRecord>> findState(const alarm::AlarmRule &)override{QMutexLocker lock(&s->mutex);return okay(s->record);}
+    persistence::DbResult<std::optional<alarm::AlarmRuntimeRecord>> findState(const alarm::AlarmRule &)override{
+        if (s->failReadOnce.exchange(false))
+            return persistence::DbResult<std::optional<alarm::AlarmRuntimeRecord>>::failure(
+                {persistence::DbErrorCode::Unavailable,{},"MYSQL_ALARM_STATE_READ_FAILED",true});
+        QMutexLocker lock(&s->mutex);return okay(s->record);
+    }
     persistence::DbResult<QVector<alarm::AlarmRuntimeRecord>> listStates(QStringView,QStringView,qsizetype,QStringView)override{return okay(QVector<alarm::AlarmRuntimeRecord>{});}
     persistence::DbResult<QVector<alarm::AlarmTransitionRecord>> listTransitions(QStringView,QStringView,QStringView,qsizetype,quint64)override{return okay(QVector<alarm::AlarmTransitionRecord>{});}
     persistence::DbResult<void> replaceState(const alarm::AlarmRuntimeRecord &record,quint64 expected,const std::optional<alarm::AlarmTransition> &transition)override{return replaceStateGuarded(record,expected,transition,[] {return true;});}
     persistence::DbResult<void> replaceStateGuarded(const alarm::AlarmRuntimeRecord &record,quint64 expected,const std::optional<alarm::AlarmTransition> &transition,const std::function<bool()> &guard)override{
-        ++s->writes;if(s->holdWrite.exchange(false)){s->entered.release();if(!s->release.tryAcquire(1,5000))return denied();}
-        QMutexLocker lock(&s->mutex);if(s->failWrite||!guard()||!alarm::validateAlarmRuntimeRecord(record)||record.state.rowVersion!=expected+1||(s->record?s->record->state.rowVersion:0)!=expected||(transition&&!alarm::validateAlarmTransition(record.rule,*transition)))return denied();s->record=record;if(transition)s->transitions.append(*transition);return persistence::DbResult<void>::success();
+        ++s->writes;
+        if (s->failBeginOnce.exchange(false))
+            return persistence::DbResult<void>::failure(
+                {persistence::DbErrorCode::Internal,{},"MYSQL_ALARM_BEGIN_FAILED",false});
+        if(s->holdWrite.exchange(false)){s->entered.release();if(!s->release.tryAcquire(1,5000))return denied();}
+        QMutexLocker lock(&s->mutex);if(s->failWrite||!guard()||!alarm::validateAlarmRuntimeRecord(record)||record.state.rowVersion!=expected+1||(s->record?s->record->state.rowVersion:0)!=expected||(transition&&!alarm::validateAlarmTransition(record.rule,*transition)))return denied();s->record=record;if(transition)s->transitions.append(*transition);
+        if (s->unknownCommitOnce.exchange(false))
+            return persistence::DbResult<void>::failure(
+                {persistence::DbErrorCode::CommitResultUnknown,{},"MYSQL_ALARM_COMMIT_UNKNOWN",false});
+        return persistence::DbResult<void>::success();
     }
 private:
     static persistence::DbResult<void> denied(){return persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict,{},"TEST_GUARD_REJECTED",false});}
@@ -37,9 +52,17 @@ private:
 };
 class Backend final:public app::ICalculatedAlarmBackend {
 public:
-    explicit Backend(std::shared_ptr<State> state):s(std::move(state)),repo(s),thread(QThread::currentThread()){if(thread==s->main)s->wrongThread=true;}
+    explicit Backend(std::shared_ptr<State> state):s(std::move(state)),repo(s),thread(QThread::currentThread()){++s->connections;if(thread==s->main)s->wrongThread=true;}
     ~Backend()override{if(thread!=QThread::currentThread())s->wrongThread=true;}
-    persistence::DbResult<QVector<alarm::AlarmRule>> rules(QStringView,QStringView)override{return okay(QVector<alarm::AlarmRule>{s->configuredRule});}
+    persistence::DbResult<QVector<alarm::AlarmRule>> rules(QStringView,QStringView revision)override{
+        ++s->reads;
+        if (s->failRulesOnce.exchange(false))
+            return persistence::DbResult<QVector<alarm::AlarmRule>>::failure(
+                {persistence::DbErrorCode::Internal,{},"MYSQL_ALARM_RULE_LIST_FAILED",false});
+        if(thread!=QThread::currentThread())s->wrongThread=true;
+        return okay(revision==s->configuredRule.configRevision
+            ? QVector<alarm::AlarmRule>{s->configuredRule} : QVector<alarm::AlarmRule>{});
+    }
     alarm::IAlarmRuntimeRepository &runtime()override{return repo;}
 private:std::shared_ptr<State>s;Runtime repo;QThread *thread;
 };
@@ -54,6 +77,10 @@ private slots:
     void orderedPipelineCommitsAndGuardFailureClosesCurrent();
     void boundedOverflowRequiresResumeAndDoesNotDropIntoCurrent();
     void executionFenceImmediatelyClosesCurrentAndAcknowledgement();
+    void cacheFollowsPublicationAndExecution();
+    void negativeMatchSkipsQueueAndStillChecksProof();
+    void reconnectsBeforeWriteWithoutReplayingCommit();
+    void rechecksExecutionAfterReconnect();
 };
 void CalculatedAlarmTest::unrelatedSourceLossKeepsCalculatedAlarmCurrent(){
     const auto makeSnapshot=[](QString node,QString point){
@@ -149,5 +176,155 @@ void CalculatedAlarmTest::boundedOverflowRequiresResumeAndDoesNotDropIntoCurrent
     QVERIFY(!pipeline.observe(evidence(999,true),[] {return true;}));QVERIFY(pipeline.rejectedCount()>0);QVERIFY(!pipeline.current(rule()));state->release.release();pipeline.stop();QVERIFY(!pipeline.current(rule()));
     pipeline.resume();QVERIFY(pipeline.observe(evidence(1,false,"new"),[] {return true;},true));QTRY_VERIFY(pipeline.current(rule()));pipeline.stop();
 }
+void CalculatedAlarmTest::cacheFollowsPublicationAndExecution()
+{
+    auto state=std::make_shared<State>();
+    app::CalculatedAlarmPipeline pipeline(factory(state));
+    const auto allow=[] { return true; };
+    QVERIFY(pipeline.observe(evidence(1,false),allow,true));
+    QVERIFY(pipeline.observe(evidence(2,true),allow));
+    QTRY_VERIFY(pipeline.current(rule()));
+    quint64 version;
+    QString occurrence;
+    {
+        QMutexLocker lock(&state->mutex);
+        version=state->record->state.rowVersion;
+        occurrence=state->record->state.occurrenceId;
+    }
+    auto ack=pipeline.acknowledge(rule(),{occurrence,"operator","ack",{100,0}},version,allow);
+    QTRY_VERIFY(ack.isFinished());
+    QVERIFY(ack.result());
+    QVERIFY(pipeline.observe(evidence(3,false),allow));
+    QTRY_VERIFY(pipeline.current(rule()));
+    QCOMPARE(state->connections.load(),1);
+    QCOMPARE(state->reads.load(),1);
+    {
+        QMutexLocker lock(&state->mutex);
+        QCOMPARE(state->transitions.size(),3);
+        QCOMPARE(state->transitions[0].kind,alarm::AlarmTransitionKind::Activated);
+        QCOMPARE(state->transitions[1].kind,alarm::AlarmTransitionKind::Acknowledged);
+        QCOMPARE(state->transitions[2].kind,alarm::AlarmTransitionKind::Recovered);
+        QVERIFY(state->record->state.acknowledged);
+    }
+    QVERIFY(pipeline.observe(evidence(1,true,"replacement"),allow,true));
+    QTRY_VERIFY(pipeline.current(rule()));
+    QCOMPARE(state->reads.load(),2);
+    {
+        QMutexLocker lock(&state->mutex);
+        QCOMPARE(state->transitions.size(),3); // a new execution is a baseline
+    }
+    const auto before=state->writes.load();
+    auto empty=evidence(1,false,"new");
+    empty["configRevision"]="empty-revision";
+    QVERIFY(pipeline.observe(empty,allow,true));
+    QTRY_COMPARE(state->reads.load(),3);
+    QTRY_VERIFY(!pipeline.current(rule()));
+    // A FIFO fence for this source, without another SQL rule lookup.
+    auto fence=pipeline.acknowledge(rule(),{occurrence,"operator","old-ack",{100,0}},version,allow);
+    QTRY_VERIFY(fence.isFinished());
+    QVERIFY(!fence.result());
+    QCOMPARE(state->writes.load(),before);
+    QVERIFY(pipeline.observe(evidence(1,false,"return"),allow,true));
+    QTRY_VERIFY(pipeline.current(rule()));
+    QCOMPARE(state->reads.load(),4);
+    QCOMPARE(pipeline.failureCount(),quint64(0));
+    pipeline.stop();
+    QVERIFY(!state->wrongThread);
+}
+
+void CalculatedAlarmTest::negativeMatchSkipsQueueAndStillChecksProof()
+{
+    auto state=std::make_shared<State>();
+    std::atomic<int> proofs{0};
+    app::CalculatedAlarmPipeline pipeline(factory(state));
+    const auto empty=[](quint64 sequence) {
+        auto sample=evidence(sequence,false,"no-match");
+        sample["pointId"]="unrelated";
+        return sample;
+    };
+    const auto allow=[] { return true; };
+    QVERIFY(pipeline.observe(empty(1),allow,true));
+    // Completion of the next job proves that the first result has reached
+    // the cache. Hold a real SQL write to keep the worker occupied.
+    state->holdWrite=true;
+    QVERIFY(pipeline.observe(evidence(1,false),allow,true));
+    QVERIFY(state->entered.tryAcquire(1,3000));
+    for (quint64 n=2;n<=257;++n)
+        QVERIFY(pipeline.observe(empty(n),[&] { ++proofs; return true; }));
+    QCOMPARE(proofs.load(),256);
+    QCOMPARE(state->reads.load(),1);
+    QCOMPARE(pipeline.rejectedCount(),quint64(0));
+    state->release.release();
+    QTRY_VERIFY(pipeline.current(rule()));
+    QVERIFY(pipeline.observe(empty(258),[] {return false;}));
+    QTRY_COMPARE(pipeline.failureCount(),quint64(1));
+    QVERIFY(pipeline.current(rule()));
+    pipeline.stop();
+    QVERIFY(!state->wrongThread);
+}
+
+void CalculatedAlarmTest::reconnectsBeforeWriteWithoutReplayingCommit()
+{
+    auto state=std::make_shared<State>();
+    app::CalculatedAlarmPipeline pipeline(factory(state));
+    const auto allow=[] { return true; };
+    state->failRulesOnce=true;
+    state->failReadOnce=true;
+    QVERIFY(pipeline.observe(evidence(1,false),allow,true));
+    QTRY_VERIFY(pipeline.current(rule()));
+    QCOMPARE(state->connections.load(),3);
+    QCOMPARE(state->reads.load(),2);
+
+    state->failBeginOnce=true;
+    QVERIFY(pipeline.observe(evidence(2,true),allow));
+    QTRY_VERIFY(pipeline.current(rule()));
+    QCOMPARE(state->connections.load(),4);
+    quint64 version;
+    QString occurrence;
+    {
+        QMutexLocker lock(&state->mutex);
+        QCOMPARE(state->transitions.size(),1);
+        QCOMPARE(state->transitions.first().kind,alarm::AlarmTransitionKind::Activated);
+        occurrence=state->record->state.occurrenceId;
+        version=state->record->state.rowVersion;
+    }
+    state->failBeginOnce=true;
+    auto ack=pipeline.acknowledge(rule(),{occurrence,"operator","ack",{100,0}},version,allow);
+    QTRY_VERIFY(ack.isFinished());
+    QVERIFY(ack.result());
+    QCOMPARE(state->connections.load(),5);
+    QCOMPARE(pipeline.failureCount(),quint64(0));
+
+    // The server committed recovery but its reply was lost. Do not replay it.
+    const auto writes=state->writes.load();
+    state->unknownCommitOnce=true;
+    QVERIFY(pipeline.observe(evidence(3,false),allow));
+    QTRY_COMPARE(pipeline.failureCount(),quint64(1));
+    QVERIFY(!pipeline.current(rule()));
+    pipeline.stop();
+    QCOMPARE(state->writes.load(),writes+1);
+    QCOMPARE(state->connections.load(),5);
+    QCOMPARE(state->transitions.size(),3);
+    QCOMPARE(state->transitions[1].kind,alarm::AlarmTransitionKind::Acknowledged);
+    QCOMPARE(state->transitions[2].kind,alarm::AlarmTransitionKind::Recovered);
+    QVERIFY(!state->wrongThread);
+}
+
+void CalculatedAlarmTest::rechecksExecutionAfterReconnect()
+{
+    auto state=std::make_shared<State>();
+    app::CalculatedAlarmPipeline pipeline(factory(state));
+    QVERIFY(pipeline.observe(evidence(1,false),[]{ return true; },true));
+    QTRY_VERIFY(pipeline.current(rule()));
+    state->failBeginOnce=true;
+    QVERIFY(pipeline.observe(evidence(2,true),[state]{ return state->connections.load()==1; }));
+    QTRY_COMPARE(pipeline.failureCount(),quint64(1));
+    QVERIFY(!pipeline.current(rule()));
+    pipeline.stop();
+    QCOMPARE(state->connections.load(),2);
+    QCOMPARE(state->writes.load(),2); // baseline and failed BEGIN only
+    QVERIFY(state->transitions.isEmpty());
+}
+
 QTEST_GUILESS_MAIN(CalculatedAlarmTest)
 #include "test_calculated_alarm_pipeline.moc"

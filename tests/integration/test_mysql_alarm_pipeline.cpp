@@ -1,4 +1,7 @@
 #include "powercommscada/app/AlarmPipeline.h"
+#include "powercommscada/app/CalculatedAlarmPipeline.h"
+#include "powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h"
+#include "powercommscada/project/CalculationConfiguration.h"
 #include "powercommscada/app/RecoveryObservationComposition.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/persistence/mysql/MySqlRecoveryObservationRepository.h"
@@ -57,6 +60,7 @@ class MySqlAlarmPipelineTest final : public QObject {
 private slots:
     void reusesWorkerConnectionsAndRechecksPublishedRevision();
     void historicalObservationHandoffAndQueuedPublicationRetirement();
+    void publishedCalculatedRuleTransitionsAndExecutionChange();
 };
 
 void MySqlAlarmPipelineTest::historicalObservationHandoffAndQueuedPublicationRetirement()
@@ -757,6 +761,128 @@ void MySqlAlarmPipelineTest::reusesWorkerConnectionsAndRechecksPublishedRevision
         fixture.close();
     }
     QSqlDatabase::removeDatabase(connectionName);
+}
+
+void MySqlAlarmPipelineTest::publishedCalculatedRuleTransitionsAndExecutionChange()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_alarm_pipeline_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)
+        QSKIP("A disposable alarm-pipeline MySQL database is required");
+    MySqlProbeConfig db;
+    db.host="127.0.0.1";
+    db.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+    db.databaseName=database;
+    db.username="root";
+    const auto migrations=loadMySqlMigrations();
+    QVERIFY(migrations);
+    MySqlMigrationOptions options;
+    options.connection=db;
+    options.actor="calculated-alarm-pipeline";
+    options.backupConfirmed=true;
+    QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+
+    const QString connectionName="calculated-alarm-pipeline-fixture";
+    const auto cleanup=qScopeGuard([&] { QSqlDatabase::removeDatabase(connectionName); });
+    auto fixture=QSqlDatabase::addDatabase("QMYSQL",connectionName);
+    fixture.setHostName(db.host);
+    fixture.setPort(db.port);
+    fixture.setDatabaseName(database);
+    QVERIFY(fixture.open("root",{}));
+    QSqlQuery sql(fixture);
+    QVERIFY(sql.exec("INSERT INTO projects VALUES ('calculated-project','center alarms','pending_activation',NULL,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) "
+                     "VALUES ('calculated-revision','calculated-project',NULL,1,'draft','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    QVERIFY(sql.exec("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at) VALUES "
+                     "('calculated-revision','input','single_point','input','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),"
+                     "('calculated-revision','output','single_point','output','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    rules::CalculationDefinition definition;
+    definition.pointId="output";
+    definition.valueType=rules::CalculationValueType::Boolean;
+    definition.maxSkewMillis=100;
+    definition.inputs.append({"input","real-node",definition.valueType,"",1000});
+    definition.expression={{"op","ref"},{"pointId","input"}};
+    const project::CalculationConfiguration config{"calculated-project","calculated-revision",{definition}};
+    sql.prepare("INSERT INTO project_calculation_configs(revision_id,row_version,configuration_json) VALUES ('calculated-revision',1,?)");
+    sql.addBindValue(project::encodeCalculationConfiguration(config));
+    QVERIFY(sql.exec());
+
+    alarm::AlarmRule rule;
+    rule.projectId=config.projectId;
+    rule.configRevision=config.revisionId;
+    rule.ruleId="calculated-rule";
+    rule.ruleVersion="v1";
+    rule.pointId=definition.pointId;
+    rule.severity="warning";
+    rule.guidance=QStringLiteral("");
+    const auto metadata=rules::Calculations::evaluate(config,{},0,{});
+    rule.calculation=alarm::AlarmRule::CalculationSource{metadata[rule.pointId].definitionSha256,{"input"}};
+    auto definitions=MySqlAlarmRuleRepository::connect(db,{});
+    QVERIFY(definitions);
+    auto saved=definitions.value()->saveDraft({rule,true,1},0,1);
+    QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
+    QVERIFY(sql.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='calculated-revision'"));
+    QVERIFY(sql.exec("UPDATE projects SET project_status='active',active_revision_id='calculated-revision' WHERE project_id='calculated-project'"));
+
+    app::AppConfig::IdentitySettings settings;
+    settings.enabled=true;
+    settings.mysql.host=db.host;
+    settings.mysql.port=db.port;
+    settings.mysql.databaseName=database;
+    settings.mysql.username=db.username;
+    settings.mysql.allowEmptyPassword=true;
+    auto repository=MySqlAlarmRuntimeRepository::connect(db,{});
+    QVERIFY(repository);
+    std::atomic<bool> live{true};
+    app::CalculatedAlarmPipeline pipeline(settings,std::make_shared<app::EnvironmentSecretProvider>());
+    const auto current=[&] { return live.load(); };
+    const auto observation=[&](quint64 sequence,bool on,QString execution=QStringLiteral("execution-1")) {
+        const QJsonObject quality{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}};
+        return QJsonObject{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",rule.projectId},
+            {"configRevision",rule.configRevision},{"pointId",rule.pointId},{"definitionSha256",rule.calculation->definitionSha256},
+            {"executionId",execution},{"sequence",QString::number(sequence)},{"availability","current"},
+            {"value",QJsonObject{{"kind","singlePoint"},{"value",on}}},{"quality",quality},{"sourceTime",QJsonValue::Null},
+            {"calculatedAt",QJsonObject{{"seconds",QString::number(100+sequence)},{"nanos",99}}},
+            {"dependencies",QJsonArray{"input"}},{"evidence",QJsonArray{}},{"errorCode",""}};
+    };
+    QVERIFY(pipeline.observe(observation(1,false),current,true));
+    QVERIFY(pipeline.observe(observation(2,true),current));
+    QTRY_VERIFY(pipeline.current(rule));
+    auto active=repository.value()->findState(rule);
+    QVERIFY(active && active.value() && active.value()->state.active);
+    const auto &state=active.value()->state;
+    const alarm::AlarmAcknowledgement acknowledgement{state.occurrenceId,"operator","calculated-ack",{200,0}};
+    auto denied=pipeline.acknowledge(rule,acknowledgement,state.rowVersion,[]{ return false; });
+    QTRY_VERIFY(denied.isFinished());
+    QVERIFY(!denied.result());
+    auto ack=pipeline.acknowledge(rule,acknowledgement,state.rowVersion,current);
+    QTRY_VERIFY(ack.isFinished());
+    QVERIFY(ack.result());
+    QVERIFY(pipeline.observe(observation(3,false),current));
+    QTRY_VERIFY(pipeline.current(rule));
+    auto recovered=repository.value()->findState(rule);
+    QVERIFY(recovered && recovered.value());
+    QVERIFY(recovered.value()->state.acknowledged);
+    QVERIFY(!recovered.value()->state.active);
+    QCOMPARE(recovered.value()->state.rowVersion,quint64(4));
+
+    live=false;
+    QVERIFY(!pipeline.current(rule));
+    QVERIFY(pipeline.observe(observation(1,true,"execution-2"),[]{ return true; },true));
+    QTRY_VERIFY(pipeline.current(rule));
+    pipeline.stop();
+    QCOMPARE(pipeline.failureCount(),quint64(0));
+    auto rows=repository.value()->listTransitions(rule.projectId,rule.configRevision,rule.ruleId,100);
+    QVERIFY(rows);
+    QCOMPARE(rows.value().size(),3);
+    QCOMPARE(rows.value()[0].transition.kind,alarm::AlarmTransitionKind::Activated);
+    QCOMPARE(rows.value()[1].transition.kind,alarm::AlarmTransitionKind::Acknowledged);
+    QCOMPARE(rows.value()[2].transition.kind,alarm::AlarmTransitionKind::Recovered);
+    for (const auto &row:rows.value()) {
+        QVERIFY(row.transition.calculationEvidence);
+        QCOMPARE(row.transition.calculationEvidence->value("executionId").toString(),QStringLiteral("execution-1"));
+        QVERIFY(row.transition.identity.nodeId.isEmpty());
+    }
 }
 
 QTEST_GUILESS_MAIN(MySqlAlarmPipelineTest)

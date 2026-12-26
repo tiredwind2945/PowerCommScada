@@ -6,6 +6,8 @@
 #include <QFuture>
 #include <QMutex>
 #include <QThreadPool>
+#include <QWaitCondition>
+#include <chrono>
 #include <deque>
 #include <map>
 namespace powercommscada::app {
@@ -35,7 +37,19 @@ public:
     quint64 rejectedCount()const;
     quint64 failureCount()const;
 private:
-    struct Work {QString project,point,revision;QJsonObject evidence;bool boundary=false;qsizetype bytes=0;std::function<bool()> guard;std::function<void(ICalculatedAlarmBackend&)> acknowledgement;std::function<void()> cancel;};
+    struct Work {
+        QString project,point,revision;
+        QJsonObject evidence;
+        bool boundary=false;
+        qsizetype bytes=0;
+        std::function<bool()> guard;
+        std::function<bool(std::unique_ptr<ICalculatedAlarmBackend> &,qint64 *)> acknowledgement;
+        std::function<void()> cancel;
+        std::chrono::steady_clock::time_point queued;
+    };
+    struct NoRules {
+        QString revision, execution;
+    };
     bool submit(Work);
     void drain();
     bool running()const;
@@ -44,12 +58,15 @@ private:
     FailureHandler m_failure;
     mutable QMutex m_mutex;
     QThreadPool m_pool;
+    QWaitCondition m_workAvailable;
+    // Only worker-confirmed negative matches. Full cache falls back to FIFO.
+    QHash<QString, NoRules> m_noRules;
     std::deque<Work> m_pending;
     QHash<QString,qsizetype> m_sourcePending;
     QHash<QString,QString> m_current;
     QHash<QString,std::function<bool()>> m_executionProofs;
     std::map<QString,std::unique_ptr<alarm::AlarmStateMachine>> m_machines;
-    qsizetype m_bytes=0;
+    qsizetype m_bytes=0, m_peakJobs=0, m_peakBytes=0;
     quint64 m_rejected=0,m_failures=0;
     bool m_stopping=false,m_draining=false,m_overflow=false;
 };

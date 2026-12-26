@@ -7,6 +7,7 @@
 #include "powercommscada/alarm/ObservationRecovery.h"
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
@@ -22,6 +23,17 @@ persistence::DbError failure(persistence::DbErrorCode code, QString message, QSt
     return {code, std::move(message), std::move(diagnostic), false};
 }
 
+
+template<class Call>
+auto repositoryCall(qint64 *nanos, Call call)
+{
+    if (!nanos) return call();
+    QElapsedTimer timer;
+    timer.start();
+    auto result = call();
+    *nanos += timer.nsecsElapsed();
+    return result;
+}
 
 QString key(const AlarmRule &rule)
 {
@@ -78,14 +90,14 @@ private:
 persistence::DbResult<void> AlarmRuntimeProcessor::adoptObservationMono(const ObservationMonoCheckpoint &c,const Authorize &current,const QVector<AlarmTransitionRecord> &events,quint64 epoch){
  using Out=persistence::DbResult<void>;const auto conflict=[](){return Out::failure(failure(persistence::DbErrorCode::Conflict,QStringLiteral("原始计时状态尚未完成精确SQL读回"),QStringLiteral("MONO_ADOPTION_UNCONFIRMED")));};
  if(!validateObservationMonoCheckpoint(c)||!current||!current()||events.size()>4096)return conflict();std::map<QString,std::unique_ptr<AlarmStateMachine>> replacements;qsizetype extra=0;
- for(const auto &r:c.states){const auto id=key(r.rule);if(!m_state.machines.count(id))++extra;auto persisted=m_repository.findState(r.rule);if(!persisted||!persisted.value()||encodeAlarmRuntimeRecord(*persisted.value())!=encodeAlarmRuntimeRecord(r))return conflict();auto machine=std::make_unique<AlarmStateMachine>(r.rule);machine->m_state=r.state;replacements.emplace(id,std::move(machine));}
+ for(const auto &r:c.states){const auto id=key(r.rule);if(!m_state.machines.count(id))++extra;auto persisted=repositoryCall(m_repositoryNanos, [&] { return m_repository.findState(r.rule); });if(!persisted||!persisted.value()||encodeAlarmRuntimeRecord(*persisted.value())!=encodeAlarmRuntimeRecord(r))return conflict();auto machine=std::make_unique<AlarmStateMachine>(r.rule);machine->m_state=r.state;replacements.emplace(id,std::move(machine));}
  if(qsizetype(m_state.machines.size())+extra>MaximumAlarmRuntimeRules)return Out::failure(failure(persistence::DbErrorCode::CapacityExceeded,{},QStringLiteral("ALARM_RUNTIME_CAPACITY_EXCEEDED")));
  for(const auto &t:events)if(!validateAlarmTransition(t.rule,t.transition)||t.transition.identity.streamId!=c.streamId||t.transition.sequence>=c.nextSequence)return conflict();if(!current())return conflict();for(auto &[id,machine]:replacements)m_state.machines.insert_or_assign(id,std::move(machine));if(m_observer&&epoch)for(const auto &t:events){if(!current())break;m_observer(t.transition,epoch);}return Out::success();
 }
 persistence::DbResult<void> AlarmRuntimeProcessor::adoptCommittedInstallationCurrent(const ObservationRecoveryInstallation &receipt,const Authorize &authorized){
  using Out=persistence::DbResult<void>;const auto invalid=[](){return Out::failure(failure(persistence::DbErrorCode::Conflict,QStringLiteral("原安装已经提交，当前持久状态尚未完成装载"),QStringLiteral("OBSERVATION_INSTALL_CURRENT_ADOPTION_UNCONFIRMED")));};
  if(!authorized||!authorized()||encodeObservationRecoveryInstallation(receipt).isEmpty())return invalid();std::map<QString,std::unique_ptr<AlarmStateMachine>> staged;
- for(const auto &old:receipt.states){const auto current=m_repository.findState(old.rule);if(!current||!current.value()||!validateAlarmRuntimeRecord(*current.value())||alarmRuleFingerprint(current.value()->rule)!=alarmRuleFingerprint(old.rule)||current.value()->state.rowVersion<old.state.rowVersion)return invalid();auto machine=std::make_unique<AlarmStateMachine>(current.value()->rule);machine->m_state=current.value()->state;staged.emplace(key(old.rule),std::move(machine));}
+ for(const auto &old:receipt.states){const auto current=repositoryCall(m_repositoryNanos, [&] { return m_repository.findState(old.rule); });if(!current||!current.value()||!validateAlarmRuntimeRecord(*current.value())||alarmRuleFingerprint(current.value()->rule)!=alarmRuleFingerprint(old.rule)||current.value()->state.rowVersion<old.state.rowVersion)return invalid();auto machine=std::make_unique<AlarmStateMachine>(current.value()->rule);machine->m_state=current.value()->state;staged.emplace(key(old.rule),std::move(machine));}
  size_t additions=0;for(const auto &[id,machine]:staged)if(!m_state.machines.count(id))++additions;if(additions>size_t(MaximumAlarmRuntimeRules)||m_state.machines.size()>size_t(MaximumAlarmRuntimeRules)-additions)return Out::failure(failure(persistence::DbErrorCode::CapacityExceeded,{},QStringLiteral("OBSERVATION_INSTALL_RUNTIME_CAPACITY")));
  if(!authorized())return invalid();for(auto &[id,machine]:staged)m_state.machines.insert_or_assign(id,std::move(machine));return Out::success();
 }
@@ -94,7 +106,7 @@ persistence::DbResult<void> AlarmRuntimeProcessor::adoptRecoveryInstallation(con
     const auto invalid=[](){return Out::failure(failure(persistence::DbErrorCode::Conflict,QStringLiteral("恢复安装收据与当前持久状态不一致"),QStringLiteral("OBSERVATION_INSTALL_ADOPTION_CONFLICT")));};
     if(!authorized||!authorized()||encodeObservationRecoveryInstallation(receipt).isEmpty())return invalid();
     std::map<QString,std::unique_ptr<AlarmStateMachine>> staged;
-    for(const auto &r:receipt.states){const auto current=m_repository.findState(r.rule);if(!current||!current.value()||encodeAlarmRuntimeRecord(*current.value())!=encodeAlarmRuntimeRecord(r))return invalid();
+    for(const auto &r:receipt.states){const auto current=repositoryCall(m_repositoryNanos, [&] { return m_repository.findState(r.rule); });if(!current||!current.value()||encodeAlarmRuntimeRecord(*current.value())!=encodeAlarmRuntimeRecord(r))return invalid();
         auto machine=std::make_unique<AlarmStateMachine>(r.rule);if(!machine->restoreStale(r.checkpointBytes))return invalid();staged.emplace(key(r.rule),std::move(machine));}
     size_t additions=0;for(const auto &entry:staged)if(!m_state.machines.count(entry.first))++additions;
     if(additions>size_t(MaximumAlarmRuntimeRules)||m_state.machines.size()>size_t(MaximumAlarmRuntimeRules)-additions)
@@ -118,7 +130,7 @@ persistence::DbResult<AlarmStateMachine *> AlarmRuntimeProcessor::machine(const 
     if (m_state.machines.size() >= size_t(MaximumAlarmRuntimeRules))
         return Result::failure(failure(persistence::DbErrorCode::CapacityExceeded,
             QStringLiteral("告警运行规则超过 10000 条上限"), QStringLiteral("ALARM_RUNTIME_RULE_LIMIT")));
-    auto loaded = m_repository.findState(rule);
+    auto loaded = repositoryCall(m_repositoryNanos, [&] { return m_repository.findState(rule); });
     if (!loaded) return Result::failure(loaded.error());
     auto fresh = std::make_unique<AlarmStateMachine>(rule);
     if (loaded.value() && (!validateAlarmRuntimeRecord(*loaded.value())
@@ -142,7 +154,7 @@ persistence::DbResult<void> AlarmRuntimeProcessor::persist(
     if (authorize && !authorize()) return Result::failure(evidenceGuard
         ? failure(persistence::DbErrorCode::Conflict,QStringLiteral("告警输入证据已失效"),QStringLiteral("ALARM_EVIDENCE_EXPIRED"))
         : failure(persistence::DbErrorCode::PermissionDenied,QStringLiteral("告警确认权限已失效"),QStringLiteral("ALARM_ACK_DENIED")));
-    const auto saved = m_repository.replaceStateGuarded(candidate, prepared.expectedRowVersion, prepared.transition,authorize);
+    const auto saved = repositoryCall(m_repositoryNanos, [&] { return m_repository.replaceStateGuarded(candidate, prepared.expectedRowVersion, prepared.transition,authorize); });
     if (!saved) return saved;
     if (!machine.commit(prepared)) return Result::failure(failure(persistence::DbErrorCode::Internal,
         QStringLiteral("已提交告警状态不能安装"), QStringLiteral("ALARM_COMMIT_INSTALL_FAILED")));
@@ -258,7 +270,7 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBoundary(
         pending.reserve(capacity);
         const auto flush = [&]() -> persistence::DbResult<void> {
             if (pending.isEmpty()) return persistence::DbResult<void>::success();
-            const auto saved = m_repository.replaceStatesGuarded(pending);
+            const auto saved = repositoryCall(m_repositoryNanos, [&] { return m_repository.replaceStatesGuarded(pending); });
             if (!saved) return saved;
             // A failed or unknown COMMIT must not turn a staged baseline into
             // capture evidence. The FIFO capture job can only see these
@@ -309,7 +321,12 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBoundary(
             plan->channelPoints[entry.binding.channelId].insert(entry.binding.pointId);
             plan->bindingPoints[entry.binding.bindingId].insert(entry.binding.pointId);
         }
-        for (const auto &rule : rules) if (!connectionAlarm(rule)) plan->rules.insert(rule.ruleId, rule);
+        for (const auto &rule : rules) {
+            if (connectionAlarm(rule)) continue;
+            plan->rules.insert(rule.ruleId, rule);
+            for (const auto &source : plan->index.sources(rule.ruleId))
+                plan->observedPoints.insert(source.pointId);
+        }
         m_state.coveragePlans.insert(snapshot.identity.projectId + QChar(0x1f) + snapshot.identity.nodeId, std::move(plan));
         m_state.coverageInputs.insert(snapshot.identity.projectId+QChar(0x1f)+snapshot.identity.nodeId,validator.fork());
     } else {
@@ -354,6 +371,7 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processEvidence(
     const realtime::PointEvidenceBatch &batch,const QVector<AlarmRule> &rules,realtime::UtcInstant processedTime)
 {
     using Result=persistence::DbResult<qsizetype>;
+    m_advancedUnrelatedEvidence=false;
     const auto source=batch.identity.projectId+QChar(0x1f)+batch.identity.nodeId;
     const auto plan=m_state.coveragePlans.value(source);
     const auto input=m_state.coverageInputs.value(source);
@@ -363,6 +381,39 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processEvidence(
     for(const auto &rule:rules)if(!connectionAlarm(rule))expected.insert(rule.ruleId,alarmRuleFingerprint(rule));
     if(expected.size()!=plan->rules.size())return reject();
     for(const auto &rule:plan->rules)if(expected.value(rule.ruleId)!=alarmRuleFingerprint(rule))return reject();
+    // Pure observations outside the dependency graph still have to pass all
+    // evidence checks and advance the partition. applyEvidence is atomic and
+    // copies each changed page once, including for an empty rule directory.
+    const auto unrelated = [&](const auto &change) {
+        return change.kind == realtime::PointEvidenceKind::Observation
+            && !plan->observedPoints.contains(change.scopeId);
+    };
+    if (std::all_of(batch.changes.cbegin(), batch.changes.cend(), unrelated)) {
+        if (!input->applyEvidence(batch)) return reject();
+        m_advancedUnrelatedEvidence=true;
+        return Result::success(0);
+    }
+
+    // With independent rules a pure observation cannot change availability
+    // or source generation (applyEvidence verifies both for every sample).
+    // Advance the cursor once and reuse the bounded transaction groups. The
+    // machine still consumes every original observation, never the final view.
+    const bool independent=std::none_of(rules.cbegin(),rules.cend(),[](const auto &rule) {
+        return rule.kind==AlarmConditionKind::CrossPoint || rule.inhibition;
+    });
+    if (independent && std::all_of(batch.changes.cbegin(),batch.changes.cend(),[](const auto &change) {
+            return change.kind==realtime::PointEvidenceKind::Observation;
+        })) {
+        if (!input->applyEvidence(batch)) return reject();
+        realtime::PointPartitionBatch observations{batch.identity,batch.sessionEpoch,{}};
+        observations.updates.reserve(batch.changes.size());
+        for (const auto &change:batch.changes)
+            if (!unrelated(change)) observations.updates.append({change.sequence,*change.observation});
+        const auto saved=processValidatedBatch(observations,rules,processedTime);
+        if (!saved) input->markStale();
+        return saved;
+    }
+
     // Validate every record before writing the first runtime row. The fork
     // shares immutable pages and their existing budget; it is not a snapshot
     // reserialization or a source of fabricated observations.
@@ -370,7 +421,19 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processEvidence(
     if(!validated->applyEvidence(batch))return reject();
     validated.reset();
     qsizetype changed=0;
+    realtime::PointEvidenceBatch pending{batch.identity, batch.sessionEpoch, batch.catalogDigest, {}};
     for(const auto &change:batch.changes){
+        // Adjacent irrelevant observations can advance together. Flush before
+        // every lifecycle boundary and evaluate each relevant sample at its
+        // own sequence, even for multiple same-time reversals of one point.
+        if (unrelated(change)) {
+            pending.changes.append(change);
+            continue;
+        }
+        if (!pending.changes.isEmpty()) {
+            if (!input->applyEvidence(pending)) return reject();
+            pending.changes.clear();
+        }
         QSet<QString> affected;
         if(change.kind==realtime::PointEvidenceKind::ChannelUnavailable)affected=plan->channelPoints.value(change.scopeId);
         else affected.insert(change.scopeId);
@@ -379,11 +442,12 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processEvidence(
             affected.unite(plan->bindingPoints.value(change.observation->bindingId));
         if(!input->applyEvidence({batch.identity,batch.sessionEpoch,batch.catalogDigest,{change}}))return reject();
         const auto result=change.kind==realtime::PointEvidenceKind::Observation
-            ?processBatch({batch.identity,batch.sessionEpoch,{{change.sequence,*change.observation}}},rules,processedTime)
+            ?processValidatedBatch({batch.identity,batch.sessionEpoch,{{change.sequence,*change.observation}}},rules,processedTime)
             :processCoverageBoundary(input->readView(),affected);
         if(!result){input->markStale();return Result::failure(result.error());}
         changed+=result.value();
     }
+    if (!pending.changes.isEmpty() && !input->applyEvidence(pending)) return reject();
     return Result::success(changed);
 }
 persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processCoverageBoundary(
@@ -507,31 +571,48 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatch(
     const realtime::PointPartitionBatch &batch, const QVector<AlarmRule> &rules, realtime::UtcInstant processedTime)
 {
     using Result = persistence::DbResult<qsizetype>;
-    using Saved = persistence::DbResult<void>;
-    const bool sequential=rules.size()==1 && m_repository.maximumSequentialWrites()>1;
-    const qsizetype capacity = qBound<qsizetype>(1, sequential?m_repository.maximumSequentialWrites():m_repository.maximumAtomicWrites(), MaximumAlarmAtomicWrites);
-    if (capacity == 1) return processBatchDirect(batch, rules, processedTime);
     if (!batch.sessionEpoch || batch.updates.isEmpty() || batch.updates.size() > 1024
         || processedTime.nanos >= 1000000000 || !validRules(rules, batch.identity))
         return Result::failure(failure(persistence::DbErrorCode::InvalidData,
             QStringLiteral("告警实时批次或规则无效"), QStringLiteral("ALARM_BATCH_INVALID")));
 
+    return processValidatedBatch(batch, rules, processedTime);
+}
+persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processValidatedBatch(
+    const realtime::PointPartitionBatch &batch, const QVector<AlarmRule> &rules, realtime::UtcInstant processedTime)
+{
+    using Result = persistence::DbResult<qsizetype>;
+    using Saved = persistence::DbResult<void>;
+    const bool sequential=rules.size()==1 && m_repository.maximumSequentialWrites()>1;
+    const qsizetype capacity = qBound<qsizetype>(1, sequential?m_repository.maximumSequentialWrites():m_repository.maximumAtomicWrites(), MaximumAlarmAtomicWrites);
+    if (capacity == 1) return processBatchDirect(batch, rules, processedTime);
+
     // Restore only the same persisted baselines the direct path would need.
     // An unsynchronized restored machine must remain stale after a failed live
     // input; no staged live state is installed here.
-    QSet<QString> points;
+    QSet<QString> points, touched;
     for (const auto &update : batch.updates) points.insert(update.point.pointId);
     for (const auto &rule : rules) {
         const bool affected = rule.kind == AlarmConditionKind::CrossPoint
             ? std::any_of(rule.inputs.cbegin(), rule.inputs.cend(), [&](const auto &ref) { return points.contains(ref.pointId); })
             : !connectionAlarm(rule) && points.contains(rule.pointId);
-        if (affected) { auto loaded = machine(rule); if (!loaded) return Result::failure(loaded.error()); }
+        if (!affected) continue;
+        auto loaded = machine(rule);
+        if (!loaded) return Result::failure(loaded.error());
+        touched.insert(key(rule));
+        // A composite reads every operand, including unchanged ones. Inhibition
+        // is checked by the observer against the committed state at each step.
+        for (const auto &ref : rule.inputs)
+            touched.insert(rule.projectId + QChar(0x1f) + rule.configRevision + QChar(0x1f) + ref.ruleId);
     }
     State staged;
     staged.coveragePlans=m_state.coveragePlans;
     staged.coverageInputs=m_state.coverageInputs;
-    for (const auto &[identifier, machine] : m_state.machines)
-        staged.machines.emplace(identifier, std::make_unique<AlarmStateMachine>(*machine));
+    for (const auto &identifier : touched) {
+        const auto found = m_state.machines.find(identifier);
+        if (found != m_state.machines.end())
+            staged.machines.emplace(identifier, std::make_unique<AlarmStateMachine>(*found->second));
+    }
     struct Notification { qsizetype index; AlarmTransition transition; quint64 epoch; };
     QVector<AlarmRuntimeWrite> pending;
     QVector<Notification> notifications;
@@ -539,7 +620,7 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatch(
     pending.reserve(capacity); notifications.reserve(capacity);
     const auto flush = [&]() -> Saved {
         if (pending.isEmpty()) return Saved::success();
-        const auto saved = sequential?m_repository.replaceSequenceGuarded(pending):m_repository.replaceStatesGuarded(pending);
+        const auto saved = repositoryCall(m_repositoryNanos, [&] { return sequential?m_repository.replaceSequenceGuarded(pending):m_repository.replaceStatesGuarded(pending); });
         if (!saved) return saved;
         qsizetype notification = 0;
         for (qsizetype index = 0; index < pending.size(); ++index) {
@@ -579,10 +660,6 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatchDirect(
     const realtime::PointPartitionBatch &batch, const QVector<AlarmRule> &rules, realtime::UtcInstant processedTime)
 {
     using Result = persistence::DbResult<qsizetype>;
-    if (!batch.sessionEpoch || batch.updates.isEmpty() || batch.updates.size() > 1024
-        || processedTime.nanos >= 1000000000 || !validRules(rules, batch.identity))
-        return Result::failure(failure(persistence::DbErrorCode::InvalidData,
-            QStringLiteral("告警实时批次或规则无效"), QStringLiteral("ALARM_BATCH_INVALID")));
     qsizetype changed = 0;
     for (const auto &update : batch.updates) {
         for (const auto &rule : rules) {

@@ -8,6 +8,8 @@
 #include <powercomm/forwardwire/RecoveryObservation.h>
 
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QLoggingCategory>
 #include <QMutexLocker>
 #include <QPromise>
 #include <QPointer>
@@ -18,6 +20,7 @@
 namespace powercommscada::app {
 namespace {
 using persistence::DbResult;
+Q_LOGGING_CATEGORY(alarmPipelineTiming, "powercommscada.alarm.pipelineTiming", QtWarningMsg)
 persistence::DbError unavailable()
 {
     return {persistence::DbErrorCode::Unavailable, QStringLiteral("告警处理不可用，需重新同步"),
@@ -81,11 +84,21 @@ bool AlarmPipeline::submit(Work work)
     work.generation=work.connection ? ++m_connectionGenerations[source] : m_generations.value(source);
     if(work.scopedEvidence){for(const auto &point:work.points)++m_pointInputPending[source][point];}
     else if (work.liveInput || work.boundary || work.stale) ++m_inputPending[source];
-    m_bytes += work.bytes; m_updates += work.updates; ++m_jobs;
-    m_pending.push_back(std::move(work));
+    enqueueLocked(std::move(work));
     if (!m_running) { m_running = true; m_pool.start([this] { drain(); }); }
     m_workAvailable.wakeOne();
     return true;
+}
+void AlarmPipeline::enqueueLocked(Work work)
+{
+    work.queued=std::chrono::steady_clock::now();
+    m_bytes+=work.bytes;
+    m_updates+=work.updates;
+    ++m_jobs;
+    m_peakJobs=qMax(m_peakJobs,m_jobs);
+    m_peakUpdates=qMax(m_peakUpdates,m_updates);
+    m_peakBytes=qMax(m_peakBytes,m_bytes);
+    m_pending.push_back(std::move(work));
 }
 bool AlarmPipeline::inputPendingLocked(QStringView source,const QSet<QString> &points) const {
     if(m_inputPending.contains(source.toString()))return true;
@@ -487,7 +500,7 @@ void AlarmPipeline::drain()
                     && now-watch->second.started>=std::chrono::milliseconds(r.activationDelayMillis);
                 const bool changed=current?(!s.connection||s.connection->channel!=evidence.channel):s.synchronized;
                 if((changed||due)&&m_jobs<MaximumPendingJobs&&m_bytes+512<=MaximumPendingBytes){
-                    auto work=channelWork(r.projectId,r.configRevision,r.nodeId);m_bytes+=work.bytes;++m_jobs;m_pending.push_back(std::move(work));queued.insert(source);
+                    auto work=channelWork(r.projectId,r.configRevision,r.nodeId);enqueueLocked(std::move(work));queued.insert(source);
                 }
             }
         }
@@ -512,12 +525,14 @@ void AlarmPipeline::drain()
                 const auto now=QDateTime::currentDateTimeUtc();const auto r=processor.processElapsed(rule,version,quint64(elapsed),{now.toSecsSinceEpoch(),quint32(now.time().msec())*1000000U},current);
                 return r || r.error().code==persistence::DbErrorCode::Conflict ? DbResult<void>::success():DbResult<void>::failure(r.error());
             };
-            m_bytes+=timer.bytes;++m_jobs;m_pending.push_back(std::move(timer));it->second.queued=true;++it;
+            enqueueLocked(std::move(timer));it->second.queued=true;++it;
         }
     };
     auto stoppingSince = std::chrono::steady_clock::time_point{};
+    qint64 maxWaitUs=0;
     while (true) {
         Work work;
+        qsizetype jobs, peakJobs, peakUpdates, peakBytes;
         {
             QMutexLocker lock(&m_mutex);
             if(!m_stopping)enqueueConnectionTimers();
@@ -557,15 +572,26 @@ void AlarmPipeline::drain()
                         // A queued newer input or expired proof cancels only this timer.
                         return result || result.error().code==persistence::DbErrorCode::Conflict ? DbResult<void>::success():DbResult<void>::failure(result.error());
                     };
-                    m_bytes+=timer.bytes;++m_jobs;m_pending.push_back(std::move(timer));
+                    enqueueLocked(std::move(timer));
                     it=delays.erase(it);
                 }
             }
             if (m_stopping && stoppingSince == std::chrono::steady_clock::time_point{})
                 stoppingSince = std::chrono::steady_clock::now();
             if (m_pending.empty()) { m_running = false; return; }
+            jobs=m_jobs;
+            peakJobs=m_peakJobs;
+            peakUpdates=m_peakUpdates;
+            peakBytes=m_peakBytes;
             work = std::move(m_pending.front()); m_pending.pop_front();
         }
+        const bool timing=alarmPipelineTiming().isDebugEnabled();
+        QElapsedTimer total, phase;
+        if (timing) total.start();
+        const auto waitUs=std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now()-work.queued).count();
+        maxWaitUs=qMax<qint64>(maxWaitUs,waitUs);
+        qint64 lookupUs=0, processUs=0, sqlNanos=0;
         bool success = false, cancelled = false, retiredObservation = false;
         QVector<std::pair<alarm::AlarmTransition, quint64>> notifications;
         QHash<QString, QString> notificationConditions;
@@ -579,6 +605,7 @@ void AlarmPipeline::drain()
                     && std::chrono::steady_clock::now() - stoppingSince > std::chrono::seconds(10))) {
                 if (work.cancel) work.cancel(); cancelled = true;
             } else {
+                if (timing) phase.start();
                 if (!runtime || !definitions || !projects) {
                     Connection conn;
                     if (connection(m_settings, m_secrets, &conn)) {
@@ -615,6 +642,7 @@ void AlarmPipeline::drain()
                                         : work.mono || work.acknowledgement || !alarm::connectionAlarm(record.rule))) rules.push_back(record.rule);
                         }
                     }
+                    if (timing) lookupUs=phase.nsecsElapsed()/1000;
                     // Publication and the complete rule directory were read
                     // above for this work item. An unrelated live batch cannot
                     // change a point machine, its composite inputs or its
@@ -648,13 +676,15 @@ void AlarmPipeline::drain()
                                         +"/"+QString::number(source->second->state().rowVersion);
                                 }
                                 notifications.append({transition, epoch});
-                            });
+                            }, timing ? &sqlNanos : nullptr);
+                        if (timing) phase.start();
                         const auto result = work.execute(processor, rules);
+                        if (timing) processUs=phase.nsecsElapsed()/1000;
                         success = bool(result);
                         if(!result)qWarning().noquote()<<"ALARM_PIPELINE_WRITE_REJECTED"<<work.projectId<<work.nodeId
                             <<"partitioned"<<work.partitioned<<"boundary"<<work.boundary<<"updates"<<work.updates
                             <<result.error().diagnosticCode<<"retryable"<<result.error().retryable;
-                        if (success) {
+                        if (success && !processor.advancedUnrelatedEvidence()) {
                             QMutexLocker lock(&m_mutex);
                             const auto source = sourceKey(work.projectId, work.nodeId);
                             if (work.boundary && work.generation == m_generations.value(source)) {
@@ -772,6 +802,12 @@ void AlarmPipeline::drain()
                 if (--m_inputPending[source] == 0) m_inputPending.remove(source);
             }
         }
+        if (timing) qCDebug(alarmPipelineTiming).noquote() << "ALARM_PIPELINE_TIMING"
+            << "queue_jobs" << jobs << "peak_jobs" << peakJobs << "peak_bytes" << peakBytes
+            << "updates" << work.updates << "peak_updates" << peakUpdates
+            << "queue_wait_us" << waitUs << "max_wait_us" << maxWaitUs
+            << "lookup_us" << lookupUs << "process_us" << processUs << "sql_us" << sqlNanos/1000
+            << "total_us" << total.nsecsElapsed()/1000 << "success" << int(success && !cancelled);
         if(work.completed)work.completed(success && !cancelled);
         // Publish action candidates only after every input in this FIFO job is
         // durably reflected in the gate. A later queued input still blocks it.

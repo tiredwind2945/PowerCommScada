@@ -20,6 +20,8 @@ public:
     struct CoveragePlan {
         realtime::PointDependencyIndex index;
         QHash<QString, AlarmRule> rules;
+        // All direct and transitive sources of this immutable dependency plan.
+        QSet<QString> observedPoints;
         QByteArray catalogDigest;
         QString instanceId, streamId;
         quint64 sessionEpoch = 0;
@@ -32,8 +34,9 @@ public:
     };
     using Authorize = std::function<bool()>;
     using LiveObserver = std::function<void(const AlarmTransition &, quint64)>;
-    AlarmRuntimeProcessor(IAlarmRuntimeRepository &repository, State &state, LiveObserver observer = {})
-        : m_repository(repository), m_state(state), m_observer(std::move(observer)) {}
+    AlarmRuntimeProcessor(IAlarmRuntimeRepository &repository, State &state, LiveObserver observer = {},
+                          qint64 *repositoryNanos = nullptr)
+        : m_repository(repository), m_state(state), m_observer(std::move(observer)), m_repositoryNanos(repositoryNanos) {}
     persistence::DbResult<void> staleConnection(const AlarmRule &);
     persistence::DbResult<qsizetype> processConnection(const QVector<AlarmRule> &, const AlarmConnectionEvidence &, realtime::UtcInstant,const Authorize & = {});
     persistence::DbResult<qsizetype> processBoundary(
@@ -46,6 +49,9 @@ public:
         const realtime::PointPartitionView &, const QSet<QString> &changedPointIds);
     persistence::DbResult<qsizetype> processEvidence(
         const realtime::PointEvidenceBatch &,const QVector<AlarmRule> &,realtime::UtcInstant);
+    // Only pure observations outside the complete dependency graph may
+    // retain existing gates after advancing the evidence cursor.
+    bool advancedUnrelatedEvidence() const { return m_advancedUnrelatedEvidence; }
     // Exact read-only FIFO fence. Never restores or queries latest repository
     // state to manufacture a missing machine at an earlier boundary.
     persistence::DbResult<QVector<AlarmRuntimeRecord>> captureBoundary(
@@ -72,6 +78,8 @@ public:
         quint64 expectedRowVersion, const Authorize &authorize);
 
 private:
+    persistence::DbResult<qsizetype> processValidatedBatch(const realtime::PointPartitionBatch &,
+        const QVector<AlarmRule> &, realtime::UtcInstant);
     persistence::DbResult<qsizetype> processBatchDirect(const realtime::PointPartitionBatch &,
         const QVector<AlarmRule> &, realtime::UtcInstant);
     persistence::DbResult<qsizetype> processComposites(const QVector<AlarmRule> &,QStringView point,
@@ -82,6 +90,8 @@ private:
     IAlarmRuntimeRepository &m_repository;
     State &m_state;
     LiveObserver m_observer;
+    qint64 *m_repositoryNanos;
+    bool m_advancedUnrelatedEvidence = false;
 };
 
 } // namespace powercommscada::alarm

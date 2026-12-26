@@ -94,9 +94,11 @@ private:
                                                  const QVector<alarm::AlarmRule> &)> execute;
         QString revisionId;
         std::function<void()> cancel;
+        std::chrono::steady_clock::time_point queued;
     };
     Work channelWork(QString project,QString revision,QString node);
     bool submit(Work work);
+    void enqueueLocked(Work work);
     bool inputPendingLocked(QStringView source,const QSet<QString> &points) const;
     struct ChannelWatch { std::chrono::steady_clock::time_point started; realtime::UtcInstant since; };
     std::map<QString,ChannelWatch> m_channelWatches;
@@ -141,6 +143,7 @@ private:
     const QString m_connectionRuntime;
     QSet<QString> m_availableSources;
     qsizetype m_bytes = 0, m_updates = 0, m_jobs = 0;
+    qsizetype m_peakJobs = 0, m_peakUpdates = 0, m_peakBytes = 0;
     quint64 m_committed = 0, m_rejected = 0, m_failures = 0, m_cancelled = 0;
     bool m_running = false, m_stopping = false;
 };

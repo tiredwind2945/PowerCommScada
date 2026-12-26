@@ -127,6 +127,8 @@ class TestAlarmRuntimeProcessor : public QObject {
 private slots:
     void coverageBoundaryPreservesRealSamplesAndMissingOperands();
     void orderedCoverageEvidenceDoesNotReplayBaseline();
+    void unrelatedObservationsKeepEvidenceAndSkipMachines();
+    void independentEvidenceWritesOnlyCommittedGroups();
     void capacityBoundaryTailUpdateAndRecoveryRecords();
     void maintenancePreservesRecordingAndBlocksActions();
     void compoundDelayAndBackupKeepOriginalConditions();
@@ -780,6 +782,108 @@ void TestAlarmRuntimeProcessor::orderedCoverageEvidenceDoesNotReplayBaseline()
     QVERIFY(!processor.processEvidence(evidence,{rule()},{105,0}));
     QCOMPARE(repository.states[rule().ruleId].checkpointBytes,before); // No prefix event before sequence-gap rejection.
     QVERIFY(state.coverageInputs.value("project-1"+QString(QChar(0x1f))+"node-1")->readView().availability()==realtime::PartitionAvailability::Stale);
+}
+
+void TestAlarmRuntimeProcessor::unrelatedObservationsKeepEvidenceAndSkipMachines()
+{
+    auto initial=snapshot();
+    auto other=point(false);
+    other.pointId="other";
+    initial.points.insert(other.pointId,other);
+    const PowerComm::ForwardWire::PointCoverageBinding first{"point-1","binding-1","channel-1","iec104","singlePoint",1};
+    const PowerComm::ForwardWire::PointCoverageBinding second{"other","binding-1","channel-1","iec104","singlePoint",1};
+    initial.coverage=realtime::PointCoverageSnapshot{
+        PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project-1",u"revision-1",u"node-1",{first,second}),
+        {{"point-1",{first,realtime::PointAvailability::Current,1}},{"other",{second,realtime::PointAvailability::Current,1}}}};
+    AtomicRepository repository;
+    alarm::AlarmRuntimeProcessor::State state;
+    QVector<quint64> emitted;
+    alarm::AlarmRuntimeProcessor processor(repository,state,[&](const auto &t,quint64){ emitted.append(t.sequence); });
+    QVERIFY(processor.processBoundary(initial,{rule()}));
+    const auto input=state.coverageInputs.value("project-1"+QString(QChar(0x1f))+"node-1");
+    QVERIFY(input);
+    const auto before=repository.states[rule().ruleId].checkpointBytes;
+    realtime::PointEvidenceBatch batch{initial.identity,1,initial.coverage->catalogDigest,{}};
+    const auto append=[&](quint64 sequence,const realtime::PointState &p) {
+        batch.changes.append({sequence,realtime::PointEvidenceKind::Observation,p.pointId,
+            realtime::PointAvailability::Current,p});
+    };
+    for (quint64 seq=1;seq<=256;++seq) {
+        other.value=seq%2==0;
+        other.receivedTime={101,quint32(seq)};
+        append(seq,other);
+    }
+    auto result=processor.processEvidence(batch,{rule()},{102,0});
+    QVERIFY(result);
+    QCOMPARE(result.value(),0);
+    QVERIFY(processor.advancedUnrelatedEvidence());
+    QCOMPARE(input->readView().nextSequence(),quint64(257));
+    const auto latest=input->readView().point(u"other");
+    QVERIFY(latest);
+    QCOMPARE(latest->receivedTime.nanos,quint32(256));
+    QCOMPARE(repository.states[rule().ruleId].checkpointBytes,before);
+    batch.changes.clear();
+    append(257,other);
+    append(258,point(true,103));
+    append(259,other);
+    append(260,point(false,103));
+    append(261,other);
+    result=processor.processEvidence(batch,{rule()},{104,0});
+    QVERIFY(result);
+    QCOMPARE(result.value(),2);
+    QVERIFY(!processor.advancedUnrelatedEvidence());
+    QCOMPARE(emitted,QVector<quint64>({258,260}));
+    QCOMPARE(input->readView().nextSequence(),quint64(262));
+    QCOMPARE(repository.states[rule().ruleId].state.lastSequence,quint64(260));
+    batch.changes.clear();
+    append(262,other);
+    append(264,other);
+    QVERIFY(!processor.processEvidence(batch,{rule()},{105,0}));
+    QVERIFY(!processor.advancedUnrelatedEvidence());
+    QCOMPARE(input->readView().availability(),realtime::PartitionAvailability::Stale);
+    QCOMPARE(repository.transitions.size(),2);
+}
+
+void TestAlarmRuntimeProcessor::independentEvidenceWritesOnlyCommittedGroups()
+{
+    RuleGroup group(alarm::MaximumAlarmAtomicWrites+2);
+    QVector<PowerComm::ForwardWire::PointCoverageBinding> catalog;
+    for (const auto &point:group.initial.points)
+        catalog.append({point.pointId,point.bindingId,point.channelId,"iec104","singlePoint",1});
+    group.initial.coverage=realtime::PointCoverageSnapshot{
+        PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project-1",u"revision-1",u"node-1",catalog),{}};
+    for (const auto &entry:catalog)
+        group.initial.coverage->entries.insert(entry.pointId,{entry,realtime::PointAvailability::Current,1});
+    realtime::PointEvidenceBatch batch{group.initial.identity,1,group.initial.coverage->catalogDigest,{}};
+    for (const auto &update:group.changes.updates)
+        batch.changes.append({update.sequence,realtime::PointEvidenceKind::Observation,update.point.pointId,
+            realtime::PointAvailability::Current,update.point});
+    for (const bool failTail:{false,true}) {
+        AtomicRepository repository;
+        alarm::AlarmRuntimeProcessor::State state;
+        QVector<quint64> emitted;
+        alarm::AlarmRuntimeProcessor processor(repository,state,[&](const auto &t,quint64) { emitted.append(t.sequence); });
+        QVERIFY(processor.processBoundary(group.initial,group.rules));
+        repository.groupSizes.clear();
+        if (failTail) repository.failAttempt=2;
+        const auto result=processor.processEvidence(batch,group.rules,{102,0});
+        QCOMPARE(bool(result),!failTail);
+        QCOMPARE(repository.groupSizes,QVector<qsizetype>({alarm::MaximumAlarmAtomicWrites,2}));
+        const auto committed=failTail ? alarm::MaximumAlarmAtomicWrites : group.rules.size();
+        QCOMPARE(repository.transitions.size(),committed);
+        QCOMPARE(emitted.size(),committed);
+        for (qsizetype i=0;i<group.rules.size();++i) {
+            const auto &stored=repository.states[group.rules[i].ruleId];
+            QCOMPARE(stored.state.active,i<committed);
+            if (i<committed) {
+                QCOMPARE(emitted[i],quint64(i+1));
+                QCOMPARE(repository.transitions[i].transition.sequence,emitted[i]);
+            }
+        }
+        const auto input=state.coverageInputs.value("project-1"+QString(QChar(0x1f))+"node-1");
+        QCOMPARE(input->readView().availability(),failTail ? realtime::PartitionAvailability::Stale
+                                                           : realtime::PartitionAvailability::Current);
+    }
 }
 
 QTEST_GUILESS_MAIN(TestAlarmRuntimeProcessor)
