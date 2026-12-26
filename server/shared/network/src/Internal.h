@@ -143,8 +143,18 @@ struct RequestReply final : Reply {
         : channel(std::move(channel)), budget(std::move(budget)) {}
     ~RequestReply() override { if (active()) channel->abort(); }
     bool active() const override { return channel->active(); }
-    bool send(HttpResponse response) override { return channel->respond(std::move(response)); }
-    bool upgrade(WebSocketCallbacks callbacks) override { return channel->accept(std::move(callbacks)); }
+    // Only the caller that wins the single-use handoff drops this reference.
+    // The session keeps its own reservation until the write or upgrade ends.
+    bool send(HttpResponse response) override {
+        if (!channel->respond(std::move(response))) return false;
+        budget.reset();
+        return true;
+    }
+    bool upgrade(WebSocketCallbacks callbacks) override {
+        if (!channel->accept(std::move(callbacks))) return false;
+        budget.reset();
+        return true;
+    }
     std::shared_ptr<Channel> channel;
     std::shared_ptr<BodyReservation> budget;
 };

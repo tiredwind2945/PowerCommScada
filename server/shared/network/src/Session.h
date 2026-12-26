@@ -315,8 +315,8 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
             if (self->callbacks_.lifetime.count()) {
                 self->timer_.expires_after(self->callbacks_.lifetime);
                 self->timer_.async_wait([self](Error ec) {
-                    if (!ec && !self->ended_)
-                        self->channel_->close(1001, "Session expired");
+                    // An absolute lifetime must not be extended by draining queued frames.
+                    if (!ec && !self->ended_) self->finish();
                 });
             }
             self->service_.deliver([opened = std::move(self->callbacks_.opened), channel = self->channel_] {

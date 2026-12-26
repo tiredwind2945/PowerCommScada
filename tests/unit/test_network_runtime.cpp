@@ -59,6 +59,7 @@ private slots:
     void pendingAndAbandonedReplies();
     void concurrentBodyBudget();
     void idleConnectionReleasesCapacity();
+    void webSocketLifetimeReleasesSlot();
     void revokeQueuedWebSocketWrites();
 };
 
@@ -156,7 +157,7 @@ void TestNetworkRuntime::concurrentBodyBudget()
     QCOMPARE(server.metrics().rejected, 2u);
     QVERIFY(held->send({200, "text/plain", "done", {}}));
     QVERIFY(!held->send({}));
-    held.reset();
+    // Keeping a consumed Reply must not pin the payload budget.
     QTRY_VERIFY(first.wire.endsWith("done"));
     QTRY_COMPARE(server.metrics().inFlightBytes, 0u);
     Client last(server.boundPort(), "next", true);
@@ -193,6 +194,32 @@ void TestNetworkRuntime::idleConnectionReleasesCapacity()
     Client accepted(server.boundPort());
     QTRY_VERIFY(accepted.wire.endsWith("ok"));
     QCOMPARE(server.metrics().peakHttp, 1u);
+}
+
+void TestNetworkRuntime::webSocketLifetimeReleasesSlot()
+{
+    QObject owner;
+    std::shared_ptr<net::WebSocket> peer;
+    int disconnected = 0;
+    net::NetworkRuntime server;
+    auto options = optionsFor(owner);
+    options.limits.maxWebSockets = 1;
+    options.request = [&](const auto &, Reply reply) {
+        net::WebSocketCallbacks callbacks;
+        callbacks.lifetime = std::chrono::seconds(1);
+        callbacks.opened = [&](auto connection) { peer = std::move(connection); };
+        callbacks.disconnected = [&] { ++disconnected; };
+        reply->upgrade(std::move(callbacks));
+    };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    QWebSocket client;
+    client.open(QUrl(QString("ws://127.0.0.1:%1/events").arg(server.boundPort())));
+    QTRY_VERIFY(peer && client.state() == QAbstractSocket::ConnectedState);
+    QTRY_COMPARE(disconnected, 1);
+    QCOMPARE(server.metrics().activeWebSockets, 0u);
+    QVERIFY(!peer->sendText("expired"));
+    QCOMPARE(peer->queuedBytes(), 0u);
 }
 
 void TestNetworkRuntime::revokeQueuedWebSocketWrites()
