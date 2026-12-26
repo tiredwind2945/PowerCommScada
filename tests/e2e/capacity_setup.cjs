@@ -30,6 +30,7 @@ module.exports = ({context, origin, login}) => {
     const saved = await submit(setup + "?projectId=" + projectId, {...draft, operationId:"capacity-station",
       expectedSetupRowVersion:current.setupRowVersion, expectedRevisionRowVersion:current.revisionRowVersion,
       setup:{schemaVersion:1, projectId, scheme:process.env.POWERCOMMSCADA_LOOP_COLLECTOR==="1"?"central":"auxiliary",
+        ...(process.env.POWERCOMMSCADA_LOOP_AUX_MIXED === "1" ? {historyRecordingEnabled:true} : {}),
         sources:[], drawings:[], resolutions:{},stationInfo:{name:"隔离模拟站", voltageLevel:"110", city:"上海"}}}, [200,201]);
     const channel = await submit("/api/v1/draft-channels", {...nodeDraft, channelId,
       expectedRevisionRowVersion:saved.revisionRowVersion, enabled:true, iec104Client:{schemaVersion:1,

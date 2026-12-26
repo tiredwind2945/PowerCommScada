@@ -638,6 +638,13 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     for (const reader of readers) await finishRender(reader, "online", profile.onlineSeconds);
     evidence.beforeOutage = await sample("before outage", true);
     assertBusinessHealth(evidence.beforeOutage.health);
+    // An empty writer can be healthy even when a project-wide switch has
+    // filtered every policy. Require actual work before measuring a restart.
+    const onlineDetail = name => evidence.beforeOutage.health.checks.find(check => check.name === name).detail;
+    assert.match(onlineDetail("history-batches"), /(?:^|; )samples=[1-9]\d*(?:;|$)/,
+      "physical history must be writing before the outage");
+    const onlineCalculated = JSON.parse(onlineDetail("calculation-history").split("; stats=")[1]);
+    assert.ok(BigInt(onlineCalculated.committed) > 0n, "calculated history must be writing before the outage");
     evidence.onlineAlarmStates = await get("/api/v1/alarms/states?projectId=default-project");
     assert.equal(evidence.onlineAlarmStates.states.length, 32);
     assert.ok(evidence.onlineAlarmStates.states.every(row => row.state.synchronized && !row.state.indeterminate));

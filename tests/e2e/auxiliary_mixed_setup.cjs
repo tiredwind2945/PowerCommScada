@@ -31,6 +31,8 @@ async function setup({context, origin, login, createdPoint}) {
     return body;
   };
 
+  const engineering = await request("get", `/api/v1/engineering/setup?${query}`);
+  assert.equal(engineering.setup.historyRecordingEnabled, true, "mixed workload requires project history recording");
   const initial = await request("get", `/api/v1/draft-points/list?${query}`);
   assert.equal(initial.points.length, 1, "mixed fixture requires its original single draft point");
   assert.equal(initial.points[0].pointId, createdPoint.pointId);
