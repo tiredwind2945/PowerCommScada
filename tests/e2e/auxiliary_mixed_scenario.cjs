@@ -38,7 +38,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     assert.equal(process.env.POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION, "1");
     assert.match(query, /^SELECT /);
     const result = await execFile(process.env.POWERCOMMSCADA_LOOP_MYSQL_CLIENT || "mysql",
-      ["--no-defaults", `--socket=${socket}`, "-uroot", `--database=${database}`,
+      ["--no-defaults", "--protocol=SOCKET", "--host=localhost", `--socket=${socket}`, "-uroot", `--database=${database}`,
         "--batch", "--raw", "--skip-column-names", "--execute", query],
       {timeout, maxBuffer: 2 * 1024 * 1024, env: {...process.env,
         MYSQL_PWD: process.env.POWERCOMMSCADA_TEST_ADMIN_MYSQL_PASSWORD || ""}});
@@ -52,7 +52,35 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     return body;
   };
   const health = () => get("/api/v1/health");
-  const mysqlCounters = async () => (await sql("SELECT JSON_OBJECTAGG(variable_name,variable_value) FROM performance_schema.global_status WHERE variable_name IN ('Innodb_data_written','Innodb_os_log_written','Innodb_log_waits','Innodb_redo_log_checkpoint_lsn','Innodb_redo_log_current_lsn','Innodb_buffer_pool_wait_free','Innodb_buffer_pool_pages_dirty','Innodb_buffer_pool_pages_flushed','Innodb_data_pending_fsyncs','Innodb_data_fsyncs')"))[0];
+  const mysqlCounters = async () => {
+    const fields = [
+      "Innodb_data_written", "Innodb_os_log_written", "Innodb_log_waits",
+      "Innodb_redo_log_checkpoint_lsn", "Innodb_redo_log_current_lsn", "Innodb_redo_log_flushed_to_disk_lsn",
+      "Innodb_redo_log_capacity_resized", "Innodb_redo_log_logical_size", "Innodb_redo_log_physical_size",
+      "Innodb_buffer_pool_wait_free", "Innodb_buffer_pool_pages_dirty", "Innodb_buffer_pool_pages_flushed",
+      "Innodb_buffer_pool_pages_total", "Innodb_buffer_pool_pages_free",
+      "Innodb_buffer_pool_reads", "Innodb_buffer_pool_read_requests", "Innodb_data_pending_writes",
+      "Innodb_data_pending_fsyncs", "Innodb_data_fsyncs"
+    ];
+    // One read-only statement per sample. WRITE timers exclude SYNC/FLUSH;
+    // keep cumulative integers exact and leave averages to nonempty intervals.
+    const [{status, files}] = await sql(`SELECT JSON_OBJECT(
+      'status', (SELECT JSON_OBJECTAGG(variable_name, variable_value)
+        FROM performance_schema.global_status WHERE variable_name IN ('${fields.join("','")}')),
+      'files', JSON_OBJECTAGG(f.EVENT_NAME, JSON_OBJECT(
+        'count', CAST(f.COUNT_WRITE AS CHAR),
+        'picoseconds', IF(i.TIMED='YES', CAST(f.SUM_TIMER_WRITE AS CHAR), NULL))))
+      FROM performance_schema.file_summary_by_event_name AS f
+      JOIN performance_schema.setup_instruments AS i ON i.NAME=f.EVENT_NAME AND i.ENABLED='YES'
+      WHERE f.EVENT_NAME IN ('wait/io/file/innodb/innodb_data_file','wait/io/file/innodb/innodb_log_file')`);
+    const counters = Object.fromEntries(fields.map(name => [name, status?.[name] ?? null]));
+    for (const [kind, event] of [["data", "innodb_data_file"], ["redo", "innodb_log_file"]]) {
+      const file = files?.[`wait/io/file/innodb/${event}`];
+      counters[`Innodb_${kind}_file_write_count`] = file?.count ?? null;
+      counters[`Innodb_${kind}_file_write_picoseconds`] = file?.picoseconds ?? null;
+    }
+    return counters;
+  };
   const mysqlStatementTimings = () => sql("SELECT JSON_OBJECT('digest',DIGEST,'statement',DIGEST_TEXT,"
     + "'count',CAST(COUNT_STAR AS CHAR),'waitPicoseconds',CAST(SUM_TIMER_WAIT AS CHAR),"
     + "'lockPicoseconds',CAST(SUM_LOCK_TIME AS CHAR),'maximumWaitPicoseconds',CAST(MAX_TIMER_WAIT AS CHAR)) "
@@ -567,8 +595,24 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
 
   try {
     save(); phase("configure unpublished mixed draft");
-    evidence.mysqlConfiguration = (await sql("SELECT JSON_OBJECTAGG(variable_name,variable_value) FROM performance_schema.global_variables WHERE variable_name IN ('version','innodb_flush_log_at_trx_commit','sync_binlog','innodb_buffer_pool_size','innodb_redo_log_capacity','innodb_io_capacity','innodb_io_capacity_max','innodb_max_dirty_pages_pct','innodb_max_dirty_pages_pct_lwm','innodb_flush_method','innodb_use_fdatasync')"))[0];
+    evidence.mysqlConfiguration = (await sql(`SELECT JSON_OBJECTAGG(variable_name,variable_value)
+      FROM performance_schema.global_variables WHERE variable_name IN (
+        'version','log_bin','max_allowed_packet','innodb_flush_log_at_trx_commit','sync_binlog',
+        'innodb_buffer_pool_size','innodb_page_size','innodb_redo_log_capacity',
+        'innodb_io_capacity','innodb_io_capacity_max','innodb_flushing_avg_loops',
+        'innodb_adaptive_flushing','innodb_adaptive_flushing_lwm','innodb_flush_sync',
+        'innodb_max_dirty_pages_pct','innodb_max_dirty_pages_pct_lwm',
+        'innodb_flush_method','innodb_use_fdatasync','innodb_doublewrite')`))[0];
     assert.equal(evidence.mysqlConfiguration.innodb_flush_log_at_trx_commit, "1", "durable raw ACK uses fully durable InnoDB commits");
+    evidence.mysqlProfile = process.env.POWERCOMMSCADA_LOOP_MYSQL_PROFILE || "stock";
+    const expectedSettings = JSON.parse(process.env.POWERCOMMSCADA_LOOP_MYSQL_EXPECTED || "{}");
+    save();
+    for (const [name, expected] of Object.entries(expectedSettings)) {
+      const actual = evidence.mysqlConfiguration[name];
+      assert.ok(typeof actual === "string" && actual.length, `missing MySQL setting ${name}`);
+      if (/^\d+$/.test(expected)) assert.equal(Number(actual), Number(expected), name);
+      else assert.equal(actual, expected, name);
+    }
     evidence.mysqlInitialCounters = await mysqlCounters();
     manifest = await require("./auxiliary_mixed_setup.cjs").setup({context, origin, login, createdPoint});
     evidence.configuration = {logicalPoints: 4096, physicalPoints: manifest.physicalPoints.length,

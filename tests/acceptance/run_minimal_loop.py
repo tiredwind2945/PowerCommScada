@@ -106,6 +106,25 @@ def warm_disposable_password_authentication(mysql, port, username, password):
         raise RuntimeError(f"Disposable MySQL password authentication failed (nativeErrorCode={code})")
 
 
+def stop_disposable_mysql(server, client, client_env):
+    """Always reap our own child, even if the graceful shutdown client hangs."""
+    if server.poll() is not None:
+        return
+    try:
+        # Some AppArmor profiles only permit shutdown over the private socket.
+        subprocess.run(client + ["-e", "SHUTDOWN"], env=client_env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    finally:
+        try:
+            server.wait(timeout=90)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+            if server.poll() is None:
+                server.kill()
+                server.wait(timeout=10)
+            if isinstance(error, KeyboardInterrupt):
+                raise
+
+
 def cleanup_disposable_runtime(root, server, evidence_path=None):
     """Never remove an active datadir or report cleanup merely from exit code 0."""
     stopped = server is None or server.poll() is not None
@@ -134,7 +153,8 @@ def mixed_environment(environ):
     """Select the mixed scenario from its flags, never stale shell switches."""
     excluded = ("POWERCOMMSCADA_LOOP_", "POWERCOMMSCADA_CONTROL_",
                 "POWERCOMMSCADA_AUTOMATIC_", "POWERCOMMSCADA_SCOPE_COMMIT_")
-    return {key: value for key, value in environ.items() if not key.startswith(excluded)}
+    return {key: value for key, value in environ.items()
+            if not key.startswith(excluded) and key != "POWERCOMMSCADA_TEST_OFFLINE_REPLACEMENT"}
 
 
 def run_mixed_browser(command, env, timeout):
@@ -270,12 +290,67 @@ def validate_auxiliary_mixed_evidence(filename, mode, targets):
                 or not math.isfinite(caught_up) or caught_up < 0 or caught_up > budget or recovery > budget:
             raise RuntimeError("Auxiliary mixed recovery exceeded its frozen time budget")
         validate_recovery_timing(evidence, targets, caught_up, recovery)
+        source = evidence.get("source")
+        raw = evidence.get("rawConservation")
+        if (not isinstance(source, dict) or not isinstance(raw, dict)
+                or not isinstance(source.get("completed"), str)
+                or not re.fullmatch(r"[1-9][0-9]*", source["completed"])
+                or raw.get("count") != source["completed"]):
+            raise RuntimeError("Auxiliary mixed raw count does not match completed source observations")
     elif not isinstance(evidence.get("overflow"), dict) \
             or not isinstance(evidence["overflow"].get("tail"), dict) \
             or evidence["overflow"]["tail"].get("kind") != "gap" \
             or evidence["overflow"]["tail"].get("reason") != "capacityExceeded":
         raise RuntimeError("Auxiliary mixed overflow requires an explicit durable capacity gap")
     return evidence
+
+
+# Deliberately fixed, disposable-server-only options. Compare each group
+# against --no-defaults. Never apply a setting to a running server.
+_BUFFER = ("--innodb-buffer-pool-size=536870912",)
+_REDO = ("--innodb-redo-log-capacity=268435456",)
+_IO = ("--innodb-io-capacity=2000", "--innodb-io-capacity-max=4000")
+_FLUSH = ("--innodb-max-dirty-pages-pct=25", "--innodb-max-dirty-pages-pct-lwm=15",
+          "--innodb-flushing-avg-loops=5")
+_ODIRECT = ("--innodb-flush-method=O_DIRECT",)
+_FDATASYNC = ("--innodb-use-fdatasync=ON",)
+_DIRECT = _ODIRECT + _FDATASYNC
+_DURABLE = ("--innodb-flush-log-at-trx-commit=1", "--sync-binlog=1")
+_CAPACITY = _BUFFER + _REDO + _IO + _FLUSH + _DIRECT
+_MANAGED_COMMON = ("--skip-log-bin", "--max-allowed-packet=67108864")
+_MANAGED = ("--innodb-buffer-pool-size=67108864",) + _MANAGED_COMMON
+MYSQL_RECOVERY_PROFILES = {
+    "stock": (), "redo": _REDO, "io": _IO, "buffer": _BUFFER, "flush": _FLUSH,
+    "odirect": _ODIRECT, "fdatasync": _FDATASYNC, "direct": _DIRECT, "redo-io": _REDO + _IO,
+    "buffer-redo": _BUFFER + _REDO,
+    "managed": _MANAGED, "managed-capacity": _MANAGED_COMMON + _CAPACITY,
+    "managed-redo": _MANAGED + _REDO, "managed-io": _MANAGED + _IO,
+    "managed-redo-io": _MANAGED + _REDO + _IO,
+}
+
+
+def mysql_profile_options(args):
+    if args.mysql_recovery_profile:
+        if not args.auxiliary_mixed or args.mysql_capacity_profile:
+            raise RuntimeError("Recovery profiles require a separate disposable auxiliary mixed run")
+        return [*MYSQL_RECOVERY_PROFILES[args.mysql_recovery_profile], *_DURABLE]
+    if args.mysql_capacity_profile:
+        if not (args.auxiliary_rtdb_points or args.auxiliary_mixed or args.partition_history):
+            raise RuntimeError("The diagnostic capacity profile requires an explicit auxiliary or partition-history scene")
+        return [*_CAPACITY, *_DURABLE]
+    return []
+
+
+def expected_mysql_settings(options):
+    """Map fixed test-only mysqld options to their performance_schema names."""
+    expected = {}
+    for option in options:
+        if option == "--skip-log-bin":
+            expected["log_bin"] = "OFF"
+            continue
+        name, value = option.removeprefix("--").split("=", 1)
+        expected[name.replace("-", "_")] = value
+    return expected
 
 
 def run(args):
@@ -296,7 +371,9 @@ def run(args):
     if args.auxiliary_mixed:
         incompatible = ("auxiliary_rtdb_points", "screens", "cad", "package_capture", "control",
                         "equipment", "project_templates", "calculations", "observation_mono",
-                        "history_governance", "equipment_scope", "forwarding", "alarms", "reconcile", "events")
+                        "history_governance", "equipment_scope", "forwarding", "alarms", "reconcile", "events",
+                        "central_loop", "collector", "forward_extended", "partition_browser", "partition_history",
+                        "quick_forward_dangtian", "quick_patrol_forward", "reference_workbooks")
         if any(getattr(args, name) for name in incompatible):
             raise RuntimeError("The auxiliary mixed workload runs as a separate isolated scenario")
         targets = json.loads((Path(__file__).resolve().parents[1] / "performance/auxiliary-mixed-targets.json").read_text())
@@ -305,8 +382,7 @@ def run(args):
         cleanup_path = Path(str(evidence_path) + ".runtime-cleanup.json")
         if any(path.exists() or path.is_symlink() for path in (evidence_path, cleanup_path)):
             raise RuntimeError("Auxiliary mixed evidence already exists; use a new output path")
-    if args.mysql_capacity_profile and not (args.auxiliary_rtdb_points or args.auxiliary_mixed or args.partition_history):
-        raise RuntimeError("The diagnostic capacity profile requires an explicit auxiliary or partition-history scene")
+    capacity_options = mysql_profile_options(args)
     if (args.forward_80 or args.forward_80_output or args.partition_output) and not args.partition_history:
         raise RuntimeError("The forward80/output scene requires --partition-history")
     validate_product_overrides()
@@ -359,28 +435,26 @@ def run(args):
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
-        capacity_options=(["--innodb-buffer-pool-size=536870912", "--innodb-redo-log-capacity=268435456",
-            "--innodb-io-capacity=2000", "--innodb-io-capacity-max=4000", "--innodb-max-dirty-pages-pct=25",
-            "--innodb-max-dirty-pages-pct-lwm=15", "--innodb-flushing-avg-loops=5",
-            "--innodb-flush-method=O_DIRECT", "--innodb-use-fdatasync=ON",
-            "--innodb-flush-log-at-trx-commit=1", "--sync-binlog=1"] if args.mysql_capacity_profile else [])
         if args.reference_workbooks:
             # This private test database must permit the generated engineering
             # input, which can be larger than MySQL's default packet budget.
             capacity_options.append("--max-allowed-packet=268435456")
         if capacity_options: print("Disposable MySQL diagnostic profile: "+" ".join(capacity_options),flush=True)
+        client_env = {key: value for key, value in os.environ.items() if not key.startswith("MYSQL")}
+        client_env["MYSQL_TEST_LOGIN_FILE"] = str(root / "no-login-file")
+        client = [args.mysql, "--no-defaults", "--protocol=SOCKET", "--host=localhost",
+                  f"--socket={root}/mysql.sock", "-uroot"]
         server = subprocess.Popen([
             args.mysqld, "--no-defaults", f"--datadir={data}",
             "--bind-address=127.0.0.1", f"--port={port}", "--mysqlx=0",
             f"--socket={root}/mysql.sock", f"--pid-file={root}/mysql.pid",
             f"--log-error={root}/mysql.log", *capacity_options, *(["--skip-ssl"] if commit_fault else [])], stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
-        client = [args.mysql, "--no-defaults", f"--socket={root}/mysql.sock", "-uroot"]
         try:
             for _ in range(150):
                 if server.poll() is not None:
                     raise RuntimeError("Disposable MySQL exited during startup")
-                if subprocess.run(client + ["-e", "SELECT 1"],
+                if subprocess.run(client + ["-e", "SELECT 1"], env=client_env,
                                   stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, timeout=5).returncode == 0:
                     break
@@ -391,13 +465,13 @@ def run(args):
                 "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
                 "CREATE DATABASE powercommscada_events_acceptance CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; "
                 "CREATE DATABASE powercommscada_loop_browser "
-                "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"], check=True, timeout=10)
+                "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"], env=client_env, check=True, timeout=10)
             browser_password = None
             if installed_migration:
                 # The packaged migrator deliberately uses the product's fixed
                 # database/user names. They remain confined to this new daemon.
                 browser_password = secrets.token_hex(24)
-                subprocess.run(client, input=(
+                subprocess.run(client, env=client_env, input=(
                     "CREATE DATABASE powercommscada CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;\n"
                     "CREATE USER 'powercommscada_app'@'127.0.0.1' IDENTIFIED BY '" + browser_password + "';\n"
                     "GRANT ALL ON powercommscada.* TO 'powercommscada_app'@'127.0.0.1';\n"),
@@ -412,6 +486,7 @@ def run(args):
                    if not key.startswith("POWERCOMMSCADA_TEST_ADMIN_MYSQL_")}
             if mixed_profile or args.patrol_linkage:
                 env = mixed_environment(env)
+                env["MYSQL_TEST_LOGIN_FILE"] = client_env["MYSQL_TEST_LOGIN_FILE"]
             # Do not inherit an unrelated database password from the host.
             env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
             env.update(POWERCOMMSCADA_TEST_MYSQL_HOST="127.0.0.1",
@@ -501,6 +576,9 @@ def run(args):
                 # the same wall-clock boundaries as the browser evidence.
                 if "Timing" in env.get("QT_LOGGING_RULES", ""):
                     env.setdefault("QT_MESSAGE_PATTERN", "%{time yyyy-MM-ddTHH:mm:ss.zzzttt} %{category}: %{message}")
+                if args.mysql_recovery_profile or args.mysql_capacity_profile:
+                    env["POWERCOMMSCADA_LOOP_MYSQL_PROFILE"] = args.mysql_recovery_profile or "capacity"
+                    env["POWERCOMMSCADA_LOOP_MYSQL_EXPECTED"] = json.dumps(expected_mysql_settings(capacity_options))
                 env.update(POWERCOMMSCADA_LOOP_AUX_MIXED="1", POWERCOMMSCADA_LOOP_AUX_MODE=args.auxiliary_mixed,
                            POWERCOMMSCADA_LOOP_MYSQL_CLIENT=args.mysql, POWERCOMMSCADA_LOOP_RTDB_POINTS="4096",
                            POWERCOMMSCADA_LOOP_RTDB_SECONDS=str(mixed_seconds),
@@ -510,7 +588,7 @@ def run(args):
                 env["POWERCOMMSCADA_REFERENCE_WORKBOOKS"] = str(Path(args.reference_workbooks).resolve(strict=True))
                 env["POWERCOMMSCADA_REFERENCE_MYSQL_LOG"] = str(root / "mysql.log")
             script = Path(__file__).resolve().parents[1] / ("e2e/forward_reference_workbooks.cjs" if args.reference_workbooks else "e2e/forward_extended.cjs" if getattr(args, "forward_extended", False) else "e2e/partition_history.cjs" if getattr(args, "partition_history", False) else "e2e/partition_browser.cjs" if getattr(args, "partition_browser", False) else "e2e/central_loop.cjs" if getattr(args, "central_loop", False) else "e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
-            if os.environ.get("POWERCOMMSCADA_TEST_OFFLINE_REPLACEMENT") == "1":
+            if env.get("POWERCOMMSCADA_TEST_OFFLINE_REPLACEMENT") == "1":
                 script = Path(__file__).resolve().parents[1] / "e2e/offline_replacement.cjs"
             if args.patrol_linkage:
                 script = Path(__file__).resolve().parents[1] / "e2e/patrol_linkage.cjs"
@@ -534,7 +612,7 @@ def run(args):
                 # This new account is confined to the disposable database and
                 # has no write privilege. Neither secret appears in argv/logs.
                 password = secrets.token_hex(24)
-                subprocess.run(client, input=(
+                subprocess.run(client, env=client_env, input=(
                     "CREATE USER 'capture_reader'@'127.0.0.1' IDENTIFIED BY '" + password + "';\n"
                     "GRANT SELECT ON " + browser_database + ".* TO 'capture_reader'@'127.0.0.1';\n"),
                     text=True, check=True, stdout=subprocess.DEVNULL, timeout=10)
@@ -573,17 +651,11 @@ def run(args):
                 capture_env.pop("POWERCOMMSCADA_CAPTURE_KEY", None)
                 capture_env.pop("POWERCOMMSCADA_CAPTURE_DB_PASSWORD", None)
         finally:
-            if commit_proxy:
-                commit_proxy.close()
-            # MySQL may run under an AppArmor profile which rejects signals
-            # from this harness. Use the authenticated shutdown command first.
-            subprocess.run(client + ["-e", "SHUTDOWN"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
             try:
-                server.wait(timeout=90)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait(timeout=10)
+                if commit_proxy:
+                    commit_proxy.close()
+            finally:
+                stop_disposable_mysql(server, client, client_env)
     finally:
         # Preserve the original exception if a scenario already failed; the
         # receipt still makes a cleanup failure visible to the outer runner.
@@ -632,7 +704,10 @@ def create_parser():
     parser.add_argument("--auxiliary-mixed", choices=("smoke", "qualified", "overflow"),
                         help="Isolated 4096 logical-point mixed workload: alarm/history/calculation/SOE, two formal browser clients and center outage")
     parser.add_argument("--auxiliary-mixed-evidence", default=".build/auxiliary-mixed-evidence.json")
-    parser.add_argument("--mysql-capacity-profile", action="store_true",
+    mysql_profiles = parser.add_mutually_exclusive_group()
+    mysql_profiles.add_argument("--mysql-recovery-profile", choices=tuple(MYSQL_RECOVERY_PROFILES),
+                                help="Select a fixed InnoDB comparison on an isolated mixed workload only")
+    mysql_profiles.add_argument("--mysql-capacity-profile", action="store_true",
                         help="Opt-in Linux disposable diagnostic profile: 512MiB/256MiB, IO 2000/4000, dirty 15/25 percent, O_DIRECT/fdatasync; durable commit and binlog remain 1/1")
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")

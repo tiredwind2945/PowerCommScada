@@ -24,6 +24,7 @@ import run_auxiliary_demo as demo
 import run_control_loop as control
 import run_minimal_loop as minimal
 import summarize_auxiliary_recovery as recovery
+import benchmark_mysql_recovery as mysql_benchmark
 
 
 class InstalledRuntimeTests(unittest.TestCase):
@@ -104,6 +105,9 @@ class InstalledRuntimeTests(unittest.TestCase):
             Path(str(cleanup_only) + ".runtime-cleanup.json").write_text('{"cleanupCompleted":true}')
             cases = [(["--calculations"], "separate isolated scenario"),
                      (["--observation-mono"], "separate isolated scenario"),
+                     (["--partition-history"], "separate isolated scenario"),
+                     (["--reference-workbooks", "/unused"], "separate isolated scenario"),
+                     (["--collector"], "separate isolated scenario"),
                      (["--auxiliary-rtdb-points", "4096"], "separate isolated scenario"),
                      (["--auxiliary-mixed-evidence", str(evidence)], "already exists"),
                      (["--auxiliary-mixed-evidence", str(cleanup_only)], "already exists")]
@@ -124,7 +128,8 @@ class InstalledRuntimeTests(unittest.TestCase):
         stale = {"POWERCOMMSCADA_LOOP_CALCULATIONS": "1", "POWERCOMMSCADA_LOOP_EVENTS": "1",
                  "POWERCOMMSCADA_LOOP_AUX_MODE": "qualified", "POWERCOMMSCADA_CONTROL_PROTOCOL": "1",
                  "POWERCOMMSCADA_CONTROL_SIMULATION": "1", "POWERCOMMSCADA_AUTOMATIC_TRIGGER": "alarm",
-                 "POWERCOMMSCADA_SCOPE_COMMIT_FAULT": "after_commit"}
+                 "POWERCOMMSCADA_SCOPE_COMMIT_FAULT": "after_commit",
+                 "POWERCOMMSCADA_TEST_OFFLINE_REPLACEMENT": "1"}
         original = {**kept, **stale}
         self.assertEqual(minimal.mixed_environment(original), kept)
         self.assertEqual(original, {**kept, **stale})
@@ -135,6 +140,7 @@ class InstalledRuntimeTests(unittest.TestCase):
         profile = targets["modes"]["qualified"]
         valid = {"schemaVersion": 1, "scope": "auxiliary-mixed-real-chain", "complete": True,
                  "mode": "qualified", "qualified": True, "targets": targets, "profile": profile,
+                 "source": {"completed": "9040000"}, "rawConservation": {"count": "9040000"},
                  "initial": {"point": {"configRevision": "published-1"}},
                  "readerSockets": [{"client": i, "renderStart": {"transport": {"sockets": [
                      {"id": 1, "activeRevisionId": "published-1", "references": list(range(32)),
@@ -157,6 +163,9 @@ class InstalledRuntimeTests(unittest.TestCase):
         cases = [
             (lambda row: row.update(complete=False), "not complete"),
             (lambda row: row.update(failure={"message": "late failure"}), "not complete"),
+            (lambda row: row.pop("rawConservation"), "raw count"),
+            (lambda row: row["rawConservation"].update(count="9039999"), "raw count"),
+            (lambda row: row.pop("source"), "raw count"),
             (lambda row: row.update(mode="smoke"), "mode or qualification"),
             (lambda row: row.update(qualified=False), "mode or qualification"),
             (lambda row: row["profile"].update(offlineSeconds=15), "frozen workload"),
@@ -273,6 +282,157 @@ class InstalledRuntimeTests(unittest.TestCase):
             self.assertEqual(row["centerNextPerSecond"], 160)
             self.assertEqual(row["redoAgeBytes"], 1000)
             self.assertEqual(row["pagesFlushedPerSecond"], 240)
+
+    def test_recovery_profiles_are_explicit_and_durable(self):
+        def settings(profile=None, capacity=False, mode="smoke"):
+            args = argparse.Namespace(mysql_recovery_profile=profile, mysql_capacity_profile=capacity,
+                                      auxiliary_mixed=mode, auxiliary_rtdb_points=0, partition_history=False)
+            return minimal.expected_mysql_settings(minimal.mysql_profile_options(args))
+
+        self.assertEqual(settings(), {})
+        durable = {"innodb_flush_log_at_trx_commit": "1", "sync_binlog": "1"}
+        self.assertEqual(settings("stock"), durable)
+        self.assertEqual(settings("redo"), {**durable, "innodb_redo_log_capacity": "268435456"})
+        self.assertEqual(settings("io"), {**durable, "innodb_io_capacity": "2000", "innodb_io_capacity_max": "4000"})
+        self.assertEqual(settings("buffer"), {**durable, "innodb_buffer_pool_size": "536870912"})
+        self.assertEqual(settings("buffer-redo"), {**settings("buffer"), **settings("redo")})
+        managed = {**durable, "innodb_buffer_pool_size": "67108864", "log_bin": "OFF", "max_allowed_packet": "67108864"}
+        self.assertEqual(settings("managed"), managed)
+        self.assertEqual(settings("managed-redo-io"), {**managed, **settings("redo"), **settings("io")})
+        self.assertEqual(settings("direct"), {**settings("odirect"), **settings("fdatasync")})
+        self.assertEqual(settings("managed-capacity"), {**managed, **settings(capacity=True)})
+        self.assertEqual(settings(capacity=True), {**settings("buffer"), **settings("redo"), **settings("io"),
+                                                   **settings("flush"), **settings("direct")})
+        for profile in minimal.MYSQL_RECOVERY_PROFILES:
+            with self.subTest(profile=profile):
+                self.assertTrue(durable.items() <= settings(profile).items())
+                with self.assertRaises(RuntimeError):
+                    settings(profile, mode=None)
+                with self.assertRaises(RuntimeError):
+                    settings(profile, capacity=True)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            minimal.create_parser().parse_args(["--build-dir", "/tmp", "--mysql-recovery-profile", "redo",
+                                                 "--mysql-capacity-profile"])
+
+    def test_recovery_windows_distinguish_backlog_from_live_writes(self):
+        def row(second, raw, pending, writes, ps):
+            sample = {"elapsedMilliseconds": second * 1000, "pendingSequenceSpan": pending,
+                      "centerNext": raw, "sourceCompleted": second * 4000}
+            return {**sample, **recovery.mysql_readings({
+                "Innodb_redo_log_current_lsn": str(2**60 + second * 120),
+                "Innodb_redo_log_checkpoint_lsn": str(2**60 + second * 100),
+                "Innodb_redo_log_capacity_resized": "1000",
+                "Innodb_buffer_pool_pages_dirty": "100", "Innodb_buffer_pool_pages_total": "500",
+                "Innodb_data_file_write_count": str(writes),
+                "Innodb_data_file_write_picoseconds": str(2**60 + ps),
+                "Innodb_redo_file_write_count": "1", "Innodb_redo_file_write_picoseconds": None})}
+
+        rows = [row(5, 100, 35000, 1, 0), row(10, 30100, 25000, 4, 9000000),
+                row(31, 129100, 1500, 11, 12000000), row(41, 169100, 1500, 11, 12000000),
+                {"elapsedMilliseconds": 45000, "centerNext": 188100, "pendingSequenceSpan": 0}]
+        result = recovery.recovery_windows(rows, {"firstCurrentMilliseconds": 16000, "bothCurrentMilliseconds": 18000})
+        waiting, live = result["waitingForCurrent"], result["afterBothCurrent"]
+        self.assertEqual(waiting["centerNextPerSecond"], 6000)
+        self.assertEqual(waiting["dataFileMeanWriteUs"], 3)
+        self.assertIsNone(waiting["redoFileMeanWriteUs"])
+        self.assertEqual(live, result["after30Seconds"])
+        self.assertEqual(live["centerNextPerSecond"], 4000)
+        self.assertEqual(live["checkpointProgressInRedoCapacities"], 1.0)
+        self.assertEqual(live["redoAgeBytes"]["end"], 820)
+        self.assertEqual(live["dirtyPercent"]["start"], 20)
+        self.assertIsNone(live["dataFileMeanWriteUs"])
+        self.assertEqual(result["observed"]["toMilliseconds"], 41000)
+        self.assertEqual(result["observed"]["dataFileMeanWriteUs"], 1.2)
+        self.assertIsNone(recovery.recovery_windows(rows, {})["afterBothCurrent"])
+        self.assertIsNone(recovery.interval(rows[:1]))
+        self.assertEqual(recovery.mysql_readings({"Innodb_redo_log_checkpoint_lsn": None}), {})
+        flat = mysql_benchmark.comparison({
+            "directory": "01-io", "status": "failed", "onlineWindow": waiting, "recoveryWindows": result,
+            "recoveryTiming": {"clients": [None, {"currentMilliseconds": 17000}]}})
+        self.assertEqual(flat["onlineMaxDirtyPercent"], 20)
+        self.assertEqual(flat["after30sCenterPerSecond"], 4000)
+        self.assertIsNone(flat["clientAMs"])
+        self.assertEqual(flat["clientBMs"], 17000)
+        self.assertIsNone(flat["bothCurrentMs"])
+
+    def test_shutdown_failure_still_reaps_disposable_database(self):
+        for error in (subprocess.TimeoutExpired("mysql", 10), KeyboardInterrupt()):
+            with self.subTest(error=type(error)):
+                daemon = Mock()
+                daemon.poll.return_value = None
+                daemon.wait.side_effect = [subprocess.TimeoutExpired("mysqld", 90), 0]
+                with patch.object(minimal.subprocess, "run", side_effect=error), self.assertRaises(type(error)):
+                    minimal.stop_disposable_mysql(daemon, ["mysql"], {})
+                daemon.kill.assert_called_once()
+                self.assertEqual(daemon.wait.call_count, 2)
+
+    def test_serial_recovery_benchmark_failures_do_not_become_success(self):
+        targets = json.loads((_test_root / "tests/performance/auxiliary-mixed-targets.json").read_text())
+
+        def failed_trial(folder, build, browser, programs, profile):
+            # A controlled workload timeout must preserve later repetitions.
+            evidence = {"schemaVersion": 1, "scope": "auxiliary-mixed-real-chain",
+                        "mode": "smoke", "profile": targets["modes"]["smoke"], "targets": targets,
+                        "mysqlProfile": profile, "mysqlConfiguration": {"version": "8.0.46"},
+                        "phase": "recovery", "complete": False, "failure": {"message": "timeout"},
+                        "failureRuntime": {"source": {"completed": "701"},
+                                           "observations": {"pendingSequenceSpan": "0"}},
+                        "finishedAt": "2026-12-26T01:00:00.000Z", "windows": [{"phase": "online"}]}
+            if folder.name.startswith("02-"):
+                evidence.update(source={"completed": "699"}, rawConservation={"count": "698"}, liveRecoveryEnd={
+                    "runtime": {"observations": {"pendingSequenceSpan": "47"}}})
+            (folder / "auxiliary.json").write_text(json.dumps(evidence))
+            receipt = {"schemaVersion": 1, "mysqlStopped": True, "ephemeralDataAndSecretsDeleted": True,
+                       "browserClosed": True, "fixtureStopped": True, "fixtureExitedNormally": True,
+                       "fixtureFilesDeleted": True, "interrupted": False, "cleanupCompleted": True}
+            (folder / "cleanup.json").write_text(json.dumps(receipt))
+            (folder / "auxiliary.json.runtime-cleanup.json").write_text(json.dumps(receipt))
+            return 1
+
+        def changed(folder, build, browser, programs, profile):
+            code = failed_trial(folder, build, browser, programs, profile)
+            if cause == "binary":
+                programs["scada"].write_text("#!/bin/sh\nexit 1\n")
+            elif cause == "cleanup":
+                (folder / "cleanup.json").unlink()
+            elif cause == "profile":
+                path = folder / "auxiliary.json"
+                path.write_text(json.dumps({**json.loads(path.read_text()), "mysqlProfile": "io"}))
+            elif cause == "interrupt":
+                raise KeyboardInterrupt
+            return code
+
+        for cause in ("workload", "cleanup", "binary", "profile", "interrupt"):
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for suffix in ("server/app/powercommscada-server", "server/forward/powercomm-forwarderd",
+                               "tests/integration/powercommscada_minimal_loop_fixture"):
+                    self.executable(root / suffix)
+                args = argparse.Namespace(build_dir=root, browser=self.executable(root / "browser"),
+                                          output=root / "run", profiles=["stock", "stock"])
+                with patch.object(mysql_benchmark, "run_trial", side_effect=changed), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    rc = mysql_benchmark.benchmark(args)
+                index = json.loads((args.output / "index.json").read_text())
+                if cause == "workload":
+                    self.assertEqual((rc, index["status"]), (1, "failed"))
+                    self.assertEqual([r["directory"] for r in index["runs"]], ["01-stock", "02-stock"])
+                    self.assertTrue(all(r["status"] == "failed" for r in index["runs"]))
+                    late_failure = mysql_benchmark.comparison(index["runs"][1])
+                    self.assertEqual(late_failure["rawCount"], "698")
+                    self.assertIsNone(late_failure["conserved"])
+                    self.assertEqual([(r["sourceCompleted"], r["sourcePhase"], r["lastPendingSpan"],
+                                       r["lastPendingPhase"]) for r in index["runs"]],
+                                     [("701", "failure", "0", "failure"), ("699", "stopped", "47", "liveEnd")])
+                else:
+                    self.assertEqual(len(index["runs"]), 1)
+                    self.assertEqual((rc, index["status"]), (130, "interrupted") if cause == "interrupt" else (2, "stopped"))
+                    if cause == "interrupt":
+                        self.assertTrue(index["runs"][0]["cleanup"]["cleanup.json"])
+                    if cause == "cleanup":
+                        self.assertIsNone(index["runs"][0]["cleanup"]["cleanup.json"])
+                with self.assertRaises(FileExistsError):
+                    mysql_benchmark.benchmark(args)
 
     def test_mixed_browser_timeout_first_allows_owned_node_cleanup(self):
         child = Mock(pid=43210)

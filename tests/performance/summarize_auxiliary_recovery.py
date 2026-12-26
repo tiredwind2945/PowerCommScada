@@ -96,6 +96,96 @@ def parse_logs(directory, bounds):
     return {"phases": result, "unparsedRecords": dict(bad)}
 
 
+# Keep raw cumulative values as integers. In particular two LSNs or file
+# timer readings may be very close together even when both exceed 2**53.
+MYSQL_COUNTERS = {
+    "Innodb_redo_log_current_lsn": "currentLsn",
+    "Innodb_redo_log_checkpoint_lsn": "checkpointLsn",
+    "Innodb_redo_log_flushed_to_disk_lsn": "flushedLsn",
+    "Innodb_redo_log_capacity_resized": "activeRedoBytes",
+    "Innodb_buffer_pool_pages_flushed": "pagesFlushed",
+    "Innodb_buffer_pool_pages_dirty": "dirtyPages",
+    "Innodb_buffer_pool_pages_total": "totalPages",
+    "Innodb_buffer_pool_wait_free": "bufferPoolWaits",
+    "Innodb_buffer_pool_reads": "physicalReads",
+    "Innodb_buffer_pool_read_requests": "readRequests",
+    "Innodb_log_waits": "logWaits",
+    "Innodb_data_fsyncs": "dataFsyncs",
+    "Innodb_data_pending_fsyncs": "pendingFsyncs",
+    "Innodb_data_pending_writes": "pendingWrites",
+    "Innodb_data_written": "dataBytesWritten",
+    "Innodb_os_log_written": "redoBytesWritten",
+    "Innodb_data_file_write_count": "dataFileWrites",
+    "Innodb_data_file_write_picoseconds": "dataFileWritePs",
+    "Innodb_redo_file_write_count": "redoFileWrites",
+    "Innodb_redo_file_write_picoseconds": "redoFileWritePs",
+}
+
+
+def mysql_readings(sql):
+    row = {name: int(sql[key]) for key, name in MYSQL_COUNTERS.items() if sql.get(key) is not None}
+    if "currentLsn" in row and "checkpointLsn" in row:
+        row["redoAgeBytes"] = row["currentLsn"] - row["checkpointLsn"]
+    if "dirtyPages" in row and row.get("totalPages"):
+        row["dirtyPercent"] = round(100 * row["dirtyPages"] / row["totalPages"], 2)
+    return row
+
+
+def interval(rows):
+    """Time-weighted rates over a single stream. Missing counters stay unknown."""
+    if len(rows) < 2:
+        return None
+    first, last = rows[0], rows[-1]
+    elapsed = last["elapsedMilliseconds"] - first["elapsedMilliseconds"]
+    if elapsed <= 0:
+        return None
+
+    def delta(key):
+        if key not in first or key not in last or last[key] < first[key]:
+            return None
+        return last[key] - first[key]
+
+    result = {"fromMilliseconds": first["elapsedMilliseconds"], "toMilliseconds": last["elapsedMilliseconds"],
+              "samples": len(rows), "pendingAtStart": first["pendingSequenceSpan"],
+              "pendingAtEnd": last["pendingSequenceSpan"]}
+    for field in ("sourceCompleted", "centerNext", "localNext", "ackNext", "pagesFlushed", "dataFsyncs",
+                  "currentLsn", "checkpointLsn", "physicalReads", "dataBytesWritten", "redoBytesWritten"):
+        value = delta(field)
+        if value is not None:
+            result[field + "PerSecond"] = round(value * 1000 / elapsed, 2)
+    for field in ("redoAgeBytes", "dirtyPages", "dirtyPercent"):
+        values = [row[field] for row in rows if field in row]
+        if values:
+            result[field] = {"start": first.get(field), "end": last.get(field), "max": max(values)}
+    for field in ("bufferPoolWaits", "logWaits", "checkpointLsn", "currentLsn"):
+        result[field + "Delta"] = delta(field)
+    checkpoint = delta("checkpointLsn")
+    capacity = first.get("activeRedoBytes")
+    if checkpoint is not None and capacity and all(r.get("activeRedoBytes") == capacity for r in rows):
+        result["checkpointProgressInRedoCapacities"] = round(checkpoint / capacity, 3)
+    # File WRITE events exclude SYNC and FLUSH. Divide cumulative timer
+    # differences by actual operations, never by the number of samples.
+    for kind in ("data", "redo"):
+        count = delta(kind + "FileWrites")
+        time = delta(kind + "FileWritePs")
+        result[kind + "FileWrites"] = count
+        result[kind + "FileMeanWriteUs"] = round(time / (count * 1_000_000), 3) if count and time else None
+    return result
+
+
+def recovery_windows(rows, timing):
+    # A late failure sample has no matching MySQL counters. It can establish
+    # the last known lag, but must not be paired with an earlier LSN.
+    usable = [r for r in rows if "centerNext" in r and "checkpointLsn" in r and "currentLsn" in r]
+    first, both = timing.get("firstCurrentMilliseconds"), timing.get("bothCurrentMilliseconds")
+    return {
+        "observed": interval(usable),
+        "waitingForCurrent": interval([r for r in usable if first is None or r["elapsedMilliseconds"] <= first]),
+        "afterBothCurrent": interval([r for r in usable if both is not None and r["elapsedMilliseconds"] >= both]),
+        "after30Seconds": interval([r for r in usable if r["elapsedMilliseconds"] >= 30000]),
+    }
+
+
 def summarize_samples(samples, stream_id, start):
     timeline = []
     for sample in samples:
@@ -111,18 +201,7 @@ def summarize_samples(samples, stream_id, start):
         row = {"elapsedMilliseconds": milliseconds(sample["at"]) - start,
                "sourceCompleted": int(runtime["source"]["completed"]),
                "localNext": local, "ackNext": ack, "pendingSequenceSpan": local - ack}
-        # Record checkpoint progress independently of SQL row throughput.
-        # Age is a signed LSN difference, not the amount of free log space.
-        sql = sample.get("mysql") or {}
-        if "Innodb_redo_log_current_lsn" in sql and "Innodb_redo_log_checkpoint_lsn" in sql:
-            row["redoAgeBytes"] = (int(sql["Innodb_redo_log_current_lsn"])
-                                   - int(sql["Innodb_redo_log_checkpoint_lsn"]))
-        for key, field in (("Innodb_buffer_pool_pages_flushed", "pagesFlushed"),
-                           ("Innodb_data_fsyncs", "dataFsyncs"),
-                           ("Innodb_data_written", "dataBytesWritten"),
-                           ("Innodb_os_log_written", "redoBytesWritten")):
-            if key in sql:
-                row[field] = int(sql[key])
+        row.update(mysql_readings(sample.get("mysql") or {}))
         if raw and raw["streamId"] == stream_id:
             # The local counters precede the read-only SQL sample, so a busy
             # live stream can show a small negative signed span. Do not clamp.
@@ -179,10 +258,14 @@ def summarize(path, logs=None):
                                                   "observedSamples")} for r in data.get("browser", [])]}
     # Only include the runner's explicit, non-sensitive capacity settings.
     settings = data.get("mysqlConfiguration", {})
+    result["mysqlProfile"] = data.get("mysqlProfile")
     result["mysqlConfiguration"] = {key: settings[key] for key in (
         "version", "innodb_redo_log_capacity", "innodb_buffer_pool_size", "innodb_io_capacity",
         "innodb_io_capacity_max", "innodb_flush_log_at_trx_commit", "sync_binlog",
-        "innodb_flush_method", "innodb_use_fdatasync") if key in settings}
+        "innodb_flush_method", "innodb_use_fdatasync", "log_bin", "max_allowed_packet", "innodb_page_size",
+        "innodb_flushing_avg_loops", "innodb_adaptive_flushing", "innodb_adaptive_flushing_lwm",
+        "innodb_flush_sync", "innodb_doublewrite", "innodb_max_dirty_pages_pct",
+        "innodb_max_dirty_pages_pct_lwm") if key in settings}
     result["diagnostics"] = parse_logs(logs or Path(str(path) + ".diagnostics"), bounds)
     result["measurements"] = {}
     for phase, (start, end) in bounds.items():
@@ -190,7 +273,11 @@ def summarize(path, logs=None):
         if phase == "recovery" and not data.get("recovery") and data.get("failureRuntime") and data.get("failureRaw"):
             samples.append({"at": data["finishedAt"], "runtime": data["failureRuntime"], "raw": data["failureRaw"]})
         stream = data.get("initial", {}).get("raw", {}).get("streamId")
-        result["measurements"][phase] = {"milliseconds": end - start, **summarize_samples(samples, stream, start)}
+        phase_data = {"milliseconds": end - start, **summarize_samples(samples, stream, start)}
+        if phase == "recovery":
+            phase_data["mysqlBeforeRestart"] = mysql_readings(data.get("beforeRestart", {}).get("mysql") or {})
+            phase_data["windows"] = recovery_windows(phase_data["timeline"], timing)
+        result["measurements"][phase] = phase_data
     return result
 
 

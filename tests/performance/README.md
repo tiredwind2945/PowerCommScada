@@ -109,3 +109,45 @@ python3 tests/performance/summarize_auxiliary_recovery.py .build/recovery-round-
 ```sh
 export QT_LOGGING_RULES='powercommscada.recovery.dispatchTiming.debug=true;powercommscada.recovery.inputTiming.debug=true;powercommscada.recovery.inboxTiming.debug=true;powercomm.forward.observationTiming.debug=true'
 ```
+
+### MySQL 分项对照
+
+在 Linux 上选择同一份 Release 构建。目录内需要 `server/app/powercommscada-server`、`server/forward/powercomm-forwarderd` 和 `tests/integration/powercommscada_minimal_loop_fixture`。使用 MySQL 8 的服务端和客户端、桌面 Chrome 及本仓 Playwright 依赖。每轮在新建的私有 MySQL 上按上面的 smoke 负载执行。对照输出目录必须尚不存在，且应有足够的本地磁盘空间。使用已有 Release 产物时从最后一条命令开始，先把 `BUILD` 指向对应目录。完整分组、实测数据和适用限制见[参数分项对照](../../docs/verification/MySQL恢复参数分项对照.md)。
+
+```sh
+# 按仓库构建说明准备 Qt、PowerCommFramework 和 Web 依赖后执行
+BUILD="$PWD/.build/recovery-release"
+cmake --preset linux -B "$BUILD" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$BUILD" --target powercommscada_minimal_loop_fixture
+npm ci --prefix tests/e2e
+
+python3 tests/performance/benchmark_mysql_recovery.py \
+  --build-dir "$BUILD" --browser /usr/bin/google-chrome \
+  --output .build/innodb-comparison \
+  --profiles stock redo io buffer managed
+```
+
+每个名称选择一组固定启动参数，名称可按需重复。缺省顺序与示例一致。仅运行某一组也可给 `run_minimal_loop.py` 的混合场景传 `--mysql-recovery-profile 名称`。旧容量组在该入口仍使用独立的 `--mysql-capacity-profile`，两者互斥。所有组都要求 `innodb_flush_log_at_trx_commit=1` 和 `sync_binlog=1`，明确设置的参数会在创建混合点表前回读。开启 binlog 与否另见 `log_bin`。
+
+| 名称 | 相对参照组的变化 |
+| --- | --- |
+| `stock` | 私有库 `--no-defaults`，除明确持久性要求外取当前 MySQL 默认 |
+| `redo` | stock，仅 redo 容量设为 256 MiB |
+| `io` | stock，仅后台 I/O 容量与上限设为 2000 / 4000 |
+| `buffer` | stock，仅缓冲池设为 512 MiB |
+| `flush` | stock，脏页目标 25%、低水位 15%、平滑周期 5 |
+| `odirect`、`fdatasync` | stock，分别只改为 O_DIRECT 或只启用 fdatasync |
+| `direct` | stock，同时采用 odirect 和 fdatasync |
+| `redo-io` | stock，同时采用 redo 与 io |
+| `buffer-redo` | stock，同时采用 buffer 与 redo |
+| `capacity` | stock，同时采用 buffer、redo、io、flush、direct |
+| `managed` | 模拟实例托管库的 64 MiB 缓冲池、关闭 binlog、64 MiB 最大数据包 |
+| `managed-redo`、`managed-io`、`managed-redo-io` | 以 managed 为参照叠加对应组，保持其缓冲池和 binlog 设置 |
+| `managed-capacity` | 以 managed 为参照采用完整 capacity，缓冲池改为 512 MiB，仍关闭 binlog |
+
+对照工具不接受现有数据库地址，不继承服务程序替换变量。每轮前后核对三份程序的 SHA-256，串行等待清理完成。返回码 0 表示全部通过，1 表示有已记录的负载失败，2 表示比较未完成，130 表示被中断。有失败时通过的样本不能代替整个序列。
+
+- `index.json` 记录程序散列、顺序、每轮状态、实际生效参数与分段速率。`comparison.csv` 便于逐轮比较，空值表示未到达或无计数。时间单位为毫秒，文件平均写用时为微秒。`lastPendingPhase` 标明积压取停源前（`liveEnd`）或失败时（`failure`）。`sourcePhase` 标明源完成量取停源后（`stopped`）或失败时。`rawCount` 是停源排空后读到的原始记录数。仅当全轮通过且与累计源完成量一致时，`conserved` 才记录对账通过的条数。
+- 每轮子目录中保留 `log`、`auxiliary.json`、两份清理回执及 `stats.json`。中断后索引会记录已获得的清理结果，缺失回执不能视为清理成功。原始证据留在本机。
+- `measurements.recovery.windows` 中，`observed` 取首末完整 SQL 样本，`waitingForCurrent` 截止首点恢复前，`afterBothCurrent` 从双端都收到新值后开始，`after30Seconds` 从重启后第 30 秒之后的首样本开始。只用同流窗口的水位差除以实测时长。少于两个完整样本时留空。追平后中心速率趋近输入速率，应结合待确认跨度、检查点推进、脏页和等待计数判断。
+- `checkpointProgressInRedoCapacities` 为检查点 LSN 增量除以该段稳定的实际 redo 容量。文件平均写用时为累计写计时的差除以写次数的差。[MySQL 文件 I/O 统计](https://dev.mysql.com/doc/refman/8.0/en/performance-schema-file-summary-tables.html)将同步与刷新计入其他操作。此处不测 fsync 单次用时。
