@@ -8,6 +8,7 @@
 #include <memory>
 #include <functional>
 #include <QHash>
+#include <QSet>
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
 namespace powercommscada::persistence::mysql {
@@ -62,6 +63,16 @@ public:
         QStringView projectId, QStringView revisionId, QStringView nodeId,
         bool allowHistorical = false, const QStringList &selectedPoints = {}, bool eventConsumer = false);
 
+    // Calculated samples retain their original revision even when retiring an
+    // old inbox. A missing policy is filtered; a damaged point is rejected.
+    struct CalculatedHistoryPolicies {
+        QHash<QString, history::HistoryRecordPolicy> policies;
+        QHash<QString, DbError> rejected;
+    };
+    static constexpr qsizetype MaximumCalculatedHistoryPointsPerRead = 32;
+    DbResult<CalculatedHistoryPolicies> calculatedHistoryPolicies(
+        QStringView projectId, QStringView revisionId, const QSet<QString> &pointIds);
+
     /// Immutable revision setting. Forward/unconfigured revisions default off;
     /// auxiliary/central default on. Read/format errors are not enabled.
     DbResult<QJsonObject> mmsEngineeringOrigins(QStringView revisionId);
@@ -90,6 +101,7 @@ public:
 
 private:
     class Impl;
+    DbResult<bool> readHistorySwitch(QStringView revisionId, bool &central);
     DbResult<project::LogicalPoint> createPointInDraft(const project::LogicalPoint &, quint64, QStringView, quint64, bool shiftGeneratedAddresses = false);
     DbResult<void> shiftGeneratedDraftAddresses(const project::LogicalPoint &point, const project::LogicalPoint &reference,
         quint32 insertedCount = 1);

@@ -452,7 +452,25 @@ void EventHistoryPersistenceTest::realMySqlPersistentRawCleanupAndProducer(){
      samples.append(sample);history::HistorySample decoded;QVERIFY(history::HistorySampleCodec::fromCalculated(sample,&decoded));historySamples.append(decoded);
  }
  auto oversized=samples;oversized.append(samples.first());QVERIFY(!reopened.value()->producerEnqueueBatch(u"new-durable-run",oversized));
+ // This instance is isolated. Count client statements across connections to
+ // catch a return to one lookup or write per input in a full 32-record batch.
+ const auto questions=[&]()->qint64{
+     QSqlQuery count(fixture.db);
+     if(!count.exec("SHOW GLOBAL STATUS LIKE 'Questions'")||!count.next())return -1;
+     return count.value(1).toLongLong();
+ };
+ const auto holdSharedGuard=[&]{
+     if(!fixture.db.transaction())return false;
+     QSqlQuery guard(fixture.db);
+     return guard.exec("SELECT row_version FROM history_retention_heads WHERE project_id='instance-retention-guard' "
+         "AND point_id='retention-guard' AND kind='guard' FOR SHARE")&&guard.next();
+ };
+ QVERIFY(holdSharedGuard());
+ const auto beforeEnqueue=questions();QVERIFY(beforeEnqueue>0);
  const auto batch=reopened.value()->producerEnqueueBatch(u"new-durable-run",samples);QVERIFY(batch);QCOMPARE(batch.value().size(),32);
+ const auto enqueueStatements=questions()-beforeEnqueue;
+ QVERIFY2(enqueueStatements>0&&enqueueStatements<=12,qPrintable(QString::number(enqueueStatements)));
+ QVERIFY(fixture.db.rollback());
  const auto repeatedBatch=reopened.value()->producerEnqueueBatch(u"new-durable-run",samples);QVERIFY(repeatedBatch);QCOMPARE(repeatedBatch.value(),batch.value());
  QVERIFY(!reopened.value()->producerEnqueueBatch(u"new-durable-run",{samples[1],samples[0]}));
  auto head=reopened.value()->producerState(u"new-durable-run");QVERIFY(head);QCOMPARE(head.value()["payload"].toObject()["pendingCount"].toString(),QString("32"));
@@ -531,12 +549,43 @@ void EventHistoryPersistenceTest::realMySqlPersistentRawCleanupAndProducer(){
  QVERIFY(!reopened.value()->producerBarrierAndEnqueueBatch(u"new-durable-run",{acceptedSeconds+3,0},altered));
  QVERIFY(!reopened.value()->producerBarrierAndEnqueueBatch(u"other-run",{acceptedSeconds+3,0},combinedSamples));
  QVERIFY(!reopened.value()->producerAdvance(u"new-durable-run",{acceptedSeconds+4,0},true));
+ const auto busyAdvance=reopened.value()->producerAdvanceIfIdle(u"new-durable-run",{acceptedSeconds+4,0});
+ QVERIFY(busyAdvance);QVERIFY(!busyAdvance.value());
+ const auto stillPending=reopened.value()->producerState(u"new-durable-run");
+ QVERIFY(stillPending);QCOMPARE(stillPending.value(),afterCombined.value());
  QVector<MySqlRetentionTaskRepository::ProducerRetirement> combinedRetirements;
  for(const auto &record:combined.value())combinedRetirements.append({record["recordId"].toString(),"filtered",{}});
+ QVERIFY(holdSharedGuard());
+ const auto beforeRetire=questions();QVERIFY(beforeRetire>0);
  QVERIFY(reopened.value()->producerRetireBatch(u"new-durable-run",combinedRetirements));
+ const auto retireStatements=questions()-beforeRetire;
+ QVERIFY2(retireStatements>0&&retireStatements<=12,qPrintable(QString::number(retireStatements)));
+ // Keep a shared guard on a separate connection for both ordinary and idle
+ // advancement. The latter must update both floors in one head version.
+ QVERIFY(reopened.value()->producerAdvance(u"new-durable-run",{acceptedSeconds+3,0}));
+ const auto beforeIdle=reopened.value()->producerState(u"new-durable-run");QVERIFY(beforeIdle);
+ QVERIFY(!reopened.value()->producerAdvanceIfIdle(u"other-run",{acceptedSeconds+4,0}));
+ QVERIFY(!reopened.value()->producerAdvanceIfIdle(u"new-durable-run",{acceptedSeconds+2,0}));
+ const auto unchangedIdle=reopened.value()->producerState(u"new-durable-run");QVERIFY(unchangedIdle);
+ QCOMPARE(unchangedIdle.value(),beforeIdle.value());
+ const auto idleAdvance=reopened.value()->producerAdvanceIfIdle(u"new-durable-run",{acceptedSeconds+4,0});
+ QVERIFY(idleAdvance);QVERIFY(idleAdvance.value());
+ const auto afterIdle=reopened.value()->producerState(u"new-durable-run");QVERIFY(afterIdle);
+ QCOMPARE(afterIdle.value()["rowVersion"].toString().toULongLong(),beforeIdle.value()["rowVersion"].toString().toULongLong()+1);
+ const auto idlePayload=afterIdle.value()["payload"].toObject();
+ QCOMPARE(idlePayload["protectedFrom"],idlePayload["minimumAcceptedAt"]);
+ QCOMPARE(idlePayload["minimumAcceptedAt"].toObject()["seconds"].toString(),QString::number(acceptedSeconds+4));
+ QVERIFY(fixture.db.rollback());
+ QVERIFY(sql.exec("SELECT COUNT(*) FROM history_retention_producer_inputs WHERE producer_id='calculated-history'"));
+ QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),0);sql.finish();
  QVERIFY(reopened.value()->producerBarrier(u"new-durable-run",{acceptedSeconds+4,0}));
  QVERIFY(!reopened.value()->producerEnqueueBatch(u"new-durable-run",samples));
  QVERIFY(reopened.value()->producerAdvance(u"new-durable-run",{acceptedSeconds+4,0},true));QVERIFY(repo.value()->producerBegin("faulted-durable-run"));QVERIFY(repo.value()->producerFault(u"faulted-durable-run","SIMULATED_RAM_LOSS"));QVERIFY(repo.value()->producerAdvance(u"faulted-durable-run",{acceptedSeconds+5,0},true));auto legacy=MySqlHistoryRetentionRepository::connect(config,{});QVERIFY(legacy);auto protectedHistory=legacy.value()->inspect({raw.projectId,"point-raw","history"});QVERIFY(protectedHistory);QVERIFY(protectedHistory.value()["blockers"].toArray().contains("calculatedProducerUnsealed"));
+ const auto interruptedBefore=repo.value()->producerState(u"faulted-durable-run");QVERIFY(interruptedBefore);
+ const auto interruptedAdvance=repo.value()->producerAdvanceIfIdle(u"faulted-durable-run",{acceptedSeconds+6,0});
+ QVERIFY(interruptedAdvance);QVERIFY(!interruptedAdvance.value());
+ const auto interruptedAfter=repo.value()->producerState(u"faulted-durable-run");QVERIFY(interruptedAfter);
+ QCOMPARE(interruptedAfter.value(),interruptedBefore.value());
 }
 
 void EventHistoryPersistenceTest::realMySqlRateLimitCapsChunksAndPersistsResumeFence()

@@ -19,6 +19,7 @@
 #include "powercommscada/project/CalculationConfigurationPackageCodec.h"
 #include "powercommscada/project/CalculationOperationPackageCodec.h"
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSqlDatabase>
@@ -44,6 +45,11 @@ public:
         db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(config.databaseName);db.setUserName(config.username);
     }
     ~Fixture(){db.close();db=QSqlDatabase();QSqlDatabase::removeDatabase(name);}
+    quint64 counter(const QString &name) const {
+        QSqlQuery query(db);
+        if(!query.exec("SHOW GLOBAL STATUS LIKE '"+name+"'")||!query.next())return 0;
+        return query.value(1).toULongLong();
+    }
     QString name;QSqlDatabase db;
 };
 }
@@ -60,8 +66,11 @@ private slots:
     void publishedIsolationDraftInheritanceAndNonemptyPackageClone();
     void pureOutputArtifactKeepsRealOwnershipAndMultiNodeCommitClosed();
     void aggregatePublicationPersistsEveryAppliedAndHoldsReadiness();
+    void calculatedHistoryMetadataPreservesPointErrors();
+    void activeHistoryBatchesReuseSessionsAndRecover();
 private:
     bool base(const QString &prefix);
+    bool enableOutputHistory(QSqlDatabase &);
     project::CalculationConfiguration configuration()const;
     project::CalculationConfigurationRecord record(const project::CalculationConfiguration &c)const{
         const auto bytes=project::encodeCalculationConfiguration(c);return {c.projectId,c.revisionId,1,bytes,QCryptographicHash::hash(bytes,QCryptographicHash::Sha256),{}};
@@ -100,41 +109,36 @@ void MySqlCalculationTest::pollingConnectionsAreBoundedAndReconnectAfterFailure(
     const auto invoke=[&](auto &loader){
         using Result=decltype(loader());auto promise=std::make_shared<QPromise<Result>>();promise->start();auto future=promise->future();
         pool.start([promise,&loader]{promise->addResult(loader());promise->finish();});future.waitForFinished();return future.result();};
-    const auto counter=[&](const QString &name){QSqlQuery query(fixture.db);
-        if(!query.exec("SHOW GLOBAL STATUS LIKE '"+name+"'")||!query.next())return quint64(0);
-        return query.value(1).toULongLong();};
-    const auto before=counter("Connections");
+    const auto before=fixture.counter("Connections");
     for(int i=0;i<12;++i){auto loaded=invoke(calculations);QVERIFY(loaded);QVERIFY(loaded.value().isEmpty());
         auto outputs=invoke(derived);QVERIFY(outputs);QVERIFY(outputs.value().isEmpty());}
     // No configurations: one connection per loader; no IAM connections needed.
-    QCOMPARE(counter("Connections")-before,quint64(2));
+    QCOMPARE(fixture.counter("Connections")-before,quint64(2));
     QVector<quint64> ids;QSqlQuery connections(fixture.db);
     QVERIFY(connections.exec("SELECT PROCESSLIST_ID FROM performance_schema.threads WHERE TYPE='FOREGROUND' AND PROCESSLIST_USER='root' AND PROCESSLIST_ID<>CONNECTION_ID()"));
     while(connections.next())ids.append(connections.value(0).toULongLong());connections.finish();QCOMPARE(ids.size(),2);
     for(auto id:ids){QSqlQuery kill(fixture.db);QVERIFY(kill.exec(QStringLiteral("KILL CONNECTION %1").arg(id)));}
     QVERIFY(!invoke(calculations));QVERIFY(!invoke(derived));
     QVERIFY(invoke(calculations));QVERIFY(invoke(derived));
-    QCOMPARE(counter("Connections")-before,quint64(4));
+    QCOMPARE(fixture.counter("Connections")-before,quint64(4));
     pool.start([&]{calculations.resetWorkerState();derived.resetWorkerState();});pool.waitForDone();
-    QCOMPARE(counter("Threads_connected"),quint64(1));
+    QCOMPARE(fixture.counter("Threads_connected"),quint64(1));
 }
 void MySqlCalculationTest::idleHistoryWatermarksReuseConnectionAndSealOnStop(){
     Fixture fixture(m_config);QVERIFY(fixture.db.open());
     app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.mysql.host=m_config.host;
     settings.mysql.port=m_config.port;settings.mysql.databaseName=m_config.databaseName;
     settings.mysql.username=m_config.username;settings.mysql.allowEmptyPassword=true;
-    const auto counter=[&](const QString &name){QSqlQuery query(fixture.db);
-        if(!query.exec("SHOW GLOBAL STATUS LIKE '"+name+"'")||!query.next())return quint64(0);return query.value(1).toULongLong();};
-    const auto before=counter("Connections");
+    const auto before=fixture.counter("Connections");
     app::CalculationHistoryWriter writer(settings,std::make_shared<app::EnvironmentSecretProvider>());
     QTRY_VERIFY(writer.statistics()["durableStatusKnown"].toBool());QTest::qWait(2200);
-    QCOMPARE(counter("Connections")-before,quint64(1));
+    QCOMPARE(fixture.counter("Connections")-before,quint64(1));
     QSqlQuery connection(fixture.db);QVERIFY(connection.exec("SELECT PROCESSLIST_ID FROM performance_schema.threads WHERE TYPE='FOREGROUND' AND PROCESSLIST_USER='root' AND PROCESSLIST_ID<>CONNECTION_ID()"));
     QVERIFY(connection.next());const auto id=connection.value(0).toULongLong();connection.finish();
     QSqlQuery kill(fixture.db);QVERIFY(kill.exec(QStringLiteral("KILL CONNECTION %1").arg(id)));
-    QTRY_COMPARE(counter("Connections")-before,quint64(2));
+    QTRY_COMPARE(fixture.counter("Connections")-before,quint64(2));
     QTRY_VERIFY(writer.statistics()["durableStatusKnown"].toBool());writer.stop();
-    QCOMPARE(counter("Threads_connected"),quint64(1));
+    QCOMPARE(fixture.counter("Threads_connected"),quint64(1));
     QSqlQuery sealed(fixture.db);QVERIFY(sealed.exec("SELECT record_bytes FROM history_retention_producers"));QVERIFY(sealed.next());
     const auto state=QJsonDocument::fromJson(sealed.value(0).toByteArray()).object()["payload"].toObject();
     QCOMPARE(state["state"].toString(),QString("sealed"));QCOMPARE(state["pendingCount"].toString(),QString("0"));
@@ -350,5 +354,117 @@ void MySqlCalculationTest::aggregatePublicationPersistsEveryAppliedAndHoldsReadi
     const auto recovered=batches.value()->recover();QVERIFY(recovered);const auto restored=batches.value()->find(m_project,batch.batchId);QVERIFY(restored&&restored.value());batch=*restored.value();QCOMPARE(batch.status,QString("committed_waiting_ready"));for(const auto &n:batch.nodes){QCOMPARE(n.task.status,project::PublicationTaskStatus::Completed);QVERIFY(n.readyProof.isEmpty());QVERIFY(!n.appliedProof.isEmpty());}QVERIFY(!command("ready"));
     project::PackageParticipantRegistry registry;QString error;QVERIFY(project::registerProductionPackageParticipants(&registry,&error));project::PackageRecoveryCatalogProjector projector(registry);QHash<QString,int> counts;auto snapshot=MySqlPackageSnapshotRepository::connect(m_config,{});QVERIFY(snapshot);const auto capture=snapshot.value()->captureInstance([&](QStringView participant,QByteArrayView bytes,QString *why){++counts[participant.toString()];return projector.appendValidatedRecord(participant,bytes,why);});QVERIFY2(capture,capture?"":qPrintable(capture.error().diagnosticCode));for(const auto &id:{"project.publicationBatches","project.publicationBatchNodes","project.publicationBatchOperations"})QVERIFY(counts.value(id)>0);project::PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(50,true,&catalog,&error),qPrintable(error));
 }
+bool MySqlCalculationTest::enableOutputHistory(QSqlDatabase &db){
+    QSqlQuery sql(db);
+    sql.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES(?,1,?)");
+    sql.addBindValue(m_revision);
+    const QJsonObject setup{{"scheme","auxiliary"},{"historyRecordingEnabled",true}};
+    sql.addBindValue(QJsonDocument(setup).toJson(QJsonDocument::Compact));
+    if(!sql.exec())return false;
+    sql.prepare("UPDATE logical_points SET history_policy=? WHERE revision_id=? AND point_id=?");
+    sql.addBindValue(QString::fromUtf8(project::encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})));
+    sql.addBindValue(m_revision);sql.addBindValue(m_output);
+    return sql.exec()&&sql.numRowsAffected()==1;
+}
+
+void MySqlCalculationTest::calculatedHistoryMetadataPreservesPointErrors(){
+    QVERIFY2(base("metadata"),qPrintable(m_error));
+    Fixture fixture(m_config);QVERIFY(fixture.db.open());QVERIFY(enableOutputHistory(fixture.db));
+    auto points=MySqlLogicalPointRepository::connect(m_config,{});QVERIFY(points);
+    const QSet<QString> ids{m_output,m_source,"missing"};
+    const auto lookup=[&]{return points.value()->calculatedHistoryPolicies(m_project,m_revision,ids);};
+    const auto selected=lookup();QVERIFY(selected);
+    QCOMPARE(selected.value().policies.size(),1);QVERIFY(selected.value().policies.contains(m_output));
+    QVERIFY(selected.value().rejected.isEmpty());
+    const auto mismatch=points.value()->calculatedHistoryPolicies(u"unrelated",m_revision,{m_output});
+    QVERIFY(mismatch);QVERIFY(mismatch.value().policies.isEmpty());
+    QCOMPARE(mismatch.value().rejected.value(m_output).diagnosticCode,QString("CALCULATED_HISTORY_PROJECT_MISMATCH"));
+    QSet<QString> overBudget;
+    for(int i=0;i<=MySqlLogicalPointRepository::MaximumCalculatedHistoryPointsPerRead;++i)overBudget.insert(QString::number(i));
+    QVERIFY(!points.value()->calculatedHistoryPolicies(m_project,m_revision,overBudget));
+
+    QSqlQuery sql(fixture.db);
+    auto eventPolicy=history::HistoryRecordPolicy{};eventPolicy.inputSource=history::HistoryInputSource::Events;
+    sql.prepare("UPDATE logical_points SET history_policy=? WHERE revision_id=? AND point_id=?");
+    sql.addBindValue(QString::fromUtf8(project::encodeHistoryRecordPolicy(eventPolicy)));
+    sql.addBindValue(m_revision);sql.addBindValue(m_source);QVERIFY(sql.exec());
+    const auto auxiliary=lookup();QVERIFY(auxiliary);QVERIFY(auxiliary.value().rejected.isEmpty());
+    QVERIFY(!auxiliary.value().policies.contains(m_source));
+    sql.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id=?");
+    const QJsonObject central{{"scheme","central"},{"historyRecordingEnabled",true}};
+    sql.addBindValue(QJsonDocument(central).toJson(QJsonDocument::Compact));sql.addBindValue(m_revision);QVERIFY(sql.exec());
+    const auto both=lookup();QVERIFY(both);QCOMPARE(both.value().policies.size(),2);
+    QVERIFY(both.value().policies.value(m_source)==eventPolicy);
+
+    sql.prepare("UPDATE logical_points SET history_policy='{}' WHERE revision_id=? AND point_id=?");
+    sql.addBindValue(m_revision);sql.addBindValue(m_source);QVERIFY(sql.exec());
+    const auto single=points.value()->find(m_revision,m_source);QVERIFY(!single);
+    const auto damaged=lookup();QVERIFY(damaged);
+    QCOMPARE(damaged.value().policies.size(),1);QVERIFY(damaged.value().policies.contains(m_output));
+    QCOMPARE(damaged.value().rejected.size(),1);
+    QCOMPARE(damaged.value().rejected.value(m_source).diagnosticCode,single.error().diagnosticCode);
+    sql.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id=?");
+    const QJsonObject disabled{{"scheme","auxiliary"},{"historyRecordingEnabled",false}};
+    sql.addBindValue(QJsonDocument(disabled).toJson(QJsonDocument::Compact));sql.addBindValue(m_revision);
+    QVERIFY(sql.exec());const auto off=lookup();QVERIFY(off);
+    QVERIFY(off.value().policies.isEmpty());QVERIFY(off.value().rejected.isEmpty());
+}
+
+void MySqlCalculationTest::activeHistoryBatchesReuseSessionsAndRecover(){
+    Fixture fixture(m_config);QVERIFY(fixture.db.open());
+    QVERIFY2(base("active-a"),qPrintable(m_error));QVERIFY(enableOutputHistory(fixture.db));
+    QVERIFY2(base("active-b"),qPrintable(m_error));QVERIFY(enableOutputHistory(fixture.db));
+    const auto sample=[](const QString &prefix,int sequence,int value,qint64 at){
+        return QJsonObject{{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",prefix+"-project"},
+            {"configRevision",prefix+"-draft"},{"pointId",prefix+"-output"},{"definitionSha256",QString(64,'a')},
+            {"executionId","active-execution"},{"sequence",QString::number(sequence)},{"availability","current"},
+            {"value",QJsonObject{{"kind","int64"},{"value",QString::number(value)}}},
+            {"quality",QJsonObject{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}}},
+            {"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds",QString::number(at/1000)},{"nanos",int(at%1000)*1000000}}},
+            {"dependencies",QJsonArray{prefix+"-source"}},{"evidence",QJsonArray{}},{"errorCode",""}};
+    };
+    app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.mysql.host=m_config.host;
+    settings.mysql.port=m_config.port;settings.mysql.databaseName=m_config.databaseName;
+    settings.mysql.username=m_config.username;settings.mysql.allowEmptyPassword=true;
+    const auto before=fixture.counter("Connections"),baseline=fixture.counter("Threads_connected");
+    QSqlQuery sql(fixture.db);
+    QVERIFY(sql.exec("SELECT MAX(PROCESSLIST_ID) FROM performance_schema.threads WHERE PROCESSLIST_DB=DATABASE()"));
+    QVERIFY(sql.next());const auto lastId=sql.value(0).toULongLong();sql.finish();
+    app::CalculationHistoryWriter writer(settings,std::make_shared<app::EnvironmentSecretProvider>());
+    const auto at=QDateTime::currentMSecsSinceEpoch();
+    QVERIFY(writer.submit(sample("active-a",1,1,at)));
+    QVERIFY(writer.submit(sample("active-b",1,1,at)));
+    QVERIFY(writer.submit(sample("active-a",2,1,at)));
+    QVERIFY(writer.submit(sample("active-a",3,2,at)));
+    QVERIFY(writer.submit(sample("active-a",4,1,at)));
+    QTRY_COMPARE(writer.statistics()["retired"].toString(),QString("5"));
+    QCOMPARE(writer.statistics()["committed"].toString(),QString("4"));
+    const auto next=QDateTime::currentMSecsSinceEpoch();
+    QVERIFY(writer.submit(sample("active-a",5,1,next)));
+    QVERIFY(writer.submit(sample("active-b",2,2,next)));
+    QTRY_COMPARE(writer.statistics()["retired"].toString(),QString("7"));
+    QCOMPARE(writer.statistics()["filtered"].toString(),QString("2"));
+    QCOMPARE(fixture.counter("Connections")-before,quint64(3));
+    QVERIFY(writer.healthy());
+
+    // In the isolated test DB these are the worker's producer, metadata and
+    // append sessions, in that order. Interrupt only its idle metadata read.
+    QVERIFY(sql.exec(QStringLiteral("SELECT PROCESSLIST_ID FROM performance_schema.threads "
+        "WHERE TYPE='FOREGROUND' AND PROCESSLIST_DB=DATABASE() AND PROCESSLIST_ID>%1 ORDER BY PROCESSLIST_ID").arg(lastId)));
+    QVector<quint64> workerIds;while(sql.next())workerIds.append(sql.value(0).toULongLong());sql.finish();
+    QCOMPARE(workerIds.size(),3);
+    QVERIFY(sql.exec(QStringLiteral("KILL CONNECTION %1").arg(workerIds[1])));
+    QVERIFY(writer.submit(sample("active-a",6,3,QDateTime::currentMSecsSinceEpoch())));
+    QTRY_COMPARE(writer.statistics()["retired"].toString(),QString("8"));
+    QCOMPARE(writer.statistics()["committed"].toString(),QString("6"));
+    QCOMPARE(writer.statistics()["durablyAccepted"].toString(),QString("8"));
+    QCOMPARE(writer.rejectedCount(),quint64(0));QVERIFY(writer.statistics()["failedCycles"].toString().toInt()>=1);
+    QCOMPARE(fixture.counter("Connections")-before,quint64(6));
+    writer.stop();QTRY_COMPARE(fixture.counter("Threads_connected"),baseline);
+    QVERIFY(sql.exec("SELECT sequence FROM calculated_history_samples WHERE project_id='active-a-project' ORDER BY sequence"));
+    QVector<int> sequences;while(sql.next())sequences.append(sql.value(0).toInt());
+    QCOMPARE(sequences,QVector<int>({1,3,4,6}));
+}
+
 QTEST_GUILESS_MAIN(MySqlCalculationTest)
 #include "test_mysql_calculation.moc"

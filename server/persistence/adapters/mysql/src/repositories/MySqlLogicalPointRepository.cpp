@@ -62,6 +62,16 @@ DbError sqlError(QString message, const QSqlError &source, QString fallback)
                      : QStringLiteral("QMYSQL:%1").arg(source.nativeErrorCode()));
 }
 
+DbError historyReadError(QString message, const QSqlError &source, QString fallback)
+{
+    // A closed idle session can surface as a statement failure in QMYSQL.
+    // Do not retire any input on a failed metadata read.
+    const auto code = source.nativeErrorCode().toInt();
+    if (code == 2006 || code == 2013 || code == 2055 || code == 4031)
+        return {DbErrorCode::Unavailable, std::move(message), QStringLiteral("QMYSQL:%1").arg(code), true};
+    return sqlError(std::move(message), source, std::move(fallback));
+}
+
 QDateTime utcDateTime(const QVariant &value)
 {
     QDateTime result = value.toDateTime();
@@ -285,21 +295,31 @@ DbResult<QJsonObject> MySqlLogicalPointRepository::mmsEngineeringOrigins(QString
 
 DbResult<bool> MySqlLogicalPointRepository::historyRecordingEnabled(QStringView revisionId)
 {
+    bool central = false;
+    return readHistorySwitch(revisionId, central);
+}
+
+DbResult<bool> MySqlLogicalPointRepository::readHistorySwitch(QStringView revisionId, bool &central)
+{
+    central = false;
     if (!m_impl->owner.isOwnerThread() || revisionId.isEmpty())
         return DbResult<bool>::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("历史开关查询参数或线程无效"),QStringLiteral("HISTORY_SWITCH_QUERY_INVALID")));
     QSqlQuery query(m_impl->database);
-    query.prepare(QStringLiteral("SELECT JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.historyRecordingEnabled'), "
+    if (!query.prepare(QStringLiteral("SELECT JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.historyRecordingEnabled'), "
         "JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) "
-        "FROM project_engineering_setups WHERE revision_id=?"));
+        "FROM project_engineering_setups WHERE revision_id=?")))
+        return DbResult<bool>::failure(historyReadError(QStringLiteral("无法准备工程历史开关读取"),
+            query.lastError(), QStringLiteral("MYSQL_HISTORY_SWITCH_READ_FAILED")));
     query.addBindValue(revisionId.toString());
     if (!query.exec())
-        return DbResult<bool>::failure(sqlError(QStringLiteral("无法读取工程历史开关"),
+        return DbResult<bool>::failure(historyReadError(QStringLiteral("无法读取工程历史开关"),
             query.lastError(), QStringLiteral("MYSQL_HISTORY_SWITCH_READ_FAILED")));
-    bool enabled=false, central=false;
+    bool enabled=false, countPolicies=false;
     if (query.next()) {
         const auto scheme=query.value(1).toString();
-        central=(scheme==u"central"||scheme==u"auxiliary");
+        central=scheme==u"central";
+        countPolicies=central||scheme==u"auxiliary";
         // The forwarding business is realtime only. A stored switch or point
         // policy cannot enable history for it.
         if (scheme==u"forward") return DbResult<bool>::success(false);
@@ -313,21 +333,85 @@ DbResult<bool> MySqlLogicalPointRepository::historyRecordingEnabled(QStringView 
             enabled=value==u"true";
         }
     }
+    if (query.lastError().isValid())
+        return DbResult<bool>::failure(historyReadError(QStringLiteral("读取工程历史开关时连接中断"),
+            query.lastError(), QStringLiteral("MYSQL_HISTORY_SWITCH_READ_FAILED")));
     if (!enabled) return DbResult<bool>::success(false);
     // Both SCADA businesses count explicitly selected policies.
     // Forward is rejected above; existing policies are preserved.
     QSqlQuery size(m_impl->database);
-    size.prepare(central ? QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?")
-                         : QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?"));
+    if (!size.prepare(countPolicies ? QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?")
+                                    : QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?")))
+        return DbResult<bool>::failure(historyReadError(QStringLiteral("无法准备工程历史点数核对"),
+            size.lastError(), QStringLiteral("MYSQL_HISTORY_POINT_COUNT_FAILED")));
     size.addBindValue(revisionId.toString());
     size.addBindValue(history::MaximumHistoryPoints);
     if (!size.exec())
-        return DbResult<bool>::failure(sqlError(QStringLiteral("无法核对工程历史点数上限"),
+        return DbResult<bool>::failure(historyReadError(QStringLiteral("无法核对工程历史点数上限"),
             size.lastError(), QStringLiteral("MYSQL_HISTORY_POINT_COUNT_FAILED")));
     if (size.next()) return DbResult<bool>::success(false);
-    if (size.lastError().isValid()) return DbResult<bool>::failure(sqlError(QStringLiteral("读取历史点数时连接中断"),
+    if (size.lastError().isValid()) return DbResult<bool>::failure(historyReadError(QStringLiteral("读取历史点数时连接中断"),
         size.lastError(), QStringLiteral("MYSQL_HISTORY_POINT_COUNT_FAILED")));
     return DbResult<bool>::success(true);
+}
+
+DbResult<MySqlLogicalPointRepository::CalculatedHistoryPolicies>
+MySqlLogicalPointRepository::calculatedHistoryPolicies(
+    QStringView projectId, QStringView revisionId, const QSet<QString> &pointIds)
+{
+    using Result = DbResult<CalculatedHistoryPolicies>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (projectId.isEmpty() || projectId.size() > 64 || revisionId.isEmpty() || revisionId.size() > 64
+        || pointIds.isEmpty() || pointIds.size() > MaximumCalculatedHistoryPointsPerRead)
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("计算历史点位批次无效"),
+                                     QStringLiteral("CALCULATED_HISTORY_METADATA_INVALID")));
+    for (const auto &id : pointIds)
+        if (id.isEmpty() || id.size() > 64)
+            return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("逻辑点查询参数无效"),
+                                         QStringLiteral("POINT_QUERY_INVALID")));
+    bool central = false;
+    const auto enabled = readHistorySwitch(revisionId, central);
+    if (!enabled) return Result::failure(enabled.error());
+    if (!enabled.value()) return Result::success({});
+
+    // Use the same decoder as find(). A malformed row affects only that
+    // point, whereas an SQL error must never look like an absent policy.
+    QSqlQuery query(m_impl->database);
+    const auto failed = [&] {
+        return Result::failure(historyReadError(QStringLiteral("无法读取计算历史点位"),
+            query.lastError(), QStringLiteral("MYSQL_POINT_READ_FAILED")));
+    };
+    if (!query.prepare(QStringLiteral(
+        "SELECT r.project_id, p.revision_id, p.point_id, p.point_type, "
+        "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at, "
+        "p.iec104_inputs, p.history_policy, CASE WHEN OCTET_LENGTH(p.state_semantics)<=1024 THEN p.state_semantics END, OCTET_LENGTH(p.state_semantics) "
+        "FROM logical_points p JOIN project_revisions r ON r.revision_id=p.revision_id "
+        "WHERE p.revision_id=? AND p.point_id IN (")
+        + QStringLiteral("?,").repeated(pointIds.size()).chopped(1) + QLatin1Char(')')))
+        return failed();
+    query.addBindValue(revisionId.toString());
+    for (const auto &id : pointIds) query.addBindValue(id);
+    if (!query.exec()) return failed();
+    CalculatedHistoryPolicies result;
+    while (query.next()) {
+        const auto id = query.value(2).toString();
+        const auto point = readPointRow(query);
+        if (!point) {
+            result.rejected.insert(id, point.error());
+            continue;
+        }
+        if (point.value().projectId != projectId) {
+            result.rejected.insert(id, error(DbErrorCode::InvalidData, QStringLiteral("计算历史工程与修订不符"),
+                                             QStringLiteral("CALCULATED_HISTORY_PROJECT_MISMATCH")));
+            continue;
+        }
+        const auto &policy = point.value().historyPolicy;
+        if (policy && (central || policy->inputSource == history::HistoryInputSource::Realtime))
+            result.policies.insert(id, *policy);
+    }
+    if (query.lastError().isValid()) return failed();
+    return Result::success(std::move(result));
 }
 
 DbResult<bool> MySqlLogicalPointRepository::centralHistoryRevision(QStringView revisionId)

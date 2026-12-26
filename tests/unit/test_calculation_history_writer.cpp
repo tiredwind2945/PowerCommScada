@@ -1,5 +1,6 @@
 #include "powercommscada/app/CalculationHistoryWriter.h"
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QSignalSpy>
 #include <QTest>
 #include <QMutexLocker>
@@ -53,6 +54,7 @@ private slots:
  }
  void oneOwnerTurnUsesBoundedFifoBatchesAndKeepsEveryIntermediateValue(){
   QMutex mutex;QVector<QJsonObject> delivered;QVector<QJsonObject> offered;
+  qsizetype totalBytes=0,firstBatchBytes=0;
   app::CalculationHistoryWriter writer({}, {},nullptr,[&](const QJsonObject &value){
    QMutexLocker lock(&mutex);delivered.append(value);return persistence::DbResult<void>::success();
   });
@@ -60,18 +62,23 @@ private slots:
    auto value=sample(QString::number(i));
    value["value"]=QJsonObject{{"kind","int64"},{"value",QString::number(i%2)}};
    if(i%7==0){auto quality=value["quality"].toObject();quality["validity"]="bad";value["quality"]=quality;}
+   totalBytes+=QJsonDocument(value).toJson(QJsonDocument::Compact).size();
+   if(i==app::CalculationHistoryWriter::MaximumBatch)firstBatchBytes=totalBytes;
    offered.append(value);QVERIFY(writer.submit(value));
   }
   {QMutexLocker lock(&mutex);QVERIFY(delivered.isEmpty());}
+  QCOMPARE(writer.statistics()["ramBytes"].toString(),QString::number(totalBytes));
   QCoreApplication::sendPostedEvents(&writer,QEvent::MetaCall);
   QDeadlineTimer deadline(3000);
   while(writer.statistics()["retired"].toString()!=QString("32")&&!deadline.hasExpired())QThread::msleep(1);
   QCOMPARE(writer.statistics()["retired"].toString(),QString("32"));
   QCOMPARE(writer.statistics()["ramPending"].toString(),QString("64"));
+  QCOMPARE(writer.statistics()["ramBytes"].toString(),QString::number(totalBytes-firstBatchBytes));
   QTRY_COMPARE(writer.statistics()["retired"].toString(),QString("96"));
   {QMutexLocker lock(&mutex);QCOMPARE(delivered,offered);}
   QCOMPARE(writer.statistics()["accepted"].toString(),QString("96"));
   QCOMPARE(writer.statistics()["ramPending"].toString(),QString("0"));
+  QCOMPARE(writer.statistics()["ramBytes"].toString(),QString("0"));
   QCOMPARE(writer.statistics()["failedCycles"].toString(),QString("0"));QVERIFY(writer.healthy());writer.stop();
  }
  void originalRamCapacityRejectsExplicitlyAndPreservesAcceptedPrefix(){

@@ -35,11 +35,16 @@ public:
     DbResult<QJsonObject> producerState(QStringView runId);
     // Admission barrier comes from the ordered QObject thread, never a worker wall clock.
     DbResult<void> producerBarrier(QStringView runId,realtime::UtcInstant minimumAcceptedAt);
+    // False means another input or state change requires the ordinary drain
+    // path. No barrier or receipt deletion was committed in that case.
+    DbResult<bool> producerAdvanceIfIdle(QStringView runId,realtime::UtcInstant minimumAcceptedAt);
     DbResult<void> producerAdvance(QStringView runId,realtime::UtcInstant minimumAcceptedAt,bool seal=false);
     DbResult<void> producerFault(QStringView runId,QString code);
     DbResult<void> pin(QString pinId,const history::RetentionTarget &,QString ownerKind,QString ownerId,QJsonValue from,QJsonValue through);
     DbResult<void> releasePin(QStringView pinId,QStringView ownerId);
 private:
+    enum class Advance { Normal, Seal, IdleBarrier };
+    DbResult<bool> producerAdvanceImpl(QStringView,realtime::UtcInstant,Advance);
     DbResult<QVector<QJsonObject>> producerEnqueueBatchImpl(QStringView,const QVector<QJsonObject> &,
         std::optional<realtime::UtcInstant> minimumAcceptedAt);
     DbResult<QJsonObject> transitionImpl(QStringView,QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &,QString,bool *replayed);

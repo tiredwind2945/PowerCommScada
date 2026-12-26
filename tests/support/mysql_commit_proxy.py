@@ -197,7 +197,10 @@ class ScopeCommitProxy:
                             or (self.selection == "automatic_history"
                                 and compact.startswith(b"updatehistory_automatic_cleanupsetcursor_point_id="))
                             or (self.selection == "producer_inputs"
-                                and compact.startswith(b"insertintohistory_retention_producer_inputs(")))
+                                and compact.startswith((
+                                    b"insertintohistory_retention_producer_inputs(",
+                                    b"updatehistory_retention_producer_inputssetrow_version=row_version+1,input_state=caseinput_id",
+                                ))))
                         # A producer batch writes up to 32 inbox/receipt rows
                         # in one transaction. Count the transaction only once;
                         # a later row must not disarm its selected COMMIT.
