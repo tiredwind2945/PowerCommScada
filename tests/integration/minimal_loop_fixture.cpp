@@ -387,7 +387,7 @@ int main(int argc, char **argv)
         || pumpStatistics == "cycle" || pumpStatistics == "reconnect";
     if (drainagePump && !holdPumpReadback && pumpFeedback != "normal" && pumpFeedback != "missing") return 1;
     if (drainagePump && pumpInterlock != "none" && pumpInterlock != "local" && pumpInterlock != "maintenance" && pumpInterlock != "fault") return 1;
-    if (drainagePump) startup.insert("businessPresentation", "auxiliary");
+    if (drainagePump || auxiliaryMixed) startup.insert("businessPresentation", "auxiliary");
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CENTRAL")==1)startup.insert("businessPresentation","central");
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1||forwardExtended)startup.insert("businessPresentation",qEnvironmentVariableIntValue("POWERCOMMSCADA_IMPORT_UNIFIED_CENTRAL")==1?"central":"forward");
     if(partitionBrowser||mmsBundle||(forwardExtended&&!forwardExtendedLegacy)){auto ingress=startup["forwardIngress"].toObject();ingress["partitionedPublication"]=true;ingress["nodeTrustMode"]="database_v1";startup["forwardIngress"]=ingress;}

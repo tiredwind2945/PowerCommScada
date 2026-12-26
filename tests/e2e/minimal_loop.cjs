@@ -358,6 +358,21 @@ async function main() {
       await context.clearCookies({name: cookie.name});
       await context.addCookies([{...cookie, path: "/api/v1"}]);
     }
+    if (mixed || process.env.POWERCOMMSCADA_LOOP_COLLECTOR === "1") {
+      await enterRestoredWorkspace(page, "/engineering");
+      const {configure, publish} = require("./capacity_setup.cjs")({context, origin, login});
+      const createdPoint = await configure(info.devicePort);
+      const scenario = {page, context, origin, login, createdPoint, publish,
+        readPublication, readPoint, status, control, until};
+      if (mixed) {
+        await require("./auxiliary_mixed_scenario.cjs").run({...scenario, browser, loginPassword, enterRestoredWorkspace});
+        assert.deepEqual(pageErrors, []);
+      } else {
+        await require("./collector_scenario.cjs").run({...scenario,
+          enterRestoredWorkspace: path => enterRestoredWorkspace(page, path)});
+      }
+      return;
+    }
     await page.locator('a[href="/engineering"]').click();
     await showDetailedEngineering();
     await page.locator("#project-select").selectOption("default-project");
@@ -465,17 +480,6 @@ async function main() {
     if (process.env.POWERCOMMSCADA_LOOP_EVENTS === "1")
       await page.locator("#draft-point-history-source").selectOption("events");
     const createdPoint = await clickApi("#draft-point-create", "/api/v1/draft-points", "POST", [201]);
-    if (process.env.POWERCOMMSCADA_LOOP_AUX_MIXED === "1") {
-      await require("./auxiliary_mixed_scenario.cjs").run({page,context,browser,origin,login,loginPassword,
-        createdPoint,clickApi,showPublication,readPublication,readPoint,status,control,until,
-        openDetails,enterRestoredWorkspace});
-      assert.deepEqual(pageErrors,[]);
-      return;
-    }
-    if(process.env.POWERCOMMSCADA_LOOP_COLLECTOR === "1") {
-      await require("./collector_scenario.cjs").run({page,context,origin,login,createdPoint,clickApi,showPublication,readPublication,readPoint,status,control,until,enterRestoredWorkspace:path=>enterRestoredWorkspace(page,path)});
-      return;
-    }
     if (process.env.POWERCOMMSCADA_LOOP_RTDB_POINTS) {
       await require("./auxiliary_rtdb_scenario.cjs").run({page,context,origin,login,createdPoint,clickApi,
         showPublication,readPublication,readPoint,status,control,until,

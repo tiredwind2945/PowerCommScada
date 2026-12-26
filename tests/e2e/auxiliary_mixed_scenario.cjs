@@ -11,7 +11,7 @@ const {setTimeout: delay} = require("node:timers/promises");
 const targets = require("../performance/auxiliary-mixed-targets.json");
 
 exports.run = async function run({page, context, browser, origin, login, loginPassword,
-  createdPoint, clickApi, showPublication, readPublication, readPoint, status,
+  createdPoint, publish, readPublication, readPoint, status,
   control, until, enterRestoredWorkspace}) {
   const mode = process.env.POWERCOMMSCADA_LOOP_AUX_MODE || "smoke";
   const profile = targets.modes[mode];
@@ -190,20 +190,19 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
 
   const showData = async reader => {
     const target = reader.page;
-    await until(async () => {
-      const revalidate = target.getByRole("button", {name: "重新核验并读取", exact: true});
-      if (await revalidate.isVisible() && await revalidate.isEnabled()) {await revalidate.click(); return false;}
-      return await target.locator("#ops-tab-realtime").isVisible();
-    }, Boolean, "authorized realtime workspace", 30000);
-    await target.locator("#ops-tab-realtime").click();
+    const {openRuntimePointTable} = require("./runtime_point_views.cjs");
+    // The capacity profile contains a point catalog but no auxiliary equipment
+    // directory. Enter realtime via the shared navigation in engineering.
+    await target.goto(origin + "/engineering");
+    await enterRestoredWorkspace(target, "/engineering");
+    // Without a source file, the catalog sorts by point ID. The first
+    // generated ID is on page one, while the seed ID "loop-point" is last.
+    await openRuntimePointTable(target, manifest.physicalPoints[1].name);
     const panel = target.locator("#data-browser-root");
-    const projects = panel.getByLabel("选择授权数据工程", {exact: true});
-    await until(() => projects.locator('option[value="default-project"]').count(), Boolean,
-      "authorized data project", 30000);
-    await projects.selectOption("default-project");
-    await panel.getByLabel("跨通道搜索点名", {exact: true}).fill(manifest.browserSearches[reader.index]);
-    await panel.getByRole("button", {name: "搜索", exact: true}).click();
-    await until(() => panel.locator('td.pc-data-value[data-current="true"]').count(),
+    const search = panel.getByRole("searchbox", {name:"搜索点名", exact:true});
+    await search.fill(manifest.browserSearches[reader.index]);
+    await search.press("Enter");
+    await until(() => panel.locator('tbody tr[aria-label$="，当前有效"]').count(),
       count => count === 32, "32 actual current rendered readings", 30000);
     assert.equal(await target.evaluate(() => document.visibilityState), "visible");
     const wanted = manifest.browserPointSets[reader.index].map(ref => ref.pointId).sort();
@@ -386,9 +385,9 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
           }
         }
         for (const row of document.querySelectorAll("#data-browser-root tbody tr")) {
-          const name = row.querySelector(".pc-data-point-name")?.textContent;
+          const name = row.querySelector(".pc-central-point-name")?.textContent;
           const pointId = pointNames[name];
-          const cell = row.querySelectorAll("td")[6];
+          const cell = row.querySelector('td[title^="秒 "]');
           const timestamp = cell?.getAttribute("title") || "";
           const match = /^秒 (-?\d+) · 纳秒 (\d{9})$/.exec(timestamp);
           if (!pointId || !match) continue;
@@ -554,20 +553,35 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     await control("capacity-start", {seconds: 2});
     await until(() => control("capacity-status"), source => !source.running && source.pending === 0,
       "real simulator seed completed", 10000);
-    await page.reload(); await showPublication();
     const publicationId = "auxiliary-mixed-publication";
-    await page.locator("#publication-create-id").fill(publicationId);
-    await page.locator("#publication-create-revision").fill(manifest.revisionId);
-    await page.locator("#publication-create-node").fill(manifest.nodeId);
-    await clickApi("#draft-prepare-check", "/api/v1/draft-artifacts", "GET");
-    await clickApi("#draft-prepare-save", "/api/v1/draft-artifacts", "POST", [200, 201]);
-    await clickApi("#publication-source-button", "/api/v1/publication-sources", "GET");
-    await clickApi("#publication-create-button", "/api/v1/activation-tasks", "POST", [201]);
-    evidence.publicationReceipt = await clickApi("#publication-dispatch-button", "/api/v1/publication-tasks/dispatch", "POST", [202]);
+    evidence.publicationReceipt = await publish(publicationId);
     await until(() => readPublication(publicationId), value => value === "completed", "mixed publication completed", 60000);
     await until(status, value => value.clients === 1, "one source collector", 30000);
     await until(() => readPoint(manifest.physicalPointIds.at(-1)), value => value.availability === "current",
       "complete 4080-input trusted snapshot", 45000);
+    // A first-activation session starts without an applied revision. Renew
+    // before sampling so both peers negotiate the published capture stream.
+    // Let the first snapshot and its alarm checkpoint finish before
+    // disconnecting the collector. A disconnect invalidates an in-flight anchor.
+    let idleSamples = 0;
+    await until(async () => {
+      const alarms = await get("/api/v1/alarms/states?projectId=default-project", context, true);
+      const pipeline = (await health()).checks.find(check => check.name === "alarm-pipeline");
+      if (alarms?.states.length !== targets.alarmRules
+          || !alarms.states.every(row => row.state.synchronized && !row.state.indeterminate)
+          || !/(?:^|; )pending=0(?:;|$)/.test(pipeline?.detail)) {
+        idleSamples = 0;
+        return false;
+      }
+      assert.equal(pipeline.status, "ok", pipeline.detail);
+      return ++idleSamples >= 3;
+    }, Boolean, "initial alarm states synchronized and checkpoint drained", 30000);
+    await control("forward-stop");
+    await until(status, value => value.clients === 0, "collector stopped before capture", 15000);
+    await control("forward-start");
+    await until(status, value => value.clients === 1, "one source collector after restart", 30000);
+    await until(() => readPoint(manifest.physicalPointIds.at(-1)), value => value.availability === "current",
+      "trusted snapshot after capture negotiation", 45000);
     const ready = await until(async () => {
       const runtime = await control("aux-runtime-status");
       if (!runtime.observations.available) return null;

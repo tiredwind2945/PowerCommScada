@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{setTimeout:delay}=require('node:timers/promises');
-exports.run=async function({page,context,origin,login,createdPoint,clickApi,showPublication,readPublication,readPoint,status,control,until,enterRestoredWorkspace}){
+exports.run=async function({page,context,origin,login,createdPoint,publish,readPublication,readPoint,status,control,until,enterRestoredWorkspace}){
  const {generateCollectorPack,sampleCollectorRows}=await import('../../web/features/screens/collector-generator.mjs');
  const {createElement}=await import('../../web/features/screens/model.mjs');
  const {createDirectory,createStation,createEquipment,validateDirectory}=await import('../../web/features/equipment/model.mjs');
@@ -18,7 +18,7 @@ exports.run=async function({page,context,origin,login,createdPoint,clickApi,show
 
  const headers={Origin:origin,'X-CSRF-Token':login.csrfToken},pid=i=>i===0?'loop-point':`collector-point-${i}`;
  const pointList=await context.request.get(`${origin}/api/v1/draft-points/list?projectId=default-project&revisionId=loop-revision`);let revision=BigInt((await pointList.json()).revisionRowVersion);
- for(let i=1;i<288;i++){const r=await context.request.post(`${origin}/api/v1/draft-points`,{headers,data:{schemaVersion:'1',projectId:'default-project',revisionId:'loop-revision',pointId:pid(i),type:createdPoint.type,name:`隔离模拟点${i}`,unit:'',expectedRevisionRowVersion:String(revision),historyPolicy:null,iec104Inputs:[{...createdPoint.iec104Inputs[0],bindingId:`collector-binding-${i}`,ioa:1001+i}]}});assert.equal(r.status(),201,await r.text());revision++;}
+ for(let i=1;i<288;i++){const r=await context.request.post(`${origin}/api/v1/draft-points`,{headers,data:{schemaVersion:'1',projectId:'default-project',revisionId:'loop-revision',pointId:pid(i),type:createdPoint.type,name:`隔离模拟点${i}`,unit:'',expectedRevisionRowVersion:String(revision),historyPolicy:null,stateSemantics:createdPoint.stateSemantics,iec104Inputs:[{...createdPoint.iec104Inputs[0],bindingId:`collector-binding-${i}`,ioa:1001+i}]}});assert.equal(r.status(),201,await r.text());revision++;}
  const binding=i=>({nodeId:'loop-node',pointId:pid(i),property:'state',unit:'',decimals:0,states:[{value:'0',meaning:'open',label:'分',color:'#16803c'},{value:'1',meaning:'closed',label:'合',color:'#c62828'}]});
  const equipment=createDirectory('default-project'),station=createStation();station.name='隔离IEC104测试站';equipment.stations.push(station);
  const rows=sampleCollectorRows().map((r,i)=>{const device=createEquipment(station.stationId);device.name=r.code;device.code=r.code;device.configurationStatus='ready';const indexes=Array.from({length:8},(_,j)=>i*8+j);if(i===0)indexes.push(...Array.from({length:32},(_,j)=>256+j));
@@ -37,8 +37,8 @@ exports.run=async function({page,context,origin,login,createdPoint,clickApi,show
  let repeatedBatch=0;const watch=request=>{if(request.method()==='POST'&&request.url().includes('/api/v1/screens/batch'))repeatedBatch++;};page.on('request',watch);
  await page.reload();const recover=page.getByRole('button',{name:'核查原保存操作',exact:true});await recover.waitFor();await recover.click();await until(()=>page.evaluate(key=>localStorage.getItem(key),recoveryKey),v=>v===null,'original batch receipt unlock');page.off('request',watch);assert.equal(repeatedBatch,0);evidence.originalOperationRecoveredAfterReload=true;save();
  await control('capacity-start',{seconds:2,hz:1});await until(()=>control('capacity-status'),s=>!s.running&&s.pending===0,'seed source',15000);
- await page.reload();await showPublication();await page.locator('#publication-create-id').fill('collector-publication');await page.locator('#publication-create-revision').fill('loop-revision');await page.locator('#publication-create-node').fill('loop-node');
- await clickApi('#draft-prepare-check','/api/v1/draft-artifacts','GET');await clickApi('#draft-prepare-save','/api/v1/draft-artifacts','POST',[200,201]);await clickApi('#publication-source-button','/api/v1/publication-sources','GET');await clickApi('#publication-create-button','/api/v1/activation-tasks','POST',[201]);await clickApi('#publication-dispatch-button','/api/v1/publication-tasks/dispatch','POST',[202]);await until(()=>readPublication('collector-publication'),s=>s==='completed','collector publication',60000);await until(()=>readPoint(pid(287)),s=>s.availability==='current','all point snapshot',30000);
+ await publish("collector-publication");
+ await until(()=>readPublication('collector-publication'),s=>s==='completed','collector publication',60000);await until(()=>readPoint(pid(287)),s=>s.availability==='current','all point snapshot',30000);
  const openCollector=async tab=>{
   await until(async()=>{if(await tab.getByLabel('集电线路运行监视').isVisible())return true;
    const button=tab.locator('#ops-tab-screen');if(await button.isVisible()&&await button.isEnabled())await button.click();
@@ -46,7 +46,7 @@ exports.run=async function({page,context,origin,login,createdPoint,clickApi,show
    return false;},Boolean,'published collector view',30000);
   const t=Date.now();await tab.getByRole('button',{name:'A01',exact:true}).click();await until(()=>tab.locator('.collector-reading [data-invalid="false"]').count(),n=>n>=32,'device detail snapshot');return Date.now()-t;
  };
- await page.reload();await enterRestoredWorkspace('/ops');const clients=[page],firstSnapshots=[await openCollector(page)];
+ await page.goto(origin+'/ops');await enterRestoredWorkspace('/ops');const clients=[page],firstSnapshots=[await openCollector(page)];
  for(let i=1;i<10;i++){const tab=await context.newPage();await tab.goto(`${origin}/ops`);firstSnapshots.push(await openCollector(tab));clients.push(tab);}
  // Keep the inspector's response-body archive separate from application memory.
  // This opt-in diagnostic uses the new test browser's existing private pipe only.
