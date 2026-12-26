@@ -59,6 +59,9 @@ public:
     virtual bool sendText(SharedBytes message) = 0;
     virtual std::size_t queuedBytes() const = 0;
     virtual void close(std::uint16_t code = 1000, std::string reason = {}) = 0;
+    // Replace unstarted application frames with one terminal notice. A write
+    // already in progress still counts towards both caps. Abort wins at any time.
+    virtual void closeWithText(SharedBytes notice, std::size_t maxQueuedBytes) = 0;
     virtual void abort() = 0;
 };
 struct WebSocketCallbacks {

@@ -51,6 +51,7 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
     std::size_t maxBody_ = 0;
     bool keepAlive_ = false, head_ = false, ended_ = false;
     bool reservedWs_ = false, upgraded_ = false, writing_ = false, closing_ = false;
+    bool terminalDeadline_ = false;
 
     auto &stream() { return socket_.next_layer(); }
     auto executor() { return socket_.get_executor(); }
@@ -70,7 +71,7 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
             slot.waiting = false;
             if (!slot.due) return;
             if (Clock::now() < *slot.due) return self->arm(slot, *slot.due);
-            if (!self->upgraded_ || &slot == &self->writeTimer_ || self->closing_)
+            if (!self->upgraded_ || &slot == &self->writeTimer_ || self->closing_ || self->terminalDeadline_)
                 ++self->counts_.timeouts; // normal subscription expiry is not a timeout
             self->finish();
         });
@@ -379,6 +380,11 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
         if (next.response) return writeResponse(std::move(*next.response));
         if (next.upgrade) return upgrade(std::move(*next.upgrade));
         if (!upgraded_ || closing_) return;
+        if (next.closeBy && (!timer_.due || *next.closeBy < *timer_.due)) {
+            terminalDeadline_ = true;
+            arm(timer_, *next.closeBy);
+        }
+        if (timer_.due && Clock::now() >= *timer_.due) return finish();
         if (next.closing) {
             closing_ = true;
             // A close handshake cannot extend an absolute subscription lifetime.
@@ -391,13 +397,13 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
             return;
         }
         if (next.resume) readMessage();
-        if (next.text) {
-            const bool started = channel_->startWrite(*next.text, [&] {
+        if (next.hasText) {
+            const bool started = channel_->startWrite([&](const SharedBytes &frame) {
                 writing_ = true;
                 arm(writeTimer_, Clock::now() + limits_.idle);
                 socket_.text(true);
-                socket_.async_write(net::buffer(next.text->data(), next.text->size()),
-                    [self = shared_from_this(), hold = *next.text](Error ec, std::size_t n) {
+                socket_.async_write(net::buffer(frame.data(), frame.size()),
+                    [self = shared_from_this(), hold = frame](Error ec, std::size_t n) {
                         self->counts_.tx += n;
                         if (ec || self->ended_) return self->finish();
                         self->writeTimer_.due.reset();

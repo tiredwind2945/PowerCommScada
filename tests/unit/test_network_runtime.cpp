@@ -63,6 +63,10 @@ private slots:
     void idleConnectionReleasesCapacity();
     void webSocketLifetimeReleasesSlot();
     void webSocketDrainsBurstInOrder();
+    void terminalNoticeDropsUnstartedFrames_data();
+    void terminalNoticeDropsUnstartedFrames();
+    void terminalNoticeTimesOutWithUnresponsivePeer_data();
+    void terminalNoticeTimesOutWithUnresponsivePeer();
     void revokeQueuedWebSocketWrites();
 };
 
@@ -301,6 +305,120 @@ void TestNetworkRuntime::webSocketDrainsBurstInOrder()
     QVERIFY(peer->sendText("next"));
     QTRY_COMPARE(messages.size(), 65);
     QCOMPARE(messages.last()[0].toString(), QString("next"));
+}
+
+void TestNetworkRuntime::terminalNoticeDropsUnstartedFrames_data()
+{
+    QTest::addColumn<bool>("revoke");
+    QTest::addColumn<int>("limit");
+    QTest::addColumn<int>("expectedCount");
+    QTest::newRow("replace full queue") << false << 8 << 1;
+    QTest::newRow("revocation overrides notice") << true << 8 << 0;
+    QTest::newRow("endpoint budget too small") << false << 3 << 0;
+}
+
+void TestNetworkRuntime::terminalNoticeDropsUnstartedFrames()
+{
+    QFETCH(bool, revoke);
+    QFETCH(int, limit);
+    QFETCH(int, expectedCount);
+    QObject owner;
+    QSemaphore resume;
+    std::atomic_bool pauseNext{false};
+    std::shared_ptr<net::WebSocket> peer;
+    net::NetworkRuntime server;
+    const auto release = qScopeGuard([&] { resume.release(); });
+    auto options = optionsFor(owner);
+    options.limits.threads = 1;
+    options.limits.maxQueuedMessages = 2;
+    options.post = [&, post = options.post](Task action) {
+        const bool pause = pauseNext.exchange(false);
+        post(std::move(action));
+        if (pause) resume.tryAcquire(1, 10000);
+    };
+    options.request = [&](const auto &, Reply reply) {
+        net::WebSocketCallbacks callbacks;
+        callbacks.maxQueuedBytes = 8;
+        callbacks.opened = [&](auto connection) { peer = std::move(connection); };
+        pauseNext = true;
+        reply->upgrade(std::move(callbacks));
+    };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    QWebSocket client;
+    QSignalSpy frames(&client, &QWebSocket::textMessageReceived);
+    client.open(QUrl(QString("ws://127.0.0.1:%1/events").arg(server.boundPort())));
+    QTRY_VERIFY(peer && client.state() == QAbstractSocket::ConnectedState);
+    QVERIFY(peer->sendText("old1"));
+    QVERIFY(peer->sendText("old2"));
+    QVERIFY(!peer->sendText("x"));
+    peer->closeWithText("sync", limit);
+    peer->closeWithText("again", limit);
+    QVERIFY(!peer->sendText("more"));
+    if (revoke) peer->abort();
+    QCOMPARE(peer->queuedBytes(), std::size_t(4 * expectedCount));
+    QCOMPARE(server.metrics().peakQueuedBytes, 8u);
+    resume.release();
+    QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+    QCOMPARE(frames.size(), expectedCount);
+    if (expectedCount) {
+        QCOMPARE(frames.front()[0].toString(), QString("sync"));
+        QCOMPARE(client.closeCode(), QWebSocketProtocol::CloseCodeNormal);
+    }
+    QTRY_COMPARE(server.metrics().activeWebSockets, 0u);
+    QCOMPARE(server.metrics().queuedBytes, 0u);
+}
+
+void TestNetworkRuntime::terminalNoticeTimesOutWithUnresponsivePeer_data()
+{
+    QTest::addColumn<bool>("blockWrite");
+    QTest::newRow("waiting for close confirmation") << false;
+    QTest::newRow("blocked in-flight write") << true;
+}
+
+void TestNetworkRuntime::terminalNoticeTimesOutWithUnresponsivePeer()
+{
+    QFETCH(bool, blockWrite);
+    constexpr std::size_t large = 16 * 1024 * 1024;
+    QObject owner;
+    std::shared_ptr<net::WebSocket> peer;
+    net::NetworkRuntime server;
+    auto options = optionsFor(owner);
+    options.request = [&](const auto &, Reply reply) {
+        net::WebSocketCallbacks callbacks;
+        callbacks.maxQueuedBytes = large + 8;
+        callbacks.opened = [&](auto connection) { peer = std::move(connection); };
+        reply->upgrade(std::move(callbacks));
+    };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    // A raw client never replies to the close handshake.
+    QTcpSocket client;
+    client.connectToHost(QHostAddress::LocalHost, server.boundPort());
+    QTRY_COMPARE(client.state(), QAbstractSocket::ConnectedState);
+    client.write("GET /events HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n"
+                 "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n");
+    QTRY_VERIFY(peer && client.peek(client.bytesAvailable()).contains("\r\n\r\n"));
+    client.readAll();
+    if (blockWrite) {
+        // Stop draining after the first byte. The partially sent frame must
+        // remain charged; only the second (not yet started) frame is replaced.
+        client.setReadBufferSize(1);
+        client.setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 16384);
+        QVERIFY(peer->sendText(std::string(large, 'a')));
+        QTRY_VERIFY(client.bytesAvailable() > 0);
+        QCOMPARE(peer->queuedBytes(), large);
+        QVERIFY(peer->sendText("outdated"));
+        peer->closeWithText("sync", large + 8);
+        QCOMPARE(peer->queuedBytes(), large + 4);
+    } else {
+        peer->closeWithText("sync", 8);
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(server.metrics().timeouts, 1u, 2000);
+    QTRY_COMPARE(server.metrics().activeWebSockets, 0u);
+    QCOMPARE(server.metrics().queuedBytes, 0u);
+    if (!blockWrite) QVERIFY(client.readAll().contains("sync"));
 }
 
 void TestNetworkRuntime::revokeQueuedWebSocketWrites()

@@ -290,6 +290,7 @@ class Peer final:public transport::IWebSocketPeer {
 public:
  QVector<QByteArray> sent;bool closed=false,aborted=false;qint64 backlog=0;
  bool sendText(const QByteArray &data)override{sent.append(data);return true;}
+ void closeWithText(const QByteArray &data,qint64 limit)override{if(backlog+data.size()<=limit)sendText(data);close();}
  qint64 queuedBytes()const override{return backlog;}
  void close()override{if(!closed){closed=true;emit disconnected();}}
  void abort()override{aborted=true;close();}
@@ -379,6 +380,17 @@ private slots:
   for(const auto &peer:peers){const auto frame=QJsonDocument::fromJson(peer->sent.first()).object();QCOMPARE(frame["messageType"],QJsonValue("CalculatedPoints"));QCOMPARE(frame["states"].toObject()["points"].toArray().size(),100);}
   view.result.value=2.0;emit runtime.changed("project-1","p99");
   QTRY_VERIFY_WITH_TIMEOUT(std::all_of(peers.cbegin(),peers.cend(),[](const auto &peer){return peer->sent.size()>=2;}),5000);
+  Peer slow;
+  slow.backlog = app::CalculatedPointWebSocketApi::MaximumQueuedBytes - 128;
+  QSignalSpy resync(&slow, &transport::IWebSocketPeer::resyncRequired);
+  ws.acceptSet(request, &slow);
+  QTRY_VERIFY(slow.closed);
+  QVERIFY(!slow.aborted);
+  QCOMPARE(resync.size(), 1);
+  QCOMPARE(slow.sent.size(), 1);
+  const auto notice = QJsonDocument::fromJson(slow.sent.front()).object();
+  QCOMPARE(notice["messageType"], QJsonValue("ResyncRequired"));
+  QCOMPARE(notice["reason"], QJsonValue("slowClient"));
   ws.invalidateScopes(u"project-1");for(const auto &peer:peers)QVERIFY(peer->aborted);
  }
  void realWebSocketTransportsSixLongIdPages() {

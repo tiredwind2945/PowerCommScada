@@ -141,18 +141,12 @@ void RealtimePointSetWebSocketApi::sendResync(
 {
     if (!client->peer || client->resync) return;
     client->resync = true;
+    client->lastState.clear();
+    client->request.headers.clear();
     ++m_resyncCount;
     emit client->peer->resyncRequired();
-    const QByteArray message = envelope(u"ResyncRequired", reason.toString());
-    // A congested peer may not have room for even the resync frame; never grow
-    // the declared send queue to report its own overflow.
-    if (client->peer->queuedBytes() + message.size() > MaximumQueuedBytes
-        || !client->peer->sendText(message)) {
-        client->peer->close();
-        return;
-    }
-    QPointer<transport::IWebSocketPeer> peer = client->peer;
-    QTimer::singleShot(1000, this, [peer] { if (peer) peer->close(); });
+    if (client->peer)
+        client->peer->closeWithText(envelope(u"ResyncRequired", reason.toString()), MaximumQueuedBytes);
 }
 
 void RealtimePointSetWebSocketApi::refresh(const std::shared_ptr<Client> &client)
@@ -174,7 +168,6 @@ void RealtimePointSetWebSocketApi::refresh(const std::shared_ptr<Client> &client
                 .value(QStringLiteral("code")).toString();
             sendResync(client, code == QStringLiteral("REALTIME_RESPONSE_LIMIT")
                 ? u"responseLimit" : u"authUnavailable");
-            if (client->peer) client->peer->abort();
             return;
         }
         if (result.status != 200) { client->lastState.clear(); client->peer->abort(); return; }
@@ -189,14 +182,17 @@ void RealtimePointSetWebSocketApi::refresh(const std::shared_ptr<Client> &client
             sendResync(client, u"slowClient");
             return;
         }
-        bool sent = false;
+        std::optional<bool> sent;
         const auto enqueue = [&] {
             if (client->generation == generation && client->peer && !client->resync)
                 sent = client->peer->sendText(output);
         };
-        try { if (result.outboundGuard) result.outboundGuard(enqueue); else enqueue(); }
-        catch (...) { sent = false; }
+        try {
+            if (!result.outboundGuard) enqueue();
+            else if (!result.outboundGuard(enqueue)) sent.reset();
+        } catch (...) { sent.reset(); }
         if (!sent) { client->lastState.clear(); if (client->peer) client->peer->abort(); return; }
+        if (!*sent) { sendResync(client, u"slowClient"); return; }
         client->lastState = std::move(result.body);
     });
 }

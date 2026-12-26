@@ -65,6 +65,12 @@ public:
         return true;
     }
     qint64 queuedBytes() const override { return backlog; }
+    void closeWithText(const QByteArray &notice, qint64 limit) override
+    {
+        backlog = 0;
+        if (notice.size() <= limit) sendText(notice);
+        close();
+    }
     void close() override
     {
         if (closed) return;
@@ -998,8 +1004,21 @@ void TestAuthenticationHttpApi::realtimeWebSocketChecksOriginAndRevokesSubscript
              QJsonValue(QStringLiteral("ResyncRequired")));
     QTRY_VERIFY_WITH_TIMEOUT(slow.closed, 2000);
     QCOMPARE(subscriptions.activeSubscriptions(), 0);
-    transport.stop();
     QVERIFY(worker.stop());
+    // A real 503 must deliver the final notice before close even when the
+    // application dispatches both decisions in the same event loop turn.
+    QWebSocket unavailable(QStringLiteral("https://scada.example.com"));
+    QSignalSpy notices(&unavailable, &QWebSocket::textMessageReceived);
+    QSignalSpy ended(&unavailable, &QWebSocket::disconnected);
+    unavailable.open(request);
+    QTRY_COMPARE_WITH_TIMEOUT(ended.size(), 1, 3000);
+    QCOMPARE(notices.size(), 1);
+    const auto notification = QJsonDocument::fromJson(notices.first()[0].toString().toUtf8()).object();
+    QCOMPARE(notification["messageType"], QJsonValue("ResyncRequired"));
+    QCOMPARE(notification["reason"], QJsonValue("authUnavailable"));
+    QCOMPARE(subscriptions.resyncCount(), quint64{2});
+    QCOMPARE(transport.networkMetrics()["networkResyncRequired"].toString(), QString("1"));
+    transport.stop();
 }
 
 void TestAuthenticationHttpApi::realtimePointRequiresExactScopeAndPreservesStaleTypedValue()

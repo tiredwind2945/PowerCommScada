@@ -92,6 +92,9 @@ public:
     bool sendText(const QByteArray &utf8) override { return m_socket->sendText(outgoingBytes(utf8)); }
     qint64 queuedBytes() const override { return qint64(m_socket->queuedBytes()); }
     void close() override { m_socket->close(); }
+    void closeWithText(const QByteArray &notice, qint64 maxQueuedBytes) override {
+        m_socket->closeWithText(outgoingBytes(notice), std::size_t(qMax(qint64(0), maxQueuedBytes)));
+    }
     void abort() override { m_socket->abort(); }
 
 private:

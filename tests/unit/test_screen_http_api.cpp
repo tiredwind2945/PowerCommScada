@@ -527,6 +527,7 @@ class ScreenPeer final : public transport::IWebSocketPeer {
 public:
     bool closed=false; qint64 backlog=0;QVector<QByteArray> messages;
     bool sendText(const QByteArray &m)override{messages.append(m);return true;}
+    void closeWithText(const QByteArray &m, qint64)override{sendText(m);close();}
     qint64 queuedBytes()const override{return backlog;}
     void close()override{if(closed)return;closed=true;emit disconnected();}
 };

@@ -164,6 +164,11 @@ public:
         return true;
     }
     qint64 queuedBytes() const override { return backlog; }
+    void closeWithText(const QByteArray &notice, qint64 limit) override
+    {
+        if (backlog + notice.size() > limit || !sendText(notice)) abort();
+        else close();
+    }
     void abort() override { aborted = true; backlog = 0; close(); }
     void close() override
     {
@@ -878,6 +883,8 @@ void TestRealtimePointSetApi::subscriptionCapacityAndAuthenticationFailureAreBou
     QCOMPARE(message.value(QStringLiteral("messageType")).toString(), QStringLiteral("ResyncRequired"));
     QCOMPARE(message.value(QStringLiteral("reason")).toString(), QStringLiteral("authUnavailable"));
     QTRY_VERIFY_WITH_TIMEOUT(unavailable.closed, 2000);
+    QVERIFY(!unavailable.aborted);
+    QCOMPARE(subscriptions.resyncCount(), quint64{1});
     QCOMPARE(subscriptions.activeSubscriptions(), 0);
 }
 

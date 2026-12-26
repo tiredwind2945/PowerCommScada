@@ -99,11 +99,12 @@ void RealtimePointWebSocketApi::sendResync(
 {
     if (!client->peer || client->resync) return;
     client->resync = true;
+    client->lastState.clear();
+    client->request.headers.clear();
     ++m_resyncCount;
     emit client->peer->resyncRequired();
-    client->peer->sendText(envelope(u"ResyncRequired", reason.toString()));
-    QPointer<transport::IWebSocketPeer> peer = client->peer;
-    QTimer::singleShot(1000, this, [peer] { if (peer) peer->close(); });
+    if (client->peer)
+        client->peer->closeWithText(envelope(u"ResyncRequired", reason.toString()), MaximumQueuedBytes);
 }
 
 void RealtimePointWebSocketApi::refresh(const std::shared_ptr<Client> &client)
@@ -139,7 +140,6 @@ void RealtimePointWebSocketApi::refresh(const std::shared_ptr<Client> &client)
             }
         } else if (result.status == 503) {
             sendResync(client, u"authUnavailable");
-            if (client->peer) client->peer->abort();
             return;
         } else {
             client->lastState.clear(); client->peer->abort();
@@ -151,14 +151,19 @@ void RealtimePointWebSocketApi::refresh(const std::shared_ptr<Client> &client)
                 sendResync(client, u"slowClient");
                 return;
             }
-            bool sent = false;
+            // A denied guard never invokes enqueue. A full queue can still
+            // replace pending data with a non-sensitive terminal notice.
+            std::optional<bool> sent;
             const auto enqueue = [&] {
                 if (client->generation == generation && client->peer && !client->resync)
                     sent = client->peer->sendText(output);
             };
-            try { if (result.outboundGuard) result.outboundGuard(enqueue); else enqueue(); }
-            catch (...) { sent = false; }
+            try {
+                if (!result.outboundGuard) enqueue();
+                else if (!result.outboundGuard(enqueue)) sent.reset();
+            } catch (...) { sent.reset(); }
             if (!sent) { client->lastState.clear(); if (client->peer) client->peer->abort(); return; }
+            if (!*sent) { sendResync(client, u"slowClient"); return; }
         }
         if (client->dirty) {
             client->dirty = false;

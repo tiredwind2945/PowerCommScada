@@ -63,7 +63,7 @@ void CalculatedPointWebSocketApi::accept(const transport::HttpRequest &r,transpo
 void CalculatedPointWebSocketApi::invalidateScopes(QStringView project){for(const auto &client:m_clients.values())if(project.isEmpty()||project==client->project){
     ++client->generation;client->request.headers.clear();client->prior.clear();if(client->peer){auto *peer=client->peer.data();m_clients.remove(peer);peer->abort();}}}
 void CalculatedPointWebSocketApi::refresh(const std::shared_ptr<Client> &client){
-    if(!client->peer||!m_clients.contains(client->peer))return;if(client->pending){client->dirty=true;return;}
+    if(!client->peer||client->resync||!m_clients.contains(client->peer))return;if(client->pending){client->dirty=true;return;}
     client->dirty=false;client->pending=true;const auto generation=++client->generation;std::weak_ptr<Client> weak=client;
     auto response=client->points.isEmpty()?m_http.latest(client->request):m_http.latestSet(client->request,client->project,client->points);
     response.then(this,[this,weak,generation](transport::HttpResponse result){
@@ -73,15 +73,29 @@ void CalculatedPointWebSocketApi::refresh(const std::shared_ptr<Client> &client)
         const auto message=client->points.isEmpty()
             ? QJsonDocument(QJsonObject{{"schemaVersion",1},{"messageType","CalculatedPoint"},{"point",QJsonDocument::fromJson(result.body).object()}}).toJson(QJsonDocument::Compact)
             : QJsonDocument(QJsonObject{{"schemaVersion",1},{"messageType","CalculatedPoints"},{"states",QJsonDocument::fromJson(result.body).object()}}).toJson(QJsonDocument::Compact);
-        if(client->peer->queuedBytes()+message.size()>MaximumQueuedBytes){
+        const auto resync = [&] {
+            if (!client->peer || client->resync) return;
+            client->resync = true;
+            client->prior.clear();
+            client->request.headers.clear();
             emit client->peer->resyncRequired();
-            const auto resync=QByteArrayLiteral("{\"schemaVersion\":1,\"messageType\":\"ResyncRequired\",\"reason\":\"slowClient\"}");
-            if(client->peer->queuedBytes()+resync.size()<=MaximumQueuedBytes)client->peer->sendText(resync);
-            client->peer->close();return;
-        }
-        bool sent=false;const auto enqueue=[&]{if(client->peer&&m_clients.contains(client->peer)&&client->generation==generation)sent=client->peer->sendText(message);};
-        try{if(result.outboundGuard)result.outboundGuard(enqueue);else enqueue();}catch(...){sent=false;}
-        if(!sent){client->prior.clear();client->peer->abort();return;}client->prior=result.body;
+            if (client->peer) client->peer->closeWithText(
+                QByteArrayLiteral("{\"schemaVersion\":1,\"messageType\":\"ResyncRequired\",\"reason\":\"slowClient\"}"),
+                MaximumQueuedBytes);
+        };
+        if (client->peer->queuedBytes() + message.size() > MaximumQueuedBytes) { resync(); return; }
+        std::optional<bool> sent;
+        const auto enqueue = [&] {
+            if (client->peer && m_clients.contains(client->peer) && client->generation == generation)
+                sent = client->peer->sendText(message);
+        };
+        try {
+            if (!result.outboundGuard) enqueue();
+            else if (!result.outboundGuard(enqueue)) sent.reset();
+        } catch (...) { sent.reset(); }
+        if (!sent) { client->prior.clear(); if (client->peer) client->peer->abort(); return; }
+        if (!*sent) { resync(); return; }
+        client->prior = result.body;
     });
 }
 }

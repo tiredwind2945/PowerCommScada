@@ -97,6 +97,7 @@ public:
     bool sendText(SharedBytes message) override;
     std::size_t queuedBytes() const override;
     void close(std::uint16_t code, std::string reason) override;
+    void closeWithText(SharedBytes notice, std::size_t maxQueuedBytes) override;
     void abort() override;
 
     bool active() const;
@@ -108,13 +109,16 @@ public:
     // Serialize the start of a write with revocation, not its completion.
     // initiate must be nonblocking and must never reenter the channel.
     template<class Initiate>
-    bool startWrite(const SharedBytes &frame, Initiate initiate)
+    bool startWrite(Initiate initiate)
     {
         std::lock_guard lock(mutex_);
         if (!wake_ || pending_.aborted || !messages_ || messages_->empty() ||
-            messages_->front().data() != frame.data())
+            (pending_.closeBy && Clock::now() >= *pending_.closeBy))
             return false;
-        initiate();
+        // closeWithText may have replaced the front since take(). Select the
+        // actual frame only while starting its write under this same lock.
+        writing_ = true;
+        initiate(messages_->front());
         return true;
     }
 
@@ -122,7 +126,8 @@ public:
         bool aborted = false, closing = false, resume = false;
         std::uint16_t code = 1000;
         std::string reason;
-        std::optional<SharedBytes> text;
+        bool hasText = false;
+        std::optional<Clock::time_point> closeBy;
         std::optional<HttpResponse> response;
         std::optional<WebSocketCallbacks> upgrade;
     };
@@ -130,11 +135,13 @@ public:
 
 private:
     void notify();
+    void discardUnstarted();
+    void enqueue(SharedBytes message);
     mutable std::mutex mutex_;
     std::shared_ptr<Counters> counts_;
     std::size_t maxMessages_, maxBytes_ = 0, bytes_ = 0;
     std::function<void()> wake_;
-    bool scheduled_ = false, replied_ = false;
+    bool scheduled_ = false, replied_ = false, writing_ = false;
     Pending pending_;
     // Ordinary HTTP requests never allocate a WebSocket deque.
     std::optional<std::deque<SharedBytes>> messages_;
