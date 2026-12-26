@@ -111,6 +111,18 @@ def summarize_samples(samples, stream_id, start):
         row = {"elapsedMilliseconds": milliseconds(sample["at"]) - start,
                "sourceCompleted": int(runtime["source"]["completed"]),
                "localNext": local, "ackNext": ack, "pendingSequenceSpan": local - ack}
+        # Record checkpoint progress independently of SQL row throughput.
+        # Age is a signed LSN difference, not the amount of free log space.
+        sql = sample.get("mysql") or {}
+        if "Innodb_redo_log_current_lsn" in sql and "Innodb_redo_log_checkpoint_lsn" in sql:
+            row["redoAgeBytes"] = (int(sql["Innodb_redo_log_current_lsn"])
+                                   - int(sql["Innodb_redo_log_checkpoint_lsn"]))
+        for key, field in (("Innodb_buffer_pool_pages_flushed", "pagesFlushed"),
+                           ("Innodb_data_fsyncs", "dataFsyncs"),
+                           ("Innodb_data_written", "dataBytesWritten"),
+                           ("Innodb_os_log_written", "redoBytesWritten")):
+            if key in sql:
+                row[field] = int(sql[key])
         if raw and raw["streamId"] == stream_id:
             # The local counters precede the read-only SQL sample, so a busy
             # live stream can show a small negative signed span. Do not clamp.
@@ -121,7 +133,8 @@ def summarize_samples(samples, stream_id, start):
             previous = timeline[-1]
             dt = row["elapsedMilliseconds"] - previous["elapsedMilliseconds"]
             if dt > 0:
-                for field in ("sourceCompleted", "localNext", "ackNext", "centerNext", "pendingSequenceSpan"):
+                for field in ("sourceCompleted", "localNext", "ackNext", "centerNext", "pendingSequenceSpan",
+                              "pagesFlushed", "dataFsyncs", "dataBytesWritten", "redoBytesWritten"):
                     if field in row and field in previous:
                         row[field + "PerSecond"] = round((row[field] - previous[field]) * 1000 / dt, 2)
         timeline.append(row)
@@ -164,6 +177,12 @@ def summarize(path, logs=None):
               "liveCatchupMilliseconds": data.get("liveCatchup", {}).get("actualCatchupMilliseconds"),
               "browser": [{k: r.get(k) for k in ("phase", "client", "p95Milliseconds", "expectedSamples",
                                                   "observedSamples")} for r in data.get("browser", [])]}
+    # Only include the runner's explicit, non-sensitive capacity settings.
+    settings = data.get("mysqlConfiguration", {})
+    result["mysqlConfiguration"] = {key: settings[key] for key in (
+        "version", "innodb_redo_log_capacity", "innodb_buffer_pool_size", "innodb_io_capacity",
+        "innodb_io_capacity_max", "innodb_flush_log_at_trx_commit", "sync_binlog",
+        "innodb_flush_method", "innodb_use_fdatasync") if key in settings}
     result["diagnostics"] = parse_logs(logs or Path(str(path) + ".diagnostics"), bounds)
     result["measurements"] = {}
     for phase, (start, end) in bounds.items():

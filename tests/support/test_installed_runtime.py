@@ -237,6 +237,8 @@ class InstalledRuntimeTests(unittest.TestCase):
                       "ackNextSequence": str(ack)}
             return {"at": f"2026-12-26T01:00:{second:02}.000Z", "phase": "recovery",
                     "raw": {"streamId": "stream-1", "nextSequence": str(center)},
+                    "mysql": {"Innodb_redo_log_current_lsn": "100000001000", "Innodb_redo_log_checkpoint_lsn": "100000000000",
+                              "Innodb_buffer_pool_pages_flushed": str(second * 240)},
                     "runtime": {"source": {"completed": str(next_sequence)}, "scada": {}, "forward": {},
                                 "observations": {"databases": [{"streams": [stream]}]}}}
 
@@ -269,6 +271,8 @@ class InstalledRuntimeTests(unittest.TestCase):
             self.assertEqual(row["beforeCommitSpan"], 200)
             self.assertEqual(row["afterCommitSpan"], 400)
             self.assertEqual(row["centerNextPerSecond"], 160)
+            self.assertEqual(row["redoAgeBytes"], 1000)
+            self.assertEqual(row["pagesFlushedPerSecond"], 240)
 
     def test_mixed_browser_timeout_first_allows_owned_node_cleanup(self):
         child = Mock(pid=43210)
