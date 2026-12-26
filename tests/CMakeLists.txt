@@ -66,8 +66,12 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${POWERCOMMSCADA_ACCEPTANCE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/e2e/template-cross-project/test_driver.py")
     add_test(NAME powercommscada_contract_unbound_point
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_unbound_point.py")
+    add_test(NAME powercommscada_contract_switch_state_semantics
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_switch_state_semantics.py")
     add_test(NAME powercommscada_contract_forwarding_source_page
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_forwarding_source_page.py")
+    add_test(NAME powercommscada_contract_forwarding_configuration_capacity
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_forwarding_configuration_capacity.py")
     add_test(NAME powercommscada_contract_calculated_alarm
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_calculated_alarm.py")
     add_test(NAME powercommscada_contract_history_extensions

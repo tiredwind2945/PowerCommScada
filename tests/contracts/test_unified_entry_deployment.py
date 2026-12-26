@@ -6,40 +6,58 @@ import sys
 import unittest
 from jsonschema import Draft202012Validator
 
-ROOT=Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[2]
+PRODUCT = ROOT / "packaging/product"
+sys.path.insert(0, str(PRODUCT))
+import deploy
+
+
 class UnifiedEntryDeployment(unittest.TestCase):
     def test_all_businesses_use_same_role_and_entry_contract(self):
-        schema=json.loads((ROOT/'contracts/deployment/v2/plan.schema.json').read_text())
+        schema = json.loads((ROOT / 'contracts/deployment/v2/plan.schema.json').read_text())
         Draft202012Validator.check_schema(schema)
-        for scenario in ('forward','auxiliary','central'):
-            for role,components in [('combined',['Forward','Scada']),('center',['Scada']),('node',['Forward'])]:
-                result=subprocess.run([sys.executable,str(ROOT/'packaging/product/deploy.py'),'plan','--scenario',scenario,'--role',role],capture_output=True,text=True,check=True)
-                plan=json.loads(result.stdout)
-                self.assertEqual(list(Draft202012Validator(schema).iter_errors(plan)),[])
-                self.assertEqual(plan['components'],components)
-                self.assertEqual(plan['schemaVersion'],2)
-                self.assertNotIn('powercomm-forwarder.service',result.stdout)
-        rejected=subprocess.run([sys.executable,str(ROOT/'packaging/product/deploy.py'),'plan','--scenario','forward','--role','standalone'],capture_output=True)
-        self.assertNotEqual(rejected.returncode,0)
+        validator = Draft202012Validator(schema)
+        roles = {'combined': ['Forward', 'Scada'], 'center': ['Scada'], 'node': ['Forward']}
+        for scenario in ('forward', 'auxiliary', 'central'):
+            for role, components in roles.items():
+                with self.subTest(scenario=scenario, role=role):
+                    plan = deploy.scenario_plan(scenario, role)
+                    self.assertEqual(list(validator.iter_errors(plan)), [])
+                    self.assertEqual(plan['scenario'], scenario)
+                    self.assertEqual(plan['role'], role)
+                    self.assertEqual(plan['components'], components)
+                    self.assertEqual(plan['schemaVersion'], 2)
+                    self.assertNotIn('powercomm-forwarder.service', json.dumps(plan))
+        with self.assertRaises(ValueError):
+            deploy.scenario_plan('forward', 'standalone')
+
+    def test_retired_plan_cli_is_rejected(self):
+        result = subprocess.run(
+            [sys.executable, str(PRODUCT / 'deploy.py'), 'plan', '--scenario', 'forward', '--role', 'combined'],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("'plan'", result.stderr)
+        self.assertEqual(result.stdout, '')
+
     def test_unconfigured_plan_is_sqlite_v4_combined_only(self):
         schemas = {v: json.loads((ROOT/f'contracts/deployment/v{v}/plan.schema.json').read_text()) for v in (2, 3, 4)}
         for schema in schemas.values():
             Draft202012Validator.check_schema(schema)
-        command = [sys.executable, str(ROOT/'packaging/product/deploy.py'), 'plan', '--scenario', 'unconfigured']
-        result = subprocess.run(command, capture_output=True, text=True, check=True)
-        plan = json.loads(result.stdout)
+        plan = deploy.scenario_plan('unconfigured')
         self.assertEqual(plan['schemaVersion'], 4)
         self.assertEqual(plan['role'], 'combined')
         self.assertEqual(list(Draft202012Validator(schemas[4]).iter_errors(plan)), [])
-        self.assertNotIn('qmysql-driver',plan['requirements']['Scada'])
+        self.assertIn('sqlite-driver', plan['requirements']['Scada'])
+        self.assertNotIn('qmysql-driver', plan['requirements']['Scada'])
         self.assertTrue(list(Draft202012Validator(schemas[2]).iter_errors(plan)))
         disguised = {**plan, 'schemaVersion': 2}
         self.assertTrue(list(Draft202012Validator(schemas[2]).iter_errors(disguised)))
         for role in ('center', 'node'):
-            self.assertNotEqual(subprocess.run(command + ['--role', role], capture_output=True).returncode, 0)
-        legacy=json.loads(subprocess.run(command+['--mode','systemd'],capture_output=True,text=True,check=True).stdout)
-        self.assertEqual(legacy['schemaVersion'],3)
-        self.assertEqual(list(Draft202012Validator(schemas[3]).iter_errors(legacy)),[])
+            with self.subTest(role=role), self.assertRaises(ValueError):
+                deploy.scenario_plan('unconfigured', role)
+        legacy = deploy.scenario_plan('unconfigured', mode='systemd')
+        self.assertEqual(legacy['schemaVersion'], 3)
+        self.assertEqual(list(Draft202012Validator(schemas[3]).iter_errors(legacy)), [])
 
     def test_unconfigured_deployment_record_rejects_cross_version_and_roles(self):
         from test_deployment import deployment
