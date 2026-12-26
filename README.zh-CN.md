@@ -74,7 +74,7 @@ Forward 独立负责采集和上送；纳管模式下，Forward 与 SCADA Server
 
 [![系统架构：共享 React Web、独立和纳管服务、Forward 节点](docs/images/architecture/architecture.zh-CN.webp)](docs/images/architecture/architecture.zh-CN.svg)
 
-**技术栈：** C++17、Qt 6、PowerCommFramework、React、MySQL、SQLite。
+**技术栈：** C++17、Qt 6、[Boost.Asio 和 Boost.Beast](docs/architecture/ADR-0013-Web网络传输与调度.md)、PowerCommFramework、React、MySQL、SQLite。
 
 [架构 Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [验证索引](docs/verification/README.md) · [测试入口](tests/README.md)
 
@@ -107,7 +107,9 @@ npm --prefix web run dev:preview
 
 ### 原生构建
 
-原生构建需要 CMake 3.22+、C++17、Qt 6.10+、ZLIB、OpenSSL 3.x Crypto 和匹配的 PowerCommFramework。Web 依赖要求 Node.js 20.19+（20.x）或 22.12+。
+原生构建需要 CMake 3.22+、C++17、Qt 6.10+、Boost 1.83+ 开发头文件、ZLIB、OpenSSL 3.x SSL 与 Crypto 以及匹配的 PowerCommFramework。Web 依赖要求 Node.js 20.19+（20.x）或 22.12+。
+
+Boost 可由系统开发包提供，也可在配置时指定 `-DBoost_ROOT=/path/to/boost`。构建时无需下载 Boost，部署机无需额外安装 Boost。默认测试构建还需 Qt Test、HttpServer 和 WebSockets。
 
 ```sh
 cmake --preset linux

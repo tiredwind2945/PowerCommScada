@@ -74,7 +74,7 @@ Forward runs field acquisition and upstream forwarding separately from the SCADA
 
 [![System architecture: shared React Web, local and managed services, and the Forward runtime](docs/images/architecture/architecture.en.webp)](docs/images/architecture/architecture.en.svg)
 
-**Stack:** C++17, Qt 6, PowerCommFramework, React, MySQL and SQLite.
+**Stack:** C++17, Qt 6, [Boost.Asio and Boost.Beast](docs/architecture/ADR-0013-Web网络传输与调度.md), PowerCommFramework, React, MySQL and SQLite.
 
 [Architecture Wiki](https://github.com/tiredwind2945/PowerCommScada/wiki) · [Verification index](docs/verification/README.md) · [Test entry points](tests/README.md)
 
@@ -107,7 +107,9 @@ npm --prefix web run dev:preview
 
 ### Build from source
 
-The native build requires CMake 3.22+, C++17, Qt 6.10+, ZLIB, OpenSSL 3.x Crypto, and a matching PowerCommFramework revision. The Web build uses Node.js 20.19+ (20.x) or 22.12+.
+The native build requires CMake 3.22+, C++17, Qt 6.10+, Boost 1.83+ headers, ZLIB, OpenSSL 3.x SSL and Crypto, and a matching PowerCommFramework revision. The Web build uses Node.js 20.19+ (20.x) or 22.12+.
+
+Install the Boost headers locally or pass `-DBoost_ROOT=/path/to/boost` to CMake. The build does not download Boost, and deployed services need no separate Boost installation. The default test build also requires Qt Test, HttpServer and WebSockets.
 
 ```sh
 cmake --preset linux
