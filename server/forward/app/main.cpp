@@ -23,6 +23,9 @@
 #include <QFileInfo>
 #include <QSslCertificate>
 #include <QSslKey>
+#include <QSslConfiguration>
+#include <QSslSocket>
+#include <utility>
 #include <QTimer>
 #include <QDebug>
 #include <QUuid>
@@ -245,18 +248,17 @@ int main(int argc, char *argv[])
         options.hostname=parser.value(QStringLiteral("management-hostname"));
         options.useTls=parser.isSet(QStringLiteral("management-cert")) || parser.isSet(QStringLiteral("management-key"));
         if (options.useTls) {
-            options.tls=QSslConfiguration::defaultConfiguration();
-            options.tls.setProtocol(QSsl::TlsV1_3OrLater);
-            options.tls.setPeerVerifyMode(QSslSocket::VerifyNone);
-            options.tls.setLocalCertificate(QSslCertificate(readCredential(parser.value(QStringLiteral("management-cert"))),QSsl::Pem));
-            const QByteArray keyBytes=readCredential(parser.value(QStringLiteral("management-key")));
-            QSslKey key(keyBytes,QSsl::Rsa,QSsl::Pem); if (key.isNull()) key=QSslKey(keyBytes,QSsl::Ec,QSsl::Pem);
-            options.tls.setPrivateKey(key);
-            if (options.tls.localCertificate().isNull() || key.isNull()) {qCritical()<<"Invalid management TLS credentials";return 2;}
+            options.certificatePem = readCredential(parser.value(QStringLiteral("management-cert"))).toStdString();
+            options.privateKeyPem = readCredential(parser.value(QStringLiteral("management-key"))).toStdString();
+            if (options.certificatePem.empty() || options.privateKeyPem.empty()) {
+                qCritical() << "Invalid management TLS credentials";
+                return 2;
+            }
         }
+        const auto managementAddress = options.address.toString();
         PowerCommForwarder::ManagementServer server;
         QString error;
-        if (!server.start(options,&error)) {qCritical().noquote()<<error;return 3;}
+        if (!server.start(std::move(options),&error)) {qCritical().noquote()<<error;return 3;}
         PowerCommForwarder::SystemdWatchdog watchdog([&server](std::function<void()> completed) {
             server.probeLiveness(std::move(completed));
         });
@@ -269,7 +271,7 @@ int main(int argc, char *argv[])
             poll.stop();watchdog.stopping();server.shutdown();QTimer::singleShot(15000,&app,[&]{app.exit(4);});
         });
         poll.start();
-        qInfo().noquote()<<"Management listening on"<<options.address.toString()<<server.port();
+        qInfo().noquote()<<"Management listening on"<<managementAddress<<server.port();
         return app.exec();
     }
     for (const QString &name : {QStringLiteral("management-address"),QStringLiteral("web-root"),

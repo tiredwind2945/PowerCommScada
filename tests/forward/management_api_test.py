@@ -3,7 +3,8 @@
 
 Run after building the service and Web:
   python3 tests/forward/management_api_test.py --executable .build/linux/server/forward/powercomm-forwarderd
-Only Python's standard library is required. Every test owns its process, data,
+TLS tests use the openssl command to issue temporary loopback certificates.
+Every test owns its process, data,
 Web fixture, and ephemeral loopback ports; no existing service is contacted.
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ import re
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import struct
 import subprocess
@@ -65,16 +67,22 @@ class OwnedService:
         self.log_handle = None
         self.port = None
         self.token = None
+        self.tls = None
 
     def log(self):
         text = self.log_path.read_text(errors="replace") if self.log_path.exists() else ""
         return text.replace(self.token, "<test-token>") if self.token else text
 
-    def start(self):
+    def start(self, *, certificate=None, key=None):
+        extra = []
+        self.tls = None
+        if certificate:
+            self.tls = ssl.create_default_context(cafile=str(certificate))
+            extra = ["--management-cert", str(certificate), "--management-key", str(key)]
         self.log_handle = self.log_path.open("wb")
         self.process = subprocess.Popen(
             [str(EXECUTABLE), "--management-port", "0", "--data-dir", str(self.data),
-             "--web-root", str(self.web_root)],
+             "--web-root", str(self.web_root), *extra],
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=self.log_handle,
             stderr=subprocess.STDOUT,
             env={**os.environ, **getattr(self, "environment", {})},
@@ -115,7 +123,8 @@ class OwnedService:
             request_headers["Content-Type"] = "application/json"
             body = json.dumps(body, ensure_ascii=False).encode("utf-8")
         request_headers.update(headers or {})
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection = (http.client.HTTPSConnection("127.0.0.1", self.port, timeout=5, context=self.tls)
+                      if self.tls else http.client.HTTPConnection("127.0.0.1", self.port, timeout=5))
         try:
             connection.request(method, path, body=body, headers=request_headers)
             response = connection.getresponse()
@@ -144,11 +153,14 @@ class OwnedService:
 
     def websocket(self, ticket):
         connection = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        if self.tls:
+            connection = self.tls.wrap_socket(connection, server_hostname="127.0.0.1")
+        scheme = "https" if self.tls else "http"
         key = base64.b64encode(os.urandom(16)).decode()
         request = (
             f"GET /api/v1/events?ticket={ticket} HTTP/1.1\r\n"
             f"Host: 127.0.0.1:{self.port}\r\n"
-            f"Origin: http://127.0.0.1:{self.port}\r\n"
+            f"Origin: {scheme}://127.0.0.1:{self.port}\r\n"
             "Connection: Upgrade\r\nUpgrade: websocket\r\n"
             f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
         ).encode()
@@ -673,6 +685,10 @@ class ManagementApiTests(unittest.TestCase):
         self.assertIn(b"<html", body.lower())
         self.assertEqual(headers["Cache-Control"], "no-cache")
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+        status, head_headers, empty = self.service.request("/", "HEAD", authenticated=False)
+        self.assertEqual((status, empty), (200, b""))
+        self.assertEqual(int(head_headers["Content-Length"]), len(body))
+        self.assertEqual(head_headers["Connection"].lower(), "close")
         manifest = json.loads((self.web_root / "web-build.json").read_text())
         for asset in manifest["assets"]:
             with self.subTest(asset=asset["url"]):
@@ -856,6 +872,56 @@ class ManagementApiTests(unittest.TestCase):
         self.addCleanup(second.close)
         self.assertEqual(second.event()["type"], "resync.required")
         self.api("/api/v1/config")
+
+    def test_tls_management_uses_verified_https_and_secure_events(self):
+        self.assertEqual(self.service.stop(), 0)
+        certificate = self.directory / "test.crt"
+        key = self.directory / "test.key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                        "-nodes", "-keyout", str(key), "-out", str(certificate), "-days", "1",
+                        "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1"],
+                       check=True, capture_output=True, timeout=10)
+        self.service.start(certificate=certificate, key=key)
+        self.api("/api/v1/system", status=401, authenticated=False)
+        self.api("/api/v1/system", headers={"Origin": f"https://127.0.0.1:{self.service.port}"})
+        self.api("/api/v1/system", status=403, headers={"Origin": f"http://127.0.0.1:{self.service.port}"})
+        ticket = self.api("/api/v1/events-ticket", "POST", {})["ticket"]
+        status, stream = self.service.websocket(ticket)
+        self.assertEqual(status, 101)
+        self.addCleanup(stream.close)
+        self.assertEqual(stream.connection.version(), "TLSv1.3")
+        self.assertEqual(stream.event()["type"], "resync.required")
+        self.assertEqual(self.service.websocket(ticket)[0], 401)
+        older = ssl.create_default_context(cafile=str(certificate))
+        older.maximum_version = ssl.TLSVersion.TLSv1_2
+        with socket.create_connection(("127.0.0.1", self.service.port), timeout=5) as plain:
+            with self.assertRaises(ssl.SSLError):
+                older.wrap_socket(plain, server_hostname="127.0.0.1")
+        self.api("/api/v1/system")
+
+    def test_event_capacity_keeps_http_available(self):
+        for _ in range(16):
+            ticket = self.api("/api/v1/events-ticket", "POST", {})["ticket"]
+            status, stream = self.service.websocket(ticket)
+            self.assertEqual(status, 101)
+            self.addCleanup(stream.close)
+            self.assertEqual(stream.event()["type"], "resync.required")
+        ticket = self.api("/api/v1/events-ticket", "POST", {})["ticket"]
+        self.assertEqual(self.service.websocket(ticket)[0], 401)
+        self.api("/api/v1/system")
+
+    def test_event_connection_remains_read_only(self):
+        ticket = self.api("/api/v1/events-ticket", "POST", {})["ticket"]
+        status, stream = self.service.websocket(ticket)
+        self.assertEqual(status, 101)
+        self.addCleanup(stream.close)
+        self.assertEqual(stream.event()["type"], "resync.required")
+        # Empty, masked text frame. Policy violation closes the stream.
+        stream.connection.sendall(b"\x81\x80" + os.urandom(4))
+        frame, length = stream.read(2)
+        self.assertEqual(frame, 0x88)
+        self.assertLessEqual(length, 125)
+        self.assertEqual(struct.unpack("!H", stream.read(length)[:2])[0], 1008)
 
     def test_existing_insecure_token_files_are_rejected(self):
         for case in ("short", "group-readable", "symlink"):

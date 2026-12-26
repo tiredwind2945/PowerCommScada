@@ -57,8 +57,17 @@
 点值内存态和转发规则运行时；产品数据库、配置修订、管理 API、SOE 持久队列和交付恢复由本仓负责。
 不能把 Framework 的内存点值或 SCADA 的 `received` 确认当作产品持久化。
 
-HTTP/WebSocket 连接由 `ManagementServer` 所在线程管理。`ManagementService` 在独立工作线程中
-执行模型处理、配置数据库操作和运行用例；`DurableEventQueue` 与 `DurableForwardQueue` 各使用自己的 SQLite 写线程。
+仅显式启动 `--management-port` 时，Forward 才会启动独立管理服务。这个兼容入口与正式 Web
+共用 `powercomm_network` 的 Boost.Asio 和 Boost.Beast 实现，每个进程独立管理监听和线程。
+每条连接的收发经同一个 `strand` 串行调度。非回环监听必须提供证书和私钥，最低使用 TLS 1.3。
+该入口保留 HTTP/1.1 单请求短连接、16 KiB 请求头、明确正文长度、拒绝重复请求头和分块传输的约定。
+同时最多接入 32 条 HTTP 连接和 16 条事件连接，管理任务最多 32 个，正文总预算为 16 MiB。
+
+`ManagementServer` 在 Qt 线程核对 Host、Origin、管理令牌或一次性事件票据。
+事件流只读，单连接最多排队 256 条消息且总量不超过 64 KiB。慢客户端断开后需重新取快照。
+网络汇总按分钟记录连接数、积压、拒绝次数和延迟，不改变设备侧 `/api/v1/metrics` 的统计口径。
+`ManagementService` 在独立工作线程中执行模型处理、配置数据库操作和运行用例。
+`DurableEventQueue` 与 `DurableForwardQueue` 各使用自己的 SQLite 写线程。
 协议回调经 App 点存储订阅进入采集器，不直接操作 HTTP 连接或 SQLite。
 
 ## 4. 当前目录职责

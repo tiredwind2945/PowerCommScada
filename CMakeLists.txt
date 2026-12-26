@@ -57,7 +57,7 @@ if(NOT POWERCOMMSCADA_MYSQL_RUNTIME_DIR AND DEFINED ENV{MYSQL_ROOT})
         "$ENV{MYSQL_ROOT}/lib" CACHE PATH "" FORCE)
 endif()
 
-find_package(Qt6 6.10 REQUIRED COMPONENTS Core Network Sql WebSockets Xml Concurrent HttpServer)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Core Network Sql Xml Concurrent)
 find_package(ZLIB REQUIRED)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)
 set(_dependency_lock "${CMAKE_CURRENT_SOURCE_DIR}/packaging/dependencies/dependencies.lock.json")
@@ -73,7 +73,7 @@ powercomm_resolve_framework_app()
 
 if(POWERCOMMSCADA_BUILD_TESTS)
     enable_testing()
-    find_package(Qt6 6.10 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.10 REQUIRED COMPONENTS Test HttpServer WebSockets)
 endif()
 
 message(STATUS "PowerComm unified product: SCADA Server + Forward (independent install components)")

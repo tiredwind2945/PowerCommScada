@@ -1,24 +1,72 @@
 #include "managementserver.h"
 #include <QDateTime>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QRandomGenerator>
 #include <QRegularExpression>
-#include <QSslServer>
-#include <QTcpSocket>
-#include <QTimer>
+#include <QSet>
+#include <QUrl>
 #include <QUrlQuery>
 #include <QUuid>
-#include <QWebSocket>
+#include <chrono>
+#include <utility>
 
 namespace PowerCommForwarder {
+namespace net = powercomm::network;
 namespace {
 constexpr qint64 MaximumBody=8*1024*1024+1024;
 constexpr qint64 MaximumHeader=16*1024;
+constexpr qint64 MaximumPendingBytes = 16 * 1024 * 1024;
+constexpr int MaximumRequests = 32;
+constexpr int MaximumEventClients = 16;
+constexpr int MaximumEventQueueBytes = 64 * 1024;
+
+net::HttpResponse managementResponse(int status, const QByteArray &body,
+        const QByteArray &type = "application/json; charset=utf-8",
+        const QByteArray &cache = "no-store") {
+    net::HttpResponse response;
+    response.status = status;
+    response.contentType = type.toStdString();
+    response.body = body.toStdString();
+    response.headers = {
+        {"Cache-Control", cache.toStdString()},
+        {"X-Content-Type-Options", "nosniff"},
+        {"Referrer-Policy", "no-referrer"},
+        {"Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                   "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}
+    };
+    if (status == 401)
+        response.headers.emplace_back("WWW-Authenticate", R"(Bearer realm="PowerCommForwarder")");
+    return response;
+}
+
+net::HttpResponse managementError(int status, const QString &code, const QString &message,
+                                  const QString &resource = {}) {
+    const QJsonObject details{{"code", code}, {"message", message}, {"resource", resource},
+                              {"traceId", QUuid::createUuid().toString(QUuid::WithoutBraces)}};
+    return managementResponse(status, QJsonDocument(QJsonObject{{"error", details}}).toJson(QJsonDocument::Compact));
+}
+
+net::HttpResponse networkError(int status, const std::string &code) {
+    QString message = QStringLiteral("请求格式无效");
+    if (code == "HEADERS_TOO_LARGE") message = QStringLiteral("请求头超过限制");
+    else if (code == "PAYLOAD_TOO_LARGE") message = QStringLiteral("请求正文超过 8 MiB 限制");
+    else if (code == "QUEUE_FULL") message = QStringLiteral("管理任务队列已满，请稍后重试");
+    else if (code == "INVALID_TICKET") message = QStringLiteral("事件票据失效或连接超限");
+    return managementError(status, QString::fromStdString(code), message);
+}
+
+void error(const std::shared_ptr<net::Reply> &reply, int status, const QString &code,
+           const QString &message, const QString &resource = {}) {
+    reply->send(managementError(status, code, message, resource));
+}
+
 QByteArray randomToken() {
     QByteArray bytes(32,Qt::Uninitialized);
     for(int i=0;i<32;i+=4) { const quint32 random=QRandomGenerator::system()->generate(); memcpy(bytes.data()+i,&random,4); }
@@ -85,32 +133,22 @@ bool listQuery(const QUrlQuery &query, const QString &path, QJsonObject *result,
     return true;
 }
 }
-ManagementServer::ManagementServer(QObject *parent)
-    :QObject(parent),m_websockets("PowerCommForwarder",QWebSocketServer::NonSecureMode,this) {
-    m_websockets.setMaxPendingConnections(16); m_websockets.setHandshakeTimeout(5000);
-    connect(&m_websockets,&QWebSocketServer::newConnection,this,[this] {
-        while(m_websockets.hasPendingConnections()) {
-            auto *client=m_websockets.nextPendingConnection();
-            if(!client) continue;
-            client->setParent(this); client->setMaxAllowedIncomingMessageSize(1024); client->setMaxAllowedIncomingFrameSize(1024);
-            m_clients.insert(client);
-            connect(client,&QWebSocket::disconnected,this,[this,client]{m_clients.remove(client);client->deleteLater();});
-            connect(client,&QWebSocket::textMessageReceived,client,[client]{client->close(QWebSocketProtocol::CloseCodePolicyViolated,"只读事件连接");});
-            connect(client,&QWebSocket::binaryMessageReceived,client,[client]{client->close(QWebSocketProtocol::CloseCodePolicyViolated,"只读事件连接");});
-            QTimer::singleShot(30*60*1000,client,[client]{client->close(QWebSocketProtocol::CloseCodeGoingAway,"请重新认证");});
-            client->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{{"type","resync.required"},{"serviceTime",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-                {"resourceId","system"},{"sequence","0"},{"configRevision",QJsonValue(QJsonValue::Null)}}).toJson(QJsonDocument::Compact)));
-        }
-    });
-}
+ManagementServer::ManagementServer(QObject *parent) : QObject(parent) {}
+
 ManagementServer::~ManagementServer() {
-    if(m_listener) m_listener->close();
-    for(auto *client:QSet<QWebSocket *>(m_clients)) client->abort();
+    m_network.stop();
+    m_eventPages.clear();
+    m_clients.clear();
     if(m_service && m_worker.isRunning()) QMetaObject::invokeMethod(m_workerContext,[this]{delete m_service;m_service=nullptr;},Qt::BlockingQueuedConnection);
     m_worker.quit();m_worker.wait();
 }
-bool ManagementServer::start(const Options &options,QString *errorMessage) {
-    m_options=options;
+bool ManagementServer::start(Options options, QString *errorMessage) {
+    m_useTls = options.useTls;
+    if (m_useTls && (options.certificatePem.empty() || options.privateKeyPem.empty())) {
+        *errorMessage = QStringLiteral("管理 TLS 证书与私钥不能为空");
+        return false;
+    }
+    m_allowedHosts = {"localhost", "127.0.0.1", "::1", options.address.toString(), options.hostname};
     if(options.address.isNull() || (!options.address.isLoopback() && !options.useTls)) { *errorMessage="非回环管理地址必须配置 TLS";return false; }
     if (!options.webRoot.isEmpty() && !m_webBuild.load(options.webRoot, "forwardLocal", errorMessage)) return false;
     if(!QDir().mkpath(options.dataDirectory)) { *errorMessage="无法创建数据目录";return false; }
@@ -140,19 +178,67 @@ bool ManagementServer::start(const Options &options,QString *errorMessage) {
     },Qt::BlockingQueuedConnection);
     if(!initialized) return false;
     connect(m_service->eventQueue(),&DurableEventQueue::pageReady,this,[this](const QString &id,const QJsonObject &page) {
-        const auto socket=m_eventPages.take(id);
-        if(!socket)return;
-        if(page.contains("errorCode")) {error(socket,page.value("errorCode").toString()=="EVENT_PAGE_INVALID"?400:503,page.value("errorCode").toString(),"事件队列导出暂不可用","event-queue");return;}
-        respond(socket,200,QJsonDocument(QJsonObject{{"data",page}}).toJson(QJsonDocument::Compact));
-    },Qt::QueuedConnection);
-    if(options.useTls) { auto *tls=new QSslServer; tls->setSslConfiguration(options.tls); m_listener.reset(tls); }
-    else m_listener=std::make_unique<QTcpServer>();
-    m_listener->setMaxPendingConnections(32);
-    connect(m_listener.get(),&QTcpServer::pendingConnectionAvailable,this,&ManagementServer::acceptConnections);
-    if(!m_listener->listen(options.address,options.port)) { *errorMessage="管理监听失败："+m_listener->errorString();return false; }
+        const auto reply = m_eventPages.take(id);
+        if (!reply || !reply->active()) return;
+        if (page.contains("errorCode")) {
+            const auto code = page.value("errorCode").toString();
+            error(reply, code == "EVENT_PAGE_INVALID" ? 400 : 503, code,
+                  QStringLiteral("事件队列导出暂不可用"), QStringLiteral("event-queue"));
+            return;
+        }
+        reply->send(managementResponse(200, QJsonDocument(QJsonObject{{"data", page}}).toJson(QJsonDocument::Compact)));
+    }, Qt::QueuedConnection);
+
+    net::ListenerOptions listener;
+    listener.limits.strictHttp = true;
+    listener.limits.maxHttp = MaximumRequests;
+    listener.limits.maxWebSockets = MaximumEventClients;
+    listener.limits.headerBytes = MaximumHeader;
+    listener.limits.bodyBytes = MaximumBody;
+    listener.limits.inFlightBytes = MaximumPendingBytes;
+    listener.limits.idle = std::chrono::seconds(15);
+    if (m_useTls) {
+        listener.certificatePem = std::move(options.certificatePem);
+        listener.privateKeyPem = std::move(options.privateKeyPem);
+    }
+    listener.post = [this](std::function<void()> task) {
+        QMetaObject::invokeMethod(this, std::move(task), Qt::QueuedConnection);
+    };
+    listener.request = [this](const net::HttpRequest &request, const Reply &reply) {
+        if (reply->active()) readRequest(request, reply);
+    };
+    listener.error = networkError;
+    std::string reason;
+    if (!m_network.listen(options.address.toString().toStdString(), options.port, std::move(listener), reason)) {
+        *errorMessage = QStringLiteral("管理服务监听失败，请检查端口和 TLS 配置");
+        return false;
+    }
+    // Management traffic is independent of the device counters in /api/v1/metrics.
+    QElapsedTimer sample;
+    sample.start();
+    connect(&m_networkMetrics, &QTimer::timeout, this, [this, sample, previous = quint64{0}]() mutable {
+        const auto metrics = m_network.metrics();
+        const double elapsed = sample.restart() / 1000.0;
+        if (metrics.requests != previous || metrics.activeHttp || metrics.activeWebSockets) {
+            qInfo().nospace() << "Forward management network"
+                << " http=" << metrics.activeHttp << " peakHttp=" << metrics.peakHttp
+                << " ws=" << metrics.activeWebSockets << " peakWs=" << metrics.peakWebSockets
+                << " reqPerSec=" << (elapsed > 0 ? (metrics.requests - previous) / elapsed : 0)
+                << " rx=" << metrics.bytesRead << " tx=" << metrics.bytesWritten
+                << " queued=" << metrics.queuedBytes << " peakQueued=" << metrics.peakQueuedBytes
+                << " inFlight=" << metrics.inFlightBytes << " rejected=" << metrics.rejected
+                << " timeouts=" << metrics.timeouts << " disconnected=" << metrics.disconnected
+                << " ioWaitUs=" << metrics.ioWaitUs << " appWaitUs=" << metrics.applicationWaitUs
+                << " p50Ms=" << metrics.p50Ms << " p95Ms=" << metrics.p95Ms << " p99Ms=" << metrics.p99Ms;
+        }
+        previous = metrics.requests;
+    });
+    m_networkMetrics.start(std::chrono::minutes(1));
     return true;
 }
-quint16 ManagementServer::port() const {return m_listener?m_listener->serverPort():0;}
+
+quint16 ManagementServer::port() const { return m_network.boundPort(); }
+
 void ManagementServer::probeLiveness(std::function<void()> completed) {
     if (!m_worker.isRunning() || m_closing) return;
     QMetaObject::invokeMethod(m_workerContext, [this, completed = std::move(completed)] {
@@ -160,96 +246,100 @@ void ManagementServer::probeLiveness(std::function<void()> completed) {
     }, Qt::QueuedConnection);
 }
 void ManagementServer::shutdown() {
-    m_closing=true;if(m_listener)m_listener->close();
-    for(auto *client:QSet<QWebSocket *>(m_clients)) client->close(QWebSocketProtocol::CloseCodeGoingAway,"服务正在停止");
+    if (m_closing) return;
+    m_closing = true;
+    m_networkMetrics.stop();
+    for (const auto &client : std::as_const(m_clients))
+        client->close(1001, "服务正在停止");
+    m_network.stop();
+    m_eventPages.clear();
+    m_clients.clear();
     if(m_service) QMetaObject::invokeMethod(m_service,[this]{m_service->shutdown();},Qt::QueuedConnection);
     else emit stopped();
 }
-void ManagementServer::acceptConnections() {
-    while(m_listener->hasPendingConnections()) {
-        auto *socket=m_listener->nextPendingConnection(); if(!socket)continue;
-        socket->setParent(this);
-        if(m_sockets.size()>=32) {socket->abort();socket->deleteLater();continue;}
-        m_sockets.insert(socket);socket->setReadBufferSize(MaximumHeader+MaximumBody+1);
-        connect(socket,&QTcpSocket::disconnected,this,[this,socket]{m_sockets.remove(socket);socket->deleteLater();});
-        connect(socket,&QTcpSocket::readyRead,this,[this,socket]{readRequest(socket);});
-        QTimer::singleShot(15000,socket,[socket]{if(!socket->property("upgraded").toBool())socket->disconnectFromHost();});
-        if(socket->bytesAvailable())readRequest(socket);
+void ManagementServer::upgradeEvents(const Reply &reply) {
+    const auto id = ++m_nextClient;
+    net::WebSocketCallbacks callbacks;
+    callbacks.maxQueuedBytes = MaximumEventQueueBytes;
+    callbacks.lifetime = std::chrono::minutes(30);
+    callbacks.opened = [this, id](std::shared_ptr<net::WebSocket> client) {
+        m_clients.insert(id, client);
+        const QJsonObject event{{"type", "resync.required"},
+                                {"serviceTime", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                                {"resourceId", "system"}, {"sequence", "0"},
+                                {"configRevision", QJsonValue(QJsonValue::Null)}};
+        if (!client->sendText(QJsonDocument(event).toJson(QJsonDocument::Compact).toStdString()))
+            client->abort();
+    };
+    callbacks.text = [this, id](const std::string &) {
+        if (const auto client = m_clients.value(id))
+            client->close(1008, "只读事件连接");
+    };
+    callbacks.disconnected = [this, id] { m_clients.remove(id); };
+    // The network layer reserves a slot for the whole handshake, including concurrent upgrades.
+    reply->upgrade(std::move(callbacks));
+}
+
+void ManagementServer::readRequest(const net::HttpRequest &request, const Reply &reply) {
+    if (m_closing) {
+        error(reply, 503, "SHUTTING_DOWN", "服务正在停止");
+        return;
     }
-}
-void ManagementServer::respond(QTcpSocket *socket,int status,const QByteArray &body,const QByteArray &type,bool head,const QByteArray &cache) {
-    if(!socket || socket->state()==QAbstractSocket::UnconnectedState)return;
-    socket->setProperty("handled",true);
-    const QByteArray reason=status==200?"OK":status==202?"Accepted":status==400?"Bad Request":status==401?"Unauthorized":status==403?"Forbidden":status==404?"Not Found":status==409?"Conflict":status==413?"Payload Too Large":status==422?"Unprocessable Content":status==429?"Too Many Requests":status==507?"Insufficient Storage":"Service Unavailable";
-    QByteArray headers="HTTP/1.1 "+QByteArray::number(status)+" "+reason+"\r\nConnection: close\r\nContent-Type: "+type+"\r\nContent-Length: "+QByteArray::number(body.size())+"\r\nCache-Control: "+cache+"\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'\r\n";
-    if(status==401)headers+="WWW-Authenticate: Bearer realm=\"PowerCommForwarder\"\r\n";
-    headers+="\r\n";socket->write(headers);if(!head)socket->write(body);socket->disconnectFromHost();
-}
-void ManagementServer::error(QTcpSocket *socket,int status,const QString &code,const QString &message,const QString &resource) {
-    respond(socket,status,QJsonDocument(QJsonObject{{"error",QJsonObject{{"code",code},{"message",message},{"resource",resource},{"traceId",QUuid::createUuid().toString(QUuid::WithoutBraces)}}}}).toJson(QJsonDocument::Compact));
-}
-void ManagementServer::readRequest(QTcpSocket *socket) {
-    if(socket->property("handled").toBool() || socket->property("upgraded").toBool())return;
-    const QByteArray headerBytes=socket->peek(MaximumHeader+1);
-    const int end=headerBytes.indexOf("\r\n\r\n");
-    if(end<0) {if(headerBytes.size()>MaximumHeader)error(socket,413,"HEADERS_TOO_LARGE","请求头超过限制");return;}
-    const auto lines=headerBytes.left(end).split('\n');
-    const auto first=lines.first().trimmed().split(' ');
-    if(first.size()!=3 || first[2]!="HTTP/1.1" || !first[1].startsWith('/') || first[1].startsWith("//")) {error(socket,400,"INVALID_REQUEST","请求格式无效");return;}
-    QHash<QByteArray,QByteArray> headers;
-    for(int i=1;i<lines.size();++i) {
-        const QByteArray line=lines[i].trimmed();const int colon=line.indexOf(':');
-        if(colon<1) {error(socket,400,"INVALID_REQUEST","请求头无效");return;}
-        const QByteArray key=line.left(colon).toLower();
-        if(headers.contains(key)) {error(socket,400,"INVALID_REQUEST","不接受重复请求头");return;}
-        headers.insert(key,line.mid(colon+1).trimmed());
+    const auto target = QByteArray::fromStdString(request.target);
+    if (!target.startsWith('/') || target.startsWith("//")) {
+        error(reply, 400, "INVALID_REQUEST", "请求格式无效");
+        return;
     }
-    if(headers.contains("transfer-encoding")) {error(socket,400,"INVALID_REQUEST","须使用明确 Content-Length");return;}
-    bool lengthOk=true;const qint64 length=headers.contains("content-length")?headers.value("content-length").toLongLong(&lengthOk):0;
-    if(!lengthOk || length<0 || length>MaximumBody) {error(socket,413,"PAYLOAD_TOO_LARGE","请求正文超过 8 MiB 限制");return;}
-    const QUrl hostUrl(QString(m_options.useTls?"https://":"http://")+QString::fromLatin1(headers.value("host")));
+    // strictHttp has already checked HTTP/1.1 framing and rejected duplicate headers.
+    QHash<QByteArray, QByteArray> headers;
+    for (const auto &[name, value] : request.headers)
+        headers.insert(QByteArray::fromStdString(name), QByteArray::fromStdString(value));
+    const auto length = static_cast<qsizetype>(request.body.size());
+    const QUrl hostUrl(QString(m_useTls?"https://":"http://")+QString::fromLatin1(headers.value("host")));
     const QString host=hostUrl.host();
-    const QStringList allowed{"localhost","127.0.0.1","::1",m_options.address.toString(),m_options.hostname};
-    if(host.isEmpty() || !allowed.contains(host,Qt::CaseInsensitive) || hostUrl.port(m_options.useTls?443:80)!=port()) {error(socket,403,"INVALID_HOST","管理 Host 不匹配");return;}
+    if(host.isEmpty() || !m_allowedHosts.contains(host,Qt::CaseInsensitive) || hostUrl.port(m_useTls?443:80)!=port()) {error(reply,403,"INVALID_HOST","管理 Host 不匹配");return;}
     if(headers.contains("origin")) {
         const QUrl origin(QString::fromLatin1(headers.value("origin")));
-        if(origin.scheme()!=hostUrl.scheme() || origin.host()!=host || origin.port(m_options.useTls?443:80)!=hostUrl.port(m_options.useTls?443:80)) {error(socket,403,"ORIGIN_REJECTED","只接受同源管理请求");return;}
+        if(origin.scheme()!=hostUrl.scheme() || origin.host()!=host || origin.port(m_useTls?443:80)!=hostUrl.port(m_useTls?443:80)) {error(reply,403,"ORIGIN_REJECTED","只接受同源管理请求");return;}
     }
-    const QUrl url=QUrl::fromEncoded(first[1],QUrl::StrictMode);
-    if(!url.isValid()) {error(socket,400,"INVALID_REQUEST","URL 无效");return;}
-    const QString path=url.path();const QString method=QString::fromLatin1(first[0]);
-    const QByteArray rawPath = first[1].split('?').value(0);
+    const QUrl url=QUrl::fromEncoded(target,QUrl::StrictMode);
+    if(!url.isValid()) {error(reply,400,"INVALID_REQUEST","URL 无效");return;}
+    const QString path=url.path();const QString method=QString::fromStdString(request.method);
+    const QByteArray rawPath = target.split('?').value(0);
     const bool apiPath = path=="/api" || path.startsWith("/api/");
     // Existing API identifiers use encodeURIComponent (including ':' and Unicode).
     // Canonical asset URLs are stricter; do not change business API ID semantics.
     if (!apiPath && (rawPath.contains('%') || !PowerComm::WebDelivery::WebBuildManifest::safeUrl(path))) {
-        error(socket,404,"NOT_FOUND","资源不存在");return;
+        error(reply,404,"NOT_FOUND","资源不存在");return;
     }
     const bool health=path=="/api/v1/health/live" || path=="/api/v1/health/ready";
     const bool webHost=path=="/api/v1/web/host";
-    if(path=="/api/v1/events" && headers.value("upgrade").toLower()=="websocket") {
-        const QString ticket=QUrlQuery(url).queryItemValue("ticket");const qint64 expiry=m_tickets.take(ticket);
-        if(method!="GET" || length!=0 || m_clients.size()>=16 || expiry<QDateTime::currentMSecsSinceEpoch()) {error(socket,401,"INVALID_TICKET","事件票据失效或连接超限");return;}
-        socket->setProperty("upgraded",true);m_sockets.remove(socket);QObject::disconnect(socket,nullptr,this,nullptr);
-        m_websockets.handleConnection(socket);return;
+    if (path == "/api/v1/events" && headers.value("upgrade").toLower() == "websocket") {
+        const auto ticket = QUrlQuery(url).queryItemValue("ticket");
+        const auto expiry = m_tickets.take(ticket);
+        if (!request.upgrade || method != "GET" || length || expiry < QDateTime::currentMSecsSinceEpoch()) {
+            error(reply, 401, "INVALID_TICKET", "事件票据失效或连接超限");
+            return;
+        }
+        upgradeEvents(reply);
+        return;
     }
-    if((path=="/api" || path.startsWith("/api/")) && !health && !webHost && !constantEqual(headers.value("authorization"),"Bearer "+m_token)) {error(socket,401,"UNAUTHORIZED","请提供有效的管理令牌",path);return;}
-    if((path=="/api" || path.startsWith("/api/")) && (m_pendingRequests>=32 || m_pendingBytes+length>16*1024*1024)) {
-        error(socket,429,"QUEUE_FULL","管理任务队列已满，请稍后重试");return;
+    if(apiPath && !health && !webHost && !constantEqual(headers.value("authorization"),"Bearer "+m_token)) {error(reply,401,"UNAUTHORIZED","请提供有效的管理令牌",path);return;}
+    if (apiPath && (m_pendingRequests + m_eventPages.size() >= MaximumRequests ||
+                    m_pendingBytes + length > MaximumPendingBytes)) {
+        error(reply, 429, "QUEUE_FULL", "管理任务队列已满，请稍后重试");
+        return;
     }
-    if(socket->bytesAvailable()<end+4+length)return;
-    socket->setProperty("handled",true);
     const qint64 second=QDateTime::currentSecsSinceEpoch();if(second!=m_rateSecond){m_rateSecond=second;m_rateCount=0;}
-    if(++m_rateCount>100){error(socket,429,"RATE_LIMITED","请求过于频繁");return;}
-    socket->read(end+4);const QByteArray bytes=socket->read(length);
-    if(m_closing){error(socket,503,"SHUTTING_DOWN","服务正在停止");return;}
-    if(!(path=="/api" || path.startsWith("/api/"))) {
-        if(method!="GET" && method!="HEAD"){error(socket,404,"NOT_FOUND","资源不存在");return;}
-        serveStatic(socket,path,method=="HEAD");return;
+    if(++m_rateCount>100){error(reply,429,"RATE_LIMITED","请求过于频繁");return;}
+    if (!apiPath) {
+        if(method!="GET" && method!="HEAD"){error(reply,404,"NOT_FOUND","资源不存在");return;}
+        serveStatic(reply, path);
+        return;
     }
     if (webHost || path=="/api/v1/web/context") {
-        if (method!="GET") {error(socket,404,"NOT_FOUND","资源不存在");return;}
-        if (length || !url.query().isEmpty()) {error(socket,400,"WEB_QUERY_INVALID","宿主查询不接受参数");return;}
+        if (method!="GET") {error(reply,404,"NOT_FOUND","资源不存在");return;}
+        if (length || !url.query().isEmpty()) {error(reply,400,"WEB_QUERY_INVALID","宿主查询不接受参数");return;}
         QJsonObject result{{"schemaVersion","1"},{"hostKind","forwardLocal"}};
         if (webHost) {
             result.insert("webContractVersion","1"); result.insert("authKind","bearerToken");
@@ -260,21 +350,22 @@ void ManagementServer::readRequest(QTcpSocket *socket) {
             result.insert("modules",QJsonArray{"acquisition","points","forwarding","configuration","communication",
                 "localRuntime","localLogs","localQueues","localStorage"});
         }
-        respond(socket,200,QJsonDocument(result).toJson(QJsonDocument::Compact));return;
+        reply->send(managementResponse(200, QJsonDocument(result).toJson(QJsonDocument::Compact)));return;
     }
     QJsonObject body;
     if(method=="POST" || method=="PUT") {
-        if(!headers.value("content-type").startsWith("application/json")){error(socket,400,"INVALID_CONTENT_TYPE","须使用 application/json");return;}
+        if(!headers.value("content-type").startsWith("application/json")){error(reply,400,"INVALID_CONTENT_TYPE","须使用 application/json");return;}
+        const auto bytes = QByteArray::fromRawData(request.body.data(), length);
         QJsonParseError parse;const auto doc=QJsonDocument::fromJson(bytes,&parse);
-        if(parse.error!=QJsonParseError::NoError || !doc.isObject()){error(socket,400,"INVALID_JSON","请求正文须为 JSON 对象");return;}
+        if(parse.error!=QJsonParseError::NoError || !doc.isObject()){error(reply,400,"INVALID_JSON","请求正文须为 JSON 对象");return;}
         body=doc.object();
     }
     if(path=="/api/v1/events-ticket" && method=="POST") {
         const qint64 current=QDateTime::currentMSecsSinceEpoch();
         for(auto it=m_tickets.begin();it!=m_tickets.end();)if(it.value()<current)it=m_tickets.erase(it);else ++it;
-        if(m_tickets.size()>=64){error(socket,429,"RATE_LIMITED","未使用事件票据过多");return;}
+        if(m_tickets.size()>=64){error(reply,429,"RATE_LIMITED","未使用事件票据过多");return;}
         const QString ticket=QString::fromLatin1(randomToken());m_tickets.insert(ticket,current+30000);
-        respond(socket,200,QJsonDocument(QJsonObject{{"data",QJsonObject{{"ticket",ticket},{"expiresIn",30}}}}).toJson(QJsonDocument::Compact));return;
+        reply->send(managementResponse(200, QJsonDocument(QJsonObject{{"data",QJsonObject{{"ticket",ticket},{"expiresIn",30}}}}).toJson(QJsonDocument::Compact)));return;
     }
     const QUrlQuery query(url);
     QJsonObject queueFilters;
@@ -287,82 +378,101 @@ void ManagementServer::readRequest(QTcpSocket *socket) {
         QSet<QString> seen;
         for (const auto &item:query.queryItems()) {
             if (!allowed.contains(item.first) || seen.contains(item.first)) {
-                error(socket,400,"INVALID_QUERY","补发队列查询参数未知或重复",path);return;
+                error(reply,400,"INVALID_QUERY","补发队列查询参数未知或重复",path);return;
             }
             seen.insert(item.first);
             if (item.first=="scope") {
                 if (!QRegularExpression("^[a-f0-9]{64}$").match(item.second).hasMatch()) {
-                    error(socket,400,"INVALID_QUERY","scope须为完整小写SHA256",path);return;
+                    error(reply,400,"INVALID_QUERY","scope须为完整小写SHA256",path);return;
                 }
             } else if (!QRegularExpression("^[0-9]+$").match(item.second).hasMatch()) {
-                error(socket,400,"INVALID_PAGINATION","队列分页参数须为非负十进制整数",path);return;
+                error(reply,400,"INVALID_PAGINATION","队列分页参数须为非负十进制整数",path);return;
             }
             queueFilters.insert(item.first,item.second);
         }
-        if (records && !seen.contains("scope")) {error(socket,400,"INVALID_QUERY","须提供scope",path);return;}
+        if (records && !seen.contains("scope")) {error(reply,400,"INVALID_QUERY","须提供scope",path);return;}
     }
     if ((path.startsWith("/api/v1/config/history/") || path=="/api/v1/config/draft/restore") && !query.isEmpty()) {
-        error(socket,400,"INVALID_QUERY","历史配置操作不接受查询参数",path);return;
+        error(reply,400,"INVALID_QUERY","历史配置操作不接受查询参数",path);return;
     }
     if(method=="GET" && (path=="/api/v1/metrics" || path=="/api/v1/forward-queue" || path=="/api/v1/storage") && !query.isEmpty()) {
-        error(socket,400,"INVALID_QUERY","metrics 使用固定采样窗口，不接受查询参数",path);return;
+        error(reply,400,"INVALID_QUERY","metrics 使用固定采样窗口，不接受查询参数",path);return;
     }
     if(path.startsWith("/api/v1/config/point-imports") || path=="/api/v1/config/import-history") {
         const bool paged=method=="GET" && (path=="/api/v1/config/import-history" || path.endsWith("/rows") || path.endsWith("/errors"));
         QSet<QString> seen;
         for(const auto &item:query.queryItems()) {
             if(!paged || (item.first!="offset" && item.first!="limit") || seen.contains(item.first)) {
-                error(socket,400,"INVALID_QUERY","导入接口查询参数未知或重复",path);return;
+                error(reply,400,"INVALID_QUERY","导入接口查询参数未知或重复",path);return;
             }
             seen.insert(item.first);
             if(!QRegularExpression("^[0-9]+$").match(item.second).hasMatch()) {
-                error(socket,400,"INVALID_PAGINATION","导入分页参数须为非负十进制整数",path);return;
+                error(reply,400,"INVALID_PAGINATION","导入分页参数须为非负十进制整数",path);return;
             }
         }
     }
     bool offsetOk=true,limitOk=true;
     const int offset=query.hasQueryItem("offset")?query.queryItemValue("offset").toInt(&offsetOk):0;
     const int limit=query.hasQueryItem("limit")?query.queryItemValue("limit").toInt(&limitOk):50;
-    if(!offsetOk || !limitOk || offset<0 || offset>10000000 || limit<1 || limit>100){error(socket,400,"INVALID_PAGINATION","offset 须非负且 limit 为1至100");return;}
+    if(!offsetOk || !limitOk || offset<0 || offset>10000000 || limit<1 || limit>100){error(reply,400,"INVALID_PAGINATION","offset 须非负且 limit 为1至100");return;}
     QJsonObject filters;
     if (path.startsWith("/api/v1/forward-queue/")) filters=queueFilters;
     if(method=="GET" && (path=="/api/v1/points" || path=="/api/v1/logs")) {
         QString message;
-        if(!listQuery(query,path,&filters,&message)) {error(socket,400,"INVALID_QUERY",message,path);return;}
+        if(!listQuery(query,path,&filters,&message)) {error(reply,400,"INVALID_QUERY",message,path);return;}
     }
     if(path=="/api/v1/event-queue" && method=="GET") {
         bool valid=true;const quint64 after=query.hasQueryItem("after")?query.queryItemValue("after").toULongLong(&valid):0;
-        if(!valid){error(socket,400,"INVALID_PAGINATION","after 须为非负队列序号");return;}
-        const QString id=QUuid::createUuid().toString(QUuid::WithoutBraces);m_eventPages.insert(id,socket);
-        connect(socket,&QTcpSocket::disconnected,this,[this,id]{m_eventPages.remove(id);});
-        auto *queue=m_service->eventQueue();
-        QMetaObject::invokeMethod(queue,[queue,id,after,limit]{queue->requestPage(id,after,limit);},Qt::QueuedConnection);
+        if(!valid){error(reply,400,"INVALID_PAGINATION","after 须为非负队列序号");return;}
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        m_eventPages.insert(id, reply);
+        auto *queue = m_service->eventQueue();
+        if (!QMetaObject::invokeMethod(queue, [queue, id, after, limit] {
+                queue->requestPage(id, after, limit);
+            }, Qt::QueuedConnection)) {
+            m_eventPages.remove(id);
+            error(reply, 503, "EVENT_QUEUE_UNAVAILABLE", "事件队列导出暂不可用", "event-queue");
+        }
         return;
     }
-    dispatch(socket,method,path,body,offset,limit,filters);
+    dispatch(reply, method, path, body, length, offset, limit, filters);
 }
-void ManagementServer::dispatch(QTcpSocket *socket,const QString &method,const QString &path,const QJsonObject &body,int offset,int limit,const QJsonObject &query) {
-    const qint64 bodyBytes=QJsonDocument(body).toJson(QJsonDocument::Compact).size();
-    ++m_pendingRequests;m_pendingBytes+=bodyBytes;
-    const QPointer<QTcpSocket> weak(socket);const QString trace=QUuid::createUuid().toString(QUuid::WithoutBraces);
-    QMetaObject::invokeMethod(m_service,[this,weak,method,path,body,offset,limit,trace,bodyBytes,query] {
-        const auto reply=m_service->request(method,path,body,offset,limit,trace,query);
-        QMetaObject::invokeMethod(this,[this,weak,reply,bodyBytes] {--m_pendingRequests;m_pendingBytes-=bodyBytes;if(weak)respond(weak,reply.status,QJsonDocument(reply.body).toJson(QJsonDocument::Compact));},Qt::QueuedConnection);
-    },Qt::QueuedConnection);
-}
-void ManagementServer::broadcast(const QJsonObject &event) {
-    const QString text=QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact));
-    for(auto *client:QSet<QWebSocket *>(m_clients)) {
-        if(client->bytesToWrite()>64*1024)client->close(QWebSocketProtocol::CloseCodePolicyViolated,"客户端消费过慢，请重新获取快照");
-        else client->sendTextMessage(text);
+
+void ManagementServer::dispatch(const Reply &reply, const QString &method, const QString &path,
+                                const QJsonObject &body, qint64 bodyBytes, int offset, int limit,
+                                const QJsonObject &query) {
+    ++m_pendingRequests;
+    m_pendingBytes += bodyBytes;
+    const auto trace = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    // Disconnecting invalidates the response handle, but never cancels an accepted write.
+    if (!QMetaObject::invokeMethod(m_service, [this, reply, method, path, body, offset, limit, trace, bodyBytes, query] {
+            const auto result = m_service->request(method, path, body, offset, limit, trace, query);
+            QMetaObject::invokeMethod(this, [this, reply, result, bodyBytes] {
+                --m_pendingRequests;
+                m_pendingBytes -= bodyBytes;
+                if (reply->active())
+                    reply->send(managementResponse(result.status, QJsonDocument(result.body).toJson(QJsonDocument::Compact)));
+            }, Qt::QueuedConnection);
+        }, Qt::QueuedConnection)) {
+        --m_pendingRequests;
+        m_pendingBytes -= bodyBytes;
+        error(reply, 503, "SERVICE_UNAVAILABLE", "管理服务暂不可用");
     }
 }
-void ManagementServer::serveStatic(QTcpSocket *socket,const QString &requested,bool head) {
+
+void ManagementServer::broadcast(const QJsonObject &event) {
+    const auto text = QJsonDocument(event).toJson(QJsonDocument::Compact).toStdString();
+    for (const auto &client : std::as_const(m_clients))
+        if (!client->sendText(text))
+            client->close(1008, "客户端消费过慢，请重新获取快照");
+}
+
+void ManagementServer::serveStatic(const Reply &reply, const QString &requested) {
     const auto *asset=m_webBuild.find(requested);
-    if(!asset){error(socket,404,"NOT_FOUND","资源不存在");return;}
+    if(!asset){error(reply,404,"NOT_FOUND","资源不存在");return;}
     // Public assets keep stable names between releases and must be revalidated.
     static const QRegularExpression hashedAsset(QStringLiteral("^/assets/[^/]+-[A-Za-z0-9_-]{8}\\.(?:js|css)$"));
     const QByteArray cache=hashedAsset.match(requested).hasMatch()?"public, max-age=31536000, immutable":"no-cache";
-    respond(socket,200,asset->bytes,asset->mimeType,head,cache);
+    reply->send(managementResponse(200, asset->bytes, asset->mimeType, cache));
 }
 }

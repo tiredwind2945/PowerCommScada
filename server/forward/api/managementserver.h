@@ -1,16 +1,14 @@
 #pragma once
 #include "../application/managementservice.h"
 #include "../../web/WebBuildManifest.h"
+#include <powercomm/network/NetworkRuntime.h>
 #include <QHash>
 #include <QHostAddress>
-#include <QPointer>
-#include <QSet>
-#include <QTcpServer>
+#include <QStringList>
 #include <QThread>
-#include <QWebSocketServer>
-#include <QSslConfiguration>
-#include <memory>
+#include <QTimer>
 #include <functional>
+#include <memory>
 
 namespace PowerCommForwarder {
 class ManagementServer final : public QObject {
@@ -23,36 +21,37 @@ public:
         QString webRoot;
         QString tokenFile;
         QString hostname;
-        QSslConfiguration tls;
         bool useTls = false;
+        std::string certificatePem, privateKeyPem;
     };
     explicit ManagementServer(QObject *parent = nullptr);
     ~ManagementServer() override;
-    bool start(const Options &options, QString *error);
+    bool start(Options options, QString *error);
     quint16 port() const;
     void shutdown();
     void probeLiveness(std::function<void()> completed);
 signals:
     void stopped();
 private:
-    void acceptConnections();
-    void readRequest(QTcpSocket *socket);
-    void respond(QTcpSocket *socket, int status, const QByteArray &body,
-                 const QByteArray &type = "application/json; charset=utf-8", bool head = false,
-                 const QByteArray &cache = "no-store");
-    void error(QTcpSocket *socket,int status,const QString &code,const QString &message,const QString &resource={});
-    void dispatch(QTcpSocket *socket,const QString &method,const QString &path,const QJsonObject &body,int offset,int limit,const QJsonObject &query = {});
+    using Reply = std::shared_ptr<powercomm::network::Reply>;
+    void readRequest(const powercomm::network::HttpRequest &request, const Reply &reply);
+    void upgradeEvents(const Reply &reply);
+    void dispatch(const Reply &reply, const QString &method, const QString &path,
+                  const QJsonObject &body, qint64 bodyBytes, int offset, int limit,
+                  const QJsonObject &query);
     void broadcast(const QJsonObject &event);
-    void serveStatic(QTcpSocket *socket,const QString &path,bool head);
-    Options m_options;
+    void serveStatic(const Reply &reply, const QString &path);
+
     PowerComm::WebDelivery::WebBuildManifest m_webBuild;
     QByteArray m_token;
-    std::unique_ptr<QTcpServer> m_listener;
-    QWebSocketServer m_websockets;
-    QSet<QTcpSocket *> m_sockets;
-    QSet<QWebSocket *> m_clients;
+    QStringList m_allowedHosts;
+    bool m_useTls = false;
+    powercomm::network::NetworkRuntime m_network;
+    QTimer m_networkMetrics;
+    quint64 m_nextClient = 0;
+    QHash<quint64, std::shared_ptr<powercomm::network::WebSocket>> m_clients;
     QHash<QString,qint64> m_tickets;
-    QHash<QString,QPointer<QTcpSocket>> m_eventPages;
+    QHash<QString,Reply> m_eventPages;
     QThread m_worker;
     QObject *m_workerContext=nullptr;
     ManagementService *m_service=nullptr;
