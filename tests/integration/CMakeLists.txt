@@ -93,7 +93,7 @@ target_link_libraries(powercommscada_integration_application
         powercommscada_project
         powercommscada_integration_forward
         powercommscada_transport_qttlsframe
-        powercommscada_transport_qthttp
+        powercommscada_transport_beast
         Qt6::Network
         Qt6::Test
 )
@@ -278,7 +278,7 @@ add_executable(powercommscada_integration_mysql_equipment test_mysql_equipment.c
 add_executable(powercommscada_integration_mysql_engineering test_mysql_engineering.cpp)
 target_link_libraries(powercommscada_integration_mysql_engineering PRIVATE
     powercommscada_auxiliary_engineering
-    powercommscada_app powercommscada_persistence_mysql powercommscada_project powercommscada_transport_qthttp Qt6::Sql Qt6::Test)
+    powercommscada_app powercommscada_persistence_mysql powercommscada_project powercommscada_transport_beast Qt6::Network Qt6::Sql Qt6::Test)
 add_test(NAME powercommscada_integration_mysql_engineering COMMAND powercommscada_integration_mysql_engineering)
 set_tests_properties(powercommscada_integration_mysql_engineering PROPERTIES TIMEOUT 600 LABELS "integration;mysql;database;engineering")
 add_executable(powercommscada_integration_mysql_forwarding test_mysql_forwarding.cpp)

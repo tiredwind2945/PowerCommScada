@@ -154,7 +154,7 @@ target_link_libraries(powercommscada_app
         powercommscada_event
     PRIVATE
         powercommscada_auxiliary_engineering
-        powercommscada_transport_qthttp
+        powercommscada_transport_beast
         powercommscada_transport_qttlsframe
         Qt6::Network
         powercommscada_persistence

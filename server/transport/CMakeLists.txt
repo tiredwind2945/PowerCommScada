@@ -12,16 +12,14 @@ add_library(powercommscada_transport STATIC
 target_include_directories(powercommscada_transport PUBLIC include)
 target_link_libraries(powercommscada_transport PUBLIC Qt6::Core)
 
-# Qt HTTP 实现层：唯一接触 Qt6::HttpServer 的目标。
-# 只有组合根链接它；替换入口组件时替换本目标，业务代码不变。
-add_library(powercommscada_transport_qthttp STATIC
-    include/powercommscada/transport/QtHttpTransport.h
-    include/powercommscada/transport/QtWebSocketPeer.h
-    src/QtHttpTransport.cpp
-    src/QtWebSocketPeer.cpp
+# Keep Boost types and socket ownership behind the shared network boundary.
+add_library(powercommscada_transport_beast STATIC
+    include/powercommscada/transport/BeastHttpTransport.h
+    src/BeastHttpTransport.cpp
 )
-target_link_libraries(powercommscada_transport_qthttp
-    PUBLIC powercommscada_transport Qt6::HttpServer Qt6::Network Qt6::WebSockets
+target_link_libraries(powercommscada_transport_beast
+    PUBLIC powercommscada_transport
+    PRIVATE powercomm_network Qt6::Network
 )
 
 add_library(powercommscada_transport_qttlsframe STATIC

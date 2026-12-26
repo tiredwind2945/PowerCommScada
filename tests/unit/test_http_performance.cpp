@@ -21,6 +21,31 @@ public:
 class TestHttpPerformance:public QObject {
  Q_OBJECT
 private slots:
+ void networkSamplesAreSeparateAndScopedToOneListener(){
+    QJsonObject sample{{"networkRequests", "0"}};
+    Monitor monitor([&]{ return sample; });
+    monitor.networkStarted();
+    QVERIFY(monitor.take(true).isEmpty());
+    sample.insert("networkRequests", "7");
+    sample.insert("networkResyncRequired", "1");
+    sample.insert("networkPeakWebSockets", "2");
+    sample.insert("networkApplicationWaitUs", "360");
+    QVERIFY(monitor.take(false).isEmpty());
+    auto rows = monitor.take(true);
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.front().action, "performance.network.window");
+    QCOMPARE(rows.front().details, sample);
+    identity::audit::PreparedAuditEvent prepared;
+    QVERIFY(identity::audit::AuditWriter::prepare(rows.front(), &prepared));
+    QVERIFY(monitor.take(true).isEmpty());
+    const auto generation = rows.front().context.sourceId;
+    sample = {{"networkRequests", "0"}};
+    monitor.networkStarted();
+    sample.insert("networkRequests", "1");
+    rows = monitor.take(true);
+    QCOMPARE(rows.size(), 1);
+    QVERIFY(rows.front().context.sourceId != generation);
+ }
  void histogramAndSafeEvidence(){
     Monitor m;const auto id=QString("11111111-1111-4111-8111-111111111111");
     m.observe("GET","/api/v1/test",id,200,1);m.observe("GET","/api/v1/test",id,403,6);

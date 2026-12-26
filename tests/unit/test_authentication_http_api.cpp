@@ -5,7 +5,7 @@
 #include "powercommscada/app/RealtimePointWebSocketApi.h"
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/SecretProvider.h"
-#include "powercommscada/transport/QtHttpTransport.h"
+#include "powercommscada/transport/BeastHttpTransport.h"
 #include "powercommscada/transport/IWebSocketPeer.h"
 #include "powercommscada/project/PublicationPreparationWorker.h"
 #include "powercommscada/project/DraftArtifactWorker.h"
@@ -713,7 +713,7 @@ void TestAuthenticationHttpApi::unboundPointCreationUsesRealHttpAndPreservesAuth
     app::AuthenticationHttpPolicy policy;policy.allowedOrigins={"https://scada.example.com"};app::ProjectHttpApi api(identities,policy,nullptr,{},&drafts);app::AuthenticationHttpApi authentication(identities,policy);
     const auto cookieValue=QString::fromLatin1(app::AuthenticationHttpApi::sessionCookieName()+'='+issued->rawToken.toLatin1());auto me=request("GET","/api/v1/auth/me");me.headers["cookie"]=cookieValue;
     const auto session=waitFor(authentication.currentSession(me));QCOMPARE(session.status,200);const auto csrf=QJsonDocument::fromJson(session.body).object()["csrfToken"].toString();QVERIFY(!csrf.isEmpty());
-    transport::QtHttpTransport transport;transport.addAsyncRoute("POST","/api/v1/draft-points",[&api](const auto &request){return api.createDraftPoint(request);});QString error;QVERIFY2(transport.listen("127.0.0.1",0,&error),qPrintable(error));
+    transport::BeastHttpTransport transport;transport.addAsyncRoute("POST","/api/v1/draft-points",[&api](const auto &request){return api.createDraftPoint(request);});QString error;QVERIFY2(transport.listen("127.0.0.1",0,&error),qPrintable(error));
     QNetworkAccessManager manager;const auto url=QUrl(QStringLiteral("http://127.0.0.1:%1/api/v1/draft-points").arg(transport.boundPort()));
     const auto post=[&](const QJsonObject &body,const QByteArray &token=QByteArray("valid"),const QByteArray &origin=QByteArray("https://scada.example.com")){
         QNetworkRequest network(url);network.setHeader(QNetworkRequest::ContentTypeHeader,QStringLiteral("application/json"));network.setRawHeader("Cookie",cookieValue.toLatin1());network.setRawHeader("Origin",origin);if(!token.isEmpty())network.setRawHeader("X-CSRF-Token",token=="valid"?csrf.toLatin1():token);
@@ -906,7 +906,7 @@ void TestAuthenticationHttpApi::realtimeWebSocketChecksOriginAndRevokesSubscript
                     && projectId == QStringView{u"project-1"} ? snapshot : nullptr;
         });
     app::RealtimePointWebSocketApi subscriptions(http, ingress);
-    transport::QtHttpTransport transport;
+    transport::BeastHttpTransport transport;
     transport.addWebSocketRoute(
         QStringLiteral("/api/v1/realtime/points/subscribe"),
         [](const transport::HttpRequest &request) {
@@ -978,6 +978,7 @@ void TestAuthenticationHttpApi::realtimeWebSocketChecksOriginAndRevokesSubscript
     QTRY_VERIFY_WITH_TIMEOUT(subscriptions.activeSubscriptions() == 0, 3000);
     backendState->authorization.bindings.append(binding);
     FakeWebSocketPeer slow;
+    QSignalSpy resync(&slow, &transport::IWebSocketPeer::resyncRequired);
     slow.backlog = app::RealtimePointWebSocketApi::MaximumQueuedBytes + 1;
     transport::HttpRequest subscriptionRequest;
     subscriptionRequest.method = QStringLiteral("GET");
@@ -990,6 +991,7 @@ void TestAuthenticationHttpApi::realtimeWebSocketChecksOriginAndRevokesSubscript
     subscriptions.accept(subscriptionRequest, &slow);
     QTRY_VERIFY_WITH_TIMEOUT(slow.sent.size() == 1, 3000);
     QCOMPARE(subscriptions.resyncCount(), quint64{1});
+    QCOMPARE(resync.size(), 1);
     QCOMPARE(slow.sent.size(), 1);
     QCOMPARE(QJsonDocument::fromJson(slow.sent.first()).object()
                  .value(QStringLiteral("messageType")),

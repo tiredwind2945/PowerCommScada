@@ -34,7 +34,7 @@ const {chromium}=require('playwright');
   await page.screenshot({path:path.join(out,'after-publication.png'),fullPage:true});
   fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(result,null,2)+'\n');
   assert.deepEqual(facts.view,['ops-tab-realtime']);assert.deepEqual(errors,[]);assert.ok(tasks.some(t=>t.task==='completed'));assert.equal(requests.filter(r=>r.method==='POST'&&r.path==='/api/v1/publication-tasks/dispatch').length,1);
-  console.log(JSON.stringify({passed:true,fullProductionShell:true,realQtHttp:true,realPrivateMysql:true,contexts,view:facts.view}));
+  console.log(JSON.stringify({passed:true,fullProductionShell:true,realBeastHttp:true,realPrivateMysql:true,contexts,view:facts.view}));
  }catch(error){await page.screenshot({path:path.join(out,'failure.png'),fullPage:true});fs.writeFileSync(path.join(out,'failure.json'),JSON.stringify({error:String(error),url:page.url(),text:await page.locator('body').innerText(),errors,contexts,tasks,requests},null,2)+'\n');throw error;}
  finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

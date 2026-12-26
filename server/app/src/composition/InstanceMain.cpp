@@ -4,7 +4,7 @@
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/WebShellHttpApi.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
-#include "powercommscada/transport/QtHttpTransport.h"
+#include "powercommscada/transport/BeastHttpTransport.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
@@ -138,7 +138,8 @@ int runInstanceMain(QCoreApplication &app){
     QLockFile lock(directory+"/instance.lock");lock.setStaleLockTime(0);
     if(!lock.tryLock(0)){qCritical("instance is already running or its lock cannot be verified");return 3;}
     WebShellHttpApi web;if(!web.buildValid()){qCritical("instance Web resources unavailable");return 3;}
-    transport::QtHttpTransport http;QProcess platform,node,database,preparation;platform.setProcessChannelMode(QProcess::ForwardedChannels);node.setProcessChannelMode(QProcess::ForwardedChannels);
+    transport::BeastHttpTransport http({}, [](QStringView, QStringView) { return std::size_t(64 * 1024); });
+    QProcess platform,node,database,preparation;platform.setProcessChannelMode(QProcess::ForwardedChannels);node.setProcessChannelMode(QProcess::ForwardedChannels);
     QThreadPool pool;pool.setMaxThreadCount(1);std::atomic_int pending{0};bool stopping=false,transitioning=false,failed=false,controlledStop=false,healthInFlight=false,ready=false;
     QString launchedVersion,preparedVersion,preparationVersion;QElapsedTimer startup;QNetworkAccessManager network;
     std::function<void()> launch;

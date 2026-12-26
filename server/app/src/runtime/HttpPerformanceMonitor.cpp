@@ -19,7 +19,16 @@ QString requestId(QString value){
     return id.match(value).hasMatch()?value:uuid();
 }
 }
-HttpPerformanceMonitor::HttpPerformanceMonitor():m_generation(uuid()),m_startedAt(QDateTime::currentDateTimeUtc()){m_elapsed.start();}
+HttpPerformanceMonitor::HttpPerformanceMonitor(NetworkSampler network)
+    :m_generation(uuid()),m_network(std::move(network)),m_startedAt(QDateTime::currentDateTimeUtc()){m_elapsed.start();}
+void HttpPerformanceMonitor::networkStarted()
+{
+    if (!m_network) return;
+    const auto initial = m_network();
+    QMutexLocker lock(&m_mutex);
+    m_listenerGeneration = uuid();
+    m_lastNetwork = initial;
+}
 void HttpPerformanceMonitor::observe(QString method,QString route,QString id,int status,quint64 duration){
     static const QRegularExpression path(QStringLiteral("\\A/[A-Za-z0-9_.:/-]{0,127}\\z"));
     if(!eligible(route)||!path.match(route).hasMatch()||!QStringList{"GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"}.contains(method))return;
@@ -42,6 +51,9 @@ void HttpPerformanceMonitor::observe(QString method,QString route,QString id,int
     m_pending.push_back(std::move(e));
 }
 QVector<Event> HttpPerformanceMonitor::take(bool rotate){
+    // The caller runs on the transport thread. Sampling never takes the
+    // HTTP handler statistics lock across the network callback.
+    auto snapshot = rotate && m_network ? m_network() : QJsonObject{};
     QMutexLocker lock(&m_mutex);QVector<Event> result=std::move(m_pending);m_pending.clear();
     const auto now=QDateTime::currentDateTimeUtc();
     if(rotate&&(m_count||m_excluded)){
@@ -57,6 +69,13 @@ QVector<Event> HttpPerformanceMonitor::take(bool rotate){
             {"p50UpperMs",qint64(upper(50))},{"p95UpperMs",qint64(upper(95))},{"p99UpperMs",qint64(upper(99))}};
         result.push_back(std::move(e));
     }
+    if (!snapshot.isEmpty() && !m_listenerGeneration.isEmpty() && snapshot != m_lastNetwork) {
+        auto record = event("performance.network.window", m_listenerGeneration);
+        record.subjectId = "web-network";
+        record.details = snapshot;
+        m_lastNetwork = std::move(snapshot);
+        result.push_back(std::move(record));
+    }
     if(rotate){m_count=m_total=m_maximum=m_errors=m_denied=m_slow=m_suppressed=m_capped=m_excluded=0;
         m_retainedSlow=0;m_histogram.fill(0);m_startedAt=now;m_elapsed.restart();}
     return result;
@@ -66,7 +85,11 @@ class PerformanceTransport final:public transport::IHttpTransport {
 public:
     PerformanceTransport(std::unique_ptr<IHttpTransport> wrapped,std::shared_ptr<HttpPerformanceMonitor> monitor)
         :m_wrapped(std::move(wrapped)),m_monitor(std::move(monitor)){}
-    bool listen(const QString &address,quint16 port,QString *error) override{return m_wrapped->listen(address,port,error);}
+    bool listen(const QString &address,quint16 port,QString *error) override{
+        if (!m_wrapped->listen(address,port,error)) return false;
+        m_monitor->networkStarted();
+        return true;
+    }
     void stop() override{m_wrapped->stop();}
     quint16 boundPort() const override{return m_wrapped->boundPort();}
     void addRoute(const QString &method,const QString &path,Handler handler) override{

@@ -22,7 +22,7 @@
 #include <QSqlError>
 #include <QElapsedTimer>
 #include <QProcess>
-#include "powercommscada/transport/QtHttpTransport.h"
+#include "powercommscada/transport/BeastHttpTransport.h"
 #include "powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h"
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "powercommscada/project/EngineeringPointBaseline.h"
@@ -228,7 +228,7 @@ private slots:
             const auto browserFixture=qEnvironmentVariable("POWERCOMMSCADA_REUSE_BROWSER_FIXTURE");
             if(!browserFixture.isEmpty()) {
                 QVERIFY(qEnvironmentVariableIntValue("POWERCOMMSCADA_INSECURE_LAN_HTTP")==1);
-                transport::QtHttpTransport http;QString error;QVERIFY2(http.listen("127.0.0.1",0,&error),qPrintable(error));
+                transport::BeastHttpTransport http;QString error;QVERIFY2(http.listen("127.0.0.1",0,&error),qPrintable(error));
                 const auto origin=QString("http://127.0.0.1:%1").arg(http.boundPort());
                 app::ForwardingHttpApi browserForwarding(auth,{{origin}},app::createMySqlForwardingHttpBackendFactory(settings,secrets));
                 app::ProjectHttpApi browserPoints(auth,{{origin}},nullptr,{},worker.get());
@@ -393,7 +393,7 @@ private slots:
         auto state=std::make_shared<HttpIdentity>();const auto now=QDateTime::currentDateTimeUtc();state->user.userId="engineer";state->user.username="engineer";state->user.normalizedUsername="engineer";state->user.displayName="Engineer";state->user.authzVersion=2;state->user.createdAtUtc=state->user.updatedAtUtc=now;
         state->authorization.authzVersion=2;for(const auto &id:{sourceId,targetId}){identity::RoleBinding b;b.subjectId="engineer";b.roleId="role-1";b.projectId=id;b.scopeType=identity::ScopeType::Project;b.scopeId=id;for(const auto &p:QStringList{"project.read","project.edit","project.import","project.export","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit","screen.edit","forwarding.read","forwarding.edit","control.read","control.edit","alarm.read","rule.edit","screen.view","workspace.engineering.enter"})b.permissions.insert(p);state->authorization.bindings.append(b);}
         state->session=*identity::SessionTokenService{}.issue(state->user,now);identity::BoundedAuthenticationWorker auth{[state](QString*){return std::make_unique<TestHttpIdentityBackend>(state);}};QVERIFY(auth.start());
-        int auditEvents=0;app::EngineeringHttpApi api(auth,{{"https://scada.example"}},[config]()->std::unique_ptr<IEngineeringSetupRepository>{auto result=MySqlEngineeringSetupRepository::connect(config,{});if(!result)return {};return result.takeValue();},[](QStringView){return QStringList{"node-1","node-2"};},{},{},scheme,{},[&](auto){++auditEvents;return true;});
+        int auditEvents=0;app::EngineeringHttpApi api(auth,{{"https://scada.example"}},[config]()->std::unique_ptr<IEngineeringSetupRepository>{auto result=MySqlEngineeringSetupRepository::connect(config,{});if(!result)return {};return result.takeValue();},[](QStringView){return QStringList{"node-1","node-2"};},{},{},scheme,[&](auto){++auditEvents;return true;});
         auto request=[&](QString projectId,bool post){transport::HttpRequest r;r.method=post?"POST":"GET";r.query="projectId="+projectId;r.headers.insert("cookie",QString::fromLatin1(app::session_http::kSessionCookieName)+"="+state->session.rawToken);r.headers.insert("origin","https://scada.example");r.headers.insert("content-type","application/json");r.headers.insert("x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(state->session.rawToken.toLatin1())));return r;};
         auto wait=[](QFuture<transport::HttpResponse> f){f.waitForFinished();return f.result();};
         auto exportRequest=request(sourceId,false);exportRequest.query+="&revisionId="+sourceDraft;auto archive=wait(api.forwardBackup(exportRequest,auxiliary));QCOMPARE(archive.status,200);QCOMPARE(auditEvents,1);

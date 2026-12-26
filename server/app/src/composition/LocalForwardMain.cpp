@@ -10,7 +10,7 @@
 #include "powercommscada/app/WebShellHttpApi.h"
 #include "powercommscada/app/SystemInfoHttpApi.h"
 #include "powercommscada/identity/LocalForwardIdentityBackend.h"
-#include "powercommscada/transport/QtHttpTransport.h"
+#include "powercommscada/transport/BeastHttpTransport.h"
 #include <powercomm/forwardwire/LocalMemoryLog.h>
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -82,8 +82,9 @@ int runLocalForwardMain(QCoreApplication &application) {
     LocalForwardRealtimeApi realtime(localApi,policy);
     WebShellHttpApi web;
     if (!web.buildValid()) { qCritical("web resources unavailable"); worker.stop(); auth.stop(); return 3; }
-    transport::QtHttpTransport http;
-    if(!instanceId.isEmpty())installInstanceRequestFence(http,directory,instanceId,"forward",instanceVersion);
+    auto fence = instanceId.isEmpty() ? transport::RequestFence{}
+        : instanceRequestFence(directory, instanceId, "forward", instanceVersion);
+    transport::BeastHttpTransport http(std::move(fence), LocalForwardHttpApi::bodyLimit);
     const auto documentRoutes=web.documentRoutes();
     const auto localAsset=[&web](const QString &path) {
         auto response=web.asset(path);

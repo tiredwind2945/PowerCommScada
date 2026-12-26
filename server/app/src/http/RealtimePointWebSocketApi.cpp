@@ -100,6 +100,7 @@ void RealtimePointWebSocketApi::sendResync(
     if (!client->peer || client->resync) return;
     client->resync = true;
     ++m_resyncCount;
+    emit client->peer->resyncRequired();
     client->peer->sendText(envelope(u"ResyncRequired", reason.toString()));
     QPointer<transport::IWebSocketPeer> peer = client->peer;
     QTimer::singleShot(1000, this, [peer] { if (peer) peer->close(); });

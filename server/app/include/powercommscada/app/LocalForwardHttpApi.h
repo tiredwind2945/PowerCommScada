@@ -16,6 +16,7 @@ public:
     enum class Action { SaveDraft, ReadDraft, ListDrafts, DiscardDraft, PublishDraft, Rebuild, Read, Directory, Selection, Catalog, Status, Apply, Retry, Import, MmsModel, Backup, Preview, Restore, Points, Changes, Events, Channels, Diagnostics, ReadMcpGrant, SetMcpGrant };
     LocalForwardHttpApi(identity::BoundedAuthenticationWorker &, LocalForwardWorker &,
                         AuthenticationHttpPolicy, QObject *parent = nullptr, QString instanceId = {});
+    static std::size_t bodyLimit(QStringView method, QStringView path);
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Action);
 private:
     identity::BoundedAuthenticationWorker &m_auth;

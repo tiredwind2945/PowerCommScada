@@ -21,6 +21,8 @@ public:
     virtual void abort() { close(); }
 
 signals:
+    // Count the decision even when a full queue cannot admit the notice.
+    void resyncRequired();
     void disconnected();
     void textReceived(const QString &message);
 };

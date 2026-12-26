@@ -1,3 +1,4 @@
+#include "powercommscada/transport/BeastHttpTransport.h"
 #include "powercommscada/app/InstanceConfigurationStore.h"
 #include "powercommscada/app/InstanceRequestFence.h"
 #include <QJsonDocument>
@@ -54,7 +55,7 @@ private slots:
     }
     void configurationFenceOutlivesDisconnectedHttpResponse() {
         QTemporaryDir dir;Store store(dir.path());QString error;QVERIFY(store.open(true,{},&error));store.select("forward","initial",&error);
-        transport::QtHttpTransport http;app::installInstanceRequestFence(http,dir.path(),store.read()["instanceId"].toString(),"forward","1");
+        transport::BeastHttpTransport http(app::instanceRequestFence(dir.path(),store.read()["instanceId"].toString(),"forward","1"));
         auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();bool entered=false;
         http.addAsyncRoute("POST","/configuration",[&](const auto &){entered=true;return promise->future();});
         QVERIFY(http.listen("127.0.0.1",0,&error));QNetworkAccessManager network;

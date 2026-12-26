@@ -7,6 +7,8 @@
 #include <QString>
 #include <QVector>
 #include <functional>
+#include <memory>
+#include <optional>
 
 namespace powercommscada::transport {
 
@@ -49,6 +51,11 @@ struct HttpResponse
 
     static HttpResponse json(const QJsonObject &payload, int status = 200);
 };
+
+/// Optional instance write guard. Keep the returned lease until the handler
+/// finishes, including when a client disconnects before the result is ready.
+using RequestFence = std::function<std::shared_ptr<void>(
+    const HttpRequest &, std::optional<HttpResponse> *)>;
 
 /// C-API-06 要求的统一业务错误载荷。
 ///

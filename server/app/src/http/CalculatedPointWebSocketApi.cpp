@@ -74,6 +74,7 @@ void CalculatedPointWebSocketApi::refresh(const std::shared_ptr<Client> &client)
             ? QJsonDocument(QJsonObject{{"schemaVersion",1},{"messageType","CalculatedPoint"},{"point",QJsonDocument::fromJson(result.body).object()}}).toJson(QJsonDocument::Compact)
             : QJsonDocument(QJsonObject{{"schemaVersion",1},{"messageType","CalculatedPoints"},{"states",QJsonDocument::fromJson(result.body).object()}}).toJson(QJsonDocument::Compact);
         if(client->peer->queuedBytes()+message.size()>MaximumQueuedBytes){
+            emit client->peer->resyncRequired();
             const auto resync=QByteArrayLiteral("{\"schemaVersion\":1,\"messageType\":\"ResyncRequired\",\"reason\":\"slowClient\"}");
             if(client->peer->queuedBytes()+resync.size()<=MaximumQueuedBytes)client->peer->sendText(resync);
             client->peer->close();return;

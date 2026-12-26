@@ -2,7 +2,7 @@
 #include "ScopeReadTestSupport.h"
 #include "powercommscada/app/CalculatedPointWebSocketApi.h"
 #include "powercommscada/identity/Session.h"
-#include "powercommscada/transport/QtHttpTransport.h"
+#include "powercommscada/transport/BeastHttpTransport.h"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -386,7 +386,7 @@ private slots:
   app::CalculatedPointView view;view.projectId="project-1";view.revisionId="revision-live";view.result.dependencies={"input"};view.result.definitionSha256=QString(64,'a');view.result.value=1.0;view.result.quality.validity=realtime::Validity::Good;view.result.quality.freshness=realtime::Freshness::Fresh;view.executionId="execution";view.sequence=1;
   h.api.setRuntimeReader([&](QStringView,QStringView point)->std::optional<app::CalculatedPointView>{auto copy=view;copy.result.pointId=point.toString();return copy;},{});
   app::CalculationRuntime runtime({}, {}, []{return okay(QVector<rules::CalculationConfiguration>{});});
-  app::CalculatedPointWebSocketApi ws(h.api,runtime,{"https://scada.example.com"});transport::QtHttpTransport transport;
+  app::CalculatedPointWebSocketApi ws(h.api,runtime,{"https://scada.example.com"});transport::BeastHttpTransport transport;
   transport.addWebSocketRoute("/api/v1/calculations/points/subscribe",[&](const auto &r){return ws.canAcceptSet(r);},[&](const auto &r,auto *peer){ws.acceptSet(r,peer);});
   QString error;if(!transport.listen("127.0.0.1",0,&error))QSKIP(qPrintable(QString("本机回环不可用: ")+error));
   QJsonArray ids;for(int i=0;i<100;++i)ids.append(QString::number(i).rightJustified(3,u'0')+QString(61,u'p'));

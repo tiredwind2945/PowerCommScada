@@ -26,6 +26,6 @@ const {chromium}=require('playwright');
   assert.deepEqual(await page.evaluate(()=>window.verifyExports()),[true,true]);
   const checks=await page.evaluate(()=>window.verifyFileChecks());assert.equal(checks[0].valid,true);assert.equal(checks[0].headers,3);assert.equal(checks[0].generationEligible,false);assert.equal(checks[1].valid,false);assert.ok(checks[1].rows.includes(3));
   assert.ok(responses.some(([url,status])=>url==='/api/v1/forwarding/sources/page'&&status===200));assert.ok(responses.filter(([url,status])=>url==='/api/v1/draft-points/list'&&status===200).length>=2);assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({business,width,realQtHttp:true,realMySql:true,originalOrderRange:true,pointKindFilter:true,savedDraftCsv:true,sharedFileCheck:true,passed:true}));
+  console.log(JSON.stringify({business,width,realBeastHttp:true,realMySql:true,originalOrderRange:true,pointKindFilter:true,savedDraftCsv:true,sharedFileCheck:true,passed:true}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

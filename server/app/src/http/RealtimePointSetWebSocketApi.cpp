@@ -142,6 +142,7 @@ void RealtimePointSetWebSocketApi::sendResync(
     if (!client->peer || client->resync) return;
     client->resync = true;
     ++m_resyncCount;
+    emit client->peer->resyncRequired();
     const QByteArray message = envelope(u"ResyncRequired", reason.toString());
     // A congested peer may not have room for even the resync frame; never grow
     // the declared send queue to report its own overflow.

@@ -1,7 +1,8 @@
 #include "powercommscada/app/Application.h"
 #include "powercommscada/project/IPackageRecoveryRuntimeGuard.h"
+#include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/app/ForwardIngress.h"
-#include "powercommscada/transport/QtHttpTransport.h"
+#include "powercommscada/transport/BeastHttpTransport.h"
 
 #include <QJsonArray>
 #include <QCryptographicHash>
@@ -22,6 +23,8 @@
 #include <QSslKey>
 #include <QSslSocket>
 #include <QStandardPaths>
+#include <QTcpSocket>
+#include <QThread>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -191,6 +194,10 @@ private slots:
     void exposesActualTcpPeerToApplicationRoutes();
     void servesAsynchronousRoutesWithoutBlocking();
     void finalEnqueueRejectsObsoleteSecurityStamp();
+    void preservesHttpWireSemantics();
+    void restartInvalidatesOldCompletion();
+    void reservesLargeBodiesBeforeContinue();
+    void deliversIncrementalBodyToRoute();
     void admitsOnlyRegisteredForwardAndRevokesPreviousSession();
     void rejectsForwardListenerWithoutCredentials();
 };
@@ -716,7 +723,7 @@ void TestApplication::servesStableErrorPayloads()
 
 void TestApplication::exposesActualTcpPeerToApplicationRoutes()
 {
-    powercommscada::transport::QtHttpTransport transport;
+    powercommscada::transport::BeastHttpTransport transport;
     transport.addRoute(
         QStringLiteral("GET"), QStringLiteral("/peer"),
         [](const powercommscada::transport::HttpRequest &request) {
@@ -742,7 +749,7 @@ void TestApplication::exposesActualTcpPeerToApplicationRoutes()
 
 void TestApplication::servesAsynchronousRoutesWithoutBlocking()
 {
-    powercommscada::transport::QtHttpTransport transport;
+    powercommscada::transport::BeastHttpTransport transport;
     transport.addAsyncRoute(
         QStringLiteral("POST"), QStringLiteral("/async"),
         [](const powercommscada::transport::HttpRequest &request) {
@@ -781,7 +788,7 @@ void TestApplication::servesAsynchronousRoutesWithoutBlocking()
 void TestApplication::finalEnqueueRejectsObsoleteSecurityStamp()
 {
     using namespace powercommscada;
-    transport::QtHttpTransport transport;
+    transport::BeastHttpTransport transport;
     QMutex gate; quint64 epoch = 1; int checks = 0; int accepted = 0;
     const auto delayed = [&](const transport::HttpRequest &) {
         auto promise = std::make_shared<QPromise<transport::HttpResponse>>(); promise->start();
@@ -812,6 +819,174 @@ void TestApplication::finalEnqueueRejectsObsoleteSecurityStamp()
     QCOMPARE(status, 503); QCOMPARE(writeBody["code"].toString(), QString("SCOPE_RESULT_UNKNOWN"));
     QVERIFY(!writeBody.contains("secret")); QCOMPARE(checks, 2); QCOMPARE(accepted, 0);
     transport.stop();
+}
+
+void TestApplication::preservesHttpWireSemantics()
+{
+    using namespace powercommscada::transport;
+    BeastHttpTransport http({}, [](QStringView, QStringView path) -> std::size_t {
+        return path == u"/submit" ? 3 : 1024;
+    });
+    HttpRequest captured;
+    bool onOwner = false;
+    http.addRoute("POST", "/submit", [&](const HttpRequest &request) {
+        captured = request;
+        onOwner = QThread::currentThread() == http.thread();
+        HttpResponse response;
+        response.contentType = "application/octet-stream";
+        response.body = QByteArray("x\0y", 3);
+        response.headers = {{"Set-Cookie", "one=1"}, {"Set-Cookie", "two=2"}};
+        return response;
+    });
+    QString error;
+    QVERIFY2(http.listen("127.0.0.1", 0, &error), qPrintable(error));
+    // Routes may be registered after listen, as in the engineering browser harness.
+    http.addRoute("GET", "/last", [](const HttpRequest &) {
+        return HttpResponse::json({{"last", true}});
+    });
+    QByteArray wire;
+    QTcpSocket socket;
+    connect(&socket, &QTcpSocket::readyRead, this, [&] { wire += socket.readAll(); });
+    socket.connectToHost(QHostAddress::LocalHost, http.boundPort());
+    QTRY_COMPARE(socket.state(), QAbstractSocket::ConnectedState);
+    socket.write("POST /submit?tag=x%2By%26z HTTP/1.1\r\nHost: localhost\r\n"
+                 "Expect: 100-continue\r\nTransfer-Encoding: chunked\r\nCookie: a=1\r\n"
+                 "Cookie: b=2\r\nOrigin: https://one.test\r\nOrigin: https://two.test\r\n"
+                 "X-Request-Id: client-id\r\n\r\n");
+    QTRY_VERIFY(wire.startsWith("HTTP/1.1 100 "));
+    socket.write("1\r\na\r\n2\r\nbc\r\n0\r\n\r\nGET /last HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    QTRY_COMPARE(socket.state(), QAbstractSocket::UnconnectedState);
+    QVERIFY(onOwner);
+    QCOMPARE(captured.query, "tag=x%2By%26z");
+    QCOMPARE(captured.body, "abc");
+    QCOMPARE(captured.headers.value("cookie"), "a=1; b=2");
+    QCOMPARE(captured.headers.value("origin"), "https://one.test,https://two.test");
+    QCOMPARE(captured.requestId, "client-id");
+    QCOMPARE(wire.count("HTTP/1.1 200 "), 2);
+    QCOMPARE(wire.toLower().count("set-cookie:"), 2);
+    QVERIFY(wire.contains(QByteArray("x\0yHTTP/1.1", 11)));
+    QVERIFY(wire.endsWith("{\"last\":true}"));
+
+    QNetworkAccessManager client;
+    QNetworkRequest req(QUrl(QString("http://127.0.0.1:%1/submit").arg(http.boundPort())));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
+    auto *reply = client.post(req, "abcd");
+    QTRY_VERIFY(reply->isFinished());
+    QCOMPARE(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 413);
+    QCOMPARE(QJsonDocument::fromJson(reply->readAll()).object()["code"].toString(), "PAYLOAD_TOO_LARGE");
+    QCOMPARE(captured.body, "abc");
+    reply->deleteLater();
+    http.stop();
+    const auto metrics = http.networkMetrics();
+    QCOMPARE(metrics["networkActiveHttp"].toString(), "0");
+    QCOMPARE(metrics["networkInFlightBytes"].toString(), "0");
+    QVERIFY(metrics["networkBytesWritten"].toString().toULongLong() > 0);
+}
+
+void TestApplication::reservesLargeBodiesBeforeContinue()
+{
+    AppConfig config;
+    config.http.port = 0;
+    Application application(config);
+    QString error;
+    QVERIFY2(application.start(&error), qPrintable(error));
+    // Check the public model limit without allocating the full Base64 payload.
+    // The second reservation would exceed the shared 512 MiB request budget.
+    constexpr auto maximum = powercommscada::project::MaximumForwardRuntimeModelRecordBytes;
+    const auto submit = [&](QTcpSocket &socket, qint64 bytes) {
+        socket.connectToHost(QHostAddress::LocalHost, application.listeningPort());
+        QTRY_COMPARE(socket.state(), QAbstractSocket::ConnectedState);
+        socket.write("POST /api/v1/draft-artifacts HTTP/1.1\r\nHost: localhost\r\n"
+                     "Expect: 100-continue\r\nContent-Length: " + QByteArray::number(bytes) + "\r\n\r\n");
+        QTRY_VERIFY(socket.bytesAvailable() >= 13);
+    };
+    QTcpSocket first, second, oversized;
+    submit(first, maximum);
+    QVERIFY(first.readAll().startsWith("HTTP/1.1 100 "));
+    submit(second, maximum);
+    QVERIFY(second.readAll().startsWith("HTTP/1.1 503 "));
+    submit(oversized, maximum + 1);
+    QVERIFY(oversized.readAll().startsWith("HTTP/1.1 413 "));
+    application.stop();
+}
+
+void TestApplication::deliversIncrementalBodyToRoute()
+{
+    using namespace powercommscada::transport;
+    // Exercise multiple read buffers in CI. Capacity runs can also exercise
+    // the full encoded model without buffering the entire upload in the client.
+    const qsizetype bytes = qEnvironmentVariableIntValue("POWERCOMM_TEST_FULL_MODEL_UPLOAD") == 1
+        ? powercommscada::project::MaximumForwardRuntimeModelRecordBytes
+        : 2 * 1024 * 1024 + 19;
+    BeastHttpTransport http({}, [bytes](QStringView, QStringView) { return std::size_t(bytes); });
+    qsizetype received = 0;
+    bool intact = false;
+    http.addRoute("POST", "/upload", [&](const HttpRequest &request) {
+        received = request.body.size();
+        intact = request.body.count('A') == bytes - 1 && request.body.endsWith('B');
+        return HttpResponse::json({{"ok", intact}});
+    });
+    QString error;
+    QVERIFY2(http.listen("127.0.0.1", 0, &error), qPrintable(error));
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, http.boundPort());
+    QVERIFY(socket.waitForConnected(5000));
+    socket.write("POST /upload HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: "
+                 + QByteArray::number(bytes) + "\r\n\r\n");
+    const QByteArray block(256 * 1024, 'A');
+    for (qsizetype left = bytes - 1; left > 0;) {
+        const auto size = std::min(left, block.size());
+        QCOMPARE(socket.write(block.constData(), size), size);
+        left -= size;
+        while (socket.bytesToWrite() > block.size())
+            QVERIFY(socket.waitForBytesWritten(5000));
+    }
+    QCOMPARE(socket.write("B", 1), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(socket.state(), QAbstractSocket::UnconnectedState, 15000);
+    QCOMPARE(received, bytes);
+    QVERIFY(intact);
+    QVERIFY(socket.readAll().startsWith("HTTP/1.1 200 "));
+    QTRY_COMPARE(http.networkMetrics()["networkInFlightBytes"].toString(), QStringLiteral("0"));
+}
+
+void TestApplication::restartInvalidatesOldCompletion()
+{
+    using namespace powercommscada::transport;
+    BeastHttpTransport http;
+    QPromise<HttpResponse> promise;
+    promise.start();
+    bool entered = false;
+    http.addAsyncRoute("GET", "/slow", [&](const auto &) {
+        entered = true;
+        return promise.future();
+    });
+    http.addRoute("GET", "/current", [](const auto &) {
+        return HttpResponse::json({{"generation", "new"}});
+    });
+    QString error;
+    QVERIFY2(http.listen("127.0.0.1", 0, &error), qPrintable(error));
+    const auto port = http.boundPort();
+    const auto base = QString("http://127.0.0.1:%1").arg(port);
+    QNetworkAccessManager oldClient;
+    auto *old = oldClient.get(QNetworkRequest(QUrl(base + "/slow")));
+    QTRY_VERIFY(entered);
+    http.stop();
+    QCOMPARE(http.boundPort(), 0);
+    QTRY_VERIFY(old->isFinished());
+    old->deleteLater();
+    QVERIFY2(http.listen("127.0.0.1", port, &error), qPrintable(error));
+    bool staleEnqueue = false;
+    auto stale = HttpResponse::json({{"generation", "old"}});
+    stale.outboundGuard = [&](const auto &enqueue) { staleEnqueue = true; enqueue(); return true; };
+    promise.addResult(std::move(stale));
+    promise.finish();
+    int status = 0;
+    QNetworkAccessManager newClient;
+    const auto json = requestJson(&newClient, "GET", QUrl(base + "/current"), &status);
+    QCOMPARE(status, 200);
+    QCOMPARE(json["generation"].toString(), "new");
+    QVERIFY(!staleEnqueue);
+    http.stop();
 }
 
 QTEST_GUILESS_MAIN(TestApplication)

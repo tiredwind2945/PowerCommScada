@@ -61,7 +61,7 @@
 #include "powercommscada/app/WebShellHttpApi.h"
 
 #include "powercommscada/transport/IHttpTransport.h"
-#include "powercommscada/transport/QtHttpTransport.h"
+#include "powercommscada/transport/BeastHttpTransport.h"
 
 #include "powercommscada/app/EquipmentHttpApi.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
@@ -81,7 +81,10 @@
 #include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
 
+#include "powercommscada/project/ProjectRevision.h"
+#include "powercommscada/history/HistoryRecordSelector.h"
 #include <QCoreApplication>
+#include <QPointer>
 #include <QCryptographicHash>
 #include <QLoggingCategory>
 #include <QThreadStorage>
@@ -141,6 +144,24 @@ const QString kDraftPointRevisionPath =
     QStringLiteral("/api/v1/draft-points/revision");
 const QString kPublicationDispatchPath =
     QStringLiteral("/api/v1/publication-tasks/dispatch");
+// Runs before admitting the body on an IO thread. Business handlers remain
+// responsible for their finer-grained format, size and authorization checks.
+std::size_t scadaBodyLimit(QStringView method, QStringView path)
+{
+    if (method == u"POST" && path == kDraftArtifactPath)
+        return project::MaximumForwardRuntimeModelRecordBytes;
+    if (method == u"POST" && path.startsWith(u"/api/v1/engineering/"))
+        return EngineeringHttpApi::MaximumBodyBytes;
+    if ((method == u"PUT" && path == u"/api/v1/forwarding/draft")
+        || (method == u"POST" && path == u"/api/v1/forwarding/inspect-rcd"))
+        return ForwardingHttpApi::MaximumBodyBytes;
+    if (method == u"PUT" && path == u"/api/v1/history/selection")
+        return history::MaximumHistorySelectionWriteBytes;
+    if (path.startsWith(u"/api/v1/calculations/"))
+        return CalculationHttpApi::MaximumBodyBytes;
+    return 16 * 1024 * 1024;
+}
+
 using CheckpointRepository = persistence::mysql::MySqlPointCheckpointRepository;
 using CheckpointConnection =
     persistence::DbResult<std::unique_ptr<CheckpointRepository>>;
@@ -210,15 +231,18 @@ Application::Application(AppConfig config, QObject *parent)
     : QObject(parent)
     , m_config(std::move(config))
     , m_health(QCoreApplication::applicationName(), QCoreApplication::applicationVersion())
-    , m_transport(std::make_unique<transport::QtHttpTransport>())
     , m_secrets(std::make_shared<EnvironmentSecretProvider>())
     , m_recoveryRuntime(std::make_shared<RecoveryRuntimeState>())
 {
-    if(!m_config.instanceControl.directory.isEmpty())installInstanceRequestFence(
-        *static_cast<transport::QtHttpTransport*>(m_transport.get()),m_config.instanceControl.directory,
-        m_config.instanceControl.instanceId,m_config.businessPresentation,m_config.instanceControl.version);
-    m_httpPerformance=std::make_shared<HttpPerformanceMonitor>();
-    m_transport=observeHttpPerformance(std::move(m_transport),m_httpPerformance);
+    const auto &instance = m_config.instanceControl;
+    auto fence = instance.directory.isEmpty() ? transport::RequestFence{}
+        : instanceRequestFence(instance.directory, instance.instanceId, m_config.businessPresentation, instance.version);
+    auto http = std::make_unique<transport::BeastHttpTransport>(std::move(fence), scadaBodyLimit);
+    m_httpPerformance = std::make_shared<HttpPerformanceMonitor>(
+        [source = QPointer<transport::BeastHttpTransport>(http.get())] {
+            return source ? source->networkMetrics() : QJsonObject{};
+        });
+    m_transport = observeHttpPerformance(std::move(http), m_httpPerformance);
 }
 
 Application::~Application()

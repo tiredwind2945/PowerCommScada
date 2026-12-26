@@ -18,6 +18,7 @@ using HttpResponse = transport::HttpResponse;
 constexpr qsizetype MaximumBackupBytes=PowerCommForwarder::LocalForwardConfigBackup::MaximumArchiveBytes;
 constexpr qsizetype MaximumConfigurationBytes=PowerCommForwarder::LocalForwardConfigStore::MaximumConfigurationBytes+64*1024;
 constexpr qsizetype MaximumPointTableBytes=2*1024*1024;
+constexpr qsizetype MaximumImportBytes=MaximumConfigurationBytes+((MaximumPointTableBytes+2)/3)*4+64*1024;
 
 bool exactKeys(const QJsonObject &object, const QSet<QString> &required, const QSet<QString> &optional={}) {
     for (const auto &key : required) if (!object.contains(key)) return false;
@@ -126,6 +127,18 @@ bool canManageMcp(const identity::CurrentSessionResult &current) {
 }
 }
 
+std::size_t LocalForwardHttpApi::bodyLimit(QStringView method, QStringView path)
+{
+    if (method == u"POST" && path.startsWith(u"/api/forward-local/v1/")) {
+        const auto action = path.sliced(QStringView(u"/api/forward-local/v1/").size());
+        if (action == u"point-table/parse") return MaximumImportBytes;
+        if (action == u"backup/preview" || action == u"backup/restore") return MaximumBackupBytes;
+        if (action == u"draft" || action == u"publish" || action == u"apply"
+            || action == u"draft/discard" || action == u"retry") return MaximumConfigurationBytes;
+    }
+    return 16 * 1024 * 1024;
+}
+
 LocalForwardHttpApi::LocalForwardHttpApi(identity::BoundedAuthenticationWorker &auth, LocalForwardWorker &worker,
                                          AuthenticationHttpPolicy policy, QObject *parent, QString instanceId)
     : QObject(parent),m_auth(auth),m_worker(worker),m_policy(std::move(policy)),m_instanceId(std::move(instanceId)) {}
@@ -161,7 +174,7 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
     integration::forward_::LocalForwardPointImportRequest pointRequest;
     if (action==Action::SetMcpGrant || action==Action::DiscardDraft || action==Action::SaveDraft || action==Action::PublishDraft || action==Action::Rebuild || action==Action::Apply || action==Action::Retry || action==Action::Import || action==Action::MmsModel) {
         const auto maximum=action==Action::SetMcpGrant || action==Action::Rebuild ? 2048 : action==Action::MmsModel ? 4*1024*1024 : action==Action::Import
-            ? MaximumConfigurationBytes+((MaximumPointTableBytes+2)/3)*4+64*1024 : MaximumConfigurationBytes;
+            ? MaximumImportBytes : MaximumConfigurationBytes;
         QJsonParseError error;
         if (!S::contentTypeIsJson(request) || request.body.isEmpty() || request.body.size()>maximum) {
             S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求内容无效或超出限制")));
