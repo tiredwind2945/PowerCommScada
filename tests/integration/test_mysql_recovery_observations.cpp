@@ -282,10 +282,45 @@ void MySqlRecoveryObservationTests::retentionGuardSerializesTwoRawNodesAndCalcul
         if(node==1){auto proof=fence["fence"].toObject();proof["channels"]=QJsonArray{QJsonObject{{"channelId",secondChannel},{"generation","1"},{"state","running"}}};fence["fence"]=proof;}
         QJsonArray rows{observation,fence};if(node==1)for(qsizetype i=0;i<rows.size();++i){auto r=rows[i].toObject();auto ctx=fixture.ctx();ctx["nodeId"]=secondNode;ctx["captureId"]="guard-second-capture";ctx["monotonicEpoch"]="guard-second-epoch";r["context"]=ctx;r["streamId"]=secondStream;rows[i]=r;}return rows;
     };
-    auto raw=MySqlRecoveryObservationRepository::connect(c,{});QVERIFY(raw);QVERIFY(raw.value()->persist(fixture.streamId,{fixture.gap()}));
+    using GuardMode=history_retention::GuardMode;
+    QVERIFY(fixture.db.transaction());
+    const auto missing=history_retention::lockExistingGuard(fixture.db,GuardMode::SharedAppend);
+    QVERIFY(fixture.db.rollback());QVERIFY(!missing);
+    QCOMPARE(missing.error().diagnosticCode,QString("HISTORY_RETENTION_GUARD_MISSING"));
+
+    // Two independently authenticated sessions race on both a new database
+    // and a new stream. The guard bootstrap must finish before BEGIN.
+    const auto concurrentAppend=[&](const QJsonArray &rows,quint64 nextSequence,quint64 version){
+        QSemaphore ready,start;
+        const auto writer=[&]{
+            using Result=DbResult<alarm::RecoveryObservationReceipt>;
+            auto repository=MySqlRecoveryObservationRepository::connect(c,{});
+            ready.release();start.acquire();
+            if(!repository)return Result::failure(repository.error());
+            return repository.value()->persist(fixture.streamId,rows);
+        };
+        auto left=std::async(std::launch::async,writer),right=std::async(std::launch::async,writer);
+        const bool bothReady=ready.tryAcquire(2,10000);start.release(2);
+        const auto a=left.get(),b=right.get();
+        QVERIFY(bothReady);QVERIFY2(a,a?"":qPrintable(a.error().diagnosticCode));QVERIFY2(b,b?"":qPrintable(b.error().diagnosticCode));
+        QCOMPARE(a.value().nextSequence,nextSequence);QCOMPARE(b.value().nextSequence,nextSequence);
+        QCOMPARE(a.value().rowVersion,version);QCOMPARE(b.value().rowVersion,version);
+        QCOMPARE(a.value().checkpointId,b.value().checkpointId);
+    };
+    concurrentAppend({fixture.gap()},2,2);
+    auto raw=MySqlRecoveryObservationRepository::connect(c,{});QVERIFY(raw);
     auto secondStart=fixture.gap();secondStart["context"]=rawRows(1,0).first().toObject()["context"];secondStart["streamId"]=secondStream;QVERIFY(raw.value()->persist(secondStream,{secondStart}));
     const QString selectGuard="SELECT row_version,record_bytes FROM history_retention_heads WHERE project_id='instance-retention-guard' AND point_id='retention-guard' AND kind='guard'";
     QVERIFY(sql.exec(selectGuard));QVERIFY(sql.next());const auto originalVersion=sql.value(0).toULongLong();const auto originalBytes=sql.value(1).toByteArray();sql.finish();
+
+    // Bootstrap never repairs a damaged guard. Warm sessions must validate
+    // again on each append, even after successfully starting a stream.
+    QVERIFY(sql.exec("UPDATE history_retention_heads SET row_version=row_version+1 WHERE kind='guard'"));
+    const auto corrupt=raw.value()->persist(fixture.streamId,rawRows(0,0));QVERIFY(!corrupt);
+    QCOMPARE(corrupt.error().diagnosticCode,QString("HISTORY_RETENTION_GUARD_INVALID"));
+    QVERIFY(sql.exec("UPDATE history_retention_heads SET row_version=row_version-1 WHERE kind='guard'"));
+    const auto unchanged=raw.value()->stream(fixture.streamId);QVERIFY(unchanged&&unchanged.value());
+    QCOMPARE(unchanged.value()->nextSequence,quint64(2));
 
     // Reproduce the former algorithm deterministically: both INSERT IGNORE
     // statements finish while holding S, before either requests its X upgrade.
@@ -297,8 +332,26 @@ void MySqlRecoveryObservationTests::retentionGuardSerializesTwoRawNodesAndCalcul
 
     // Native diagnostics must survive the helper boundary, without SQL text.
     QVERIFY(fixture.db.transaction());QVERIFY(sql.exec(selectGuard+" FOR UPDATE"));QVERIFY(sql.next());sql.finish();
-    auto blocked=std::async(std::launch::async,[&]{MonoSqlFixture connection(c,"guard-timeout");connection.db.setConnectOptions(c.connectOptions);if(!connection.db.open("root",{}))return QString("TEST_CONNECTION_FAILED");QSqlQuery q(connection.db);if(!q.exec("SET innodb_lock_wait_timeout=1")||!connection.db.transaction())return QString("TEST_BEGIN_FAILED");const auto result=history_retention::lockGuard(connection.db);connection.db.rollback();return result?QString("TEST_UNEXPECTED_SUCCESS"):result.error().diagnosticCode;});
-    const auto timeoutCode=blocked.get();QVERIFY(fixture.db.rollback());QCOMPARE(timeoutCode,QString("HISTORY_RETENTION_GUARD_INSERT_MYSQL_1205"));qInfo()<<"GUARD_NATIVE_DIAGNOSTIC"<<timeoutCode;
+    const auto blockedGuard=[&](GuardMode mode){
+        MonoSqlFixture connection(c,"guard-timeout");connection.db.setConnectOptions(c.connectOptions);
+        if(!connection.db.open("root",{}))return QString("TEST_CONNECTION_FAILED");
+        QSqlQuery q(connection.db);
+        if(!q.exec("SET innodb_lock_wait_timeout=1")||!connection.db.transaction())return QString("TEST_BEGIN_FAILED");
+        const auto result=mode==GuardMode::Exclusive?history_retention::lockGuard(connection.db)
+            :history_retention::lockExistingGuard(connection.db,mode);
+        connection.db.rollback();
+        return result?QString("TEST_UNEXPECTED_SUCCESS"):result.error().diagnosticCode;
+    };
+    const auto timeoutCode=std::async(std::launch::async,blockedGuard,GuardMode::Exclusive).get();
+    const auto appendTimeout=std::async(std::launch::async,blockedGuard,GuardMode::SharedAppend).get();
+    QVERIFY(fixture.db.rollback());QCOMPARE(timeoutCode,QString("HISTORY_RETENTION_GUARD_INSERT_MYSQL_1205"));
+    QCOMPARE(appendTimeout,QString("HISTORY_RETENTION_GUARD_LOCK_MYSQL_1205"));
+    qInfo()<<"GUARD_NATIVE_DIAGNOSTIC"<<timeoutCode<<appendTimeout;
+
+    // Keep a shared guard for all 64 rounds. Cleanup must wait, while both
+    // raw sessions and the history writer can acquire their own shared locks.
+    QVERIFY(fixture.db.transaction());QVERIFY(history_retention::lockExistingGuard(fixture.db,GuardMode::SharedAppend));
+    QCOMPARE(std::async(std::launch::async,blockedGuard,GuardMode::Exclusive).get(),timeoutCode);
 
     constexpr int Rounds=64;QSemaphore writerReady,writerDone;QSemaphore writerStart[3];
     const auto rawWriter=[&](int node){auto repository=MySqlRecoveryObservationRepository::connect(c,{});QString failure=repository?QString{}:repository.error().diagnosticCode;const auto stream=node?secondStream:fixture.streamId;for(int index=0;index<Rounds;++index){writerReady.release();if(!writerStart[node].tryAcquire(1,15000)){failure="TEST_WRITER_START_TIMEOUT";break;}if(failure.isEmpty()){const auto rows=rawRows(node,index);const auto result=repository.value()->persist(stream,rows);if(!result)failure=result.error().diagnosticCode;else{const auto duplicate=repository.value()->persist(stream,rows);if(!duplicate)failure=duplicate.error().diagnosticCode;else if(duplicate.value().checkpointId!=result.value().checkpointId||duplicate.value().rowVersion!=result.value().rowVersion)failure="TEST_DUPLICATE_CHANGED_RECEIPT";}}writerDone.release();}return failure;};
@@ -306,8 +359,54 @@ void MySqlRecoveryObservationTests::retentionGuardSerializesTwoRawNodesAndCalcul
     auto first=std::async(std::launch::async,rawWriter,0),second=std::async(std::launch::async,rawWriter,1),history=std::async(std::launch::async,historyWriter);bool synchronized=true;
     for(int round=0;round<Rounds;++round){if(!writerReady.tryAcquire(3,15000)){synchronized=false;for(auto &start:writerStart)start.release(Rounds);break;}for(auto &start:writerStart)start.release();if(!writerDone.tryAcquire(3,15000)){synchronized=false;for(auto &start:writerStart)start.release(Rounds);break;}}
     const auto firstError=first.get(),secondError=second.get(),historyError=history.get();QVERIFY(synchronized);QVERIFY2(firstError.isEmpty(),qPrintable(firstError));QVERIFY2(secondError.isEmpty(),qPrintable(secondError));QVERIFY2(historyError.isEmpty(),qPrintable(historyError));
+    QVERIFY(fixture.db.rollback());
     for(int node=0;node<2;++node){const auto stream=node?secondStream:fixture.streamId;const auto head=raw.value()->stream(stream);QVERIFY(head&&head.value());QCOMPARE(head.value()->nextSequence,quint64(2+Rounds*2));QCOMPARE(head.value()->lastFenceSequence,quint64(1+Rounds*2));QCOMPARE(head.value()->rowVersion,quint64(Rounds+2));QJsonArray expected{node?secondStart:fixture.gap()},actual;for(int index=0;index<Rounds;++index)for(const auto &record:rawRows(node,index))expected.append(record);quint64 after=0;while(actual.size()<expected.size()){const auto page=raw.value()->read(stream,after,100);QVERIFY(page);QVERIFY(!page.value().isEmpty());for(const auto &record:page.value())actual.append(record);after=page.value().last().toObject()["sequence"].toString().toULongLong();}QCOMPARE(actual,expected);}
     auto storedHistory=MySqlHistorySampleRepository::connect(c,{});QVERIFY(storedHistory);const auto samples=storedHistory.value()->query(fixture.projectId,resultPoint,{1699999999,0},{1700000100,0},1000);QVERIFY(samples);QCOMPARE(samples.value().size(),Rounds);for(int index=0;index<Rounds;++index){QVERIFY(samples.value()[index].calculated);QCOMPARE(samples.value()[index].sequence,quint64(index+1));}
+    // On an established stream the stream head serializes the two identical
+    // appends into one durable advancement.
+    concurrentAppend(rawRows(0,Rounds),quint64(4+2*Rounds),quint64(Rounds+3));
+
+    // Two workers may see the same absent sample. One primary-key insert
+    // wins and both may confirm only after comparing the exact stored bytes.
+    auto next=*samples.value().last().calculated;next["sequence"]=QString::number(Rounds+1);
+    history::HistorySample candidate;QVERIFY(history::HistorySampleCodec::fromCalculated(next,&candidate));
+    QSemaphore historyReady,historyStart;
+    const auto sameHistory=[&]{
+        auto repo=MySqlHistorySampleRepository::connect(c,{});
+        historyReady.release();historyStart.acquire();
+        if(!repo)return DbResult<void>::failure(repo.error());
+        return repo.value()->appendBatch({candidate});
+    };
+    auto left=std::async(std::launch::async,sameHistory),right=std::async(std::launch::async,sameHistory);
+    const bool ready=historyReady.tryAcquire(2,10000);historyStart.release(2);
+    const auto leftResult=left.get(),rightResult=right.get();
+    QVERIFY(ready);QVERIFY2(leftResult,leftResult?"":qPrintable(leftResult.error().diagnosticCode));
+    QVERIFY2(rightResult,rightResult?"":qPrintable(rightResult.error().diagnosticCode));
+    next["definitionSha256"]=QString(64,'b');
+    history::HistorySample conflict;QVERIFY(history::HistorySampleCodec::fromCalculated(next,&conflict));
+    const auto mismatch=storedHistory.value()->appendBatch({conflict});
+    QVERIFY(!mismatch);QCOMPARE(mismatch.error().diagnosticCode,QString("HISTORY_SAMPLE_CONFLICT"));
+    QVERIFY(!mismatch.error().retryable);
+    const auto afterRace=storedHistory.value()->query(fixture.projectId,resultPoint,{1699999999,0},{1700000100,0},1000);
+    QVERIFY(afterRace);QCOMPARE(afterRace.value().size(),Rounds+1);
+
+    // The session counter survives rollback. Two insert races exhaust one
+    // internal retry. The next call must see the simulated idle disconnect.
+    next["sequence"]=QString::number(Rounds+2);
+    history::HistorySample deferred;QVERIFY(history::HistorySampleCodec::fromCalculated(next,&deferred));
+    QVERIFY(sql.exec("CREATE TRIGGER history_guard_retry BEFORE INSERT ON calculated_history_samples FOR EACH ROW "
+                     "BEGIN SET @history_guard_attempt=COALESCE(@history_guard_attempt,0)+1; "
+                     "IF @history_guard_attempt<=2 THEN SIGNAL SQLSTATE '23000' SET MYSQL_ERRNO=1062; "
+                     "ELSE SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=4031; END IF; END"));
+    const auto exhausted=storedHistory.value()->appendBatch({deferred});
+    const auto disconnected=storedHistory.value()->appendBatch({deferred});
+    QVERIFY(sql.exec("DROP TRIGGER history_guard_retry"));
+    QVERIFY(!exhausted);QCOMPARE(exhausted.error().diagnosticCode,QString("QMYSQL:1062"));
+    QVERIFY(exhausted.error().retryable);
+    QVERIFY(!disconnected);QCOMPARE(disconnected.error().diagnosticCode,QString("QMYSQL:4031"));
+    QCOMPARE(disconnected.error().code,DbErrorCode::Unavailable);QVERIFY(disconnected.error().retryable);
+    auto reconnected=MySqlHistorySampleRepository::connect(c,{});QVERIFY(reconnected);
+    QVERIFY(reconnected.value()->appendBatch({deferred}));
     QVERIFY(sql.exec(selectGuard));QVERIFY(sql.next());QCOMPARE(sql.value(0).toULongLong(),originalVersion);QCOMPARE(sql.value(1).toByteArray(),originalBytes);sql.finish();qInfo()<<"GUARD_CONCURRENT_WRITERS"<<3<<"ROUNDS"<<Rounds<<"NEW_INPUT_TRANSACTIONS"<<Rounds*3<<"DUPLICATE_TRANSACTIONS"<<Rounds*3;
 }
 void MySqlRecoveryObservationTests::boundariesAndDurableIsolation(){

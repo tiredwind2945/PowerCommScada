@@ -29,15 +29,20 @@ DbError sqlFailure(QString message, const QSqlError &source, QString diagnostic)
 {
     bool numeric = false;
     const int code = source.nativeErrorCode().toInt(&numeric);
+    // A competing insert can still win after the one internal retry.
+    // Only a byte mismatch on a fresh read proves a permanent conflict.
     if (numeric && code == 1062)
-        return failure(DbErrorCode::Conflict, std::move(message), QStringLiteral("QMYSQL:1062"));
+        return failure(DbErrorCode::Conflict, std::move(message), QStringLiteral("QMYSQL:1062"), true);
     if (numeric && (code == 1044 || code == 1045 || code == 1142))
         return failure(DbErrorCode::PermissionDenied, std::move(message),
                        QStringLiteral("QMYSQL:%1").arg(code));
     if (numeric && (code == 1205 || code == 1213))
         return failure(DbErrorCode::Timeout, std::move(message),
                        QStringLiteral("QMYSQL:%1").arg(code), true);
-    if (source.type() == QSqlError::ConnectionError)
+    // A lost QMYSQL session may surface as StatementError or TransactionError
+    // on the next operation, especially when reusing an idle worker connection.
+    if (source.type() == QSqlError::ConnectionError
+        || (numeric && (code == 2006 || code == 2013 || code == 2055 || code == 4031)))
         return failure(DbErrorCode::Unavailable, std::move(message),
                        QStringLiteral("QMYSQL:%1").arg(source.nativeErrorCode()), true);
     return failure(DbErrorCode::Internal, std::move(message), std::move(diagnostic));
@@ -158,10 +163,13 @@ DbResult<void> appendHistoryGroup(QSqlDatabase &database, const QVector<history:
     existing.setForwardOnly(true);
     // Invalid oversized stored bytes cannot match any accepted input. Keep
     // collision detection exact without buffering arbitrary external blobs.
+    // A retained sample is immutable and the guard excludes cleanup. A
+    // locking read of absent keys could give unrelated writers gap locks
+    // that deadlock on insert. Let the primary key arbitrate racing inserts.
     const QString lookup = QStringLiteral("SELECT ") + readKeys +
         QStringLiteral(",CASE WHEN OCTET_LENGTH(sample_bytes)<=? THEN sample_bytes END FROM ") +
         table + QStringLiteral(" WHERE (") + keys + QStringLiteral(") IN (") +
-        keyTuple.repeated(end-start).chopped(1) + QStringLiteral(") FOR UPDATE");
+        keyTuple.repeated(end-start).chopped(1) + QLatin1Char(')');
     if (!existing.prepare(lookup))
         return Result::failure(sqlFailure(QStringLiteral("无法准备历史样本查重"),existing.lastError(),QStringLiteral("HISTORY_PREPARE_FAILED")));
     qsizetype largest = 0;
@@ -227,6 +235,7 @@ public:
     QString connectionName;
     QSqlDatabase database;
     bool readSnapshot = false;
+    bool appendGuardPrepared = false;
 };
 
 MySqlHistorySampleRepository::MySqlHistorySampleRepository(std::unique_ptr<Impl> impl)
@@ -253,7 +262,7 @@ MySqlHistorySampleRepository::connect(const MySqlProbeConfig &config,
     impl->database.setHostName(config.host);
     impl->database.setPort(config.port);
     impl->database.setDatabaseName(config.databaseName);
-    impl->database.setConnectOptions(config.connectOptions);
+    impl->database.setConnectOptions(config.connectOptions + QStringLiteral(";MYSQL_OPT_RECONNECT=FALSE"));
     if (!impl->database.open(config.username, password.toString()))
         return Result::failure(sqlFailure(QStringLiteral("无法连接 MySQL 历史样本仓储"),
             impl->database.lastError(), QStringLiteral("MYSQL_HISTORY_CONNECT_FAILED")));
@@ -311,47 +320,62 @@ DbResult<void> MySqlHistorySampleRepository::appendBatch(
         (sample.calculated ? calculated : acquired).append(encoded.size());
         encoded.push_back(std::move(bytes));
     }
-    if (!m_impl->database.transaction())
-        return Result::failure(sqlFailure(QStringLiteral("无法开始历史样本事务"),
-            m_impl->database.lastError(), QStringLiteral("HISTORY_BEGIN_FAILED")));
-    auto rollback = [&](const DbError &error) {
-        if (!m_impl->database.rollback()) m_impl->database.close();
-        return Result::failure(error);
-    };
-    const auto retentionGuard = history_retention::lockGuard(m_impl->database);
-    if (!retentionGuard) return rollback(retentionGuard.error());
-    // The instance guard stabilizes present and absent retention heads until
-    // COMMIT, including while later statement groups are checked and written.
-    const auto retained = checkRetentionHeads(m_impl->database,samples);
-    if (!retained) return rollback(retained.error());
-    for (const auto *indices : {&acquired, &calculated}) {
-        qsizetype start = 0;
-        while (start < indices->size()) {
-            qsizetype end = start;
-            qsizetype bytes = 0;
-            while (end < indices->size() && end - start < MaximumStatementRows) {
-                const auto next = encoded[indices->at(end)].size() + RowOverheadBudget;
-                if (bytes + next > MaximumStatementBytes) break;
-                bytes += next;
-                ++end;
-            }
-            static_assert(history::HistorySampleCodec::MaximumBytes + RowOverheadBudget <= MaximumStatementBytes);
-            const auto written = appendHistoryGroup(m_impl->database,samples,encoded,*indices,start,end);
-            if (!written) return rollback(written.error());
-            start = end;
-        }
+    if (!m_impl->appendGuardPrepared) {
+        const auto prepared = history_retention::prepareAppendGuard(m_impl->database);
+        if (!prepared) return Result::failure(prepared.error());
+        m_impl->appendGuardPrepared = true;
     }
-    if (!m_impl->database.commit()) {
-        const QSqlError source = m_impl->database.lastError();
-        if (source.type() == QSqlError::ConnectionError)
+    const auto write = [&]() -> Result {
+        if (!m_impl->database.transaction())
+            return Result::failure(sqlFailure(QStringLiteral("无法开始历史样本事务"),
+                m_impl->database.lastError(), QStringLiteral("HISTORY_BEGIN_FAILED")));
+        auto rollback = [&](const DbError &error) {
+            if (!m_impl->database.rollback()) m_impl->database.close();
+            return Result::failure(error);
+        };
+        history_retention::AppendGuardTiming guardTiming("HISTORY_APPEND_TIMING");
+        const auto retentionGuard = guardTiming.acquire(m_impl->database);
+        if (!retentionGuard) return rollback(retentionGuard.error());
+        // The instance guard stabilizes present and absent retention heads until
+        // COMMIT, including while later statement groups are checked and written.
+        const auto retained = checkRetentionHeads(m_impl->database,samples);
+        if (!retained) return rollback(retained.error());
+        for (const auto *indices : {&acquired, &calculated}) {
+            qsizetype start = 0;
+            while (start < indices->size()) {
+                qsizetype end = start;
+                qsizetype bytes = 0;
+                while (end < indices->size() && end - start < MaximumStatementRows) {
+                    const auto next = encoded[indices->at(end)].size() + RowOverheadBudget;
+                    if (bytes + next > MaximumStatementBytes) break;
+                    bytes += next;
+                    ++end;
+                }
+                static_assert(history::HistorySampleCodec::MaximumBytes + RowOverheadBudget <= MaximumStatementBytes);
+                const auto written = appendHistoryGroup(m_impl->database,samples,encoded,*indices,start,end);
+                if (!written) return rollback(written.error());
+                start = end;
+            }
+        }
+        if (!m_impl->database.commit()) {
+            // A failed COMMIT response is not evidence of rollback. Reconcile by
+            // stream identity and sequence on a new authenticated connection.
+            m_impl->database.close();
             return Result::failure(failure(DbErrorCode::CommitResultUnknown,
                 QStringLiteral("历史样本提交结果未知，须按流序号查证"),
                 QStringLiteral("HISTORY_COMMIT_UNKNOWN")));
-        m_impl->database.rollback();
-        return Result::failure(sqlFailure(QStringLiteral("历史样本提交失败"), source,
-                                          QStringLiteral("HISTORY_COMMIT_FAILED")));
-    }
-    return Result::success();
+        }
+        return Result::success();
+    };
+    auto result = write();
+    // Only retry a rolled-back insert race or deadlock, at most once. A new
+    // snapshot must check all retention bounds and original bytes again.
+    // A missing COMMIT acknowledgement always closes the connection above.
+    if (!result && m_impl->database.isOpen()
+        && (result.error().diagnosticCode == QStringLiteral("QMYSQL:1062")
+            || result.error().diagnosticCode == QStringLiteral("QMYSQL:1213")))
+        return write();
+    return result;
 }
 
 DbResult<QVector<history::HistorySample>> MySqlHistorySampleRepository::query(

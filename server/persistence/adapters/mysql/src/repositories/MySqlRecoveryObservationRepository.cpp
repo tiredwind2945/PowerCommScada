@@ -27,17 +27,20 @@ bool valid(const alarm::RecoveryObservationStream &s){return W::identifier(s.str
 }
 class MySqlRecoveryObservationRepository::Impl {
 public:ThreadBoundResource owner;QString name="recovery-observations-"+QUuid::createUuid().toString(QUuid::WithoutBraces);QSqlDatabase db;
+    bool appendGuardPrepared=false;
     ~Impl(){db.close();db={};removeMySqlDatabase(name);}
 };
 MySqlRecoveryObservationRepository::MySqlRecoveryObservationRepository(std::unique_ptr<Impl> p):m_impl(std::move(p)){}
 MySqlRecoveryObservationRepository::~MySqlRecoveryObservationRepository()=default;
 DbResult<std::unique_ptr<MySqlRecoveryObservationRepository>> MySqlRecoveryObservationRepository::connect(const MySqlProbeConfig &c,QStringView password){
     using Out=DbResult<std::unique_ptr<MySqlRecoveryObservationRepository>>;
+    QElapsedTimer connectionTimer;if(inboxTiming().isDebugEnabled())connectionTimer.start();
     if(c.host.trimmed().isEmpty()||!c.port||c.databaseName.trimmed().isEmpty()||c.username.trimmed().isEmpty())return Out::failure(error(DbErrorCode::InvalidData));
     auto p=std::make_unique<Impl>();p->db=registerMySqlDatabase(p->name);p->db.setHostName(c.host);p->db.setPort(c.port);p->db.setDatabaseName(c.databaseName);
     p->db.setConnectOptions(c.connectOptions+QStringLiteral(";MYSQL_OPT_CONNECT_TIMEOUT=3;MYSQL_OPT_READ_TIMEOUT=5;MYSQL_OPT_WRITE_TIMEOUT=5;MYSQL_OPT_RECONNECT=FALSE"));
     if(!p->db.open(c.username,password.toString()))return Out::failure(error());QSqlQuery setup(p->db);
     if(!setup.exec(QStringLiteral("SET time_zone = '+00:00'"))||!setup.exec(QStringLiteral("SET SESSION innodb_lock_wait_timeout=5")))return Out::failure(error());
+    if(connectionTimer.isValid())qCDebug(inboxTiming)<<"RECOVERY_CONNECTION_TIMING"<<"connect_us"<<connectionTimer.nsecsElapsed()/1000;
     return Out::success(std::unique_ptr<MySqlRecoveryObservationRepository>(new MySqlRecoveryObservationRepository(std::move(p))));
 }
 DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::persist(const QString &stream,const QJsonArray &records){
@@ -85,14 +88,29 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
     }
     if(budget.hasExpired())return Out::failure(error(DbErrorCode::Timeout,"RECOVERY_OBSERVATION_PERSIST_TIMEOUT"));
     const auto decodedNanos=timed?timing.nsecsElapsed():0;
-    auto &db=m_impl->db;if(!db.transaction())return Out::failure(error(DbErrorCode::Unavailable,"RECOVERY_OBSERVATION_BEGIN_FAILED"));const auto fail=[&](DbErrorCode c,const char *reason){if(!db.rollback())db.close();return Out::failure(error(c,reason));};
+    auto &db=m_impl->db;
+    if(!m_impl->appendGuardPrepared){
+        auto ready=history_retention::prepareAppendGuard(db);
+        if(!ready)return Out::failure(ready.error());
+        m_impl->appendGuardPrepared=true;
+    }
+    const auto bootstrapNanos=timed?timing.nsecsElapsed():0;
+    if(!db.transaction())return Out::failure(error(DbErrorCode::Unavailable,"RECOVERY_OBSERVATION_BEGIN_FAILED"));
+    const auto begunNanos=timed?timing.nsecsElapsed():0;
+    const auto fail=[&](DbErrorCode c,const char *reason){if(!db.rollback())db.close();return Out::failure(error(c,reason));};
     const auto failError=[&](DbError e){if(!db.rollback())db.close();return Out::failure(std::move(e));};
     const auto failSql=[&](const char *stage,const QSqlQuery &query){auto e=error();e.diagnosticCode=QString::fromLatin1(stage);bool numeric=false;const auto native=query.lastError().nativeErrorCode().toUInt(&numeric);if(numeric)e.diagnosticCode+=QStringLiteral("_MYSQL_%1").arg(native);if(!db.rollback())db.close();return Out::failure(std::move(e));};
-    const auto guard=history_retention::lockGuard(db);if(!guard)return failError(guard.error());
+    // Only a capture-start batch can create a stream. Choose exclusive
+    // protection up front in that case, never upgrade a shared guard.
+    const auto guard=history_retention::lockExistingGuard(db,first==1
+        ?history_retention::GuardMode::Exclusive:history_retention::GuardMode::SharedAppend);
+    if(!guard)return failError(guard.error());
     const auto guardNanos=timed?timing.nsecsElapsed():0;
     const history::RetentionTarget retainedTarget{"recoveryObservations",context["projectId"].toString(),{},context["nodeId"].toString(),stream};auto baseline=retention_task::verifiedRawBaseline(db,retainedTarget);if(!baseline)return failError(baseline.error());if(baseline.value()&&first<baseline.value()->payload["retainedFrom"].toString().toULongLong())return fail(DbErrorCode::Conflict,"OBSERVATION_RETAINED_INPUT_GAP");
+    const auto baselineNanos=timed?timing.nsecsElapsed():0;
     QSqlQuery q(db);q.prepare("SELECT stream_id,context_bytes,next_sequence,row_version,last_store_sequence,last_monotonic_nanos,checkpoint_id,capture_closed,consumer_retained_from,consumer_next_sequence,consumer_row_version,consumer_installation_id,record_schema_version,last_fence_sequence,last_fence_monotonic_nanos,source_positions_bytes FROM recovery_observation_streams WHERE stream_id=? FOR UPDATE");q.addBindValue(stream);
     if(!q.exec())return failSql("RECOVERY_OBSERVATION_STREAM_READ",q);const bool exists=q.next();alarm::RecoveryObservationStream head;
+    const auto streamNanos=timed?timing.nsecsElapsed():0;
     if(exists){head=row(q);if(!valid(head))return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_HEAD_INVALID");if(head.context!=context||head.recordSchemaVersion!=recordVersion)return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_HEAD_CONTEXT_MISMATCH");}else{
         const auto start=records.first().toObject();if(first!=1||start["kind"]!=QJsonValue("gap")||start["reason"]!=QJsonValue("captureStarted")||start["storeSequence"]!=QJsonValue("0")||start["monotonicNanos"]!=QJsonValue("0"))return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_CAPTURE_START_REQUIRED");
         head={stream,context,1,1,0,0,QUuid::createUuid().toString(QUuid::WithoutBraces)};head.recordSchemaVersion=recordVersion;
@@ -152,10 +170,12 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
         head.nextSequence=n+1;head.lastStoreSequence=store;head.lastMonotonicNanos=mono;
     }
     const auto stagedNanos=timed?timing.nsecsElapsed():0;
+    auto boundNanos=stagedNanos;
     if(pending){
         QStringList values;values.reserve(pending);for(qsizetype i=0;i<pending;++i)values.append(QStringLiteral("(?,?,?,?,?,UTC_TIMESTAMP(6))"));
         if(!q.prepare(QStringLiteral("INSERT INTO recovery_observation_inputs(stream_id,sequence,record_bytes,record_sha256,payload_bytes,retention_received_at) VALUES ")+values.join(QChar(','))))return failSql("RECOVERY_OBSERVATION_INPUT_INSERT",q);
         for(qsizetype i=replayed;i<prepared.size();++i){const auto &record=prepared.at(i);q.addBindValue(stream);q.addBindValue(QString::number(record.sequence));q.addBindValue(record.bytes);q.addBindValue(record.sha);q.addBindValue(record.bytes.size());}
+        if(timed)boundNanos=timing.nsecsElapsed();
         if(!q.exec())return failSql("RECOVERY_OBSERVATION_INPUT_INSERT",q);q.finish();
     }
     const auto insertedNanos=timed?timing.nsecsElapsed():0;
@@ -167,11 +187,17 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
     // delivered. A rollback response cannot prove what reached the server.
     // Only a fresh explicitly authenticated connection may reconcile this.
     if(!db.commit()){db.close();return Out::failure(error(DbErrorCode::CommitResultUnknown));}
+    const auto committedNanos=timed?timing.nsecsElapsed():0;
     if(timed)qCDebug(inboxTiming)<<"RECOVERY_INBOX_TIMING"<<"records"<<records.size()
         <<"decode_us"<<decodedNanos/1000<<"guard_us"<<(guardNanos-decodedNanos)/1000
+        <<"bootstrap_us"<<(bootstrapNanos-decodedNanos)/1000<<"begin_us"<<(begunNanos-bootstrapNanos)/1000
+        <<"guard_wait_us"<<(guardNanos-begunNanos)/1000<<"guard_hold_us"<<(committedNanos-guardNanos)/1000
+        <<"baseline_us"<<(baselineNanos-guardNanos)/1000<<"stream_wait_us"<<(streamNanos-baselineNanos)/1000
+        <<"stream_hold_us"<<(committedNanos-streamNanos)/1000
         <<"load_us"<<(loadedNanos-guardNanos)/1000<<"stage_us"<<(stagedNanos-loadedNanos)/1000
+        <<"prepare_bind_us"<<(boundNanos-stagedNanos)/1000<<"execute_us"<<(pending?(insertedNanos-boundNanos)/1000:0)
         <<"insert_us"<<(insertedNanos-stagedNanos)/1000<<"head_us"<<(updatedNanos-insertedNanos)/1000
-        <<"commit_us"<<(timing.nsecsElapsed()-updatedNanos)/1000;
+        <<"commit_us"<<(committedNanos-updatedNanos)/1000;
     return Out::success({stream,head.checkpointId,end,head.rowVersion});
 }
 DbResult<std::optional<alarm::RecoveryObservationStream>> MySqlRecoveryObservationRepository::stream(QStringView id){

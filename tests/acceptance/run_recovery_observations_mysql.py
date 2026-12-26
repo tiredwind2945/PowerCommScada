@@ -173,10 +173,17 @@ def run(args):
         guard_database = database + "_guard"
         subprocess.run(client + ["-e", f"CREATE DATABASE {guard_database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"], env=env, check=True, timeout=10)
         guard_env = dict(env, POWERCOMMSCADA_TEST_MYSQL_DATABASE=guard_database)
-        with (output / "retention_guard_concurrent_writers.log").open("w") as log:
+        guard_log = output / "retention_guard_concurrent_writers.log"
+        with guard_log.open("w") as log:
             subprocess.run([str(executable), "retentionGuardSerializesTwoRawNodesAndCalculatedHistory"], env=guard_env, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=180)
+        evidence = guard_log.read_text(errors="replace")
+        if "HISTORY_RETENTION_GUARD_LOCK_MYSQL_1205" not in evidence or "GUARD_CONCURRENT_WRITERS" not in evidence:
+            raise RuntimeError("Shared retention guard regression did not report both timeout and writer completion")
         result["retention_guard_concurrent_writers"] = {"complete": True, "writers": 3, "rounds": 64,
             "newInputTransactions": 192, "duplicateTransactions": 192,
+            "concurrentBootstrap": True, "sameStreamReplay": True, "sameSampleReplay": True,
+            "damagedGuardRejected": True, "sharedWritersBlockCleanup": True,
+            "cleanupBlocksSharedWriters": True, "sharedGuardTimeoutNativeError": 1205,
             "oldUpgradeNativeError": 1213, "guardTimeoutNativeError": 1205, "isolatedDatabase": True}
         result["phase"] = "complete"
         result["complete"] = True
