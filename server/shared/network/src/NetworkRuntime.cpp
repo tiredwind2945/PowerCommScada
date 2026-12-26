@@ -50,12 +50,38 @@ NetworkMetrics Counters::snapshot() const
 
 using namespace detail;
 
+struct ServerTls {
+    net::ssl::context context{net::ssl::context::tls_server};
+};
+
+std::shared_ptr<ServerTls> makeServerTls(std::string_view certificatePem, std::string privateKeyPem)
+{
+    struct EraseKey {
+        std::string &key;
+        ~EraseKey() { OPENSSL_cleanse(key.data(), key.size()); }
+    } erase{privateKeyPem};
+    if (certificatePem.empty() || privateKeyPem.empty()) return {};
+    try {
+        auto tls = std::make_shared<ServerTls>();
+        auto &context = tls->context;
+        context.set_password_callback([](std::size_t, net::ssl::context::password_purpose) {
+            return std::string{};
+        });
+        if (!SSL_CTX_set_min_proto_version(context.native_handle(), TLS1_3_VERSION)) return {};
+        context.use_certificate_chain(net::buffer(certificatePem.data(), certificatePem.size()));
+        context.use_private_key(net::buffer(privateKeyPem), net::ssl::context::pem);
+        if (!SSL_CTX_check_private_key(context.native_handle())) return {};
+        return tls;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
 struct NetworkRuntime::Impl {
     Service service;
     net::io_context io;
     net::executor_work_guard<net::io_context::executor_type> work{io.get_executor()};
     Tcp::acceptor listener{net::make_strand(io)};
-    std::unique_ptr<net::ssl::context> tls;
     std::vector<std::thread> workers;
     std::uint16_t port = 0;
 
@@ -67,7 +93,8 @@ struct NetworkRuntime::Impl {
                 auto &stats = *service.counts;
                 if (reserve(stats.http, 1, service.options.limits.maxHttp)) {
                     peak(stats.httpPeak, stats.http);
-                    if (tls) startTls(service, std::move(socket), *tls);
+                    if (const auto &tls = service.options.tls)
+                        startTls(service, std::move(socket), tls->context);
                     else startPlain(service, std::move(socket));
                 } else {
                     ++stats.rejected;
@@ -76,26 +103,6 @@ struct NetworkRuntime::Impl {
             }
             if (listener.is_open()) accept();
         });
-    }
-
-    void configureTls(ListenerOptions &options)
-    {
-        if (options.certificatePem.empty() && options.privateKeyPem.empty()) return;
-        struct EraseKey {
-            std::string &key;
-            ~EraseKey() { OPENSSL_cleanse(key.data(), key.size()); key.clear(); }
-        } erase{options.privateKeyPem};
-        tls = std::make_unique<net::ssl::context>(net::ssl::context::tls_server);
-        tls->set_password_callback([](std::size_t, net::ssl::context::password_purpose) {
-            return std::string{};
-        });
-        if (!SSL_CTX_set_min_proto_version(tls->native_handle(), TLS1_3_VERSION))
-            throw std::runtime_error("TLS version");
-        tls->use_certificate_chain(net::buffer(options.certificatePem));
-        tls->use_private_key(net::buffer(options.privateKeyPem), net::ssl::context::pem);
-        if (!SSL_CTX_check_private_key(tls->native_handle()))
-            throw std::runtime_error("TLS key");
-        options.certificatePem.clear();
     }
 
     void stop()
@@ -119,7 +126,6 @@ struct NetworkRuntime::Impl {
             listener.close(ignored);
         }
         service.options = {};
-        tls.reset();
     }
     ~Impl() { stop(); }
 };
@@ -141,7 +147,6 @@ bool NetworkRuntime::listen(const std::string &address, std::uint16_t port,
     }
     try {
         auto runtime = std::make_unique<Impl>();
-        runtime->configureTls(options);
         const Tcp::endpoint endpoint(net::ip::make_address(address), port);
         auto &acceptor = runtime->listener;
         acceptor.open(endpoint.protocol());

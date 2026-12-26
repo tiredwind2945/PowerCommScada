@@ -21,8 +21,7 @@ public:
         QString webRoot;
         QString tokenFile;
         QString hostname;
-        bool useTls = false;
-        std::string certificatePem, privateKeyPem;
+        std::shared_ptr<powercomm::network::ServerTls> tls;
     };
     explicit ManagementServer(QObject *parent = nullptr);
     ~ManagementServer() override;

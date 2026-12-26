@@ -143,13 +143,9 @@ ManagementServer::~ManagementServer() {
     m_worker.quit();m_worker.wait();
 }
 bool ManagementServer::start(Options options, QString *errorMessage) {
-    m_useTls = options.useTls;
-    if (m_useTls && (options.certificatePem.empty() || options.privateKeyPem.empty())) {
-        *errorMessage = QStringLiteral("管理 TLS 证书与私钥不能为空");
-        return false;
-    }
+    m_useTls = bool(options.tls);
     m_allowedHosts = {"localhost", "127.0.0.1", "::1", options.address.toString(), options.hostname};
-    if(options.address.isNull() || (!options.address.isLoopback() && !options.useTls)) { *errorMessage="非回环管理地址必须配置 TLS";return false; }
+    if(options.address.isNull() || (!options.address.isLoopback() && !m_useTls)) { *errorMessage="非回环管理地址必须配置 TLS";return false; }
     if (!options.webRoot.isEmpty() && !m_webBuild.load(options.webRoot, "forwardLocal", errorMessage)) return false;
     if(!QDir().mkpath(options.dataDirectory)) { *errorMessage="无法创建数据目录";return false; }
     QFile::setPermissions(options.dataDirectory,QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner);
@@ -197,10 +193,7 @@ bool ManagementServer::start(Options options, QString *errorMessage) {
     listener.limits.bodyBytes = MaximumBody;
     listener.limits.inFlightBytes = MaximumPendingBytes;
     listener.limits.idle = std::chrono::seconds(15);
-    if (m_useTls) {
-        listener.certificatePem = std::move(options.certificatePem);
-        listener.privateKeyPem = std::move(options.privateKeyPem);
-    }
+    listener.tls = std::move(options.tls);
     listener.post = [this](std::function<void()> task) {
         QMetaObject::invokeMethod(this, std::move(task), Qt::QueuedConnection);
     };

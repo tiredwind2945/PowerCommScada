@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -61,9 +62,14 @@ struct NetworkLimits {
     std::chrono::seconds idle{30}, handshake{5};
     bool strictHttp = false; // HTTP/1.1, explicit length, unique headers, close after response
 };
+// An opaque, ready-to-use server context. Validate credentials before starting
+// application workers or opening stores. Validation failures return nullptr.
+struct ServerTls;
+std::shared_ptr<ServerTls> makeServerTls(std::string_view certificatePem, std::string privateKeyPem);
+
 struct ListenerOptions {
     NetworkLimits limits;
-    std::string certificatePem, privateKeyPem; // both empty for plain HTTP
+    std::shared_ptr<ServerTls> tls; // empty for plain HTTP
     // All callbacks below run on the application thread except bodyLimit and post.
     // post must queue the function asynchronously on that thread.
     std::function<void(std::function<void()>)> post;

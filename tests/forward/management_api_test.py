@@ -881,6 +881,20 @@ class ManagementApiTests(unittest.TestCase):
                         "-nodes", "-keyout", str(key), "-out", str(certificate), "-days", "1",
                         "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1"],
                        check=True, capture_output=True, timeout=10)
+        invalid = self.directory / "invalid.pem"
+        invalid.write_text("not a PEM credential")
+        other_key = self.directory / "other.key"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                        "-out", str(other_key)], check=True, capture_output=True, timeout=10)
+        for cert_file, key_file in ((invalid, key), (certificate, invalid), (certificate, other_key)):
+            with self.subTest(cert=cert_file.name, key=key_file.name):
+                data = self.directory / "rejected-tls"
+                result = subprocess.run(
+                    [str(EXECUTABLE), "--management-port", "0", "--data-dir", str(data),
+                     "--management-cert", str(cert_file), "--management-key", str(key_file)],
+                    cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(data.exists(), "TLS errors must precede local service initialization")
         self.service.start(certificate=certificate, key=key)
         self.api("/api/v1/system", status=401, authenticated=False)
         self.api("/api/v1/system", headers={"Origin": f"https://127.0.0.1:{self.service.port}"})

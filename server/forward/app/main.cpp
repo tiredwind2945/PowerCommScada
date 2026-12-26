@@ -225,6 +225,16 @@ int main(int argc, char *argv[])
             || std::any_of(scadaOptions.begin(), scadaOptions.end(), [&](const QString &name) {return parser.isSet(name);})) {
             qCritical() << "Local management and SCADA authority modes are mutually exclusive"; return 2;
         }
+        PowerCommForwarder::ManagementServer::Options options;
+        if (parser.isSet(QStringLiteral("management-cert")) || parser.isSet(QStringLiteral("management-key"))) {
+            options.tls = powercomm::network::makeServerTls(
+                readCredential(parser.value(QStringLiteral("management-cert"))).toStdString(),
+                readCredential(parser.value(QStringLiteral("management-key"))).toStdString());
+            if (!options.tls) {
+                qCritical() << "Invalid management TLS credentials";
+                return 2;
+            }
+        }
         bool validPort=false;
         const uint port=parser.value(QStringLiteral("management-port")).toUInt(&validPort);
         const QString directory=parser.value(QStringLiteral("data-dir"));
@@ -239,22 +249,12 @@ int main(int argc, char *argv[])
         if (!authorityStore.authorizeStartup("local",{},{},{},&authority,&authorityError)) {
             qCritical().noquote()<<authorityError;return 2;
         }
-        PowerCommForwarder::ManagementServer::Options options;
         options.port=quint16(port); options.dataDirectory=directory;
         options.address=QHostAddress(parser.isSet(QStringLiteral("management-address"))
             ? parser.value(QStringLiteral("management-address")) : QStringLiteral("127.0.0.1"));
         options.webRoot=parser.value(QStringLiteral("web-root"));
         options.tokenFile=parser.value(QStringLiteral("management-token-file"));
         options.hostname=parser.value(QStringLiteral("management-hostname"));
-        options.useTls=parser.isSet(QStringLiteral("management-cert")) || parser.isSet(QStringLiteral("management-key"));
-        if (options.useTls) {
-            options.certificatePem = readCredential(parser.value(QStringLiteral("management-cert"))).toStdString();
-            options.privateKeyPem = readCredential(parser.value(QStringLiteral("management-key"))).toStdString();
-            if (options.certificatePem.empty() || options.privateKeyPem.empty()) {
-                qCritical() << "Invalid management TLS credentials";
-                return 2;
-            }
-        }
         const auto managementAddress = options.address.toString();
         PowerCommForwarder::ManagementServer server;
         QString error;
