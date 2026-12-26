@@ -6,7 +6,11 @@ target_link_libraries(powercomm-product-runtime-probe PRIVATE Qt6::Core Qt6::Net
 target_compile_features(powercomm-product-runtime-probe PRIVATE cxx_std_17)
 
 # Both selected installations need the same manifest verifier and controller.
+file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/web-transport.txt"
+    CONTENT "Boost.Asio / Boost.Beast ${Boost_VERSION}\nOpenSSL ${OPENSSL_VERSION}\n")
 foreach(_component IN ITEMS Forward Scada)
+    install(FILES "${PROJECT_BINARY_DIR}/web-transport.txt"
+        DESTINATION share/powercomm/product COMPONENT ${_component})
     install(TARGETS powercomm-product-runtime-probe RUNTIME DESTINATION bin COMPONENT ${_component})
     install(PROGRAMS "${CMAKE_CURRENT_LIST_DIR}/deploy.py"
         DESTINATION share/powercomm/product COMPONENT ${_component})

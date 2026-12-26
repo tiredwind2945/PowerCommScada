@@ -15,11 +15,11 @@ def check_forward_control_options(executable: Path) -> None:
         assert option in help_result.stdout, option
     with tempfile.TemporaryDirectory(prefix="powercomm-control-options-") as temporary:
         journal = Path(temporary) / "protocol.sqlite"
-        cases = [(["--control-protocol-automatic"], "Automatic protocol and release require explicit protocol journal"),
-                 (["--control-protocol-release"], "Automatic protocol and release require explicit protocol journal"),
-                 (["--control-protocol-automatic", "--control-protocol-release"], "Automatic protocol and release require explicit protocol journal"),
-                 (["--scada-host", "127.0.0.1", "--control-protocol-automatic"], "Automatic protocol and release require explicit protocol journal"),
-                 (["--scada-host", "127.0.0.1", "--control-protocol-release"], "Automatic protocol and release require explicit protocol journal"),
+        cases = [(["--control-protocol-automatic"], "Automatic, typed and managed direct protocol and release require explicit protocol journal"),
+                 (["--control-protocol-release"], "Automatic, typed and managed direct protocol and release require explicit protocol journal"),
+                 (["--control-protocol-automatic", "--control-protocol-release"], "Automatic, typed and managed direct protocol and release require explicit protocol journal"),
+                 (["--scada-host", "127.0.0.1", "--control-protocol-automatic"], "Automatic, typed and managed direct protocol and release require explicit protocol journal"),
+                 (["--scada-host", "127.0.0.1", "--control-protocol-release"], "Automatic, typed and managed direct protocol and release require explicit protocol journal"),
                  (["--control-protocol-journal", str(journal), "--control-protocol-automatic", "--control-protocol-release"], "Protocol control requires managed SCADA mode")]
         for args, diagnostic in cases:
             result = subprocess.run([str(executable), *args], capture_output=True, text=True, timeout=10)
@@ -75,6 +75,10 @@ def check(build: Path, source: Path, configuration: str = "") -> None:
             artifacts = [build / artifact["path"] for artifact in product.get("artifacts", [])]
             executable = next((artifact for artifact in artifacts if artifact.is_file()), None)
             assert executable is not None, f"Build the executable first: {name} ({configured['name']})"
+            links = " ".join(f["fragment"] for f in product["link"]["commandFragments"])
+            assert "powercomm_network" in links, (name, "Missing shared Web transport")
+            for obsolete in ("Qt6HttpServer", "Qt6WebSockets", "powercommscada_transport_qthttp"):
+                assert obsolete not in links, (name, obsolete)
             if name == "powercommforwarder":
                 check_forward_control_options(executable.resolve())
         shared = {"powercommscada_" + module for module in (

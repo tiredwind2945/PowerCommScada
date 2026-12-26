@@ -18,7 +18,7 @@ python3 packaging/product/build_linux_package.py --build-dir .build/linux \
 python3 packaging/product/deploy.py verify --package /absolute/path/to/package.tar.gz
 ```
 
-构建需要 Qt HttpServer、OpenSSL Crypto 等依赖和 ABI 匹配的 QMYSQL 插件。可通过 `POWERCOMMSCADA_QT_SQL_PLUGIN_PATH` 配置插件父目录。目标服务使用包内 Web 资源，安装工具需要 Python 3.10+、OpenSSL CLI 与 Linux 运行依赖。
+构建需要 Qt 6.10+、Boost 1.83+ 开发头文件、OpenSSL 3.x SSL 和 Crypto，以及 ABI 匹配的 QMYSQL 插件。Boost 来自构建环境，非标准目录可用 `Boost_ROOT` 指定。两种服务的安装组件都包含 `share/powercomm/product/web-transport.txt`，用于核对编译时依赖版本。可通过 `POWERCOMMSCADA_QT_SQL_PLUGIN_PATH` 配置插件父目录。目标服务使用包内 Web 资源，安装工具需要 Python 3.10+、OpenSSL CLI 与 Linux 运行依赖。
 
 需要重建指定版本时，按原包的来源清单固定产品与 Framework 修订、工具链和依赖，并使用独立构建目录。构建器支持设置 `SOURCE_DATE_EPOCH`（Unix 秒）以固定包号时间、清单时间和归档元数据。恢复已部署的原有程序字节时，使用先前导出的程序包。 [程序归档](ONE-CLICK.md#程序归档)
 

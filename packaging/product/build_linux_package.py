@@ -147,6 +147,8 @@ def stage_payload(root: Path, build: Path, qt: Path, stage: Path) -> tuple[dict,
                     and (stage / name).read_bytes()[:4] == b"\x7fELF"]
         for binary in binaries:
             for name, source in build_support.dependencies(binary, qt / "lib").items():
+                if name.startswith(("libQt6HttpServer.so", "libQt6WebSockets.so", "libboost_system.so")):
+                    raise ValueError(f"Unexpected Web transport runtime dependency: {name}")
                 if name not in build_support.SYSTEM_LIBRARIES:
                     build_support.copy_library(source, name, library_dir, origins)
                     owners.setdefault("lib/" + name, set()).add(component)
@@ -255,7 +257,7 @@ def main(argv=None) -> int:
         }
         for names in required.values():
             names.extend("share/powercomm/product/" + name for name in (
-                "deploy.py", "package.py", "runtime.py", "release_update.py", "instance_backup.py", "instance_storage.py", "instance_tasks.py",
+                "web-transport.txt", "deploy.py", "package.py", "runtime.py", "release_update.py", "instance_backup.py", "instance_storage.py", "instance_tasks.py",
                 "instance_host.py", "instance_maintenance.py", "instance_generation.py", "instance_restore.py"))
         required["Scada"].extend("share/powercomm/product/" + name for name in
                                  ("ONE-CLICK.md", "prepare_mysql.py", "managed_mysql.py", "installer.py", "database_permissions.py"))

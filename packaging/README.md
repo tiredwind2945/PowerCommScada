@@ -39,7 +39,7 @@ python3 packaging/product/build_linux_package.py --build-dir .build/linux --outp
 
 ## 运行依赖与验证
 
-完整构建需要 Qt 6.10、ZLIB、Qt HttpServer、OpenSSL 3.x Crypto 与外部 Framework。普通采集转发使用本机 SQLite；辅控和集控使用安装器准备的实例专属 MySQL。SCADA 全实例捕获工具属于 `Scada`，运行包须显式纳入匹配 libcrypto 及许可材料，见[捕获工具](../docs/interfaces/实例快照捕获工具.md)。
+完整构建需要 Qt 6.10、ZLIB、Boost 1.83+ 头文件、OpenSSL 3.x SSL 和 Crypto 与外部 Framework。普通采集转发使用本机 SQLite；辅控和集控使用安装器准备的实例专属 MySQL。SCADA 全实例捕获工具属于 `Scada`，运行包须显式纳入匹配 libcrypto 及许可材料，见[捕获工具](../docs/interfaces/实例快照捕获工具.md)。
 
 `tools/dev/build-qmysql-plugin.ps1` 用本机 Qt 源码和 MySQL 客户端开发文件构建 ABI 匹配的 QMYSQL Release 插件，输出仅进入 `.build/`。实际驱动与客户端运行库部署须按平台验证，不依赖开发机全局 Qt 目录。Windows 的 `windows` 配置和 `windows-debug` / `windows-release` 构建规则同步，实际安装与运行仍待验收。
 
