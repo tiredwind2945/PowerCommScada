@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {subscribePage} from '../features/data/live.mjs';
+import {subscribeCalculatedValue} from '../features/calculations/live.mjs';
+import {subscribeAuthorityInvalidation} from '../shared/lifecycle/authority-events.mjs';
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function setup(fetcher) {
   const sockets = [], scheduled = [];
@@ -32,6 +34,138 @@ test('resync clears all values and canceled retry cannot reopen an old page', as
   runtime.sockets[0].emit('message', {data: JSON.stringify({schemaVersion: 1, messageType: 'ResyncRequired', reason: 'slowClient'})});
   assert.ok(Object.values(state).every(item => !item.state && !item.confirmed));assert.equal(runtime.scheduled.length, 1);
   stop();runtime.scheduled[0]();await flush();assert.equal(runtime.sockets.length, 1);
+});
+test('terminal notices clear both subscription types before the close callback and ignore late frames', async () => {
+  for (const calculated of [false, true]) {
+    const runtime = setup(async () => ({ok: true, status: 200, json: async () => body}));
+    const params = calculated ? {...context, points: [{pointId:'c', sourceStatus:'calculated', canReadRealtime:true, sources:[]}]} : context;
+    let state, error;
+    const stop = subscribePage(params, next => state = next, reason => error = reason, runtime.environment);
+    await flush();
+    const connection = runtime.sockets[0];
+    connection.close = () => { connection.closed = true; };
+    const frame = {data: JSON.stringify({schemaVersion:1, messageType:calculated?'CalculatedPoints':'PointStates',
+      states:calculated?{schemaVersion:1,projectId:'project',points:[{pointId:'c',point:null}]}:body})};
+    connection.emit('message', frame);
+    assert.ok(Object.values(state).every(item => item.confirmed));
+    connection.emit('message', {data:JSON.stringify({schemaVersion:1,messageType:'ResyncRequired',reason:'slowClient'})});
+    assert.equal(connection.closed, true);
+    connection.emit('message', frame);
+    assert.ok(Object.values(state).every(item => !item.confirmed && !item.state));
+    connection.emit('close', {code:1008});
+    assert.equal(error.status, 403);
+    assert.equal(runtime.scheduled.length, 0);
+    stop();
+  }
+});
+const scope = {projectId:'project',pointId:'calculated',activeRevisionId:'revision'};
+const point = {projectId:'project',pointId:'calculated',schemaVersion:1,configRevision:'revision',sourceKind:'calculated',
+  availability:'current',dependencies:[],evidence:[],quality:{},calculatedAt:{seconds:'1',nanos:0}};
+const calculationFrame = point => ({data:JSON.stringify({schemaVersion:1,messageType:'CalculatedPoint',point})});
+test('single calculated value rechecks access after resync and ignores late data', async () => {
+  const frame = calculationFrame(point);
+  let value, reads=0;
+  const runtime=setup(async () => {
+    ++reads;
+    return reads===1 ? {ok:true,status:200,json:async()=>point} : {ok:false,status:403,json:async()=>({})};
+  });
+  const stop=subscribeCalculatedValue(scope, next=>value=next, null, runtime.environment);
+  const socket=runtime.sockets[0];
+  socket.emit('message',frame);
+  assert.deepEqual(value,point);
+  socket.emit('message',{data:JSON.stringify({schemaVersion:1,messageType:'ResyncRequired',reason:'slowClient'})});
+  socket.emit('message',frame);
+  assert.equal(value,null);
+  await runtime.scheduled.shift()();
+  assert.equal(reads,1);
+  assert.equal(value,null);
+  assert.equal(runtime.sockets.length,2);
+  runtime.sockets[1].emit('message',frame);
+  assert.deepEqual(value,point);
+  runtime.sockets[1].emit('close',{code:1006});
+  assert.equal(value,null);
+  await runtime.scheduled.shift()();
+  assert.equal(reads,2);
+  assert.equal(runtime.scheduled.length,0);
+  assert.equal(runtime.sockets.length,2);
+  stop();
+});
+test('single calculated values are pinned to the authorized project, point and revision on both recovery paths', async t => {
+  let refreshes = 0;
+  t.after(subscribeAuthorityInvalidation(() => ++refreshes));
+  for (const patch of [{configRevision:'old'}, {configRevision:undefined}, {projectId:'other'}, {pointId:'other'}]) {
+    for (const mismatch of ['HTTP', 'WebSocket']) {
+      const other = {...point, ...patch};
+      const runtime = setup(async () => ({ok:true, status:200, json:async () => mismatch==='HTTP' ? other : point}));
+      const before = refreshes;
+      let value;
+      const stop = subscribeCalculatedValue(scope, next => value = next, null, runtime.environment);
+      runtime.sockets[0].emit('message', calculationFrame(point));
+      assert.deepEqual(value, point);
+      runtime.sockets[0].emit('close', {code:1006});
+      await runtime.scheduled.shift()();
+      assert.equal(value, null);
+      if (mismatch === 'WebSocket') {
+        runtime.sockets[1].emit('message', calculationFrame(point));
+        assert.deepEqual(value, point);
+        runtime.sockets[1].emit('message', calculationFrame(other));
+        assert.equal(runtime.sockets[1].closed, true);
+      } else assert.equal(runtime.sockets.length, 1);
+      runtime.sockets.at(-1).emit('message', calculationFrame(point));
+      assert.equal(value, null);
+      assert.equal(refreshes, before + 1);
+      assert.equal(runtime.scheduled.length, 0);
+      stop();
+    }
+  }
+});
+test('a missing revision cannot subscribe and a canceled recovery cannot invalidate a newer view', async t => {
+  let refreshes = 0, resolve;
+  t.after(subscribeAuthorityInvalidation(() => ++refreshes));
+  const runtime = setup(() => new Promise(done => resolve=done));
+  subscribeCalculatedValue({...scope, activeRevisionId:null}, next => assert.equal(next,null), null, runtime.environment);
+  assert.equal(runtime.sockets.length, 0);
+  const stop = subscribeCalculatedValue(scope, () => {}, null, runtime.environment);
+  runtime.sockets[0].emit('close', {code:1006});
+  const pending = runtime.scheduled.shift()();
+  stop();
+  resolve({ok:true, status:200, json:async () => ({...point, configRevision:'other'})});
+  await pending;
+  assert.equal(runtime.sockets.length, 1);
+  assert.equal(refreshes, 0);
+});
+test('known delivery limits retry locally at most four times, with authorization loss taking precedence', async t => {
+  let refreshes = 0;
+  t.after(subscribeAuthorityInvalidation(() => ++refreshes));
+  const calculated = {...context, points:[{pointId:'c', sourceStatus:'calculated', canReadRealtime:true, sources:[]}]};
+  for (const params of [context, calculated, scope]) {
+    for (const reason of ['slowClient', 'responseLimit', 'authUnavailable']) {
+      const runtime = setup(async () => ({ok:true, status:200, json:async () => params===scope ? point : body}));
+      const before = refreshes;
+      const stop = params===scope ? subscribeCalculatedValue(scope, () => {}, null, runtime.environment)
+        : subscribePage(params, () => {}, () => {}, runtime.environment);
+      await flush();
+      for (let i = 0; i < 5; ++i) {
+        const connection = runtime.sockets[i];
+        connection.close = () => {};
+        connection.emit('message', {data:JSON.stringify({schemaVersion:1, messageType:'ResyncRequired', reason})});
+        assert.equal(refreshes, before + (reason==='authUnavailable' ? 1 : 0));
+        const revoked = reason === 'authUnavailable';
+        connection.emit('close', {code:revoked ? 1008 : 1006});
+        if (revoked) {
+          assert.equal(refreshes, before + 2);
+          break;
+        }
+        assert.equal(refreshes, before);
+        if (i === 4) break;
+        assert.equal(runtime.scheduled.length, 1);
+        await runtime.scheduled.shift()();
+        await flush();
+      }
+      assert.equal(runtime.scheduled.length, 0);
+      stop();
+    }
+  }
 });
 test('an older observation on one node remains stale and does not restart the directory or lose other nodes', async () => {
   const mixed = structuredClone(body);

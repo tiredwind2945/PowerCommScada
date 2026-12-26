@@ -1,6 +1,6 @@
 import {referenceKey, validId, validPoint, validUnsigned} from '../data/model.mjs';
 import {validPointCoverage} from '../data/coverage.mjs';
-import {invalidateAuthorityViews} from '../../shared/lifecycle/authority-events.mjs';
+import {invalidateAuthorityViews, isLocalResync} from '../../shared/lifecycle/authority-events.mjs';
 import {collectorElements, elementReferences, COLLECTOR_DETAIL_POINTS, COLLECTOR_OVERVIEW_POINTS, ORDINARY_SCREEN_POINTS} from './collector.mjs';
 
 function screenReading(item, document, previous) {
@@ -74,7 +74,7 @@ export function subscribePublishedScreen(document, deviceKey, onUpdate, onError,
       return;
     }
     const connection = socket;
-    let sequence = 0n;
+    let sequence = 0n, receivedResync = false;
     const active = () => !stopped && connection === socket;
     function arm() {
       timers.clearTimeout(watchdog);
@@ -84,13 +84,18 @@ export function subscribePublishedScreen(document, deviceKey, onUpdate, onError,
     }
     arm();
     connection.addEventListener('message', event => {
-      if (!active()) return;
+      if (!active() || receivedResync) return;
       try {
         if (typeof event.data !== 'string' || event.data.length > 524288) throw new Error('画面消息超限。');
         const frame = JSON.parse(event.data);
         if (frame.messageType === 'ResyncRequired') {
-          disconnect(new Error('画面正在重新同步。'));
-          invalidateAuthorityViews();
+          // Retire the readings immediately but wait for a possible 1008.
+          // The existing watchdog bounds a stalled close.
+          receivedResync = true;
+          readings = {};
+          onUpdate(readings, false);
+          connection.close();
+          if (!isLocalResync(frame.reason)) invalidateAuthorityViews();
           return;
         }
         if (frame.schemaVersion !== 1 || frame.projectId !== scene.projectId || frame.screenId !== scene.screenId
@@ -124,10 +129,10 @@ export function subscribePublishedScreen(document, deviceKey, onUpdate, onError,
       const denied = event?.code === 1008;
       disconnect(denied ? Object.assign(new Error('授权已变化，实时数据已清除。'), {status: 403})
         : new Error('画面连接断开，正在重新同步。'), denied);
-      if (denied || event?.code === 1006) invalidateAuthorityViews();
+      if (denied || (event?.code === 1006 && !receivedResync)) invalidateAuthorityViews();
     });
     connection.addEventListener('error', () => {
-      if (!active()) return;
+      if (!active() || receivedResync) return;
       disconnect(new Error('画面连接异常，正在重新同步。'));
       invalidateAuthorityViews();
     });

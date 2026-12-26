@@ -1,4 +1,4 @@
-import {invalidateAuthorityViews} from '../../shared/lifecycle/authority-events.mjs';
+import {invalidateAuthorityViews, isLocalResync} from '../../shared/lifecycle/authority-events.mjs';
 import {createDataClient, validatePointSet} from './client.mjs';
 import {referenceKey, pageReferences, validCalculatedSummary, historyProjection} from './model.mjs';
 export function subscribePage({projectId, activeRevisionId, points, webSocketFirst = false}, onUpdate, onError, environment = {}) {
@@ -93,7 +93,7 @@ export function subscribePointSet({projectId, activeRevisionId, references, poin
       const url = new URL(`/api/v1/realtime/points/set/subscribe?${query}`, environment.baseUrl || globalThis.location.href);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       const connection = new Socket(url.href);socket = connection;
-      let receivedFirstFrame = false, accepting = true;
+      let receivedFirstFrame = false, accepting = true, receivedResync = false;
       const disconnect=()=>{
         if(stopped||socket!==connection||!accepting)return;
         accepting=false;clear();connection.close();
@@ -109,7 +109,11 @@ export function subscribePointSet({projectId, activeRevisionId, references, poin
             const snapshot = checkRevision(validatePointSet(message.states, projectId, references, activeRevisionId, points));
             receivedFirstFrame = true;cancelFirstFrameDeadline();retries = 0;apply(snapshot, true);
           }
-          else if (message.messageType === 'ResyncRequired') {disconnect();invalidateAuthorityViews();}
+          else if (message.messageType === 'ResyncRequired') {
+            receivedResync = true;
+            disconnect();
+            if (!isLocalResync(message.reason)) invalidateAuthorityViews();
+          }
           else throw new Error('实时消息格式无效。');
         } catch (reason) {fail(reason, true);}
       });
@@ -123,7 +127,7 @@ export function subscribePointSet({projectId, activeRevisionId, references, poin
           return;
         }
         fail(reason, denied);
-        if (denied || event.code === 1006) invalidateAuthorityViews();
+        if (denied || (event.code === 1006 && !receivedResync)) invalidateAuthorityViews();
       });
       connection.addEventListener('error', disconnect);
     } catch (reason) {
@@ -155,13 +159,23 @@ function subscribeCalculatedSet({projectId, activeRevisionId, points}, onUpdate,
     url.protocol=url.protocol==='https:'?'wss:':'ws:';
     let connection;
     try{connection=new Socket(url.href);socket=connection;}catch(reason){fail(reason);return;}
+    let accepting=true, receivedResync=false;
+    const disconnect=()=>{
+      if(stopped||socket!==connection||!accepting)return;
+      accepting=false;clear();connection.close();
+    };
     connection.addEventListener('message',event=>{
-      if(stopped||socket!==connection)return;
+      if(stopped||socket!==connection||!accepting)return;
       try{
         if(typeof event.data!=='string'||event.data.length>525312)throw new Error('计算点集响应超过页面预算。');
         const envelope=JSON.parse(event.data);
         if(envelope.schemaVersion!==1)throw new Error('未知计算点集消息版本。');
-        if(envelope.messageType==='ResyncRequired'){clear();invalidateAuthorityViews();connection.close();return;}
+        if(envelope.messageType==='ResyncRequired'){
+          receivedResync=true;
+          disconnect();
+          if(!isLocalResync(envelope.reason))invalidateAuthorityViews();
+          return;
+        }
         const body=envelope.states;
         if(envelope.messageType!=='CalculatedPoints'||body?.schemaVersion!==1||body.projectId!==projectId||!Array.isArray(body.points)||body.points.length!==ids.length)throw new Error('计算点集范围无法核验。');
         const remaining=new Set(expected),next={};
@@ -176,10 +190,10 @@ function subscribeCalculatedSet({projectId, activeRevisionId, points}, onUpdate,
     });
     connection.addEventListener('close',event=>{
       if(stopped||socket!==connection)return;socket=null;const denied=event.code===1008;
-      if(denied||event.code===1006)invalidateAuthorityViews();
+      if(denied||(event.code===1006&&!receivedResync))invalidateAuthorityViews();
       fail(Object.assign(new Error(denied?'计算点授权已变化，已清除实时数据。':'计算点连接断开，正在重新连接。'),denied?{status:403}:{}),denied);
     });
-    connection.addEventListener('error',()=>connection.close());
+    connection.addEventListener('error',disconnect);
   }
   clear();connect();return stop;
 }

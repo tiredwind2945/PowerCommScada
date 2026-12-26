@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createScene, createElement} from '../features/screens/model.mjs';
 import {subscribeScene} from '../features/screens/live.mjs';
+import {subscribeAuthorityInvalidation} from '../shared/lifecycle/authority-events.mjs';
 import {advanceMeasurementReadings} from '../features/screens/measurements.mjs';
 import {createScreenClient} from '../features/screens/client.mjs';
 
@@ -78,6 +79,29 @@ assert.deepEqual(latest, {});
 stop(); retry();
 assert.equal(Socket.all.length, 2);
 assert.equal(timers.scheduled.size, 0);
+
+let refreshes = 0;
+const unsubscribe = subscribeAuthorityInvalidation(() => ++refreshes);
+for (const reason of ['slowClient', 'responseLimit', 'authUnavailable']) {
+  const end = start(scene), active = Socket.all.at(-1);
+  active.emit('message', frame([item(value)]));
+  active.emit('message', {data:JSON.stringify({schemaVersion:1, messageType:'ResyncRequired', reason})});
+  assert.deepEqual(latest, {});
+  assert.equal(timers.scheduled.size, 1);
+  assert.equal(refreshes, reason === 'authUnavailable' ? 1 : 0);
+  end();
+}
+const stopRetired = start(scene), retired = Socket.all.at(-1);
+retired.close = () => {};
+retired.emit('message', {data:JSON.stringify({schemaVersion:1, messageType:'ResyncRequired', reason:'slowClient'})});
+retired.emit('message', frame([item(value)]));
+assert.deepEqual(latest, {});
+retired.emit('close', {code:1008});
+assert.equal(error.status, 403);
+assert.equal(refreshes, 2);
+assert.equal(timers.scheduled.size, 0);
+stopRetired();
+unsubscribe();
 
 for (const invalid of [
   frame([]), frame([item(other)]), frame([item(value), item(value)]),
