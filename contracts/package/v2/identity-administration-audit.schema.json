@@ -816,6 +816,101 @@
           "minimum": 0,
           "maximum": 1000000
         },
+        "networkActiveHttp": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkPeakHttp": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkActiveWebSockets": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkPeakWebSockets": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkBytesRead": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkBytesWritten": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkQueuedBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkPeakQueuedBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkRejected": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkTimeouts": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkDisconnected": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkInFlightBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkResyncRequired": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkIoWaitUs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkApplicationWaitUs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkP50Ms": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkP95Ms": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "networkP99Ms": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
         "requestCount": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]{0,19})$",
