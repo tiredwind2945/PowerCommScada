@@ -94,7 +94,7 @@ struct BodyReservation {
 class Channel final : public WebSocket {
 public:
     Channel(std::shared_ptr<Counters> counts, std::size_t maxMessages, std::function<void()> wake);
-    bool sendText(std::string message) override;
+    bool sendText(SharedBytes message) override;
     std::size_t queuedBytes() const override;
     void close(std::uint16_t code, std::string reason) override;
     void abort() override;
@@ -108,10 +108,11 @@ public:
     // Serialize the start of a write with revocation, not its completion.
     // initiate must be nonblocking and must never reenter the channel.
     template<class Initiate>
-    bool startWrite(const std::shared_ptr<std::string> &frame, Initiate initiate)
+    bool startWrite(const SharedBytes &frame, Initiate initiate)
     {
         std::lock_guard lock(mutex_);
-        if (!wake_ || pending_.aborted || messages_.empty() || messages_.front() != frame)
+        if (!wake_ || pending_.aborted || !messages_ || messages_->empty() ||
+            messages_->front().data() != frame.data())
             return false;
         initiate();
         return true;
@@ -121,7 +122,7 @@ public:
         bool aborted = false, closing = false, resume = false;
         std::uint16_t code = 1000;
         std::string reason;
-        std::shared_ptr<std::string> text;
+        std::optional<SharedBytes> text;
         std::optional<HttpResponse> response;
         std::optional<WebSocketCallbacks> upgrade;
     };
@@ -133,9 +134,10 @@ private:
     std::shared_ptr<Counters> counts_;
     std::size_t maxMessages_, maxBytes_ = 0, bytes_ = 0;
     std::function<void()> wake_;
-    bool scheduled_ = false, replied_ = false, webSocket_ = false;
+    bool scheduled_ = false, replied_ = false;
     Pending pending_;
-    std::deque<std::shared_ptr<std::string>> messages_;
+    // Ordinary HTTP requests never allocate a WebSocket deque.
+    std::optional<std::deque<SharedBytes>> messages_;
 };
 
 struct RequestReply final : Reply {

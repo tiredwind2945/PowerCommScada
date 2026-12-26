@@ -33,7 +33,7 @@ net::HttpResponse managementResponse(int status, const QByteArray &body,
     net::HttpResponse response;
     response.status = status;
     response.contentType = type.toStdString();
-    response.body = body.toStdString();
+    response.body = net::SharedBytes(std::make_shared<const QByteArray>(body));
     response.headers = {
         {"Cache-Control", cache.toStdString()},
         {"X-Content-Type-Options", "nosniff"},
@@ -261,7 +261,8 @@ void ManagementServer::upgradeEvents(const Reply &reply) {
                                 {"serviceTime", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
                                 {"resourceId", "system"}, {"sequence", "0"},
                                 {"configRevision", QJsonValue(QJsonValue::Null)}};
-        if (!client->sendText(QJsonDocument(event).toJson(QJsonDocument::Compact).toStdString()))
+        if (!client->sendText(net::SharedBytes(std::make_shared<const QByteArray>(
+                QJsonDocument(event).toJson(QJsonDocument::Compact)))))
             client->abort();
     };
     callbacks.text = [this, id](const std::string &) {
@@ -454,7 +455,8 @@ void ManagementServer::dispatch(const Reply &reply, const QString &method, const
 }
 
 void ManagementServer::broadcast(const QJsonObject &event) {
-    const auto text = QJsonDocument(event).toJson(QJsonDocument::Compact).toStdString();
+    const net::SharedBytes text(std::make_shared<const QByteArray>(
+        QJsonDocument(event).toJson(QJsonDocument::Compact)));
     for (const auto &client : std::as_const(m_clients))
         if (!client->sendText(text))
             client->close(1008, "客户端消费过慢，请重新获取快照");

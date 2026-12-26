@@ -34,25 +34,29 @@ bool Channel::accept(WebSocketCallbacks callbacks)
 {
     std::lock_guard lock(mutex_);
     if (!wake_ || replied_ || pending_.aborted) return false;
-    replied_ = webSocket_ = true;
+    messages_.emplace();
+    replied_ = true;
     maxBytes_ = callbacks.maxQueuedBytes;
     pending_.upgrade.emplace(std::move(callbacks));
     notify();
     return true;
 }
 
-bool Channel::sendText(std::string message)
+bool Channel::sendText(SharedBytes message)
 {
     std::lock_guard lock(mutex_);
-    if (!wake_ || !webSocket_ || pending_.aborted || pending_.closing) return false;
-    if (messages_.size() >= maxMessages_ || message.size() > maxBytes_ - bytes_) {
+    if (!wake_ || !messages_ || pending_.aborted || pending_.closing) return false;
+    if (messages_->size() >= maxMessages_ || message.size() > maxBytes_ - bytes_) {
         ++counts_->rejected;
         return false;
     }
-    bytes_ += message.size();
-    peak(counts_->queuedPeak, counts_->queued += message.size());
-    messages_.push_back(std::make_shared<std::string>(std::move(message)));
-    notify();
+    const auto size = message.size();
+    messages_->push_back(std::move(message));
+    bytes_ += size;
+    peak(counts_->queuedPeak, counts_->queued += size);
+    // An in-progress write keeps its frame at the front. Its completion
+    // drives the next write, so only an empty-to-nonempty transition wakes I/O.
+    if (messages_->size() == 1) notify();
     return true;
 }
 
@@ -65,10 +69,10 @@ std::size_t Channel::queuedBytes() const
 void Channel::written()
 {
     std::lock_guard lock(mutex_);
-    if (messages_.empty()) return;
-    bytes_ -= messages_.front()->size();
-    counts_->queued -= messages_.front()->size();
-    messages_.pop_front();
+    if (!messages_ || messages_->empty()) return;
+    bytes_ -= messages_->front().size();
+    counts_->queued -= messages_->front().size();
+    messages_->pop_front();
 }
 
 void Channel::close(std::uint16_t code, std::string reason)
@@ -86,7 +90,7 @@ void Channel::abort()
     std::lock_guard lock(mutex_);
     if (!wake_ || pending_.aborted) return;
     pending_.aborted = true;
-    messages_.clear();
+    messages_.reset();
     counts_->queued -= bytes_;
     bytes_ = 0;
     notify();
@@ -103,7 +107,7 @@ void Channel::detach()
 {
     std::lock_guard lock(mutex_);
     wake_ = {};
-    messages_.clear();
+    messages_.reset();
     counts_->queued -= bytes_;
     bytes_ = 0;
 }
@@ -118,7 +122,7 @@ Channel::Pending Channel::take(bool canWrite)
     next.resume = std::exchange(pending_.resume, false);
     next.response.swap(pending_.response);
     next.upgrade.swap(pending_.upgrade);
-    if (canWrite && !messages_.empty()) next.text = messages_.front();
+    if (canWrite && messages_ && !messages_->empty()) next.text = messages_->front();
     else if (canWrite && pending_.closing) {
         next.closing = true;
         next.code = pending_.code;

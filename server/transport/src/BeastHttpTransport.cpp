@@ -58,12 +58,21 @@ HttpRequest toRequest(const net::HttpRequest &request)
     return view;
 }
 
+net::SharedBytes outgoingBytes(const QByteArray &bytes)
+{
+    if (bytes.isEmpty()) return {};
+    // fromRawData has no allocation to retain. Snapshot borrowed bytes before
+    // handing them to another thread, otherwise share the Qt allocation.
+    if (!bytes.capacity()) return bytes.toStdString();
+    return net::SharedBytes(std::make_shared<const QByteArray>(bytes));
+}
+
 net::HttpResponse toResponse(const HttpResponse &value)
 {
     net::HttpResponse response;
     response.status = value.status;
     response.contentType = value.contentType.toStdString();
-    response.body = value.body.toStdString();
+    response.body = outgoingBytes(value.body);
     QHttpHeaders fields;
     for (const auto &header : value.headers) {
         if (fields.append(QString::fromLatin1(header.first), QString::fromLatin1(header.second)))
@@ -80,7 +89,7 @@ public:
     explicit BeastWebSocketPeer(std::shared_ptr<net::WebSocket> socket, QObject *parent)
         : IWebSocketPeer(parent), m_socket(std::move(socket)) {}
 
-    bool sendText(const QByteArray &utf8) override { return m_socket->sendText(utf8.toStdString()); }
+    bool sendText(const QByteArray &utf8) override { return m_socket->sendText(outgoingBytes(utf8)); }
     qint64 queuedBytes() const override { return qint64(m_socket->queuedBytes()); }
     void close() override { m_socket->close(); }
     void abort() override { m_socket->abort(); }
@@ -91,7 +100,7 @@ private:
 
 void finish(const Reply &target, const HttpRequest &request, HttpResponse response)
 {
-    // Copy a potentially large response before taking the authorization lock.
+    // Prepare the immutable payload before taking the authorization lock.
     // send() admits it to the connection queue synchronously under that lock.
     auto outgoing = toResponse(response);
     bool submitted = false;
@@ -211,6 +220,14 @@ struct BeastHttpTransport::Impl
             const auto unavailable = [target, view] {
                 target->send(toResponse(httpError(503, "SERVICE_UNAVAILABLE", QStringLiteral("服务暂不可用"), view)));
             };
+            // Static assets and synchronous routes already have their result.
+            // Never wait on an unfinished future on the application thread.
+            if (future.isFinished() && !future.isCanceled() && future.isResultReadyAt(0)) {
+                try {
+                    if (target->active()) finish(target, view, future.result());
+                } catch (...) { unavailable(); }
+                return;
+            }
             auto *context = delivery.get();
             future.then(context, [target, view](HttpResponse response) {
                 if (target->active()) finish(target, view, std::move(response));

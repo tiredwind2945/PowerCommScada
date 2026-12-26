@@ -21,18 +21,26 @@ template<class Stream>
 class Session final : public Connection, public std::enable_shared_from_this<Session<Stream>> {
     using Self = Session<Stream>;
     using Parser = http::request_parser<http::buffer_body>;
-    using Response = http::response<http::string_body>;
+    using ResponseBody = http::span_body<const char>;
+    using Response = http::response<ResponseBody>;
     using std::enable_shared_from_this<Self>::shared_from_this;
 
     Service &service_;
     const NetworkLimits &limits_;
     Counters &counts_;
     ws::stream<Stream, false> socket_;
-    net::steady_timer timer_, writeTimer_;
+    struct Deadline {
+        explicit Deadline(const typename Stream::executor_type &io) : timer(io) {}
+        net::steady_timer timer;
+        std::optional<Clock::time_point> due;
+        bool waiting = false;
+    };
+    Deadline timer_, writeTimer_;
     beast::flat_buffer buffer_;
     std::optional<Parser> parser_;
+    SharedBytes responseBytes_; // outlives the span, including on cancellation
     std::optional<Response> response_;
-    std::optional<http::response_serializer<http::string_body>> serializer_;
+    std::optional<http::response_serializer<ResponseBody>> serializer_;
     HttpRequest request_;
     std::shared_ptr<BodyReservation> budget_;
     std::shared_ptr<Channel> channel_;
@@ -47,16 +55,28 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
     auto &stream() { return socket_.next_layer(); }
     auto executor() { return socket_.get_executor(); }
 
-    void deadline(std::chrono::seconds duration)
+    // Confined to the connection strand. Progress normally pushes the deadline
+    // out, so let the existing wait check the new time instead of cancelling
+    // and posting another handler for every chunk, frame or keep-alive request.
+    void arm(Deadline &slot, Clock::time_point due)
     {
-        timer_.expires_after(duration);
-        timer_.async_wait([self = shared_from_this()](Error ec) {
-            if (!ec && !self->ended_) {
-                ++self->counts_.timeouts;
-                self->finish();
-            }
+        slot.due = due;
+        if (slot.waiting && slot.timer.expiry() <= due) return;
+        slot.waiting = true;
+        slot.timer.expires_at(due);
+        slot.timer.async_wait([self = shared_from_this(), &slot, due](Error ec) {
+            // A shorter deadline may have replaced an already queued wait.
+            if (ec || self->ended_ || slot.timer.expiry() != due) return;
+            slot.waiting = false;
+            if (!slot.due) return;
+            if (Clock::now() < *slot.due) return self->arm(slot, *slot.due);
+            if (!self->upgraded_ || &slot == &self->writeTimer_ || self->closing_)
+                ++self->counts_.timeouts; // normal subscription expiry is not a timeout
+            self->finish();
         });
     }
+
+    void deadline(std::chrono::seconds duration) { arm(timer_, Clock::now() + duration); }
 
     void finish()
     {
@@ -64,8 +84,8 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
         ended_ = true;
         if (channel_) channel_->detach();
         Error ignored;
-        timer_.cancel();
-        writeTimer_.cancel();
+        timer_.timer.cancel();
+        writeTimer_.timer.cancel();
         auto &tcp = beast::get_lowest_layer(socket_);
         tcp.shutdown(Tcp::socket::shutdown_both, ignored);
         tcp.close(ignored);
@@ -102,8 +122,9 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
         if (ended_ || !*service_.alive) return finish();
         serializer_.reset();
         response_.reset();
+        responseBytes_ = SharedBytes{};
         request_ = {};
-        budget_ = std::make_shared<BodyReservation>(service_.counts);
+        budget_.reset();
         keepAlive_ = head_ = false;
         started_ = Clock::now();
         deadline(limits_.idle);
@@ -145,12 +166,18 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
             (limits_.strictHttp && (message.version() != 11 || message.count(http::field::transfer_encoding))))
             return reject(400, "INVALID_REQUEST");
 
+        // Beast indexes field names case-insensitively. Only the strict
+        // management endpoint needs a duplicate check for arbitrary names.
+        if (!limits_.strictHttp && (message.count(http::field::host) > 1 ||
+            message.count(http::field::content_length) > 1 ||
+            message.count(http::field::transfer_encoding) > 1 ||
+            message.count(http::field::expect) > 1))
+            return reject(400, "INVALID_REQUEST");
         std::unordered_set<std::string> seen;
         for (const auto &field : message) {
             std::string key(field.name_string());
             for (char &c : key) if ('A' <= c && c <= 'Z') c += 'a' - 'A';
-            if (!seen.insert(key).second && (limits_.strictHttp || key == "host" ||
-                    key == "content-length" || key == "transfer-encoding" || key == "expect"))
+            if (limits_.strictHttp && !seen.insert(key).second)
                 return reject(400, "INVALID_REQUEST");
             req.headers.emplace_back(std::move(key), field.value());
         }
@@ -182,6 +209,8 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
 
     bool reserveBody(std::size_t bytes)
     {
+        if (!bytes) return true;
+        if (!budget_) budget_ = std::make_shared<BodyReservation>(service_.counts);
         if (!reserve(counts_.inFlight, bytes, limits_.inFlightBytes)) return false;
         budget_->size += bytes;
         return true;
@@ -231,7 +260,7 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
     {
         ++counts_.requests;
         if (request_.upgrade) deadline(limits_.handshake);
-        else if (!limits_.strictHttp) timer_.cancel(); // worker deadlines govern business execution
+        else if (!limits_.strictHttp) timer_.due.reset(); // worker deadlines govern business execution
         service_.deliver([handler = service_.options.request, req = std::move(request_), handle = reply()]() mutable {
             if (!handle->active()) return;
             try { handler(std::move(req), handle); }
@@ -266,7 +295,10 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
         message.keep_alive(keepAlive_);
         if (value.status >= 200 && value.status != 204 && value.status != 304) {
             message.content_length(value.body.size());
-            if (!head_) message.body() = std::move(value.body);
+            if (!head_) {
+                responseBytes_ = std::move(value.body);
+                message.body() = {responseBytes_.data(), responseBytes_.size()};
+            }
         }
         serializer_.emplace(message);
         writePart();
@@ -307,18 +339,13 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
         socket_.read_message_max(1024);
         socket_.async_accept(parser_->get(), [self = shared_from_this()](Error ec) {
             if (ec || self->ended_) return self->finish();
-            self->timer_.cancel();
+            self->timer_.due.reset();
             self->upgraded_ = true;
             self->counts_.record(self->started_);
             self->parser_.reset();
             self->budget_.reset();
-            if (self->callbacks_.lifetime.count()) {
-                self->timer_.expires_after(self->callbacks_.lifetime);
-                self->timer_.async_wait([self](Error ec) {
-                    // An absolute lifetime must not be extended by draining queued frames.
-                    if (!ec && !self->ended_) self->finish();
-                });
-            }
+            if (self->callbacks_.lifetime.count())
+                self->deadline(self->callbacks_.lifetime);
             self->service_.deliver([opened = std::move(self->callbacks_.opened), channel = self->channel_] {
                 opened(channel);
             });
@@ -354,7 +381,9 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
         if (!upgraded_ || closing_) return;
         if (next.closing) {
             closing_ = true;
-            deadline(limits_.handshake);
+            // A close handshake cannot extend an absolute subscription lifetime.
+            const auto closeBy = Clock::now() + limits_.handshake;
+            if (!timer_.due || closeBy < *timer_.due) arm(timer_, closeBy);
             ws::close_reason reason;
             reason.code = next.code;
             reason.reason = next.reason;
@@ -363,21 +392,15 @@ class Session final : public Connection, public std::enable_shared_from_this<Ses
         }
         if (next.resume) readMessage();
         if (next.text) {
-            const bool started = channel_->startWrite(next.text, [&] {
+            const bool started = channel_->startWrite(*next.text, [&] {
                 writing_ = true;
-                writeTimer_.expires_after(limits_.idle);
-                writeTimer_.async_wait([self = shared_from_this()](Error ec) {
-                    if (!ec && !self->ended_) {
-                        ++self->counts_.timeouts;
-                        self->finish();
-                    }
-                });
+                arm(writeTimer_, Clock::now() + limits_.idle);
                 socket_.text(true);
-                socket_.async_write(net::buffer(*next.text),
-                    [self = shared_from_this(), hold = next.text](Error ec, std::size_t n) {
+                socket_.async_write(net::buffer(next.text->data(), next.text->size()),
+                    [self = shared_from_this(), hold = *next.text](Error ec, std::size_t n) {
                         self->counts_.tx += n;
                         if (ec || self->ended_) return self->finish();
-                        self->writeTimer_.cancel();
+                        self->writeTimer_.due.reset();
                         self->channel_->written();
                         self->writing_ = false;
                         self->pump();

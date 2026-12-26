@@ -19,17 +19,44 @@ struct HttpRequest {
     std::string body;
     bool upgrade = false;
 };
+
+// Immutable storage shared by a reply, the serializer and any outstanding
+// write. The container must own its contiguous bytes for its entire lifetime.
+class SharedBytes {
+public:
+    SharedBytes() = default;
+    SharedBytes(std::string bytes)
+        : SharedBytes(std::make_shared<const std::string>(std::move(bytes))) {}
+    SharedBytes(const char *text) : SharedBytes(std::string(text)) {}
+
+    template<class Container>
+    explicit SharedBytes(const std::shared_ptr<const Container> &owner)
+    {
+        if (owner && owner->size()) {
+            data_ = std::shared_ptr<const char>(owner, owner->data());
+            size_ = static_cast<std::size_t>(owner->size());
+        }
+    }
+
+    const char *data() const noexcept { return data_ ? data_.get() : ""; }
+    std::size_t size() const noexcept { return data_ ? size_ : 0; }
+
+private:
+    std::shared_ptr<const char> data_;
+    std::size_t size_ = 0;
+};
+
 struct HttpResponse {
     int status = 200;
     std::string contentType = "application/json; charset=utf-8";
-    std::string body;
+    SharedBytes body;
     Headers headers;
 };
 
 class WebSocket {
 public:
     virtual ~WebSocket() = default;
-    virtual bool sendText(std::string message) = 0;
+    virtual bool sendText(SharedBytes message) = 0;
     virtual std::size_t queuedBytes() const = 0;
     virtual void close(std::uint16_t code = 1000, std::string reason = {}) = 0;
     virtual void abort() = 0;

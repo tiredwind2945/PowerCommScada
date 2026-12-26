@@ -58,8 +58,11 @@ private slots:
     void stoppedGenerationDropsQueuedDispatch();
     void pendingAndAbandonedReplies();
     void concurrentBodyBudget();
+    void sharedResponseRetainsBinaryData();
+    void progressExtendsIdleDeadline();
     void idleConnectionReleasesCapacity();
     void webSocketLifetimeReleasesSlot();
+    void webSocketDrainsBurstInOrder();
     void revokeQueuedWebSocketWrites();
 };
 
@@ -171,6 +174,56 @@ void TestNetworkRuntime::concurrentBodyBudget()
     QCOMPARE(counters.queuedBytes, 0u);
 }
 
+void TestNetworkRuntime::sharedResponseRetainsBinaryData()
+{
+    QObject owner;
+    net::NetworkRuntime server;
+    auto options = optionsFor(owner);
+    std::weak_ptr<const QByteArray> retained;
+    const QByteArray original = QByteArray(256 * 1024, 'x') + QByteArray("\0end", 4);
+    options.request = [&](const auto &, Reply reply) {
+        auto storage = std::make_shared<const QByteArray>(original);
+        retained = storage;
+        net::SharedBytes bytes(storage);
+        QCOMPARE(bytes.data() == original.constData(), true);
+        storage.reset();
+        QVERIFY(!retained.expired());
+        QVERIFY(reply->send({200, "application/octet-stream", std::move(bytes), {}}));
+    };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    Client client(server.boundPort());
+    QTRY_VERIFY(client.wire.endsWith(original));
+    QTRY_VERIFY(retained.expired());
+    QCOMPARE(server.metrics().peakQueuedBytes, quint64(original.size()));
+    QCOMPARE(server.metrics().queuedBytes, 0u);
+}
+
+void TestNetworkRuntime::progressExtendsIdleDeadline()
+{
+    QObject owner;
+    net::NetworkRuntime server;
+    auto options = optionsFor(owner);
+    options.limits.idle = std::chrono::seconds(1);
+    options.request = [](const auto &request, Reply reply) {
+        reply->send({200, "text/plain", request.body, {}});
+    };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    QTcpSocket client;
+    client.connectToHost(QHostAddress::LocalHost, server.boundPort());
+    QTRY_COMPARE(client.state(), QAbstractSocket::ConnectedState);
+    client.write("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\na");
+    QTRY_COMPARE(server.metrics().inFlightBytes, 3u);
+    QTest::qWait(600);
+    client.write("b");
+    QTest::qWait(600); // beyond the first wait, still within the refreshed one
+    client.write("c");
+    QTRY_VERIFY(client.peek(client.bytesAvailable()).endsWith("abc"));
+    QCOMPARE(server.metrics().timeouts, 0u);
+    QTRY_COMPARE(server.metrics().timeouts, 1u); // idle keep-alive
+}
+
 void TestNetworkRuntime::idleConnectionReleasesCapacity()
 {
     QObject owner;
@@ -220,6 +273,34 @@ void TestNetworkRuntime::webSocketLifetimeReleasesSlot()
     QCOMPARE(server.metrics().activeWebSockets, 0u);
     QVERIFY(!peer->sendText("expired"));
     QCOMPARE(peer->queuedBytes(), 0u);
+}
+
+void TestNetworkRuntime::webSocketDrainsBurstInOrder()
+{
+    QObject owner;
+    std::shared_ptr<net::WebSocket> peer;
+    net::NetworkRuntime server;
+    auto options = optionsFor(owner);
+    options.request = [&](const auto &, Reply reply) {
+        net::WebSocketCallbacks callbacks;
+        callbacks.opened = [&](auto connection) { peer = std::move(connection); };
+        reply->upgrade(std::move(callbacks));
+    };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    QWebSocket client;
+    QSignalSpy messages(&client, &QWebSocket::textMessageReceived);
+    client.open(QUrl(QString("ws://127.0.0.1:%1/events").arg(server.boundPort())));
+    QTRY_VERIFY(peer && client.state() == QAbstractSocket::ConnectedState);
+    for (int i = 0; i < 64; ++i)
+        QVERIFY(peer->sendText(net::SharedBytes(std::make_shared<const QByteArray>(QByteArray::number(i)))));
+    QTRY_COMPARE(messages.size(), 64);
+    for (int i = 0; i < 64; ++i)
+        QCOMPARE(messages[i][0].toString(), QString::number(i));
+    QTRY_COMPARE(peer->queuedBytes(), 0u);
+    QVERIFY(peer->sendText("next"));
+    QTRY_COMPARE(messages.size(), 65);
+    QCOMPARE(messages.last()[0].toString(), QString("next"));
 }
 
 void TestNetworkRuntime::revokeQueuedWebSocketWrites()
