@@ -365,12 +365,53 @@ void MySqlRecoveryObservationTests::boundariesAndDurableIsolation(){
         std::optional<alarm::ObservationRecoveryInstallation> restoredInstall;QVERIFY(project::RecoveryObservationInstallationPackageCodec::decode(project::RecoveryObservationInstallationPackageCodec::encode(installed.value()),project::ProjectPackageImportMode::BackupRestore,&restoredInstall));QVERIFY(restoredInstall);QCOMPARE(restoredInstall->consumerNextSequence,quint64(5));
         QVERIFY(q.exec("SELECT (SELECT COUNT(*) FROM alarm_transitions),(SELECT COUNT(*) FROM control_commands),(SELECT COUNT(*) FROM iam_administration_audit WHERE action='alarm.recovery.install')"));QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),0);QCOMPARE(q.value(1).toInt(),0);QCOMPARE(q.value(2).toInt(),1);q.finish();
         auto capture=MySqlPackageSnapshotRepository::connect(c,{});QVERIFY(capture);project::PackageParticipantRegistry registry;QString packageError;QVERIFY(project::registerProductionPackageParticipants(&registry,&packageError));project::PackageRecoveryCatalogProjector catalog(registry);QMap<QString,int> counts;
-        const auto captured=capture.value()->captureInstance([&](QStringView participant,QByteArrayView bytes,QString *error){++counts[participant.toString()];return catalog.appendValidatedRecord(participant,bytes,error);});QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));
+        // SQL capture follows the latest migration. The recovery reader has
+        // its own version boundary. Feed both projectors the same original
+        // bytes so the schema-46 fixture cannot omit any nonempty participant.
+        constexpr quint32 recoverySchema=46;
+        static_assert(project::supportsPackageRecoverySourceSchema(recoverySchema));
+        project::PackageRecoveryCatalogProjector recoveryFixture(registry);
+        const auto captured=capture.value()->captureInstance([&](QStringView participant,QByteArrayView bytes,QString *error){
+            ++counts[participant.toString()];
+            return catalog.appendValidatedRecord(participant,bytes,error)
+                && recoveryFixture.appendValidatedRecord(participant,bytes,error);
+        });QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));
         for(const auto id:{"alarm.recoveryObservationStreams","alarm.recoveryObservations","alarm.recoveryObservationBoundaries","alarm.recoveryObservationOperations","alarm.recoveryObservationInstallations"})QVERIFY(counts.value(id)>0);
-        project::PackageRecoveryCatalog projected;QVERIFY2(catalog.finish(quint32(captured.value().sourceSchemaVersion),true,&projected,&packageError),qPrintable(packageError));
-        project::PackageManifest manifest;manifest.packageId="observation-full-backup";manifest.formatVersion=2;manifest.scope=project::PackageScope::Instance;manifest.packageType=project::PackageCoverage::FullBackup;manifest.producerVersion="test";manifest.sourceDeploymentId="source";manifest.sourceIdentityDomainId="identity-source";manifest.exportBoundaryUtc=captured.value().boundaryUtc;manifest.sourceSchemaVersion=quint32(captured.value().sourceSchemaVersion);manifest.security={true,"AES-256-GCM","fixture:key"};manifest.projects=captured.value().projects;manifest.identitySnapshot=captured.value().identitySnapshot;manifest.watermarks=captured.value().watermarks;manifest.externalSecretRefs=captured.value().externalSecretRefs;
-        for(const auto &d:registry.descriptors())if(d.coverage.contains(project::PackageCoverage::FullBackup)&&d.introducedSourceSchemaVersion<=manifest.sourceSchemaVersion)manifest.modules.append({d.participantId,project::productionPackageParticipantSchemaVersion(d,manifest.sourceSchemaVersion),true});
-        for(const auto &part:projected.participants)manifest.entries.append({"data/"+part.participantId+".ndjson",part.participantId,part.recordCount,part.bytes,part.contentSha256});
+        project::PackageRecoveryCatalog snapshot,projected;
+        QVERIFY2(catalog.finish(quint32(captured.value().sourceSchemaVersion),true,&snapshot,&packageError),qPrintable(packageError));
+        QVERIFY2(project::validatePackageRecoveryCatalog(snapshot,&packageError),qPrintable(packageError));
+        QVERIFY2(recoveryFixture.finish(recoverySchema,true,&projected,&packageError),qPrintable(packageError));
+        const auto manifestFor=[&](const project::PackageRecoveryCatalog &source){
+            project::PackageManifest m;
+            m.packageId="observation-full-backup";m.formatVersion=2;m.scope=project::PackageScope::Instance;
+            m.packageType=project::PackageCoverage::FullBackup;m.producerVersion="test";m.sourceDeploymentId="source";
+            m.sourceIdentityDomainId="identity-source";m.exportBoundaryUtc=captured.value().boundaryUtc;
+            m.sourceSchemaVersion=source.sourceSchemaVersion;m.security={true,"AES-256-GCM","fixture:key"};
+            m.projects=captured.value().projects;m.identitySnapshot=captured.value().identitySnapshot;
+            m.externalSecretRefs=captured.value().externalSecretRefs;
+            QSet<QString> included;
+            for(const auto &d:registry.descriptors()){
+                if(!d.coverage.contains(m.packageType)||d.introducedSourceSchemaVersion>m.sourceSchemaVersion)continue;
+                included.insert(d.participantId);
+                m.modules.append({d.participantId,project::productionPackageParticipantSchemaVersion(d,m.sourceSchemaVersion),true});
+            }
+            for(const auto &part:source.participants)
+                m.entries.append({"data/"+part.participantId+".ndjson",part.participantId,part.recordCount,part.bytes,part.contentSha256});
+            for(const auto &w:captured.value().watermarks)
+                if(included.contains(w.participantId))m.watermarks.append(w);
+            return m;
+        };
+        const auto currentManifest=manifestFor(snapshot);
+        QCOMPARE(currentManifest.watermarks.size(),captured.value().watermarks.size());
+        const auto report=project::PackageManifestValidator::validate(currentManifest,registry);
+        QVERIFY2(report.isValid(),qPrintable(report.errors.join(';')));
+        QString currentError;
+        const bool accepted=project::finalizePackageRecoverySourceCatalog(currentManifest,registry,{},&snapshot,&currentError);
+        QCOMPARE(accepted,project::supportsPackageRecoverySourceSchema(currentManifest.sourceSchemaVersion));
+        if(!accepted)QCOMPARE(currentError,QStringLiteral("RECOVERY_SOURCE_CATALOG_INVALID"));
+        // Publication tasks use a different payload schema before migration 50.
+        QCOMPARE(counts.value("project.publicationTasks"),0);
+        const auto manifest=manifestFor(projected);
         const auto originalCatalog=projected;QVERIFY2(project::finalizePackageRecoverySourceCatalog(manifest,registry,{},&projected,&packageError),qPrintable(packageError));int headWatermarks=0;
         for(const auto &w:manifest.watermarks)if(w.participantId==u"alarm.recoveryObservationStreams")++headWatermarks;
         // The prior typed-input fixture and this isolation fixture have distinct
