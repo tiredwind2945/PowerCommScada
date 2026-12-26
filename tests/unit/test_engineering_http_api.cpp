@@ -234,7 +234,7 @@ private slots:
     Channel channel;channel.projectId="project-1";channel.revisionId="draft-1";channel.channelId="channel-1";channel.nodeId="node-1";channel.protocolId="iec104";channel.createdAtUtc=channel.updatedAtUtc=now;source.channels.append(channel);
     LogicalPoint point;point.projectId="project-1";point.revisionId="draft-1";point.pointId="point-1";point.name="point";point.iec104Inputs.append({"binding-1","channel-1",1,1,true});point.createdAtUtc=point.updatedAtUtc=now;source.points.append(point);
     h.s->backup=source;QList<identity::audit::AuditEvent> events;
-    app::EngineeringHttpApi api(h.auth,{{"https://scada.example"}},[&]{return std::make_unique<Backend>(h.s);},[](QStringView){return QStringList{"node-1"};},{},{},"forward",{},[&](auto event){events.append(std::move(event));return true;});
+    app::EngineeringHttpApi api(h.auth,{{"https://scada.example"}},[&]{return std::make_unique<Backend>(h.s);},[](QStringView){return QStringList{"node-1"};},{},{},"forward",[&](auto event){events.append(std::move(event));return true;});
     auto exported=wait(api.forwardBackup(h.request("forward-backup")));QCOMPARE(exported.status,200);QCOMPARE(exported.contentType,QByteArray("application/zip"));QCOMPARE(events.size(),1);
     auto preview=h.request("forward-backup/preview",true);QJsonObject body{{"schemaVersion","1"},{"projectId","project-1"},{"revisionId","draft-1"},{"zipBase64",QString::fromLatin1(exported.body.toBase64())}};
     preview.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
@@ -270,7 +270,7 @@ private slots:
     Harness h;QSemaphore entered,release;QVector<identity::audit::AuditEvent> events;
     app::EngineeringHttpApi api(h.auth,{{"https://scada.example"}},[&]{
         entered.release();release.tryAcquire(1,5000);return std::make_unique<Backend>(h.s);
-    },{}, {}, {}, {}, {},[&](identity::audit::AuditEvent event){events.push_back(std::move(event));return true;});
+    },{}, {}, {}, {},[&](identity::audit::AuditEvent event){events.push_back(std::move(event));return true;});
     auto first=api.setup(h.request());QVERIFY(entered.tryAcquire(1,5000));
     auto request=h.request();request.requestId="busy-request";request.peerAddress="192.0.2.1";
     auto rejected=wait(api.setup(request));release.release();
@@ -292,7 +292,7 @@ private slots:
             entered.release();
             release.tryAcquire(1,5000);
             return std::make_unique<Backend>(h.s);
-        },{}, {}, {}, {}, {},[&](identity::audit::AuditEvent event){
+        },{}, {}, {}, {},[&](identity::audit::AuditEvent event){
             events.push_back(std::move(event));
             return true;
         });
