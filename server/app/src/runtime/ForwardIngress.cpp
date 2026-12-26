@@ -15,6 +15,7 @@
 #include <QSemaphore>
 #include <QSet>
 #include <QScopeGuard>
+#include <algorithm>
 #include <chrono>
 #include <limits>
 #include <powercomm/forwardwire/RecoveryObservation.h>
@@ -111,6 +112,8 @@ ForwardIngress::ForwardIngress(QObject *parent) : QObject(parent)
     m_observationFlush.setSingleShot(true);
     m_observationFlush.setTimerType(Qt::PreciseTimer);
     connect(&m_observationFlush,&QTimer::timeout,this,&ForwardIngress::dispatchObservations);
+    m_observationPool.setMaxThreadCount(1);
+    m_observationPool.setExpiryTimeout(-1);
     m_protocolEventPool.setMaxThreadCount(1);m_protocolEventPool.setExpiryTimeout(-1);
     m_bindingPool.setMaxThreadCount(1);
     m_bindingPool.setExpiryTimeout(-1);
@@ -478,7 +481,9 @@ void ForwardIngress::enqueueObservations(QPointer<integration::forward_::Forward
         <<"records"<<batch.object()["records"].toArray().size()<<"bytes"<<wireBytes
         <<"queue_frames"<<m_observationQueue.size()<<"pending_frames"<<m_pendingObservations
         <<"group_in_flight"<<m_observationGroupInFlight;
-    if(!m_observationGroupInFlight&&!m_observationFlush.isActive())m_observationFlush.start(R::GroupWaitMilliseconds);
+    if (!m_observationGroupInFlight &&
+        (!m_observationFlush.isActive() || m_observationQueue.size() >= R::MaximumGroupFrames))
+        dispatchObservations();
 }
 void ForwardIngress::dispatchObservations(){
     namespace R=PowerComm::ForwardWire::Recovery;
@@ -490,12 +495,22 @@ void ForwardIngress::dispatchObservations(){
     }
     if(m_observationQueue.isEmpty())return;
     const bool timed=observationDispatchTiming().isDebugEnabled();
-    if(!m_observationQueue.first().readyAfter.hasExpired()){
+    // A full sender window cannot supply another frame before the ACK. Don't
+    // spend the rest of the aggregation interval waiting for it. Selection
+    // below still validates every contiguous frame, including legacy budgets.
+    const auto &head = m_observationQueue.constFirst();
+    const bool fullWindow = m_observationQueue.size() >= R::MaximumInFlightFrames &&
+        std::count_if(m_observationQueue.cbegin(), m_observationQueue.cend(),
+            [&head](const auto &item) { return item.session == head.session && item.node == head.node; })
+        >= R::MaximumInFlightFrames;
+    if(!fullWindow && !head.readyAfter.hasExpired()){
+        if (m_observationFlush.isActive()) return;
         const auto remaining=int(qMax(qint64(1),m_observationQueue.first().readyAfter.remainingTime()));
         if(timed)qCDebug(observationDispatchTiming)<<"RECOVERY_DISPATCH_WAIT"<<"mono_ns"<<observationMonotonicNanos()
             <<"remaining_ms"<<remaining<<"queue_frames"<<m_observationQueue.size();
         m_observationFlush.start(remaining);return;
     }
+    m_observationFlush.stop();
     const auto dispatchNanos=timed?observationMonotonicNanos():0;
     const auto queueBefore=m_observationQueue.size();
     auto first=m_observationQueue.takeFirst();R::ValidatedGroup combined(first.batch);auto legacyCombined=first.batch;
@@ -532,7 +547,7 @@ void ForwardIngress::dispatchObservations(){
     const auto persist=m_observationPersister;const auto generation=m_bindingGeneration;
     const auto target=first.session;const auto node=first.node;const auto stream=combined.streamId();
     m_observationGroupInFlight=true;
-    m_bindingPool.start([this,persist,combined=std::move(combined),generation,target,node,stream,frames,chargedBytes,records,timed,enqueuedNanos,dispatchNanos]{
+    m_observationPool.start([this,persist,combined=std::move(combined),generation,target,node,stream,frames,chargedBytes,records,timed,enqueuedNanos,dispatchNanos]{
         const auto workerNanos=timed?observationMonotonicNanos():0;
         if(timed)qCDebug(observationDispatchTiming)<<"RECOVERY_DISPATCH_WORKER"<<"mono_ns"<<workerNanos<<"dispatch_ns"<<dispatchNanos
             <<"enqueue_to_worker_us"<<observationElapsedMicros(enqueuedNanos,workerNanos)
@@ -592,7 +607,7 @@ void ForwardIngress::persistObservationBoundary(QPointer<integration::forward_::
     if(generation!=m_bindingGeneration)return;
     if(!target||m_activeNodes.value(node)!=target||deadline.hasExpired()){--m_pendingObservationBoundaries;if(target){pipelineFailure(node,u"observation.boundary",deadline.hasExpired()?u"RAW_PREFIX_DEADLINE":u"SESSION_CHANGED");target->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);}return;}
     const auto persist=m_observationBoundaryPersister;
-    m_bindingPool.start([this,target,node,boundary,generation,deadline,persist]{
+    m_observationPool.start([this,target,node,boundary,generation,deadline,persist]{
         auto result=persistence::DbResult<bool>::failure({persistence::DbErrorCode::Unavailable,{},QStringLiteral("OBSERVATION_BOUNDARY_FAILED"),true});
         try{result=persist(boundary);}catch(...){}
         QMetaObject::invokeMethod(this,[this,target,node,boundary,generation,deadline,result]{
@@ -953,6 +968,7 @@ void ForwardIngress::stop()
     m_historyPoliciesLoader = {};
     m_checkpointService = nullptr;
     m_protocolEventPool.waitForDone();m_pendingProtocolEvents=0;
+    m_observationPool.waitForDone();
     m_bindingPool.waitForDone();
     m_isolatedCommittedBundleLoading = false;
     m_isolatedStartupRoute.reset();

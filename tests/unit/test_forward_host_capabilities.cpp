@@ -711,9 +711,11 @@ void TestForwardHostCapabilities::rawTransportWindowsAndGroupCommit(){
     const bool failure=mode==1||mode==11,replacementCase=mode==6||mode==12;
     const bool gated=mode==0||failure||replacementCase||mode==13;
     std::atomic_int writes=0,records=0;std::atomic_bool withinBudget=true;QSemaphore gate;
+    std::atomic<QThread *> bindingThread{nullptr}, observationThread{nullptr};
     // Bounded wait also guarantees teardown can join after an assertion fails.
     app::ForwardIngress ingress;
     const auto outcome=[&](const QString &stream,const QJsonArray &rows)->app::RecoveryObservationInputResult{
+        observationThread.store(QThread::currentThread());
         ++writes;records+=rows.size();if(gated)gate.tryAcquire(1,2000);
         if(mode==10||(mode==9&&stream==QString("raw-stream")))return app::RecoveryObservationInputResult::deferPublishedSource();
         if(failure)return std::nullopt;
@@ -730,7 +732,11 @@ void TestForwardHostCapabilities::rawTransportWindowsAndGroupCommit(){
             &&input.encodedSize()==R::encode(batch).size()&&input.encodedSize()<=R::MaximumBatchBytes);
         return outcome(batch["streamId"].toString(),rows);
     }));}
-    QString error;QVERIFY2(ingress.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,bindingsLoader()),qPrintable(error));
+    const auto load = [&](QStringView project, QStringView node, QStringView revision, QString *error) {
+        bindingThread.store(QThread::currentThread());
+        return bindingsLoader()(project, node, revision, error);
+    };
+    QString error;QVERIFY2(ingress.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,load),qPrintable(error));
     QSslSocket client;client.setSslConfiguration(configuration(m_directory.path(),"client",{cert(m_directory.path(),"localhost")}));
     client.connectToHostEncrypted("127.0.0.1",ingress.listeningPort(),"localhost");QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(),5000);
     auto greeting=QJsonDocument::fromJson(hello(false)).object();auto capabilities=greeting["capabilities"].toArray();
@@ -779,7 +785,13 @@ void TestForwardHostCapabilities::rawTransportWindowsAndGroupCommit(){
     QByteArray sent;for(int i=0;i<(mode==2?5:4);++i){const auto b=makeBatch(1+quint64(i*rowsPerFrame),rowsPerFrame,epoch);QVERIFY(R::batch(b));sent+=frame(bytes(b));}
     QCOMPARE(client.write(sent),qint64(sent.size()));client.flush();
     if(mode==2){QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);QCOMPARE(ingress.observationTransportStats()["overflows"].toString(),QString("1"));QTRY_COMPARE(ingress.observationTransportStats()["pendingFrames"].toInt(),0);ingress.stop();return;}
-    if(gated){QTRY_COMPARE(writes.load(),1);QCOMPARE(client.bytesAvailable(),qint64(0));}
+    if(gated){
+        QTRY_COMPARE(writes.load(),1);
+        QCOMPARE(client.bytesAvailable(),qint64(0));
+        QVERIFY(bindingThread.load() && observationThread.load());
+        QVERIFY(observationThread.load() != bindingThread.load());
+        QVERIFY(observationThread.load() != QThread::currentThread());
+    }
     if(replacementCase){
         client.abort();QSslSocket replacement;replacement.setSslConfiguration(configuration(m_directory.path(),"client",{cert(m_directory.path(),"localhost")}));
         replacement.connectToHostEncrypted("127.0.0.1",ingress.listeningPort(),"localhost");QTRY_VERIFY(replacement.isEncrypted());

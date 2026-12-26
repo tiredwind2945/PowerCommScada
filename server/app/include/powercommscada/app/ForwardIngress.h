@@ -229,6 +229,8 @@ private:
         qint64 enqueuedMonotonicNanos=0;
     };
     QList<PendingObservation> m_observationQueue;
+    // Stream prefixes and their boundaries share a serial, thread-affine writer.
+    QThreadPool m_observationPool;
     QTimer m_observationFlush;
     bool m_observationGroupInFlight=false;
     qsizetype m_pendingObservationBytes=0,m_peakObservationFrames=0,m_peakObservationBytes=0;
