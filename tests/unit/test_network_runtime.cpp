@@ -1,0 +1,253 @@
+#include <powercomm/network/NetworkRuntime.h>
+
+#include <QScopeGuard>
+#include <QSemaphore>
+#include <QSignalSpy>
+#include <QTcpSocket>
+#include <QTest>
+#include <QWebSocket>
+
+#include <atomic>
+#include <chrono>
+
+namespace {
+namespace net = powercomm::network;
+using Reply = std::shared_ptr<net::Reply>;
+using Task = std::function<void()>;
+
+net::ListenerOptions optionsFor(QObject &owner)
+{
+    net::ListenerOptions options;
+    options.limits.threads = 2;
+    options.post = [&owner](Task action) {
+        QMetaObject::invokeMethod(&owner, std::move(action), Qt::QueuedConnection);
+    };
+    options.error = [](int status, std::string code) {
+        return net::HttpResponse{status, "text/plain", std::move(code), {}};
+    };
+    return options;
+}
+
+// Each request has its own socket, without client pooling or automatic retries.
+class Client : public QTcpSocket
+{
+public:
+    explicit Client(quint16 port, QByteArray body = {}, bool chunked = false)
+    {
+        connect(this, &QTcpSocket::readyRead, this, [this] { wire += readAll(); });
+        connect(this, &QTcpSocket::connected, this, [this, body = std::move(body), chunked] {
+            write("POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+            if (chunked) {
+                write("Transfer-Encoding: chunked\r\n\r\n" + QByteArray::number(body.size(), 16)
+                      + "\r\n" + body + "\r\n0\r\n\r\n");
+            } else {
+                write("Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            }
+        });
+        connectToHost(QHostAddress::LocalHost, port);
+    }
+
+    QByteArray wire;
+};
+}
+
+class TestNetworkRuntime final : public QObject
+{
+    Q_OBJECT
+private slots:
+    void stoppedGenerationDropsQueuedDispatch();
+    void pendingAndAbandonedReplies();
+    void concurrentBodyBudget();
+    void idleConnectionReleasesCapacity();
+    void revokeQueuedWebSocketWrites();
+};
+
+void TestNetworkRuntime::stoppedGenerationDropsQueuedDispatch()
+{
+    QObject owner;
+    Task paused;
+    int requests = 0;
+    net::NetworkRuntime server;
+    auto options = optionsFor(owner);
+    options.post = [&](Task callback) {
+        QMetaObject::invokeMethod(&owner, [&, task = std::move(callback)]() mutable {
+            paused = std::move(task);
+        }, Qt::QueuedConnection);
+    };
+    options.request = [&](const auto &, Reply reply) {
+        ++requests;
+        reply->send({200, "text/plain", "current", {}});
+    };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    const auto port = server.boundPort();
+    QVERIFY(port != 0);
+    QVERIFY(!server.listen("127.0.0.1", 0, options, error));
+    QCOMPARE(server.boundPort(), port);
+    Client old(port, "queued");
+    QTRY_VERIFY(bool(paused));
+    QCOMPARE(server.metrics().requests, 1u);
+    server.stop();
+    server.stop();
+    QCOMPARE(server.boundPort(), 0);
+    QCOMPARE(server.metrics().activeHttp, 0u);
+
+    options.post = optionsFor(owner).post;
+    QVERIFY2(server.listen("127.0.0.1", port, options, error), error.c_str());
+    paused(); // The old application's queue is still reachable after rebind.
+    QCOMPARE(requests, 0);
+    QCOMPARE(server.metrics().requests, 0u);
+    Client current(port);
+    QTRY_VERIFY(current.wire.endsWith("current"));
+    QCOMPARE(requests, 1);
+    QVERIFY(old.wire.isEmpty());
+}
+
+void TestNetworkRuntime::pendingAndAbandonedReplies()
+{
+    QObject owner;
+    Reply late;
+    {
+        net::NetworkRuntime server;
+        auto options = optionsFor(owner);
+        options.request = [&](const net::HttpRequest &request, Reply reply) {
+            if (request.body == "pending") late = std::move(reply);
+            // Dropping a live Reply must terminate the corresponding session.
+        };
+        std::string error;
+        QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+        Client abandoned(server.boundPort(), "abandoned");
+        QTRY_COMPARE(server.metrics().disconnected, 1u);
+        QTRY_COMPARE(server.metrics().inFlightBytes, 0u);
+        Client pending(server.boundPort(), "pending");
+        QTRY_VERIFY(late && late->active());
+        server.stop();
+        QCOMPARE(server.metrics().disconnected, 2u);
+        QVERIFY(!late->active());
+    }
+    QVERIFY(!late->send({}));
+    QVERIFY(!late->upgrade({}));
+    late.reset();
+}
+
+void TestNetworkRuntime::concurrentBodyBudget()
+{
+    QObject owner;
+    Reply held;
+    net::NetworkRuntime server;
+    auto options = optionsFor(owner);
+    options.limits.inFlightBytes = 4;
+    options.request = [&](const net::HttpRequest &request, Reply reply) {
+        if (request.body == "hold") held = std::move(reply);
+        else reply->send({200, "text/plain", request.body, {}});
+    };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    Client first(server.boundPort(), "hold");
+    QTRY_VERIFY(held && held->active());
+    QCOMPARE(server.metrics().inFlightBytes, 4u);
+    for (bool chunked : {false, true}) {
+        Client excess(server.boundPort(), "x", chunked);
+        QTRY_VERIFY(excess.wire.endsWith("QUEUE_FULL"));
+        QVERIFY(excess.wire.startsWith("HTTP/1.1 503 "));
+        QCOMPARE(server.metrics().inFlightBytes, 4u);
+    }
+    QCOMPARE(server.metrics().requests, 1u);
+    QCOMPARE(server.metrics().rejected, 2u);
+    QVERIFY(held->send({200, "text/plain", "done", {}}));
+    QVERIFY(!held->send({}));
+    held.reset();
+    QTRY_VERIFY(first.wire.endsWith("done"));
+    QTRY_COMPARE(server.metrics().inFlightBytes, 0u);
+    Client last(server.boundPort(), "next", true);
+    QTRY_VERIFY(last.wire.endsWith("next"));
+    QTRY_COMPARE(server.metrics().disconnected, 4u);
+    const auto counters = server.metrics();
+    QCOMPARE(counters.requests, 2u);
+    QVERIFY(counters.peakHttp >= 2);
+    QVERIFY(counters.bytesRead > 0 && counters.bytesWritten > 0);
+    QVERIFY(counters.p50Ms <= counters.p95Ms && counters.p95Ms <= counters.p99Ms);
+    QCOMPARE(counters.queuedBytes, 0u);
+}
+
+void TestNetworkRuntime::idleConnectionReleasesCapacity()
+{
+    QObject owner;
+    net::NetworkRuntime server;
+    auto options = optionsFor(owner);
+    options.limits.maxHttp = 1;
+    options.limits.idle = std::chrono::seconds(1);
+    options.request = [](const auto &, Reply reply) { reply->send({200, "text/plain", "ok", {}}); };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    QTcpSocket partial;
+    partial.connectToHost(QHostAddress::LocalHost, server.boundPort());
+    QTRY_COMPARE(partial.state(), QAbstractSocket::ConnectedState);
+    partial.write("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\na");
+    QTRY_COMPARE(server.metrics().inFlightBytes, 4u);
+    Client excess(server.boundPort());
+    QTRY_COMPARE(server.metrics().rejected, 1u);
+    QTRY_COMPARE(server.metrics().timeouts, 1u);
+    QTRY_COMPARE(server.metrics().inFlightBytes, 0u);
+    QCOMPARE(server.metrics().requests, 0u);
+    Client accepted(server.boundPort());
+    QTRY_VERIFY(accepted.wire.endsWith("ok"));
+    QCOMPARE(server.metrics().peakHttp, 1u);
+}
+
+void TestNetworkRuntime::revokeQueuedWebSocketWrites()
+{
+    QObject owner;
+    QSemaphore resume;
+    std::atomic_bool pauseNext{false};
+    std::shared_ptr<net::WebSocket> peer;
+    int disconnected = 0;
+    net::NetworkRuntime server;
+    const auto release = qScopeGuard([&] { resume.release(); });
+    auto options = optionsFor(owner);
+    options.limits.threads = 1;
+    options.limits.maxQueuedMessages = 2;
+    // Hold the sole worker after posting "opened" so that local TCP buffering
+    // and the OS scheduler cannot drain frames before the capacity checks.
+    options.post = [&, post = options.post](Task task) {
+        const bool pause = pauseNext.exchange(false);
+        post(std::move(task));
+        if (pause) resume.tryAcquire(1, 10000);
+    };
+    options.request = [&](const auto &, Reply reply) {
+        net::WebSocketCallbacks callbacks;
+        callbacks.maxQueuedBytes = 8;
+        callbacks.opened = [&](auto connection) { peer = std::move(connection); };
+        callbacks.disconnected = [&] { ++disconnected; };
+        pauseNext = true;
+        reply->upgrade(std::move(callbacks));
+    };
+    std::string error;
+    QVERIFY2(server.listen("127.0.0.1", 0, options, error), error.c_str());
+    QWebSocket client;
+    QSignalSpy messages(&client, &QWebSocket::textMessageReceived);
+    client.open(QUrl(QString("ws://127.0.0.1:%1/events").arg(server.boundPort())));
+    QTRY_VERIFY(peer && client.state() == QAbstractSocket::ConnectedState);
+    QCOMPARE(server.metrics().activeWebSockets, 1u);
+    QCOMPARE(server.metrics().activeHttp, 0u);
+    QVERIFY(peer->sendText("first"));
+    QVERIFY(!peer->sendText("four")); // exceeds eight bytes
+    QVERIFY(peer->sendText("x"));
+    QVERIFY(!peer->sendText("y")); // third message
+    QCOMPARE(peer->queuedBytes(), 6u);
+    QCOMPARE(server.metrics().peakQueuedBytes, 6u);
+    QCOMPARE(server.metrics().rejected, 2u);
+    peer->abort();
+    QVERIFY(!peer->sendText("later"));
+    QCOMPARE(peer->queuedBytes(), 0u);
+    QCOMPARE(server.metrics().queuedBytes, 0u);
+    resume.release();
+    QTRY_COMPARE(disconnected, 1);
+    QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+    QCOMPARE(server.metrics().activeWebSockets, 0u);
+    QCOMPARE(server.metrics().peakWebSockets, 1u);
+    QCOMPARE(messages.size(), 0);
+}
+
+QTEST_GUILESS_MAIN(TestNetworkRuntime)
+#include "test_network_runtime.moc"

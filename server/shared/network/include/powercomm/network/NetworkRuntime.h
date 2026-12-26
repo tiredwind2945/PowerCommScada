@@ -1,0 +1,100 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace powercomm::network {
+
+using Headers = std::vector<std::pair<std::string, std::string>>;
+struct HttpRequest {
+    std::string method, target, peerAddress;
+    Headers headers; // lowercase keys, original order and duplicates preserved
+    std::string body;
+    bool upgrade = false;
+};
+struct HttpResponse {
+    int status = 200;
+    std::string contentType = "application/json; charset=utf-8";
+    std::string body;
+    Headers headers;
+};
+
+class WebSocket {
+public:
+    virtual ~WebSocket() = default;
+    virtual bool sendText(std::string message) = 0;
+    virtual std::size_t queuedBytes() const = 0;
+    virtual void close(std::uint16_t code = 1000, std::string reason = {}) = 0;
+    virtual void abort() = 0;
+};
+struct WebSocketCallbacks {
+    std::function<void(std::shared_ptr<WebSocket>)> opened;
+    std::function<void(std::string)> text;
+    std::function<void()> disconnected;
+    std::size_t maxQueuedBytes = 1024 * 1024;
+    std::chrono::seconds lifetime{0}; // zero means no absolute lifetime limit
+};
+
+// A single-use, thread-safe handle. Sending commits to the connection queue
+// before returning. Destruction without replying terminates that request.
+class Reply {
+public:
+    virtual ~Reply() = default;
+    virtual bool send(HttpResponse response) = 0;
+    virtual bool upgrade(WebSocketCallbacks callbacks) = 0;
+    virtual bool active() const = 0;
+};
+
+struct NetworkLimits {
+    unsigned threads = 0; // zero selects hardware concurrency bounded to [2,8]
+    std::size_t maxHttp = 256, maxWebSockets = 64;
+    std::size_t headerBytes = 64 * 1024;
+    std::size_t bodyBytes = 384 * 1024 * 1024;
+    std::size_t inFlightBytes = 512 * 1024 * 1024;
+    std::size_t maxQueuedMessages = 256;
+    std::chrono::seconds idle{30}, handshake{5};
+    bool strictHttp = false; // HTTP/1.1, explicit length, unique headers, close after response
+};
+struct ListenerOptions {
+    NetworkLimits limits;
+    std::string certificatePem, privateKeyPem; // both empty for plain HTTP
+    // All callbacks below run on the application thread except bodyLimit and post.
+    // post must queue the function asynchronously on that thread.
+    std::function<void(std::function<void()>)> post;
+    std::function<void(HttpRequest, std::shared_ptr<Reply>)> request;
+    // Pure, thread-safe lookup by method and raw origin-form target (including query).
+    std::function<std::size_t(std::string_view, std::string_view)> bodyLimit;
+    // Parser/limit failures. Codes are INVALID_REQUEST, HEADERS_TOO_LARGE,
+    // PAYLOAD_TOO_LARGE, QUEUE_FULL, INVALID_TICKET or UPGRADE_REJECTED.
+    std::function<HttpResponse(int, std::string)> error;
+};
+
+struct NetworkMetrics {
+    std::uint64_t activeHttp{}, peakHttp{}, activeWebSockets{}, peakWebSockets{};
+    std::uint64_t requests{}, bytesRead{}, bytesWritten{}, queuedBytes{}, peakQueuedBytes{};
+    std::uint64_t rejected{}, timeouts{}, disconnected{}, inFlightBytes{};
+    std::uint64_t ioWaitUs{}, applicationWaitUs{}, p50Ms{}, p95Ms{}, p99Ms{};
+};
+
+class NetworkRuntime final {
+public:
+    NetworkRuntime();
+    ~NetworkRuntime();
+    NetworkRuntime(const NetworkRuntime &) = delete;
+    NetworkRuntime &operator=(const NetworkRuntime &) = delete;
+    bool listen(const std::string &address, std::uint16_t port, ListenerOptions options, std::string &error);
+    void stop();
+    std::uint16_t boundPort() const;
+    NetworkMetrics metrics() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace powercomm::network

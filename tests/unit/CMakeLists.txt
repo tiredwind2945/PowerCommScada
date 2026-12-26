@@ -582,3 +582,10 @@ add_test(NAME powercommscada_unit_scope_expansion_comparison COMMAND powercommsc
 set_tests_properties(powercommscada_unit_scope_expansion_comparison PROPERTIES TIMEOUT 60)
 powercommscada_add_unit_test(powercommscada_unit_instance_configuration_store test_instance_configuration_store.cpp)
 target_link_libraries(powercommscada_unit_instance_configuration_store PRIVATE Qt6::HttpServer Qt6::Network)
+
+add_executable(powercommscada_unit_network_runtime test_network_runtime.cpp)
+target_link_libraries(powercommscada_unit_network_runtime PRIVATE
+    powercomm_network Qt6::Network Qt6::WebSockets Qt6::Test)
+add_test(NAME powercommscada_unit_network_runtime COMMAND powercommscada_unit_network_runtime)
+set_tests_properties(powercommscada_unit_network_runtime PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}" TIMEOUT 60)

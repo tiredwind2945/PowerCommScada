@@ -1,5 +1,6 @@
 # Forward owns the sole protocol runtime and has no dependency on SCADA business
 # targets. Both services are built together and installed by component.
+add_subdirectory(shared/network)
 add_subdirectory(shared/pointtable)
 add_subdirectory(shared/controlwire)
 add_subdirectory(shared/forwardwire)
