@@ -290,6 +290,9 @@ def validate_auxiliary_mixed_evidence(filename, mode, targets):
                 or not math.isfinite(caught_up) or caught_up < 0 or caught_up > budget or recovery > budget:
             raise RuntimeError("Auxiliary mixed recovery exceeded its frozen time budget")
         validate_recovery_timing(evidence, targets, caught_up, recovery)
+        from auxiliary_health import calculated_alarm_health
+        if not calculated_alarm_health(evidence)["healthy"]:
+            raise RuntimeError("Auxiliary mixed calculated alarm health is missing or degraded")
         source = evidence.get("source")
         raw = evidence.get("rawConservation")
         if (not isinstance(source, dict) or not isinstance(raw, dict)

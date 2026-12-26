@@ -24,6 +24,13 @@ namespace powercommscada::app {
 Q_LOGGING_CATEGORY(lcForwardIngress, "scada.forward.ingress")
 Q_LOGGING_CATEGORY(observationDispatchTiming, "powercommscada.recovery.dispatchTiming", QtWarningMsg)
 namespace {
+#ifdef POWERCOMMSCADA_TEST_TWO_FRAME_DISPATCH
+constexpr qsizetype DispatchFrameLimit = 2;
+#else
+constexpr qsizetype DispatchFrameLimit = PowerComm::ForwardWire::Recovery::MaximumGroupFrames;
+#endif
+static_assert(DispatchFrameLimit <= PowerComm::ForwardWire::Recovery::MaximumInFlightFrames);
+
 qint64 observationMonotonicNanos()
 {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -482,7 +489,7 @@ void ForwardIngress::enqueueObservations(QPointer<integration::forward_::Forward
         <<"queue_frames"<<m_observationQueue.size()<<"pending_frames"<<m_pendingObservations
         <<"group_in_flight"<<m_observationGroupInFlight;
     if (!m_observationGroupInFlight &&
-        (!m_observationFlush.isActive() || m_observationQueue.size() >= R::MaximumGroupFrames))
+        (!m_observationFlush.isActive() || m_observationQueue.size() >= DispatchFrameLimit))
         dispatchObservations();
 }
 void ForwardIngress::dispatchObservations(){
@@ -495,14 +502,13 @@ void ForwardIngress::dispatchObservations(){
     }
     if(m_observationQueue.isEmpty())return;
     const bool timed=observationDispatchTiming().isDebugEnabled();
-    // A full sender window cannot supply another frame before the ACK. Don't
-    // spend the rest of the aggregation interval waiting for it. Selection
-    // below still validates every contiguous frame, including legacy budgets.
+    // Start as soon as a full group is available for the first sender.
+    // Selection still checks every contiguous frame, including legacy budgets.
     const auto &head = m_observationQueue.constFirst();
-    const bool fullWindow = m_observationQueue.size() >= R::MaximumInFlightFrames &&
+    const bool fullWindow = m_observationQueue.size() >= DispatchFrameLimit &&
         std::count_if(m_observationQueue.cbegin(), m_observationQueue.cend(),
             [&head](const auto &item) { return item.session == head.session && item.node == head.node; })
-        >= R::MaximumInFlightFrames;
+        >= DispatchFrameLimit;
     if(!fullWindow && !head.readyAfter.hasExpired()){
         if (m_observationFlush.isActive()) return;
         const auto remaining=int(qMax(qint64(1),m_observationQueue.first().readyAfter.remainingTime()));
@@ -522,13 +528,13 @@ void ForwardIngress::dispatchObservations(){
     // Select only a continuous prefix of this session's FIFO. Other sessions
     // retain their relative position and get the next turn after this group.
     for(qsizetype i=0;i<m_observationQueue.size();){
+        if(frames>=DispatchFrameLimit){selectionStop="frame_budget";break;}
         const auto &next=m_observationQueue[i];
         if(next.session!=first.session||next.node!=first.node){++otherSessionSkipped;++i;continue;}
         if(!m_groupedObservationPersistence&&!legacyCombined.append(next.batch)){selectionStop="legacy_batch_budget_or_context";break;}
         if(chargedBytes+next.bytes>R::MaximumGroupBytes){selectionStop="wire_byte_budget";break;}
         if(!combined.append(next.batch)){
-            selectionStop=frames>=R::MaximumGroupFrames?"frame_budget":
-                combined.recordCount()+next.batch.object()["records"].toArray().size()>R::MaximumGroupRecords?"record_budget":
+            selectionStop=combined.recordCount()+next.batch.object()["records"].toArray().size()>R::MaximumGroupRecords?"record_budget":
                 combined.encodedSize()+next.batch.encodedSize()>R::MaximumGroupBytes?"canonical_byte_budget":"context_or_sequence";
             break;
         }

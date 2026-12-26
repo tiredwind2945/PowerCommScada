@@ -17,6 +17,10 @@ import json
 import math
 from pathlib import Path
 import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from auxiliary_health import calculated_alarm_health
 
 
 def milliseconds(iso):
@@ -30,14 +34,20 @@ def distribution(samples):
                 **{f"p{p}": values[math.ceil(n * p / 100) - 1] for p in (50, 95, 99)})
 
 
-EVENT = re.compile(r"\b(OBSERVATION_TRANSPORT_TIMING|RECOVERY_(?:INPUT_TIMING|INBOX_TIMING|"
+EVENT = re.compile(r"\b(OBSERVATION_TRANSPORT_TIMING|CALCULATION_HISTORY_TIMING|"
+                   r"ALARM_PIPELINE_TIMING|CALCULATED_ALARM_TIMING|"
+                   r"HISTORY_(?:APPEND|PRODUCER_(?:ENQUEUE|RETIRE|BARRIER|IDLE|ADVANCE))_TIMING|"
+                   r"RECOVERY_(?:INPUT_TIMING|INBOX_TIMING|CONNECTION_TIMING|"
                    r"DISPATCH_(?:ENQUEUE|WAIT|SELECTED|WORKER|PERSISTED|COMPLETED)))\s+(.+)")
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+(?:Z|[+-]\d\d:\d\d)?")
 TRANSPORT = ("oldestAckMillis", "inFlightFrames", "inFlightBytes", "peakFrames", "peakBytes",
              "pendingWrites", "pendingBytes", "pendingReceipts", "retainedCount", "retainedBytes",
              "lastWriteMicros")
+HISTORY = ("connectionsOpened", "acceptedRecords", "committedRecords", "inputRecords", "filteredRecords",
+           "retiredRecords", "metadataPointIds", "metadataRevisions", "succeeded")
 COSTS = {"frames", "records", "queue_before", "queue_after", "queue_frames", "pending_frames",
-         "wire_bytes", "bytes", "remaining_ms"}
+         "wire_bytes", "bytes", "remaining_ms", "queue_jobs", "peak_jobs", "peak_bytes", "peak_updates",
+         "updates", "success", "cache_hit"}
 FIELDS = re.compile(r"\b([a-zA-Z0-9_]+)\s+([0-9]+)\b")
 
 
@@ -64,10 +74,12 @@ def parse_logs(directory, bounds):
                                  "outsideMeasurement")
                 else:
                     phase = "afterStopUntimed" if after_stop else "beforeStopUntimed"
-                if kind == "OBSERVATION_TRANSPORT_TIMING":
+                if kind in ("OBSERVATION_TRANSPORT_TIMING", "CALCULATION_HISTORY_TIMING"):
                     try:
                         stats = json.loads(body)
-                        data = {key: int(stats[key]) for key in TRANSPORT if stats.get(key) is not None}
+                        keys = TRANSPORT if kind == "OBSERVATION_TRANSPORT_TIMING" else (
+                            *HISTORY, *(key for key in stats if key.endswith("Micros")))
+                        data = {key: int(stats[key]) for key in keys if stats.get(key) is not None}
                     except (ValueError, TypeError, AttributeError):
                         bad[kind] += 1
                         continue
@@ -110,6 +122,9 @@ MYSQL_COUNTERS = {
     "Innodb_buffer_pool_reads": "physicalReads",
     "Innodb_buffer_pool_read_requests": "readRequests",
     "Innodb_log_waits": "logWaits",
+    "Innodb_row_lock_waits": "rowLockWaits",
+    "Innodb_row_lock_time": "rowLockMilliseconds",
+    "Innodb_row_lock_time_max": "maxRowLockMilliseconds",
     "Innodb_data_fsyncs": "dataFsyncs",
     "Innodb_data_pending_fsyncs": "pendingFsyncs",
     "Innodb_data_pending_writes": "pendingWrites",
@@ -157,7 +172,7 @@ def interval(rows):
         values = [row[field] for row in rows if field in row]
         if values:
             result[field] = {"start": first.get(field), "end": last.get(field), "max": max(values)}
-    for field in ("bufferPoolWaits", "logWaits", "checkpointLsn", "currentLsn"):
+    for field in ("bufferPoolWaits", "logWaits", "rowLockWaits", "rowLockMilliseconds", "checkpointLsn", "currentLsn"):
         result[field + "Delta"] = delta(field)
     checkpoint = delta("checkpointLsn")
     capacity = first.get("activeRedoBytes")
@@ -259,6 +274,7 @@ def summarize(path, logs=None):
     # Only include the runner's explicit, non-sensitive capacity settings.
     settings = data.get("mysqlConfiguration", {})
     result["mysqlProfile"] = data.get("mysqlProfile")
+    result["calculatedAlarms"] = calculated_alarm_health(data)
     result["mysqlConfiguration"] = {key: settings[key] for key in (
         "version", "innodb_redo_log_capacity", "innodb_buffer_pool_size", "innodb_io_capacity",
         "innodb_io_capacity_max", "innodb_flush_log_at_trx_commit", "sync_binlog",

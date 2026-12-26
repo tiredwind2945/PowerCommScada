@@ -19,7 +19,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
   assert.ok(profile && filename && !fs.existsSync(filename), "known mode and fresh evidence file");
   const evidence = {schemaVersion: 1, scope: "auxiliary-mixed-real-chain", mode,
     complete: false, qualified: false, startedAt: new Date().toISOString(), targets, profile,
-    businessHealthScope: "Every online sample and the pre-stop boundary require zero history/alarm failures and zero history/alarm/calculation rejections; restart cannot erase a prior failure.",
+    businessHealthScope: "Require zero history, alarm, calculation and calculated alarm rejections and failures during live load, before shutdown, after recovery and after drain. Check calculated alarms while waiting for the new baseline too.",
     recoveryScope: "Original observations are durably replayed; ordinary alarms and realtime/calculated history resume from a fresh live baseline, without offline replay.",
     windows: [], phases: [], browser: [], privateSqlReadOnly: true};
   const save = () => {fs.mkdirSync(path.dirname(filename), {recursive: true});
@@ -55,6 +55,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
   const mysqlCounters = async () => {
     const fields = [
       "Innodb_data_written", "Innodb_os_log_written", "Innodb_log_waits",
+      "Innodb_row_lock_time", "Innodb_row_lock_waits", "Innodb_row_lock_time_max",
       "Innodb_redo_log_checkpoint_lsn", "Innodb_redo_log_current_lsn", "Innodb_redo_log_flushed_to_disk_lsn",
       "Innodb_redo_log_capacity_resized", "Innodb_redo_log_logical_size", "Innodb_redo_log_physical_size",
       "Innodb_buffer_pool_wait_free", "Innodb_buffer_pool_pages_dirty", "Innodb_buffer_pool_pages_flushed",
@@ -142,7 +143,16 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
         `${service} RSS ${sample.rssBytes} exceeds ${limit} MiB`);
     }
   };
+  const assertCalculatedAlarms = snapshot => {
+    const checks = snapshot.checks.filter(item => item.name === "calculated-alarms");
+    assert.equal(checks.length, 1, "calculated-alarms health evidence");
+    const check = checks[0];
+    assert.equal(check.status, "ok", `calculated-alarms: ${check.detail}`);
+    for (const key of ["rejected", "failed"])
+      assert.match(check.detail, new RegExp(`(?:^|; )${key}=0(?:;|$)`), `calculated-alarms ${key}`);
+  };
   const assertBusinessHealth = snapshot => {
+    assertCalculatedAlarms(snapshot);
     for (const name of ["history-batches", "alarm-pipeline", "calculations", "calculation-history"]) {
       const check = snapshot.checks.find(item => item.name === name);
       assert.ok(check, `${name} health evidence`);
@@ -725,7 +735,8 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
         if (Date.now() >= nextBaselineSample) {
           await keepActive();
           const current = await sample("waiting for fresh recovery baseline", false);
-          current.raw = await rawHead(); save();
+          current.raw = await rawHead(); current.health = await health(); save();
+          assertCalculatedAlarms(current.health);
           assert.equal(current.runtime.source.running, true, "baseline recovery keeps source running");
           assert.ok(localStream(current.runtime)?.captureOpen, "baseline recovery preserves original capture");
           console.log(`Auxiliary mixed baseline recovery: ${(Date.now() - recoveryStarted) / 1000}s/${profile.recoverySeconds}s, pendingRaw=${current.runtime.observations.pendingSequenceSpan}`);
@@ -948,7 +959,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     try {evidence.failureRuntime = await control("aux-runtime-status");} catch {}
     try {evidence.failureHealth = await health();} catch {}
     try {evidence.failureMysqlStatements = await mysqlStatementTimings();} catch {}
-    try {evidence.failureMysqlCounters = (await sql("SELECT JSON_OBJECTAGG(variable_name,variable_value) FROM performance_schema.global_status WHERE variable_name IN ('Innodb_row_lock_time','Innodb_row_lock_waits','Innodb_row_lock_time_max','Innodb_log_waits')"))[0];} catch {}
+    try {evidence.failureMysqlCounters = await mysqlCounters();} catch {}
     try {if (rawStream) evidence.failureRaw = await rawHead();} catch {}
     save(); throw error;
   } finally {

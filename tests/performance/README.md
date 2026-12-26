@@ -151,3 +151,23 @@ python3 tests/performance/benchmark_mysql_recovery.py \
 - 每轮子目录中保留 `log`、`auxiliary.json`、两份清理回执及 `stats.json`。中断后索引会记录已获得的清理结果，缺失回执不能视为清理成功。原始证据留在本机。
 - `measurements.recovery.windows` 中，`observed` 取首末完整 SQL 样本，`waitingForCurrent` 截止首点恢复前，`afterBothCurrent` 从双端都收到新值后开始，`after30Seconds` 从重启后第 30 秒之后的首样本开始。只用同流窗口的水位差除以实测时长。少于两个完整样本时留空。追平后中心速率趋近输入速率，应结合待确认跨度、检查点推进、脏页和等待计数判断。
 - `checkpointProgressInRedoCapacities` 为检查点 LSN 增量除以该段稳定的实际 redo 容量。文件平均写用时为累计写计时的差除以写次数的差。[MySQL 文件 I/O 统计](https://dev.mysql.com/doc/refman/8.0/en/performance-schema-file-summary-tables.html)将同步与刷新计入其他操作。此处不测 fsync 单次用时。
+
+### 托管参数下的恢复验收
+
+主组为 `managed`。沿用每秒 4,080 条持续输入，双桌面端各订阅 32 个点。使用同一组二进制文件且关闭分段计时。按顺序执行，短场景任一轮失败就不进入长场景。两个容量组和默认组只作对照。
+
+```sh
+run_mixed_comparison() {
+  python3 tests/performance/benchmark_mysql_recovery.py \
+    --build-dir "$BUILD" --browser /usr/bin/google-chrome "$@"
+}
+run_mixed_comparison --output .build/managed-short --profiles managed managed managed &&
+  run_mixed_comparison --output .build/managed-long --mode qualified --profiles managed
+run_mixed_comparison --output .build/controls --profiles stock capacity managed-capacity
+```
+
+- `--mode smoke` 为默认值。每轮在线 45 秒，停 SCADA 15 秒，重启起算 120 秒内须追平，并在此期限内完成 30 秒持续观察。长场景 `qualified` 分别为 1,800、300、600 秒。完整通过还须停源排空、逐项对账和清理。验收器核对实际模式和冻结的时长。
+- 分开记录首个物理点恢复、两端收到本次发布的可信新快照、源持续运行时首次追平和观察完成时间。双端 60 秒是优化目标。未恢复时耗时留空。沿用桌面 P95 ≤ 1 秒，SCADA 和 Forward 峰值 RSS 分别 ≤ 1,024 和 512 MiB。
+- 在线、停服前、重启后等候基线、恢复及最终排空均检查 `calculated-alarms`。状态须为 `ok`，`rejected` 与 `failed` 均为 0。跨重启取各次样本的最大值，避免重启清零掩盖此前故障。成功证据缺少任一阶段时拒绝判为通过。计数器表示处理失败或拒绝次数，不推算丢失告警条数。
+- 诊断轮单独加 `--diagnostics`，查看 `stats.json` 的 `diagnostics.phases`。按阶段汇总调度、保留锁等待和持有、流头锁、原始批次写入与提交、告警排队与规则查询、计算历史各操作的分布。嵌套耗时有重叠。行锁等待次数和毫秒增量来自整个私有 MySQL，不能全部算给某张表。
+- 比较调度上限时，用两个独立的 Release 测试构建，均开启 `POWERCOMMSCADA_BUILD_TESTS`，分别设置 `-DPOWERCOMMSCADA_TEST_TWO_FRAME_DISPATCH=OFF` 和 `ON`。只改变 SCADA 的分组与提前调度阈值，发送窗口及协议限制保持不变。分别对两个构建运行 `--profiles managed --diagnostics`，保留独立输出目录。正式构建关闭此实验开关。

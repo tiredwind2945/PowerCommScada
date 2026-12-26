@@ -125,6 +125,13 @@ add_library(powercommscada_app STATIC
 
 target_include_directories(powercommscada_app PUBLIC include PRIVATE src)
 
+# Isolate the two-frame experiment to a test build. The wire format, sender
+# window and group validation limits are identical in both binaries.
+if(POWERCOMMSCADA_BUILD_TESTS AND POWERCOMMSCADA_TEST_TWO_FRAME_DISPATCH)
+    set_property(SOURCE src/runtime/ForwardIngress.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS POWERCOMMSCADA_TEST_TWO_FRAME_DISPATCH)
+endif()
+
 # Forward-only configuration work owns its SQLite connection and blocking local
 # runtime client on one dedicated worker thread.
 add_library(powercommscada_local_forward_worker STATIC

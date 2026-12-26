@@ -138,7 +138,11 @@ class InstalledRuntimeTests(unittest.TestCase):
         targets = json.loads((Path(__file__).resolve().parents[1]
                               / "performance/auxiliary-mixed-targets.json").read_text())
         profile = targets["modes"]["qualified"]
+        health = {"checks": [{"name": "calculated-alarms", "status": "ok", "detail": "rejected=0; failed=0"}]}
         valid = {"schemaVersion": 1, "scope": "auxiliary-mixed-real-chain", "complete": True,
+                 "windows": [{"phase": phase, "health": health} for phase in
+                             ("online mixed steady load", "waiting for fresh recovery baseline", "live recovery")],
+                 "beforeOutage": {"health": health}, "finalHealth": health,
                  "mode": "qualified", "qualified": True, "targets": targets, "profile": profile,
                  "source": {"completed": "9040000"}, "rawConservation": {"count": "9040000"},
                  "initial": {"point": {"configRevision": "published-1"}},
@@ -163,6 +167,10 @@ class InstalledRuntimeTests(unittest.TestCase):
         cases = [
             (lambda row: row.update(complete=False), "not complete"),
             (lambda row: row.update(failure={"message": "late failure"}), "not complete"),
+            (lambda row: row.pop("finalHealth"), "calculated alarm health"),
+            (lambda row: row["windows"].pop(1), "calculated alarm health"),
+            (lambda row: row["beforeOutage"]["health"]["checks"][0].update(detail="rejected=1; failed=0"),
+             "calculated alarm health"),
             (lambda row: row.pop("rawConservation"), "raw count"),
             (lambda row: row["rawConservation"].update(count="9039999"), "raw count"),
             (lambda row: row.pop("source"), "raw count"),
@@ -265,6 +273,11 @@ class InstalledRuntimeTests(unittest.TestCase):
                 "2026-12-26T01:00:11.000Z RECOVERY_INBOX_TIMING records 10 commit_us 90000\n"
                 + "".join(f"{stamp}RECOVERY_INBOX_TIMING records 10 commit_us {i}\n" for i in range(1, 101))
                 + stamp + "RECOVERY_DISPATCH_SELECTED frames 2 records 10 wire_bytes 1234\n"
+                + stamp + 'CALCULATION_HISTORY_TIMING {"acceptedRecords":16,"metadataMicros":123}\n'
+                + stamp + "CALCULATED_ALARM_TIMING cache_hit 1 updates 16 wait_us 44\n"
+                + stamp + "HISTORY_PRODUCER_RETIRE_TIMING records 16 commit_us 778\n"
+                + stamp + "ALARM_PIPELINE_TIMING queue_jobs 2 wait_us 43\n"
+                + stamp + "RECOVERY_CONNECTION_TIMING open_us 121\n"
                 + stamp + "RECOVERY_INPUT_TIMING records 10 validate_us 302\n")
             (logs / "forward.log").write_text(stamp + 'OBSERVATION_TRANSPORT_TIMING {"oldestAckMillis":51}\n')
             result = recovery.summarize(path)
@@ -274,6 +287,11 @@ class InstalledRuntimeTests(unittest.TestCase):
                              dict(count=100, mean=50.5, maximum=100, p50=50, p95=95, p99=99))
             self.assertEqual(phase["perSecondIncludingReplay"]["committedGroups"], 10)
             self.assertEqual(stats["OBSERVATION_TRANSPORT_TIMING.oldestAckMillis"]["mean"], 51)
+            self.assertEqual(stats["CALCULATION_HISTORY_TIMING.metadataMicros"]["p95"], 123)
+            self.assertEqual(stats["CALCULATED_ALARM_TIMING.cache_hit"]["maximum"], 1)
+            self.assertEqual(stats["HISTORY_PRODUCER_RETIRE_TIMING.commit_us"]["mean"], 778)
+            self.assertEqual(stats["ALARM_PIPELINE_TIMING.wait_us"]["mean"], 43)
+            self.assertEqual(stats["RECOVERY_CONNECTION_TIMING.open_us"]["mean"], 121)
             self.assertEqual(stats["RECOVERY_INPUT_TIMING.validate_us"]["mean"], 302)
             self.assertEqual(stats["RECOVERY_DISPATCH_SELECTED.frames"]["mean"], 2)
             row = result["measurements"]["recovery"]["timeline"][-1]
@@ -282,6 +300,26 @@ class InstalledRuntimeTests(unittest.TestCase):
             self.assertEqual(row["centerNextPerSecond"], 160)
             self.assertEqual(row["redoAgeBytes"], 1000)
             self.assertEqual(row["pagesFlushedPerSecond"], 240)
+
+    def test_calculated_alarms_include_pre_restart_and_baseline_failures(self):
+        def health(detail="rejected=0; failed=0", status="ok"):
+            return {"checks": [{"name": "calculated-alarms", "status": status, "detail": detail}]}
+
+        windows = [{"phase": phase, "health": health()} for phase in
+                   ("online mixed steady load", "waiting for fresh recovery baseline", "live recovery")]
+        data = {"windows": windows, "beforeOutage": {"health": health()}, "finalHealth": health(), "complete": True}
+        self.assertEqual(recovery.calculated_alarm_health(data), {
+            "healthy": True, "samples": 5, "missing": 0, "maxRejected": 0, "maxFailed": 0})
+        for bad in (None, {"checks": []}, health("rejected=0"), health("failed=0; failed=0"),
+                    health(status="degraded"), health("rejected=0; failed=1")):
+            windows[1]["health"] = bad
+            self.assertFalse(recovery.calculated_alarm_health(data)["healthy"])
+        windows.pop(1)
+        self.assertEqual(recovery.calculated_alarm_health(data)["missing"], 1)
+        data["complete"] = False
+        data["beforeOutage"]["health"] = health("pending=0; rejected=12; failed=13; active=0")
+        self.assertEqual(recovery.calculated_alarm_health(data), {
+            "healthy": False, "samples": 4, "missing": 0, "maxRejected": 12, "maxFailed": 13})
 
     def test_recovery_profiles_are_explicit_and_durable(self):
         def settings(profile=None, capacity=False, mode="smoke"):
@@ -323,6 +361,7 @@ class InstalledRuntimeTests(unittest.TestCase):
                 "Innodb_redo_log_checkpoint_lsn": str(2**60 + second * 100),
                 "Innodb_redo_log_capacity_resized": "1000",
                 "Innodb_buffer_pool_pages_dirty": "100", "Innodb_buffer_pool_pages_total": "500",
+                "Innodb_row_lock_time": str(second * 3), "Innodb_row_lock_waits": str(second),
                 "Innodb_data_file_write_count": str(writes),
                 "Innodb_data_file_write_picoseconds": str(2**60 + ps),
                 "Innodb_redo_file_write_count": "1", "Innodb_redo_file_write_picoseconds": None})}
@@ -334,6 +373,8 @@ class InstalledRuntimeTests(unittest.TestCase):
         waiting, live = result["waitingForCurrent"], result["afterBothCurrent"]
         self.assertEqual(waiting["centerNextPerSecond"], 6000)
         self.assertEqual(waiting["dataFileMeanWriteUs"], 3)
+        self.assertEqual(waiting["rowLockWaitsDelta"], 5)
+        self.assertEqual(waiting["rowLockMillisecondsDelta"], 15)
         self.assertIsNone(waiting["redoFileMeanWriteUs"])
         self.assertEqual(live, result["after30Seconds"])
         self.assertEqual(live["centerNextPerSecond"], 4000)
@@ -389,9 +430,14 @@ class InstalledRuntimeTests(unittest.TestCase):
             (folder / "auxiliary.json.runtime-cleanup.json").write_text(json.dumps(receipt))
             return 1
 
-        def changed(folder, build, browser, programs, profile):
+        def changed(folder, build, browser, programs, profile, mode, diagnostics):
+            self.assertEqual((mode, diagnostics), (args.mode, args.diagnostics))
             code = failed_trial(folder, build, browser, programs, profile)
-            if cause == "binary":
+            if cause == "qualified":
+                path = folder / "auxiliary.json"
+                path.write_text(json.dumps({**json.loads(path.read_text()), "mode": mode,
+                                            "profile": targets["modes"][mode]}))
+            elif cause == "binary":
                 programs["scada"].write_text("#!/bin/sh\nexit 1\n")
             elif cause == "cleanup":
                 (folder / "cleanup.json").unlink()
@@ -402,19 +448,23 @@ class InstalledRuntimeTests(unittest.TestCase):
                 raise KeyboardInterrupt
             return code
 
-        for cause in ("workload", "cleanup", "binary", "profile", "interrupt"):
+        for cause in ("workload", "qualified", "wrong-mode", "cleanup", "binary", "profile", "interrupt"):
             with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 for suffix in ("server/app/powercommscada-server", "server/forward/powercomm-forwarderd",
                                "tests/integration/powercommscada_minimal_loop_fixture"):
                     self.executable(root / suffix)
                 args = argparse.Namespace(build_dir=root, browser=self.executable(root / "browser"),
-                                          output=root / "run", profiles=["stock", "stock"])
+                                          output=root / "run", profiles=["stock", "stock"],
+                                          mode="qualified" if cause in ("qualified", "wrong-mode") else "smoke",
+                                          diagnostics=cause == "qualified")
                 with patch.object(mysql_benchmark, "run_trial", side_effect=changed), \
                         contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     rc = mysql_benchmark.benchmark(args)
                 index = json.loads((args.output / "index.json").read_text())
-                if cause == "workload":
+                if cause in ("workload", "qualified"):
+                    self.assertTrue(all(r["mode"] == args.mode and r["diagnostics"] == args.diagnostics
+                                        for r in index["runs"]))
                     self.assertEqual((rc, index["status"]), (1, "failed"))
                     self.assertEqual([r["directory"] for r in index["runs"]], ["01-stock", "02-stock"])
                     self.assertTrue(all(r["status"] == "failed" for r in index["runs"]))

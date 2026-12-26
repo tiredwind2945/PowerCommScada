@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run ordered auxiliary smoke comparisons, each with a fresh disposable MySQL.
+"""Run ordered auxiliary comparisons, each with a fresh disposable MySQL.
 
 Example: python3 tests/performance/benchmark_mysql_recovery.py --build-dir .build/release
   --browser /usr/bin/google-chrome --output .build/recovery-trials --profiles stock redo stock capacity
@@ -44,7 +44,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def run_trial(folder, build, browser, programs, profile):
+def run_trial(folder, build, browser, programs, profile, mode, diagnostics):
     # Keep Qt and Playwright dependency paths, discard inherited scenario,
     # installation, logging and database overrides.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("POWERCOMM", "MYSQL"))
@@ -53,9 +53,14 @@ def run_trial(folder, build, browser, programs, profile):
                POWERCOMM_TEST_FORWARD_EXECUTABLE=str(programs["forward"]),
                POWERCOMM_TEST_CLEANUP_EVIDENCE=str(folder / "cleanup.json"),
                MYSQL_TEST_LOGIN_FILE=str(folder / "no-login-file"))
+    if diagnostics:
+        categories = ("powercommscada.recovery.dispatchTiming", "powercommscada.recovery.inputTiming",
+                      "powercommscada.recovery.inboxTiming", "powercomm.forward.observationTiming",
+                      "powercommscada.alarm.pipelineTiming", "powercommscada.history.calculationTiming")
+        env["QT_LOGGING_RULES"] = ";".join(name + ".debug=true" for name in categories)
     options = ["--mysql-capacity-profile"] if profile == "capacity" else ["--mysql-recovery-profile", profile]
     command = [sys.executable, runner.__file__, "--only-browser", "--browser", str(browser),
-               "--build-dir", str(build), "--auxiliary-mixed", "smoke",
+               "--build-dir", str(build), "--auxiliary-mixed", mode,
                "--auxiliary-mixed-evidence", str(folder / "auxiliary.json"), *options]
     # Let only the runner interrupt its own Node session and stop MySQL.
     # Otherwise a terminal interrupt may also kill mysqld during cleanup.
@@ -107,7 +112,8 @@ def record_metrics(row, evidence, stats):
                onlineWindow=interval(online.get("timeline", [])),
                mysqlBeforeRestart=recovery.get("mysqlBeforeRestart", {}), recoveryWindows=recovery.get("windows", {}),
                sourceCompleted=source.get("completed"),
-               rawCount=evidence.get("rawConservation", {}).get("count"))
+               rawCount=evidence.get("rawConservation", {}).get("count"),
+               calculatedAlarms=stats["calculatedAlarms"])
 
 
 def collect(folder, row, targets):
@@ -116,16 +122,17 @@ def collect(folder, row, targets):
     stats = summarize(path)
     save(folder / "stats.json", stats)
     record_metrics(row, evidence, stats)
-    if (evidence.get("schemaVersion") != 1 or evidence.get("mode") != "smoke"
+    mode = row["mode"]
+    if (evidence.get("schemaVersion") != 1 or evidence.get("mode") != mode
             or evidence.get("mysqlProfile") != row["profile"] or not evidence.get("finishedAt")
             or not row["mysqlConfiguration"].get("version") or evidence.get("targets") != targets
-            or evidence.get("profile") != targets["modes"]["smoke"]):
-        raise RuntimeError("Incomplete or mismatched smoke evidence")
+            or evidence.get("profile") != targets["modes"][mode]):
+        raise RuntimeError("Incomplete or mismatched mixed workload evidence")
     row["cleanup"] = cleanup_status(folder)
     if not all(row["cleanup"].values()):
         raise RuntimeError("Missing cleanup evidence, incomplete cleanup or interrupted run")
     if row["exitCode"] == 0:
-        runner.validate_auxiliary_mixed_evidence(path, "smoke", targets)
+        runner.validate_auxiliary_mixed_evidence(path, mode, targets)
         row["conserved"] = row["rawCount"]
         return "passed"
     if (row["exitCode"] == 1 and evidence.get("complete") is False
@@ -142,8 +149,11 @@ def comparison(row):
     windows = row.get("recoveryWindows", {})
     window = windows.get("observed") or {}
     late = windows.get("after30Seconds") or {}
+    alarms = row.get("calculatedAlarms", {})
     return {
         "run": row["directory"], "status": row["status"], "lastPhase": row.get("lastPhase"),
+        "mode": row.get("mode"), "diagnostics": row.get("diagnostics"),
+        "calculatedAlarmMaxRejected": alarms.get("maxRejected"), "calculatedAlarmMaxFailed": alarms.get("maxFailed"),
         "firstCurrentMs": timing.get("firstCurrentMilliseconds"),
         "clientAMs": (clients[0] or {}).get("currentMilliseconds"),
         "clientBMs": (clients[1] or {}).get("currentMilliseconds"),
@@ -154,6 +164,7 @@ def comparison(row):
         "rawCount": row.get("rawCount"), "conserved": row.get("conserved"),
         "onlineBufferPoolWaits": online.get("bufferPoolWaitsDelta"),
         "onlineMaxDirtyPercent": online.get("dirtyPercent", {}).get("max"),
+        "onlineRowLockWaits": online.get("rowLockWaitsDelta"), "onlineRowLockMs": online.get("rowLockMillisecondsDelta"),
         "beforeRestartRedoAgeBytes": row.get("mysqlBeforeRestart", {}).get("redoAgeBytes"),
         "observedFromMs": window.get("fromMilliseconds"), "observedToMs": window.get("toMilliseconds"),
         "sourcePerSecond": window.get("sourceCompletedPerSecond"), "centerPerSecond": window.get("centerNextPerSecond"),
@@ -161,6 +172,7 @@ def comparison(row):
         "maxRedoAgeBytes": window.get("redoAgeBytes", {}).get("max"),
         "maxDirtyPercent": window.get("dirtyPercent", {}).get("max"),
         "bufferPoolWaits": window.get("bufferPoolWaitsDelta"), "logWaits": window.get("logWaitsDelta"),
+        "rowLockWaits": window.get("rowLockWaitsDelta"), "rowLockMs": window.get("rowLockMillisecondsDelta"),
         "checkpointCapacities": window.get("checkpointProgressInRedoCapacities"),
         "dataFileMeanWriteUs": window.get("dataFileMeanWriteUs"), "redoFileMeanWriteUs": window.get("redoFileMeanWriteUs"),
         "after30sFromMs": late.get("fromMilliseconds"), "after30sToMs": late.get("toMilliseconds"),
@@ -200,7 +212,8 @@ def benchmark(args):
              "sha256": hashes, "profiles": args.profiles, "startedAt": now(), "runs": [], "status": "running"}
     for number, profile in enumerate(args.profiles, 1):
         folder = output / f"{number:02d}-{profile}"
-        row = {"profile": profile, "directory": folder.name, "startedAt": now(), "status": "running"}
+        row = {"profile": profile, "directory": folder.name, "startedAt": now(), "status": "running",
+               "mode": args.mode, "diagnostics": args.diagnostics}
         index["runs"].append(row)
         save_index(output, index)
         print(f"{folder.name} started", flush=True)
@@ -208,7 +221,7 @@ def benchmark(args):
             folder.mkdir(mode=0o700)
             if hashes != fingerprints():
                 raise RuntimeError("Build changed before trial")
-            row["exitCode"] = run_trial(folder, build, browser, programs, profile)
+            row["exitCode"] = run_trial(folder, build, browser, programs, profile, args.mode, args.diagnostics)
             row["sha256"] = fingerprints()
             if row["sha256"] != hashes:
                 raise RuntimeError("Build changed during trial")
@@ -241,6 +254,8 @@ if __name__ == "__main__":
         parser.add_argument(option, type=Path, required=True)
     parser.add_argument("--profiles", nargs="+", choices=(*runner.MYSQL_RECOVERY_PROFILES, "capacity"),
                         default=["stock", "redo", "io", "buffer", "managed"], help="In order, repeats allowed")
+    parser.add_argument("--mode", choices=("smoke", "qualified"), default="smoke")
+    parser.add_argument("--diagnostics", action="store_true", help="Enable detailed timings, outside acceptance")
     try:
         sys.exit(benchmark(parser.parse_args()))
     except (OSError, RuntimeError) as error:
