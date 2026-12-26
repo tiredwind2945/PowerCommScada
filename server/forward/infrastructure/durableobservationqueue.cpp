@@ -64,7 +64,7 @@ public:
         ok=ok&&q.exec()&&q.numRowsAffected()==1;q.finish();
         if(!ok){if(!db.rollback()){db.close();available=false;poisoned=true;}return false;}
         if(!db.commit()){db.close();available=false;poisoned=true;return false;}
-        const auto emitted=next++;lastStore=record["storeSequence"].toString().toULongLong();lastMono=record["monotonicNanos"].toString().toULongLong();sourcePositions=std::move(positions);if(isFence){lastFenceSequence=emitted;lastFenceMono=lastMono;}if(record["kind"]!=QJsonValue("gap")){++retainedCount;retainedBytes+=bytes.size();}emit owner->stored(active,emitted);return true;
+        const auto emitted=next++;lastStore=record["storeSequence"].toString().toULongLong();lastMono=record["monotonicNanos"].toString().toULongLong();sourcePositions=std::move(positions);if(isFence){lastFenceSequence=emitted;lastFenceMono=lastMono;}if(record["kind"]!=QJsonValue("gap")){++retainedCount;retainedBytes+=bytes.size();}emit owner->stored(active,emitted);emit owner->recordsCommitted();return true;
     }
     bool gap(const QString &reason){
         if(active.isEmpty())return true;const auto id=active;
@@ -125,21 +125,21 @@ public:
         // Header and initial unknown-prefix evidence commit atomically. A kill
         // between them must not leave an unuploadable stream starting at a gap
         // that claims to describe an earlier capture.
-        if(!created||!q.exec()){db.rollback();active.clear();fail("OBSERVATION_CAPTURE_FAILED");return;}if(!db.commit()){db.close();available=false;poisoned=true;active.clear();fail("OBSERVATION_CAPTURE_RESULT_UNKNOWN");return;}q.finish();next=2;emit owner->stored(active,1);
+        if(!created||!q.exec()){db.rollback();active.clear();fail("OBSERVATION_CAPTURE_FAILED");return;}if(!db.commit()){db.close();available=false;poisoned=true;active.clear();fail("OBSERVATION_CAPTURE_RESULT_UNKNOWN");return;}q.finish();next=2;emit owner->stored(active,1);emit owner->recordsCommitted();
         emit owner->captureStarted(active);publish();
     }
     void observeBatch(const QVector<Observation> &observations){
         QElapsedTimer timing;timing.start();
         if(!available||active.isEmpty()){fail("OBSERVATION_CAPTURE_UNAVAILABLE");return;}
         if(poisoned.load()){gap("capacityExceeded");return;}
-        QVector<QJsonObject> records;QVector<QByteArray> bytes;
+        QVector<QByteArray> bytes;bytes.reserve(observations.size());
         qint64 totalBytes=0;auto positions=sourcePositions;quint64 store=lastStore,mono=lastMono;
         for(const auto &observation:observations){
-            if(!R::point(observation.point)||!observation.storeSequence||observation.storeSequence<=store
+            if(!observation.storeSequence||observation.storeSequence<=store
                 ||observation.monotonicNanos<mono||(recordSchema==2&&lastFenceSequence
                     &&observation.monotonicNanos-lastFenceMono>1000000000ULL)){
                 gap("sourceDiscontinuity");fail("OBSERVATION_INPUT_INVALID");return;}
-            const auto sequence=next+quint64(records.size());
+            const auto sequence=next+quint64(bytes.size());
             if(sequence>=quint64(std::numeric_limits<qint64>::max())){gap("sourceDiscontinuity");fail("OBSERVATION_INPUT_INVALID");return;}
             auto r=record("observation",observation.point,"",observation.storeSequence,observation.monotonicNanos);
             r["sequence"]=QString::number(sequence);
@@ -152,11 +152,11 @@ public:
                     {"monotonicNanos",QString::number(observation.monotonicNanos)},
                     {"sourceGeneration",point["sourceGeneration"]}};
                 if(positions.size()>128){gap("sourceDiscontinuity");fail("OBSERVATION_INPUT_INVALID");return;}}
-            records.append(r);bytes.append(std::move(encoded));store=observation.storeSequence;mono=observation.monotonicNanos;
+            bytes.append(std::move(encoded));store=observation.storeSequence;mono=observation.monotonicNanos;
         }
-        if((retainedCount+records.size()>limits.maximumObservations||retainedBytes+totalBytes>limits.maximumBytes)
+        if((retainedCount+bytes.size()>limits.maximumObservations||retainedBytes+totalBytes>limits.maximumBytes)
             &&!pendingReceipts.isEmpty()&&!flushReceipts())return;
-        if(retainedCount+records.size()>limits.maximumObservations||retainedBytes+totalBytes>limits.maximumBytes){
+        if(retainedCount+bytes.size()>limits.maximumObservations||retainedBytes+totalBytes>limits.maximumBytes){
             gap("capacityExceeded");fail("OBSERVATION_CAPACITY_EXCEEDED");return;}
         if(!db.transaction()){gap("storageFailure");fail("OBSERVATION_WRITE_FAILED");return;}
         // Both operations are already authorized: the centre committed each
@@ -168,24 +168,25 @@ public:
         for(const auto &receipt:receipts)if(!ackInTransaction(receipt.stream,receipt.end,receipt.checkpoint,&removedRows,&removedPayload,&receiptError)){receiptsOk=false;break;}
         QSqlQuery insert(db);bool ok=insert.prepare("INSERT INTO recovery_observations(stream_id,sequence,record_bytes,record_sha256,payload_bytes) VALUES(?,?,?,?,?)");
         ok=ok&&receiptsOk;
-        for(qsizetype i=0;ok&&i<records.size();++i){
+        for(qsizetype i=0;ok&&i<bytes.size();++i){
             insert.bindValue(0,active);insert.bindValue(1,qint64(next+quint64(i)));insert.bindValue(2,bytes[i]);
             insert.bindValue(3,QCryptographicHash::hash(bytes[i],QCryptographicHash::Sha256).toHex());insert.bindValue(4,bytes[i].size());ok=insert.exec();insert.finish();}
         QSqlQuery header(db);header.prepare("UPDATE recovery_observation_streams SET next_sequence=?,last_store_sequence=?,last_monotonic_nanos=?,source_positions_bytes=? WHERE stream_id=? AND next_sequence=?");
-        header.addBindValue(qint64(next+quint64(records.size())));header.addBindValue(QString::number(store));
+        header.addBindValue(qint64(next+quint64(bytes.size())));header.addBindValue(QString::number(store));
         header.addBindValue(QString::number(mono));header.addBindValue(R::encode(positions));header.addBindValue(active);header.addBindValue(qint64(next));
         ok=ok&&header.exec()&&header.numRowsAffected()==1;header.finish();
         if(!ok){if(!db.rollback()){db.close();available=false;poisoned=true;}
             gap("storageFailure");fail(receiptError.isEmpty()?QStringLiteral("OBSERVATION_WRITE_FAILED"):receiptError);return;}
         if(!db.commit()){db.close();available=false;poisoned=true;fail("OBSERVATION_COMMIT_UNKNOWN");return;}
-        const auto first=next;next+=quint64(records.size());lastStore=store;lastMono=mono;
-        sourcePositions=std::move(positions);retainedCount+=records.size()-removedRows;retainedBytes+=totalBytes-removedPayload;++committedBatches;
+        const auto first=next;next+=quint64(bytes.size());lastStore=store;lastMono=mono;
+        sourcePositions=std::move(positions);retainedCount+=bytes.size()-removedRows;retainedBytes+=totalBytes-removedPayload;++committedBatches;
         if(!receipts.isEmpty()){++receiptCommits;++combinedReceiptCommits;}
         lastWriteMicros=quint64(timing.nsecsElapsed()/1000);maximumWriteMicros=qMax(maximumWriteMicros,lastWriteMicros);
         publish();
         for(const auto &receipt:receipts)emit owner->acknowledged(receipt.stream,receipt.end);
         // No stored receipt or cursor can cover an uncommitted member.
         for(quint64 sequence=first;sequence<next;++sequence)emit owner->stored(active,sequence);
+        emit owner->recordsCommitted();
     }
     bool fence(QJsonObject proof,quint64 store,quint64 mono,bool changed){
         if(!available||active.isEmpty()||poisoned.load()||recordSchema!=2||store<lastStore||mono<lastMono)return false;
@@ -206,10 +207,21 @@ public:
     void page(const QString &request,const QString &stream,quint64 after,int limit){
         if(!available||!W::identifier(stream)||!W::identifier(request)||limit<1||limit>R::MaximumBatchRecords||after>=quint64(std::numeric_limits<qint64>::max())){fail("OBSERVATION_PAGE_INVALID");return;}
         QSqlQuery q(db);q.prepare("SELECT record_bytes,record_sha256 FROM recovery_observations WHERE stream_id=? AND sequence>? ORDER BY sequence LIMIT ?");q.addBindValue(stream);q.addBindValue(qint64(after));q.addBindValue(limit);
-        if(!q.exec()){fail("OBSERVATION_READ_FAILED");return;}QJsonArray rows;qsizetype bytes=0;
-        while(q.next()){const auto raw=q.value(0).toByteArray();const auto r=QJsonDocument::fromJson(raw).object();if(!R::record(r)||R::encode(r)!=raw||R::digest(r)!=q.value(1).toByteArray()){fail("OBSERVATION_RECORD_CORRUPTED");return;}
-            if(bytes+raw.size()>R::MaximumBatchBytes)break;rows.append(r);bytes+=raw.size();}
-        emit owner->pageReady(request,{{"schemaVersion",1},{"streamId",stream},{"records",rows}});
+        if(!q.exec()){fail("OBSERVATION_READ_FAILED");return;}
+        QJsonArray rows, sizes;
+        qsizetype bytes=0;
+        while(q.next()){
+            const auto raw=q.value(0).toByteArray();
+            const auto r=QJsonDocument::fromJson(raw).object();
+            if(!R::record(r)||R::encode(r)!=raw
+                ||QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex()!=q.value(1).toByteArray()){
+                fail("OBSERVATION_RECORD_CORRUPTED");return;
+            }
+            if(bytes+raw.size()>R::MaximumBatchBytes)break;
+            rows.append(r);sizes.append(raw.size());bytes+=raw.size();
+        }
+        // Internal page metadata only. The sender adds its negotiated envelope.
+        emit owner->pageReady(request,{{"schemaVersion",1},{"streamId",stream},{"records",rows},{"recordSizes",sizes}});
     }
     bool ackInTransaction(const QString &stream,quint64 end,const QString &checkpoint,
                           qint64 *removedRows,qint64 *removedPayload,QString *code){

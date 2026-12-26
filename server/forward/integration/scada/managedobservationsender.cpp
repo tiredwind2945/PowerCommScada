@@ -10,7 +10,7 @@ ManagedObservationSender::ManagedObservationSender(DurableObservationQueue *q,Fo
     :QObject(parent),m_queue(q),m_welcome(std::move(w)),m_project(std::move(p)),m_send(std::move(send)){
     m_deadline.setSingleShot(true);connect(&m_deadline,&QTimer::timeout,this,[this]{++m_timeouts;fail();});
     connect(q,&DurableObservationQueue::pageReady,this,&ManagedObservationSender::page);
-    connect(q,&DurableObservationQueue::stored,this,[this]{pump();});
+    connect(q,&DurableObservationQueue::recordsCommitted,this,&ManagedObservationSender::pump);
     connect(q,&DurableObservationQueue::acknowledged,this,[this](const QString &s,quint64 n){
         if(m_suspended||s!=m_readStream)return;
         m_locallyPrunedNext=qMax(m_locallyPrunedNext,n);
@@ -67,20 +67,33 @@ void ManagedObservationSender::page(const QString &id,const QJsonObject &p){
     const auto version=rows.first().toObject()["schemaVersion"].toInt();
     QJsonObject b{{"protocolVersion","1"},{"schemaVersion",version},{"messageType","RecoveryObservationBatch"},{"projectId",m_project},{"nodeId",m_welcome.nodeId},{"instanceId",m_welcome.instanceId},{"configRevision",m_welcome.expectedConfigRevisions.value(m_project)},{"sessionEpoch",QString::number(m_welcome.sessionEpoch)},{"streamId",p["streamId"]}};
     const auto limit=qMin(qsizetype(m_welcome.maxBatchBytes),R::MaximumBatchBytes);
-    QJsonArray selected=rows;b["records"]=selected;QByteArray bytes=R::encode(b);
-    if(bytes.size()>limit){
-        int lower=1,upper=int(rows.size())-1;selected={};bytes.clear();
-        while(lower<=upper){const int count=lower+(upper-lower)/2;QJsonArray candidate;
-            for(int i=0;i<count;++i)candidate.append(rows[i]);b["records"]=candidate;const auto encoded=R::encode(b);
-            if(encoded.size()<=limit){selected=std::move(candidate);bytes=encoded;lower=count+1;}else upper=count-1;}
+    // SQLite checked each stored representation against compact JSON. Add
+    // exactly the envelope and inter-record commas, even for escaped UTF-8.
+    // The selected frame is still validated independently before sending.
+    const auto sizes=p["recordSizes"].toArray();
+    if(sizes.size()!=rows.size()){fail();return;}
+    b["records"]=QJsonArray{};
+    auto length=R::encode(b).size();
+    qsizetype count=0;
+    for(const auto &size:sizes){
+        const int recordBytes=size.toInt();
+        if(recordBytes<=0){fail();return;}
+        const auto addition=recordBytes+(count?1:0);
+        if(addition>limit-length)break;
+        length+=addition;++count;
     }
+    if(!count){fail();return;}
+    QJsonArray selected;
+    if(count==rows.size())selected=rows;
+    else for(qsizetype i=0;i<count;++i)selected.append(rows.at(i));
     b["records"]=selected;
-    if(bytes.isEmpty()||!R::batch(b)||m_inFlight.size()>=R::MaximumInFlightFrames
+    const auto bytes=R::encode(b);
+    if(bytes.size()!=length||!R::batch(b)||m_inFlight.size()>=R::MaximumInFlightFrames
         ||m_inFlightBytes+bytes.size()>R::MaximumInFlightBytes){fail();return;}
     m_after=selected.last().toObject()["sequence"].toString().toULongLong();
     m_inFlight.append({b,bytes.size(),QDeadlineTimer(10000)});m_inFlightBytes+=bytes.size();++m_sentFrames;m_peakFrames=qMax(m_peakFrames,m_inFlight.size());m_peakBytes=qMax(m_peakBytes,m_inFlightBytes);armDeadline();
     if(!m_send(bytes)){fail();return;}
-    QTimer::singleShot(0,this,&ManagedObservationSender::pump);
+    pump(); // Only enqueues a bounded asynchronous read on the SQLite worker.
 }
 bool ManagedObservationSender::acknowledge(const QJsonObject &a){
     const auto reject=[this]{++m_rejectedReceipts;return false;};

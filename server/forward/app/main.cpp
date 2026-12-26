@@ -2,6 +2,8 @@
 #include "../runtime/systemdwatchdog.h"
 #include <QLoggingCategory>
 #include "../integration/scada/managedconfigservice.h"
+#include "../integration/scada/managedreconnect.h"
+#include <QRandomGenerator>
 #include "../integration/scada/managedscadatlsclient.h"
 #include "../api/managementserver.h"
 #include "../api/localruntimeservice.h"
@@ -425,7 +427,7 @@ int main(int argc, char *argv[])
         });
     QTimer reconnectTimer;
     reconnectTimer.setSingleShot(true);
-    int reconnectDelayMs = 1000;
+    PowerCommForwarder::Scada::ManagedReconnect reconnect;
     QObject::connect(runtime, &PowerComm::App::ProjectRuntime::stateChanged,
         &app, [&](PowerComm::App::ProjectRuntimeState state,
                   const PowerComm::App::AppError &error) {
@@ -568,7 +570,7 @@ int main(int argc, char *argv[])
             scadaClient->setControlSimulationJournal(parser.value("control-simulation-journal"));
             QObject::connect(scadaClient.get(),
                 &PowerCommForwarder::Scada::ManagedScadaTlsClient::admitted,
-                &app, [&] { reconnectDelayMs = 1000; managedWatchdog.start(); });
+                &app, [&] { reconnect.admitted(); managedWatchdog.start(); });
             QObject::connect(scadaClient.get(),
                 &PowerCommForwarder::Scada::ManagedScadaTlsClient::disconnected,
                 &app, [&] {
@@ -577,8 +579,10 @@ int main(int argc, char *argv[])
                     // An explicitly allowed empty node must survive a platform
                     // restart too. Reconnect only; configuration still requires
                     // an authorized prepare/activate from the platform.
-                    reconnectTimer.start(reconnectDelayMs);
-                    reconnectDelayMs = std::min(reconnectDelayMs * 2, 30000);
+                    const auto *queue = managedService->observationQueue();
+                    const auto state = queue ? queue->status() : QJsonObject{};
+                    const bool capturing = state.value("ready").toBool() && state.value("captureActive").toBool();
+                    reconnectTimer.start(reconnect.nextDelay(capturing, QRandomGenerator::global()->bounded(1001)));
                 });
             if (!scadaClient->connectToScada(
                     parser.value(QStringLiteral("scada-host")), quint16(requestedPort),

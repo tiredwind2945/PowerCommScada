@@ -51,6 +51,8 @@ public:
 signals:
     void ready(bool);
     void captureStarted(const QString &streamId);
+    // Transport wake-up only. Per-record receipts remain available via stored().
+    void recordsCommitted();
     void stored(const QString &streamId,quint64 sequence);
     void failed(const QString &code);
     void pageReady(const QString &requestId,const QJsonObject &page);

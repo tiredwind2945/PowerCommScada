@@ -1,5 +1,6 @@
 #include "durableobservationqueue.h"
 #include "managedobservationsender.h"
+#include "managedreconnect.h"
 #include <powercomm/forwardwire/RecoveryObservation.h>
 #include <QCoreApplication>
 #include <QDir>
@@ -42,6 +43,20 @@ QJsonArray page(DurableObservationQueue &q,const QString &id){
 class DurableObservationTests:public QObject{
     Q_OBJECT
 private slots:
+    void managedReconnectBoundsEarlyRecovery() {
+        PowerCommForwarder::Scada::ManagedReconnect retry;
+        for(int wait:{1000,2000,4000,8000,16000,30000,30000})
+            QCOMPARE(retry.nextDelay(true,500),wait); // never admitted
+        retry.admitted();
+        QCOMPARE(retry.nextDelay(true,500),1000);
+        QCOMPARE(retry.nextDelay(true,500),2000);
+        for(int attempt=0;attempt<8;++attempt)QCOMPARE(retry.nextDelay(true,500),2500);
+        QCOMPARE(retry.nextDelay(true,500),30000);
+        retry.admitted();
+        QCOMPARE(retry.nextDelay(true,500),1000);
+        QCOMPARE(retry.nextDelay(false,500),2000);
+        QCOMPARE(retry.nextDelay(true,500),4000);
+    }
     void maintenanceClosesCaptureAndRetainsSequence();
     void finishPreservesAlreadyAcceptedRowsWithoutReceipt();
     void durableIdentityTypesAndReceipt();
@@ -136,9 +151,11 @@ void DurableObservationTests::batchesCommitBeforeReceiptsAndFenceExactPrefixes()
     QVector<DurableObservationQueue::Observation> batch;
     for(quint64 i=1;i<=64;++i)batch.append({point(),i,i*100});
     QSignalSpy stored(&q,&DurableObservationQueue::stored),cursors(&q,&DurableObservationQueue::cursorReady);
+    QSignalSpy commits(&q,&DurableObservationQueue::recordsCommitted);
     QVERIFY(q.observeBatch(batch));QVERIFY(q.requestCursor("batch-fence",64,6400));
     QVERIFY(q.observeBatch({{point(),65,6500},{point(),66,6600}}));
     QTRY_COMPARE(stored.size(),66);QTRY_COMPARE(cursors.size(),1);
+    QTRY_COMPARE(commits.size(),2);
     QCOMPARE(visible.load(),65); // initial gap plus the complete first transaction
     QCOMPARE(cursors[0][1].toJsonObject()["nextSequence"].toString(),QString("66"));
     QCOMPARE(cursors[0][1].toJsonObject()["lastStoreSequence"].toString(),QString("64"));
