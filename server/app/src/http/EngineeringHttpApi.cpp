@@ -191,12 +191,12 @@ EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::Identi
 }
 EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes,integration::cad::DwgConverter dwgConverter,integration::cad::PdfReader pdfReader,QString fixedBusiness,identity::audit::AuditEventRecorder auditRecorder)
     :m_auth(auth),m_policy(std::move(policy)),m_auditRecorder(std::move(auditRecorder)),m_backend(std::move(backend)),m_nodes(std::move(nodes)),m_dwgConverter(std::move(dwgConverter)),m_pdfReader(std::move(pdfReader)),m_fixedBusiness(std::move(fixedBusiness)) {
-    m_pool.setMaxThreadCount(2);for(int i=0;i<8;++i){const auto random=QRandomGenerator::system()->generate();for(int j=0;j<4;++j)m_planKey.append(char((random>>(j*8))&255));}
+    m_pool.setMaxThreadCount(int(MaximumInFlight));for(int i=0;i<8;++i){const auto random=QRandomGenerator::system()->generate();for(int j=0;j<4;++j)m_planKey.append(char((random>>(j*8))&255));}
 }
 EngineeringHttpApi::~EngineeringHttpApi(){stop();wipe(m_planKey);}
 void EngineeringHttpApi::resume(){QMutexLocker lock(&m_mutex);m_stopping=false;}
 void EngineeringHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_pool.waitForDone();m_pdfUploads.clear();m_sclUploads.clear();}
-qsizetype EngineeringHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return m_inFlight;}
+qsizetype EngineeringHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return m_generalInFlight+m_publishedPageInFlight;}
 quint64 EngineeringHttpApi::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
 QFuture<transport::HttpResponse> EngineeringHttpApi::setup(const transport::HttpRequest &r){return handle(r,Mode::Setup);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::publicationImpact(const transport::HttpRequest &r){return handle(r,Mode::PublicationImpact);}
@@ -274,10 +274,13 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>(inspecting?4096:mode==Mode::CheckPointFile?MaximumEngineeringFileBytes*4/3+16384:mode==Mode::InspectScl?4096:(mode==Mode::UploadPdf||mode==Mode::UploadScl)?2*1024*1024:MaximumBodyBytes)):!request.body.isEmpty())){
         wipe(raw.value);return ready(publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("工程请求参数或容量无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
-    bool rejected=false,stopping=false;qsizetype occupied=0;
-    {QMutexLocker lock(&m_mutex);stopping=m_stopping;occupied=m_inFlight;
-        rejected=stopping||occupied>=MaximumInFlight;if(rejected)++m_rejected;else ++m_inFlight;}
-    if(rejected){
+    // Keep admission and submission atomic with respect to stop() draining the pool.
+    QMutexLocker admission(&m_mutex);
+    const bool stopping=m_stopping;
+    const qsizetype occupied=inFlightFor(mode);
+    if(stopping || occupied>=MaximumInFlightPerClass){
+        ++m_rejected;
+        admission.unlock();
         wipe(raw.value);
         if(m_auditRecorder){
             identity::audit::AuditEvent event;event.actorId="anonymous";event.moduleId="engineering";
@@ -285,7 +288,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             event.outcome="failed";event.occurredAtUtc=QDateTime::currentDateTimeUtc();
             event.context.requestId=context.requestId;event.context.reasonCode=stopping?"TASK_POOL_STOPPING":"TASK_POOL_CAPACITY";
             event.context.sourceId="peer:"+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
-            event.details={{"poolId","engineering"},{"capacity",int(MaximumInFlight)},{"inFlight",int(occupied)},
+            event.details={{"poolId",mode==Mode::PublishedPage?"engineering-published-page":"engineering"},
+                {"capacity",int(MaximumInFlightPerClass)},{"inFlight",int(occupied)},
                 {"requestMethod",write?"POST":"GET"},{"requestRoute",request.path.isEmpty()?QStringLiteral("/api/v1/engineering"):request.path},
                 {"rejectionReason",stopping?"stopping":"capacity"},{"elapsedMs",int(qMin<qint64>(requestElapsed.elapsed(),1000000))}};
             try{m_auditRecorder(std::move(event));}catch(...){}
@@ -294,10 +298,11 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     }
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
     const auto sourceId=QStringLiteral("http.peer:")+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
+    ++inFlightFor(mode);
     m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,write,inspecting,stagingMode,auxiliaryBackup,token=std::move(token),deadline=QDeadlineTimer(240000)]()mutable{
-        struct End{EngineeringHttpApi *self;QString &token;bool active=true;
-            void release(){if(active){QMutexLocker lock(&self->m_mutex);--self->m_inFlight;active=false;}}
-            ~End(){wipe(token);release();}}end{this,token};
+        struct End{EngineeringHttpApi *self;QString &token;Mode mode;bool active=true;
+            void release(){if(active){QMutexLocker lock(&self->m_mutex);--self->inFlightFor(mode);active=false;}}
+            ~End(){wipe(token);release();}}end{this,token,mode};
         auto current=[&](){ {QMutexLocker lock(&m_mutex);if(m_stopping||deadline.hasExpired())return identity::CurrentSessionResult{};}
             auto submitted=m_auth.submit(identity::CurrentSessionRequest{token,{},false});if(!submitted.accepted())return identity::CurrentSessionResult{};
             while(!submitted.result.isFinished()&&!deadline.hasExpired())QThread::msleep(2);

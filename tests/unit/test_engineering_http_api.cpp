@@ -282,6 +282,54 @@ private slots:
     QCOMPARE(wait(first).status,200);api.stop();
  }
 
+    void publishedPagesHaveAnIndependentBoundedSlot() {
+        Harness h;
+        h.s->snapshot.project.activeRevisionId="draft-1";
+        h.s->snapshot.revision.status=ProjectRevisionStatus::Published;
+        QSemaphore entered, release;
+        QVector<identity::audit::AuditEvent> events;
+        app::EngineeringHttpApi api(h.auth,{{"https://scada.example"}},[&]{
+            entered.release();
+            release.tryAcquire(1,5000);
+            return std::make_unique<Backend>(h.s);
+        },{}, {}, {}, {}, {},[&](identity::audit::AuditEvent event){
+            events.push_back(std::move(event));
+            return true;
+        });
+
+        const auto pageRequest=h.request("published/page");
+        auto setup=api.setup(h.request());
+        QVERIFY(entered.tryAcquire(1,5000));
+        auto page=api.publishedPage(pageRequest);
+        QVERIFY(entered.tryAcquire(1,5000));
+        QCOMPARE(api.inFlight(),2);
+        QCOMPARE(wait(api.publishedPage(pageRequest)).status,503);
+        QCOMPARE(wait(api.setup(h.request())).status,503);
+        QCOMPARE(api.rejectedCount(),2u);
+        QCOMPARE(events.size(),2);
+        QCOMPARE(events[0].details["poolId"].toString(),QString("engineering-published-page"));
+        QCOMPARE(events[1].details["poolId"].toString(),QString("engineering"));
+        for(const auto &event:events){
+            QCOMPARE(event.context.reasonCode,QString("TASK_POOL_CAPACITY"));
+            QCOMPARE(event.details["capacity"].toInt(),1);
+            QCOMPARE(event.details["inFlight"].toInt(),1);
+        }
+
+        release.release(2);
+        QCOMPARE(wait(page).status,200);
+        QCOMPARE(wait(setup).status,200);
+        QCOMPARE(api.inFlight(),0);
+        api.stop();
+        QCOMPARE(wait(api.publishedPage(pageRequest)).status,503);
+        QCOMPARE(events.last().context.reasonCode,QString("TASK_POOL_STOPPING"));
+        api.resume();
+        release.release();
+        QCOMPARE(wait(api.publishedPage(pageRequest)).status,200);
+        QCOMPARE(h.s->pageReads.load(),2);
+        QCOMPARE(h.s->writes.load(),0);
+        QVERIFY(!h.s->wrongThread);
+    }
+
     void stateDefaultsPagesAreBoundedFilteredVersionedAndReadOnly() {
         Harness h({}, {}, "forward");auto input=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();input["scheme"]="forward";
         auto sources=input["sources"].toArray();auto source=sources.first().toObject();auto file=source["files"].toArray().first().toObject();

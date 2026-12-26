@@ -17,7 +17,10 @@ using EngineeringBackendFactory=std::function<std::unique_ptr<project::IEngineer
 EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::IdentitySettings,std::shared_ptr<const ISecretProvider>);
 class EngineeringHttpApi final {
 public:
-    static constexpr qsizetype MaximumInFlight=1;
+    // Reserve one worker for published point pages. All other engineering
+    // operations, including setup reads and imports, still share one slot.
+    static constexpr qsizetype MaximumInFlightPerClass=1;
+    static constexpr qsizetype MaximumInFlight=2*MaximumInFlightPerClass;
     static constexpr qsizetype MaximumBodyBytes=project::MaximumEngineeringSetupBytes+8192;
     using NodesForProject=std::function<QStringList(QStringView)>;
     EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={},integration::cad::PdfReader={},QString fixedBusiness={},identity::audit::AuditEventRecorder auditRecorder={});
@@ -68,6 +71,13 @@ private:
     QString m_fixedBusiness;
     integration::cad::PdfUploadStore m_pdfUploads;
     integration::cad::PdfUploadStore m_sclUploads{integration::cad::PdfUploadStore::Format::Scl};
-    QThreadPool m_pool;mutable QMutex m_mutex;qsizetype m_inFlight=0;quint64 m_rejected=0;bool m_stopping=false;
+    QThreadPool m_pool;
+    mutable QMutex m_mutex;
+    qsizetype m_generalInFlight=0, m_publishedPageInFlight=0;
+    quint64 m_rejected=0;
+    bool m_stopping=false;
+    qsizetype &inFlightFor(Mode mode) { // caller holds m_mutex
+        return mode==Mode::PublishedPage ? m_publishedPageInFlight : m_generalInFlight;
+    }
 };
 }
