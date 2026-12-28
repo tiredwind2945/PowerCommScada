@@ -188,7 +188,7 @@ private slots:
     void retriesOneOptimisticActivityConflict();
     void logoutIsIdempotentWithoutLeakingExistence();
     void rejectsMalformedTokensBeforeRepositoryAccess();
-    void mandatoryPasswordChangeNeverExposesAssignedRoles();
+    void legacyPasswordFlagStillRequiresCurrentGrants();
     void logoutFenceRequiresExistingTokenAndSpansRevoke();
 };
 
@@ -293,7 +293,7 @@ void TestSessionService::rejectsMalformedTokensBeforeRepositoryAccess()
     QCOMPARE(fixture.sessions.revokeCount, 0);
 }
 
-void TestSessionService::mandatoryPasswordChangeNeverExposesAssignedRoles()
+void TestSessionService::legacyPasswordFlagStillRequiresCurrentGrants()
 {
     Fixture fixture;
     fixture.identities.value->user.passwordChangeRequired = true;
@@ -304,10 +304,17 @@ void TestSessionService::mandatoryPasswordChangeNeverExposesAssignedRoles()
         const auto result = fixture.service.currentSession({fixture.issued.rawToken, kNow, index != 0});
         QVERIFY(result.succeeded());
         QVERIFY(result.success->user.passwordChangeRequired);
-        QVERIFY(result.success->authorization.bindings.isEmpty());
-        QVERIFY(result.success->workspaceAccess.availableWorkspaces.isEmpty());
+        QCOMPARE(result.success->authorization.bindings.size(), 1);
+        QCOMPARE(result.success->authorization.bindings.front().permissions,
+                 fixture.authorizations.value.bindings.front().permissions);
+        QCOMPARE(result.success->workspaceAccess.decision, identity::WorkspaceEntryDecision::EnterSingle);
         QCOMPARE(result.success->authorization.authzVersion, result.success->user.authzVersion);
     }
+    fixture.authorizations.value.bindings.clear();
+    const auto removed = fixture.service.currentSession({fixture.issued.rawToken, kNow, false});
+    QVERIFY(removed.succeeded());
+    QVERIFY(removed.success->authorization.bindings.isEmpty());
+    QVERIFY(removed.success->workspaceAccess.availableWorkspaces.isEmpty());
 }
 
 void TestSessionService::logoutFenceRequiresExistingTokenAndSpansRevoke()

@@ -911,6 +911,16 @@ void TestAuthenticationHttpApi::realtimeWebSocketChecksOriginAndRevokesSubscript
             return installed && nodeId == QStringView{u"node-1"}
                     && projectId == QStringView{u"project-1"} ? snapshot : nullptr;
         });
+    bool switchAtEnqueue = false;
+    http.setOutboundViewReader([&](QStringView, QStringView) {
+        if (switchAtEnqueue) {
+            switchAtEnqueue = false;
+            snapshot->identity.streamId = QStringLiteral("business-stream");
+            snapshot->snapshotId = QStringLiteral("business-snapshot");
+            snapshot->nextSequence = 1;
+        }
+        return snapshot;
+    });
     app::RealtimePointWebSocketApi subscriptions(http, ingress);
     transport::BeastHttpTransport transport;
     transport.addWebSocketRoute(
@@ -969,18 +979,35 @@ void TestAuthenticationHttpApi::realtimeWebSocketChecksOriginAndRevokesSubscript
     QCOMPARE(current.value(QStringLiteral("state")).toObject()
                  .value(QStringLiteral("nextSequence")),
              QJsonValue(QStringLiteral("12")));
+    // Display updates do not emit business state notifications. Only this
+    // point should cause a fresh session read and a new single-point frame.
+    const int readsBeforeDisplay = backendState->currentSessionCalls.load();
+    auto other = point;
+    other.pointId = QStringLiteral("point-2");
+    ingress.pointDisplayValuesChanged({snapshot->identity, snapshot->sessionEpoch, {{12, other}}});
+    QCOMPARE(backendState->currentSessionCalls.load(), readsBeforeDisplay);
     snapshot->nextSequence = 13;
     snapshot->points[QStringLiteral("point-1")].value = true;
-    ingress.pointStateChanged(QStringLiteral("node-1"), QStringLiteral("project-1"));
+    ingress.pointDisplayValuesChanged({snapshot->identity, snapshot->sessionEpoch,
+                                      {{12, snapshot->points[point.pointId]}}});
     QTRY_VERIFY_WITH_TIMEOUT(messages.size() == 3, 3000);
     auto second = QJsonDocument::fromJson(messages.at(2).at(0).toString().toUtf8()).object();
     QCOMPARE(second.value(QStringLiteral("state")).toObject()
                  .value(QStringLiteral("nextSequence")),
              QJsonValue(QStringLiteral("13")));
+    QCOMPARE(backendState->currentSessionCalls.load(), readsBeforeDisplay + 1);
+    snapshot->nextSequence = 14;
+    switchAtEnqueue = true;
+    ingress.pointPartitionChanged(QStringLiteral("node-1"), QStringLiteral("project-1"));
+    QTRY_COMPARE_WITH_TIMEOUT(messages.size(), 4, 3000);
+    const auto replacement = QJsonDocument::fromJson(messages.last().first().toString().toUtf8())
+                                 .object()["state"].toObject();
+    QCOMPARE(replacement["streamId"].toString(), QStringLiteral("business-stream"));
+    QCOMPARE(replacement["nextSequence"].toString(), QStringLiteral("1"));
     backendState->authorization.bindings.clear();
     ingress.pointStateChanged(QStringLiteral("node-1"), QStringLiteral("project-1"));
     QTRY_VERIFY_WITH_TIMEOUT(disconnected.size() == 1, 3000);
-    QCOMPARE(messages.size(), 3);
+    QCOMPARE(messages.size(), 4);
     QTRY_VERIFY_WITH_TIMEOUT(subscriptions.activeSubscriptions() == 0, 3000);
     backendState->authorization.bindings.append(binding);
     FakeWebSocketPeer slow;

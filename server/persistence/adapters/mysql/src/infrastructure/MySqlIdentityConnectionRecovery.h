@@ -5,6 +5,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QVariant>
 
 #include <functional>
 #include <optional>
@@ -46,6 +47,41 @@ public:
                 return unavailable(QStringLiteral("MYSQL_IAM_PROBE_FAILED"));
         }
 
+        return reconnect(database);
+    }
+
+    // Only for standalone, non-locking SELECTs outside transactions. Use the
+    // actual statement as the liveness probe. No cursor survives a reconnect,
+    // and callers must still reject a fetch error after a successful exec().
+    template<class ErrorMapper>
+    DbResult<QSqlQuery> select(QSqlDatabase &database, const QString &statement,
+                               const QVariant &parameter, ErrorMapper mapError) const
+    {
+        using Result = DbResult<QSqlQuery>;
+        Q_ASSERT(statement.startsWith(QStringLiteral("SELECT ")));
+        for (int attempt = 0; ; ++attempt) {
+            if (database.isOpen()) {
+                QSqlQuery query(database);
+                if (query.prepare(statement)) {
+                    query.addBindValue(parameter);
+                    if (query.exec())
+                        return Result::success(std::move(query));
+                }
+                const auto error = query.lastError();
+                if (attempt || !m_resolvePassword || !isIdentityConnectionLost(error))
+                    return Result::failure(mapError(error));
+            } else if (attempt || !m_resolvePassword) {
+                return Result::failure(unavailable(QStringLiteral("MYSQL_IAM_CONNECTION_CLOSED")).error());
+            }
+            const auto opened = reconnect(database);
+            if (!opened)
+                return Result::failure(opened.error());
+        }
+    }
+
+private:
+    DbResult<void> reconnect(QSqlDatabase &database) const
+    {
         database.close();
         auto password = m_resolvePassword();
         if (!password)
@@ -62,7 +98,6 @@ public:
         return initialized;
     }
 
-private:
     static DbResult<void> initialize(QSqlDatabase &database)
     {
         QSqlQuery setup(database);

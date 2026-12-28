@@ -270,7 +270,7 @@ DbResult<std::optional<identity::SessionRecord>> MySqlSessionRepository::findByI
 DbResult<std::optional<identity::SessionRecord>>
 MySqlSessionRepository::findByTokenHash(QByteArrayView tokenHash)
 {
-    const auto thread = m_impl->prepareConnection();
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-session-repository"));
     if (!thread)
         return DbResult<std::optional<identity::SessionRecord>>::failure(thread.error());
     if (tokenHash.size() != 32) {
@@ -279,17 +279,22 @@ MySqlSessionRepository::findByTokenHash(QByteArrayView tokenHash)
             QStringLiteral("SESSION_TOKEN_HASH_INVALID")));
     }
 
-    QSqlQuery query(m_impl->database);
-    query.prepare(QStringLiteral("SELECT %1 FROM iam_sessions WHERE token_hash=?")
-                      .arg(sessionColumns()));
-    query.addBindValue(QByteArray(tokenHash.data(), tokenHash.size()));
-    if (!query.exec()) {
-        return DbResult<std::optional<identity::SessionRecord>>::failure(sqlError(
-            QStringLiteral("无法按令牌摘要读取会话"), query.lastError(),
-            QStringLiteral("MYSQL_SESSION_READ_FAILED")));
-    }
-    if (!query.next())
+    const auto readError = [](const QSqlError &error) {
+        return sqlError(QStringLiteral("无法按令牌摘要读取会话"), error,
+                        QStringLiteral("MYSQL_SESSION_READ_FAILED"));
+    };
+    auto selected = m_impl->recovery.select(
+        m_impl->database, QStringLiteral("SELECT %1 FROM iam_sessions WHERE token_hash=?")
+                              .arg(sessionColumns()),
+        QByteArray(tokenHash.data(), tokenHash.size()), readError);
+    if (!selected)
+        return DbResult<std::optional<identity::SessionRecord>>::failure(selected.error());
+    auto query = selected.takeValue();
+    if (!query.next()) {
+        if (query.lastError().isValid())
+            return DbResult<std::optional<identity::SessionRecord>>::failure(readError(query.lastError()));
         return DbResult<std::optional<identity::SessionRecord>>::success(std::nullopt);
+    }
     auto decoded = sessionFromCurrentRow(query);
     if (!decoded)
         return DbResult<std::optional<identity::SessionRecord>>::failure(decoded.error());

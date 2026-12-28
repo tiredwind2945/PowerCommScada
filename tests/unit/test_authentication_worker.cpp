@@ -283,12 +283,31 @@ void TestAuthenticationWorker::executesSessionReadAndLogoutOnSameWorkerThread()
         });
     QVERIFY(worker.start());
 
+    // A read may not overtake a running request. Queue and execution times
+    // stay separate, even when the token is invalid.
+    auto login = worker.submit(request(QStringLiteral("blocking")));
+    QVERIFY(login.accepted());
+    {
+        QMutexLocker locker(&probe->mutex);
+        if (!probe->entered)
+            probe->enteredCondition.wait(&probe->mutex, 5000);
+    }
     auto session = worker.submit(identity::CurrentSessionRequest{
         QString(43, u'a'), {}, false});
+    QTest::qSleep(10);
+    {
+        QMutexLocker locker(&probe->mutex);
+        probe->released = true;
+        probe->releaseCondition.wakeAll();
+    }
     QVERIFY(session.accepted());
     session.result.waitForFinished();
     QCOMPARE(session.result.result().outcome,
              identity::CurrentSessionOutcome::InvalidSession);
+    QVERIFY(session.result.result().queueMicros >= 5000);
+    QVERIFY(session.result.result().backendMicros >= 0);
+    QCOMPARE(identity::CurrentSessionResult{}.queueMicros, -1);
+    QCOMPARE(identity::CurrentSessionResult{}.backendMicros, -1);
 
     auto logout = worker.submit(identity::LogoutRequest{QString(43, u'a'), {}});
     QVERIFY(logout.accepted());

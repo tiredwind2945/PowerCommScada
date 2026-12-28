@@ -4,7 +4,10 @@
 #include "powercommscada/identity/PasswordHasher.h"
 #include "powercommscada/identity/audit/AuditWriter.h"
 #include "powercommscada/persistence/mysql/MySqlAuditRepository.h"
+#include "powercommscada/persistence/mysql/MySqlAuthorizationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityMaintenance.h"
+#include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
+#include "powercommscada/persistence/mysql/MySqlSessionRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
@@ -192,7 +195,7 @@ void TestMySqlIdentityMaintenance::leaseCasRecoveryAndAuditRollback() {
     QString duplicateError;QVERIFY(!duplicateWorker->start(&duplicateError));
     QVERIFY(!duplicateWorker->authorizationLeaseProof()->usable());QVERIFY(duplicateWorker->stop());
     auto bootstrap = login(*worker, bootstrapPassword); QVERIFY(bootstrap.succeeded());
-    QVERIFY(bootstrap.success->user.passwordChangeRequired);
+    QVERIFY(!bootstrap.success->user.passwordChangeRequired);
     QCOMPARE(changePassword(*worker, bootstrap.success->issuedSession.rawToken,
         bootstrapPassword, originalPassword).outcome, identity::PasswordChangeOutcome::Success);
     auto original = login(*worker, originalPassword); QVERIFY(original.succeeded());
@@ -210,6 +213,64 @@ void TestMySqlIdentityMaintenance::leaseCasRecoveryAndAuditRollback() {
 
     SqlFixture fixture(m_config, m_password); QVERIFY(fixture.db.isOpen());
     QSqlQuery sql(fixture.db);
+    {
+        // Exercise the three disposable, thread-owned session readers with
+        // the worker stopped. No connection is borrowed from the lease thread.
+        const auto existing = QSqlDatabase::connectionNames();
+        auto config = m_config;
+        config.connectOptions += QStringLiteral(";MYSQL_OPT_RECONNECT=0");
+        auto users = MySqlIdentityRepository::connect(config, m_password);
+        auto roles = MySqlAuthorizationRepository::connect(config, m_password);
+        auto sessions = MySqlSessionRepository::connect(config, m_password);
+        QVERIFY(users && roles && sessions);
+        int resolutions = 0;
+        const auto resolve = [&]() -> std::optional<QString> { ++resolutions; return m_password; };
+        QVERIFY(users.value()->enableConnectionRecovery(resolve));
+        QVERIFY(roles.value()->enableConnectionRecovery(resolve));
+        QVERIFY(sessions.value()->enableConnectionRecovery(resolve));
+        identity::SessionService reader(*users.value(), *roles.value(), *sessions.value(), {});
+        const auto check = [&] {
+            return reader.currentSession({oldToken, QDateTime::currentDateTimeUtc(), false});
+        };
+        QHash<QString, int> readers;
+        for (const auto &name : QSqlDatabase::connectionNames()) {
+            if (existing.contains(name)) continue;
+            auto db = QSqlDatabase::database(name, false);
+            QVERIFY(db.isOpen());
+            QCOMPARE(db.databaseName(), config.databaseName);
+            QSqlQuery own(db);
+            QVERIFY(own.exec("SHOW SESSION STATUS LIKE 'Com_select'"));
+            QVERIFY(own.next());
+            readers.insert(name, own.value(1).toInt());
+        }
+        QCOMPARE(readers.size(), 3);
+        const auto before = check();
+        QVERIFY(before.succeeded());
+        QCOMPARE(resolutions, 0);
+        for (auto it = readers.cbegin(); it != readers.cend(); ++it) {
+            auto db = QSqlDatabase::database(it.key(), false);
+            QSqlQuery own(db);
+            QVERIFY(own.exec("SHOW SESSION STATUS LIKE 'Com_select'"));
+            QVERIFY(own.next());
+            // A preflight SELECT 1 would double the query count here.
+            QCOMPARE(own.value(1).toInt() - it.value(), 1);
+            own.finish();
+            QVERIFY(own.exec("SELECT CONNECTION_ID()"));
+            QVERIFY(own.next());
+            const auto id = own.value(0).toULongLong();
+            QVERIFY(id > 0);
+            own.finish();
+            QVERIFY(sql.exec(QStringLiteral("KILL CONNECTION %1").arg(id)));
+        }
+        const auto after = check();
+        QVERIFY2(after.succeeded(), qPrintable(QString::number(int(after.diagnostic))));
+        QCOMPARE(resolutions, 3);
+        QCOMPARE(after.success->session.rowVersion, before.success->session.rowVersion);
+        QCOMPARE(after.success->user.userId, before.success->user.userId);
+        QCOMPARE(after.success->authorization.authzVersion, before.success->authorization.authzVersion);
+        QVERIFY(check().succeeded());
+        QCOMPARE(resolutions, 3);
+    }
     // A removed project retains its historical binding, but is no longer a
     // current membership. Emergency recovery must never rejoin that project.
     QVERIFY(sql.exec("INSERT INTO projects(project_id,name,project_status,row_version,created_at,updated_at) VALUES('removed-project','Removed project','pending_activation',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
@@ -247,7 +308,7 @@ void TestMySqlIdentityMaintenance::leaseCasRecoveryAndAuditRollback() {
     auto fresh = lease->inspectAdministrator(); QVERIFY(fresh);
     QCOMPARE(fresh.value().rowVersion, expected + 1);
     QCOMPARE(fresh.value().authzVersion, administrator.value().authzVersion + 1);
-    QVERIFY(fresh.value().passwordChangeRequired); QVERIFY(fresh.value().enabled);
+    QVERIFY(!fresh.value().passwordChangeRequired); QVERIFY(fresh.value().enabled);
     QVERIFY(sql.exec("SELECT COUNT(*) FROM iam_sessions WHERE user_id='builtin-admin' AND revoked_at IS NULL")); QVERIFY(sql.next()); QCOMPARE(sql.value(0).toInt(), 0); sql.finish();
     QVERIFY(sql.exec("SELECT COUNT(*) FROM iam_project_users WHERE project_id='removed-project' AND user_id='builtin-admin'")); QVERIFY(sql.next()); QCOMPARE(sql.value(0).toInt(), 0); sql.finish();
     QVERIFY(sql.exec("SELECT COUNT(*) FROM iam_subject_role_scope_bindings WHERE project_id='removed-project' AND subject_id='builtin-admin' AND enabled=1")); QVERIFY(sql.next()); QCOMPARE(sql.value(0).toInt(), 0); sql.finish();
@@ -270,7 +331,7 @@ void TestMySqlIdentityMaintenance::leaseCasRecoveryAndAuditRollback() {
         QCOMPARE(record.record.event.context.reasonCode, QStringLiteral("EMERGENCY_ACCOUNT_RECOVERY"));
         QCOMPARE(record.record.event.context.sourceId, QStringLiteral("local-cli"));
         QVERIFY(record.record.event.context.sessionId.isEmpty());
-        QCOMPARE(record.record.event.details.value("passwordChangeRequired").toBool(), true);
+        QCOMPARE(record.record.event.details.value("passwordChangeRequired"), QJsonValue(false));
     }
     QCOMPARE(recoveries, 1);
     lease.reset();
@@ -283,8 +344,17 @@ void TestMySqlIdentityMaintenance::leaseCasRecoveryAndAuditRollback() {
     auto restricted = login(*worker, recoveryPassword);
     QVERIFY2(restricted.succeeded(),qPrintable(QStringLiteral("outcome=%1 diagnostic=%2 workerRunning=%3 proofUsable=%4")
         .arg(int(restricted.outcome)).arg(int(restricted.diagnostic)).arg(worker->isRunning()).arg(worker->authorizationLeaseProof()->usable())));
-    QVERIFY(restricted.success->user.passwordChangeRequired); QVERIFY(restricted.success->authorization.bindings.isEmpty());
-    QVERIFY(restricted.success->workspaceAccess.availableWorkspaces.isEmpty());
+    QVERIFY(!restricted.success->user.passwordChangeRequired);
+    int recoveryBindings = 0;
+    for (const auto &binding : restricted.success->authorization.bindings) {
+        if (!binding.enabled) continue;
+        ++recoveryBindings;
+        QCOMPARE(binding.roleId, recoveryRole);
+        QCOMPARE(binding.projectId, QStringLiteral("default-project"));
+        QCOMPARE(binding.permissions, identityOnly);
+        QCOMPARE(binding.delegablePermissions, identity::PermissionCatalog::knownPermissions());
+    }
+    QCOMPARE(recoveryBindings, 1);
     QCOMPARE(changePassword(*worker, restricted.success->issuedSession.rawToken, recoveryPassword, finalPassword).outcome,
         identity::PasswordChangeOutcome::Success);
     QCOMPARE(current(*worker, restricted.success->issuedSession.rawToken).outcome, identity::CurrentSessionOutcome::InvalidSession);

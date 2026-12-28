@@ -303,7 +303,7 @@ MySqlIdentityRepository::findById(QStringView userId)
 DbResult<std::optional<identity::LoginIdentityRecord>>
 MySqlIdentityRepository::findOne(QStringView column, const QString &value)
 {
-    const auto thread = m_impl->prepareConnection();
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-identity-repository"));
     if (!thread) {
         return DbResult<std::optional<identity::LoginIdentityRecord>>::failure(
             thread.error());
@@ -315,8 +315,11 @@ MySqlIdentityRepository::findOne(QStringView column, const QString &value)
                             QStringLiteral("IDENTITY_QUERY_COLUMN_INVALID")));
     }
 
-    QSqlQuery query(m_impl->database);
-    query.prepare(QStringLiteral(
+    const auto readError = [](const QSqlError &error) {
+        return sqlError(QStringLiteral("无法读取身份记录"), error,
+                        QStringLiteral("MYSQL_IDENTITY_READ_FAILED"));
+    };
+    auto selected = m_impl->recovery.select(m_impl->database, QStringLiteral(
                       "SELECT u.user_id, u.username, u.username_normalized, "
                       "u.display_name, u.enabled, u.password_change_required, "
                       "u.authz_version, u.row_version, u.created_at, u.updated_at, "
@@ -324,16 +327,16 @@ MySqlIdentityRepository::findOne(QStringView column, const QString &value)
                       "c.derived_key, c.pepper_ref "
                       "FROM iam_users u JOIN iam_password_credentials c "
                       "ON c.user_id=u.user_id WHERE u.%1=?")
-                      .arg(column));
-    query.addBindValue(value);
-    if (!query.exec()) {
-        return DbResult<std::optional<identity::LoginIdentityRecord>>::failure(sqlError(
-            QStringLiteral("无法读取身份记录"), query.lastError(),
-            QStringLiteral("MYSQL_IDENTITY_READ_FAILED")));
-    }
-    if (!query.next())
+                      .arg(column), value, readError);
+    if (!selected)
+        return DbResult<std::optional<identity::LoginIdentityRecord>>::failure(selected.error());
+    auto query = selected.takeValue();
+    if (!query.next()) {
+        if (query.lastError().isValid())
+            return DbResult<std::optional<identity::LoginIdentityRecord>>::failure(readError(query.lastError()));
         return DbResult<std::optional<identity::LoginIdentityRecord>>::success(
             std::nullopt);
+    }
 
     auto decoded = identityFromCurrentRow(query);
     if (!decoded) {

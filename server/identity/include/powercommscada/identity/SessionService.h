@@ -60,6 +60,9 @@ struct CurrentSessionResult
     std::optional<CurrentSessionSuccess> success;
     // Set only by SessionService on successful server-side evaluation.
     QDateTime evaluatedAtUtc;
+    // Worker-local diagnostics only. A direct call has no queue/worker sample.
+    qint64 queueMicros = -1;
+    qint64 backendMicros = -1;
 
     bool succeeded() const
     {

@@ -419,9 +419,13 @@ void TestAuthenticationService::missingWrongDisabledAndBackendFailuresSharePubli
         request(QStringLiteral("change-required"), QStringLiteral("ip:change")));
     QVERIFY(passwordChange.succeeded());
     QVERIFY(passwordChange.success->user.passwordChangeRequired);
-    QVERIFY(passwordChange.success->authorization.bindings.isEmpty());
-    QVERIFY(passwordChange.success->workspaceAccess.availableWorkspaces.isEmpty());
-    QCOMPARE(passwordChange.success->validatedReturnPath, QStringLiteral("/password"));
+    // The legacy flag no longer redirects users or changes assigned grants.
+    QCOMPARE(passwordChange.success->authorization.bindings.size(), 1);
+    QCOMPARE(passwordChange.success->authorization.bindings.front().permissions,
+             authorizations.snapshot.bindings.front().permissions);
+    QCOMPARE(passwordChange.success->workspaceAccess.availableWorkspaces.size(), 1);
+    QCOMPARE(passwordChange.success->workspaceAccess.availableWorkspaces.front().id, QStringLiteral("ops"));
+    QCOMPARE(passwordChange.success->validatedReturnPath, QStringLiteral("/ops/overview"));
     QCOMPARE(sessions.createdCount, 1);
 }
 

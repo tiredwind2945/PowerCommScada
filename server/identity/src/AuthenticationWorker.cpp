@@ -1,6 +1,7 @@
 #include "powercommscada/identity/AuthenticationWorker.h"
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPromise>
@@ -84,6 +85,7 @@ public:
     {
         CurrentSessionRequest request;
         std::shared_ptr<QPromise<CurrentSessionResult>> completion;
+        QElapsedTimer enqueued;
     };
 
     struct LogoutPending
@@ -282,8 +284,11 @@ public:
                             backend->authenticate(std::move(operation.request)));
                     } else if constexpr (std::is_same_v<Operation,
                                                         CurrentSessionPending>) {
-                        operation.completion->addResult(
-                            backend->currentSession(std::move(operation.request)));
+                        const auto queued = operation.enqueued.nsecsElapsed();
+                        auto result = backend->currentSession(std::move(operation.request));
+                        result.queueMicros = queued / 1000;
+                        result.backendMicros = (operation.enqueued.nsecsElapsed() - queued) / 1000;
+                        operation.completion->addResult(std::move(result));
                     } else if constexpr (std::is_same_v<Operation, LogoutPending>) {
                         operation.completion->addResult(
                             backend->logout(std::move(operation.request)));
@@ -495,8 +500,10 @@ CurrentSessionSubmission BoundedAuthenticationWorker::submit(
     completion->start();
     QFuture<CurrentSessionResult> result = completion->future();
     ++m_impl->inFlight;
+    QElapsedTimer enqueued;
+    enqueued.start();
     m_impl->pending.push_back(Impl::CurrentSessionPending{
-        std::move(request), std::move(completion)});
+        std::move(request), std::move(completion), enqueued});
     m_impl->workAvailable.wakeOne();
     return {AuthenticationSubmitStatus::Accepted, std::move(result)};
 }
