@@ -19,6 +19,8 @@ public:
     enum class Delivery { Committed, Retry, Conflict };
     using ReliableSink=std::function<Delivery(const identity::audit::PreparedAuditEvent &)>;
     using ReliableFactory=std::function<ReliableSink()>;
+    // Explicit opt-in. A boolean Sink has no support for stable-ID replay.
+    struct ReplayableMemory { ReliableFactory factory; };
     struct Stats {
         quint64 pending=0, committed=0, failed=0, rejected=0;
         quint64 durablePending=0, spoolBytes=0, retries=0, conflicts=0, oldestPendingMs=0;
@@ -29,6 +31,8 @@ public:
     static constexpr qsizetype MaximumPending = 1024;
     explicit AuditJournal(Factory factory,QString moduleId=QStringLiteral("diagnostics"),
         QString lifecycleAction=QStringLiteral("audit.journal"));
+    explicit AuditJournal(ReplayableMemory delivery,QString moduleId=QStringLiteral("diagnostics"),
+        QString lifecycleAction=QStringLiteral("audit.journal"));
     AuditJournal(ReliableFactory factory,AuditSpool::Options options,
         QString moduleId=QStringLiteral("diagnostics"),QString lifecycleAction=QStringLiteral("audit.journal"));
     virtual ~AuditJournal();
@@ -38,7 +42,9 @@ public:
     QString generation() const { return m_generation; }
 private:
     identity::audit::AuditEvent marker(const QString &phase,quint64 lost=0) const;
-    void drain(Factory factory);
+    AuditJournal(Factory factory,ReliableFactory replay,QString moduleId,QString lifecycleAction);
+    void drain(Factory factory,ReliableFactory replay);
+    bool deliverMemory(const identity::audit::AuditEvent &event,const ReliableFactory &factory,ReliableSink &sink);
     void drainDurable(ReliableFactory factory,AuditSpool::Options options);
     QString m_generation,m_moduleId,m_lifecycleAction;
     mutable QMutex m_mutex;
@@ -50,7 +56,7 @@ private:
     Stats m_stats;
     bool m_stopping=false,m_broken=false;
 };
-AuditJournal::Factory createMySqlAuditSinkFactory(AppConfig::IdentitySettings settings,
+AuditJournal::ReplayableMemory createMySqlAuditSinkFactory(AppConfig::IdentitySettings settings,
     std::shared_ptr<const ISecretProvider> secrets);
 AuditJournal::ReliableFactory createMySqlReliableAuditSinkFactory(AppConfig::IdentitySettings settings,
     std::shared_ptr<const ISecretProvider> secrets);

@@ -8,6 +8,7 @@ namespace powercommscada::app {
 class ForwardConnectionJournal final : public AuditJournal {
 public:
     explicit ForwardConnectionJournal(Factory factory);
+    explicit ForwardConnectionJournal(ReplayableMemory delivery);
     ForwardConnectionJournal(ReliableFactory factory,AuditSpool::Options options);
     bool observe(const QString &project, const QString &revision, const QString &node,
                  const ForwardNodeConnectionObservation &observation);

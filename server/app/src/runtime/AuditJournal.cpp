@@ -4,9 +4,14 @@
 #include <QMutexLocker>
 #include <QUuid>
 #include <QElapsedTimer>
+#include <QDeadlineTimer>
+#include <QLoggingCategory>
 #include <algorithm>
 namespace powercommscada::app {
-namespace { using Event = identity::audit::AuditEvent; }
+namespace {
+using Event = identity::audit::AuditEvent;
+Q_LOGGING_CATEGORY(auditDelivery,"powercommscada.audit.delivery",QtWarningMsg)
+}
 QString AuditJournal::Stats::description() const
 {
     return QStringLiteral("mode=%1; memoryCapacity=1024; memoryPending=%2; durablePending=%3; spoolBytes=%4; committed=%5; failed=%6; rejected=%7; retries=%8; conflicts=%9; oldestPendingMs=%10; storageError=%11; deliveryBlocked=%12; spoolFull=%13")
@@ -23,11 +28,15 @@ Event AuditJournal::marker(const QString &phase, quint64 lost) const
     return e;
 }
 AuditJournal::AuditJournal(Factory factory,QString moduleId,QString lifecycleAction)
+    :AuditJournal(std::move(factory),{},std::move(moduleId),std::move(lifecycleAction)) {}
+AuditJournal::AuditJournal(ReplayableMemory delivery,QString moduleId,QString lifecycleAction)
+    :AuditJournal({},std::move(delivery.factory),std::move(moduleId),std::move(lifecycleAction)) {}
+AuditJournal::AuditJournal(Factory factory,ReliableFactory replay,QString moduleId,QString lifecycleAction)
     :m_generation(QUuid::createUuid().toString(QUuid::WithoutBraces)),m_moduleId(std::move(moduleId)),m_lifecycleAction(std::move(lifecycleAction))
 {
     m_pool.setMaxThreadCount(1);
     m_queue.push_back(marker("started")); m_stats.pending=1;
-    m_pool.start([this,factory=std::move(factory)] { drain(factory); });
+    m_pool.start([this,factory=std::move(factory),replay=std::move(replay)] { drain(factory,replay); });
 }
 AuditJournal::~AuditJournal() { stop(); }
 AuditJournal::AuditJournal(ReliableFactory factory,AuditSpool::Options options,QString moduleId,QString lifecycleAction)
@@ -61,15 +70,42 @@ void AuditJournal::stop()
     { QMutexLocker lock(&m_mutex); m_stopping=true; m_ready.wakeOne(); }
     m_pool.waitForDone();
 }
-void AuditJournal::drain(Factory factory)
+bool AuditJournal::deliverMemory(const Event &event,const ReliableFactory &factory,ReliableSink &sink)
+{
+    identity::audit::PreparedAuditEvent record;
+    if (!identity::audit::AuditWriter::prepare(event,&record)) return false;
+    // Keep the in-flight event charged to the queue. A retry (including an
+    // ambiguous commit) must use exactly the same ID, body and timestamp.
+    const auto queuedAt = QDateTime::currentDateTimeUtc();
+    constexpr int maximumRetries = 2;
+    for (int attempt = 0; ; ++attempt) {
+        Delivery outcome = Delivery::Retry;
+        try {
+            if (!sink) sink = factory();
+            if (sink) outcome = sink(record);
+        } catch (...) { }
+        if (outcome == Delivery::Committed) return true;
+        sink = {}; // Drop the old connection on its owning thread.
+        QMutexLocker lock(&m_mutex);
+        m_stats.deliveryBlocked = true;
+        m_oldestQueuedAt = queuedAt;
+        if (outcome == Delivery::Conflict) { ++m_stats.conflicts; return false; }
+        if (attempt == maximumRetries || (m_stopping && attempt > 0)) return false;
+        ++m_stats.retries;
+        const QDeadlineTimer retryAfter(100 << attempt);
+        while (!m_stopping && !retryAfter.hasExpired()) m_ready.wait(&m_mutex,retryAfter);
+    }
+}
+void AuditJournal::drain(Factory factory,ReliableFactory replay)
 {
     Sink sink;
+    ReliableSink replaySink;
     try { if (factory) sink=factory(); } catch (...) { }
     for (;;) {
         Event e; bool final=false;
         {
             QMutexLocker lock(&m_mutex);
-            if (!sink) {
+            if (!sink && !replay) {
                 m_broken=true; m_stats.failed+=m_stats.pending; m_stats.pending=0;
                 m_queue.clear(); m_stats.stopped=true; return;
             }
@@ -79,13 +115,17 @@ void AuditJournal::drain(Factory factory)
             } else { e=std::move(m_queue.front()); m_queue.pop_front(); }
         }
         bool committed=false;
-        try { committed=sink(e); } catch (...) { }
+        try { committed=replay ? deliverMemory(e,replay,replaySink) : sink(e); } catch (...) { }
         QMutexLocker lock(&m_mutex);
         --m_stats.pending;
-        if (committed) ++m_stats.committed;
+        if (committed) {
+            ++m_stats.committed;
+            m_stats.deliveryBlocked=false;
+            m_oldestQueuedAt={};
+        }
         else {
             m_broken=true; m_stats.failed+=1+m_stats.pending; m_stats.pending=0;
-            m_queue.clear(); m_stats.stopped=true; return;
+            m_queue.clear(); m_oldestQueuedAt={}; m_stats.stopped=true; return;
         }
         if (final) { m_stats.stopped=true; return; }
     }
@@ -171,17 +211,17 @@ std::shared_ptr<persistence::mysql::MySqlAuditRepository> connectAuditRepository
         for (const auto &option:{QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=3"),QStringLiteral("MYSQL_OPT_READ_TIMEOUT=5"),QStringLiteral("MYSQL_OPT_WRITE_TIMEOUT=5")})
             if (!config.connectOptions.contains(option.section('=',0,0))) config.connectOptions+=';'+option;
         auto connected=persistence::mysql::MySqlAuditRepository::connect(config,password); password.fill(QChar{});
-        if (!connected) return {};
+        if (!connected) {
+            qCWarning(auditDelivery) << "AUDIT_DELIVERY_CONNECT_FAILED" << connected.error().diagnosticCode;
+            return {};
+        }
         return std::shared_ptr<persistence::mysql::MySqlAuditRepository>(connected.takeValue());
 }
 }
-AuditJournal::Factory createMySqlAuditSinkFactory(
+AuditJournal::ReplayableMemory createMySqlAuditSinkFactory(
     AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets)
 {
-    return [settings=std::move(settings),secrets=std::move(secrets)]()->AuditJournal::Sink {
-        auto repository=connectAuditRepository(settings,secrets);if(!repository)return {};
-        return [repository=std::move(repository)](const Event &e){return bool(repository->append(e));};
-    };
+    return {createMySqlReliableAuditSinkFactory(std::move(settings),std::move(secrets))};
 }
 AuditJournal::ReliableFactory createMySqlReliableAuditSinkFactory(
     AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets)
@@ -191,6 +231,7 @@ AuditJournal::ReliableFactory createMySqlReliableAuditSinkFactory(
         return [repository=std::move(repository)](const identity::audit::PreparedAuditEvent &record){
             const auto result=repository->appendPrepared(record);if(result)return AuditJournal::Delivery::Committed;
             const auto code=result.error().code;
+            qCWarning(auditDelivery) << "AUDIT_DELIVERY_WRITE_FAILED" << result.error().diagnosticCode;
             if(code==persistence::DbErrorCode::Conflict||code==persistence::DbErrorCode::InvalidData
                 ||code==persistence::DbErrorCode::ThreadViolation||code==persistence::DbErrorCode::Internal)
                 return AuditJournal::Delivery::Conflict;

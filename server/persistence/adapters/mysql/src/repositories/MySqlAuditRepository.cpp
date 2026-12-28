@@ -1,6 +1,6 @@
 #include "../infrastructure/MySqlDriverRegistration.h"
 #include "powercommscada/persistence/mysql/MySqlAuditRepository.h"
-#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
+#include "../infrastructure/MySqlAuditAppendPrivate.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -28,7 +28,14 @@ QByteArray MySqlAuditRepository::targetDigest(const MySqlProbeConfig &config){
 DbResult<std::unique_ptr<MySqlAuditRepository>> MySqlAuditRepository::connect(const MySqlProbeConfig &config,QStringView password){
     auto impl=std::make_unique<Impl>();impl->targetSha256=targetDigest(config);impl->name=QStringLiteral("powercommscada-audit-")+QUuid::createUuid().toString(QUuid::WithoutBraces);
     impl->database=registerMySqlDatabase(impl->name);impl->database.setHostName(config.host);impl->database.setPort(config.port);
-    impl->database.setDatabaseName(config.databaseName);impl->database.setConnectOptions(config.connectOptions);
+    // A silent reconnect drops the transaction, row locks and UTC session.
+    // Only the delivery worker may retry against a fresh connection.
+    QStringList options;
+    for(const auto &option:config.connectOptions.split(u';',Qt::SkipEmptyParts))
+        if(option.section(u'=',0,0).trimmed().compare(QStringLiteral("MYSQL_OPT_RECONNECT"),Qt::CaseInsensitive)!=0)
+            options.append(option);
+    options.append(QStringLiteral("MYSQL_OPT_RECONNECT=0"));
+    impl->database.setDatabaseName(config.databaseName);impl->database.setConnectOptions(options.join(u';'));
     if(!impl->database.open(config.username,password.toString()))return DbResult<std::unique_ptr<MySqlAuditRepository>>::failure(error("AUDIT_CONNECT_FAILED"));
     QSqlQuery zone(impl->database);if(!zone.exec(QStringLiteral("SET time_zone='+00:00'")))return DbResult<std::unique_ptr<MySqlAuditRepository>>::failure(error("AUDIT_TIMEZONE_FAILED"));
     return DbResult<std::unique_ptr<MySqlAuditRepository>>::success(std::unique_ptr<MySqlAuditRepository>(new MySqlAuditRepository(std::move(impl))));
@@ -41,35 +48,80 @@ DbResult<quint64> MySqlAuditRepository::append(const identity::audit::AuditEvent
 DbResult<quint64> MySqlAuditRepository::appendPrepared(const identity::audit::PreparedAuditEvent &record){
     const auto owner=m_impl->owner.verifyAccess(QStringLiteral("mysql-shared-audit"));if(!owner)return DbResult<quint64>::failure(owner.error());
     if(!identity::audit::AuditWriter::verify(record))return DbResult<quint64>::failure({DbErrorCode::InvalidData,QStringLiteral("审计事件无效"),QStringLiteral("AUDIT_EVENT_INVALID"),false});
-    if(!m_impl->database.transaction())return DbResult<quint64>::failure(error("AUDIT_BEGIN_FAILED"));
-    QSqlQuery existing(m_impl->database);
-    existing.prepare(QStringLiteral("SELECT audit_sequence FROM iam_administration_audit WHERE audit_id=? FOR UPDATE"));
-    existing.addBindValue(record.stableId);
-    if(!existing.exec()){m_impl->database.rollback();return DbResult<quint64>::failure(error("AUDIT_RECONCILE_FAILED"));}
-    DbResult<quint64> result=DbResult<quint64>::failure(error("AUDIT_APPEND_FAILED"));
-    if(existing.next()){
-        const auto sequence=existing.value(0).toULongLong();existing.finish();
-        const auto page=readPage({{},sequence?sequence-1:0,sequence,1});
-        if(!page){m_impl->database.rollback();return DbResult<quint64>::failure(page.error());}
-        if(!sequence||page.value().records.size()!=1||page.value().records[0].legacyUnverified
-            ||page.value().records[0].record.stableId!=record.stableId
-            ||page.value().records[0].record.payloadSha256!=record.payloadSha256
-            ||identity::audit::AuditWriter::canonicalPayload(record.stableId,page.value().records[0].record.event)
-                !=identity::audit::AuditWriter::canonicalPayload(record.stableId,record.event)){
-            m_impl->database.rollback();return DbResult<quint64>::failure({DbErrorCode::Conflict,QStringLiteral("审计稳定标识内容冲突"),QStringLiteral("AUDIT_ID_CONTENT_CONFLICT"),false});
+    using Result = DbResult<quint64>;
+    auto &db = m_impl->database;
+
+    // Probe both possible identities without taking gap locks. The four
+    // observation writers can otherwise all lock the same empty index range
+    // at startup and deadlock as soon as they try to insert distinct IDs.
+    // This probe never establishes delivery; all evidence is rechecked below.
+    QSqlQuery probe(db);
+    probe.prepare(QStringLiteral("SELECT 1 FROM iam_administration_audit WHERE audit_id IN (?,?) LIMIT 1"));
+    probe.addBindValue(record.stableId);
+    probe.addBindValue(identity::audit::AuditRetention::receiptId(record.stableId));
+    if (!probe.exec()) return Result::failure(error("AUDIT_PROBE_FAILED"));
+    const bool known = probe.next();
+    if (probe.lastError().isValid()) return Result::failure(error("AUDIT_PROBE_FAILED"));
+    probe.finish();
+
+    if (!db.transaction()) return Result::failure(error("AUDIT_BEGIN_FAILED"));
+    const auto rollback = [&](Result result) {
+        if (db.rollback()) return result;
+        db.close();
+        return Result::failure(error("AUDIT_ROLLBACK_FAILED"));
+    };
+    if (!known) {
+        // An INSERT reserves the unique original ID. Retirement locks that
+        // same row before adding its permanent receipt and deleting the body.
+        const auto inserted = audit_storage::insertVerifiedRow(db,record);
+        if (inserted) {
+            const auto retired = retiredAuditSequence(db,record);
+            if (!retired) return rollback(Result::failure(retired.error()));
+            if (retired.value()) return rollback(Result::success(*retired.value()));
+            if (!db.commit()) {
+                db.close();
+                auto failure = error("AUDIT_COMMIT_UNKNOWN");
+                failure.code = DbErrorCode::CommitResultUnknown;
+                return Result::failure(failure);
+            }
+            return inserted;
         }
-        result=DbResult<quint64>::success(sequence);
-    }else{
-        existing.finish();result=appendPreparedAuditWithinTransaction(m_impl->database,record);
-        if(!result&&result.error().diagnosticCode==u"AUDIT_ALREADY_RETIRED"){
-            const auto retired=retiredAuditSequence(m_impl->database,record);
-            if(!retired){m_impl->database.rollback();return DbResult<quint64>::failure(retired.error());}
-            if(retired.value())result=DbResult<quint64>::success(*retired.value());
-        }
+        // A concurrent writer may have won the same ID after our probe.
+        if (inserted.error().diagnosticCode != u"QMYSQL:1062") return rollback(inserted);
     }
-    if(!result){m_impl->database.rollback();return result;}
-    if(!m_impl->database.commit()){m_impl->database.rollback();auto e=error("AUDIT_COMMIT_UNKNOWN");e.code=DbErrorCode::CommitResultUnknown;return DbResult<quint64>::failure(e);}
-    return result;
+
+    QSqlQuery existing(db);
+    existing.prepare(QStringLiteral("SELECT audit_sequence FROM iam_administration_audit WHERE audit_id=? FOR SHARE"));
+    existing.addBindValue(record.stableId);
+    if (!existing.exec()) return rollback(Result::failure(error("AUDIT_RECONCILE_FAILED")));
+    if (!existing.next()) {
+        if (existing.lastError().isValid()) return rollback(Result::failure(error("AUDIT_RECONCILE_FAILED")));
+        existing.finish();
+        const auto retired = retiredAuditSequence(db,record);
+        if (!retired) return rollback(Result::failure(retired.error()));
+        if (retired.value()) return rollback(Result::success(*retired.value()));
+        return rollback(Result::failure({DbErrorCode::Conflict,QStringLiteral("审计重放凭据缺失"),
+                                         QStringLiteral("AUDIT_REPLAY_EVIDENCE_MISSING"),false}));
+    }
+    const auto sequence = existing.value(0).toULongLong();
+    existing.finish();
+    const auto page = readPage({{},sequence?sequence-1:0,sequence,1});
+    if (!page) return rollback(Result::failure(page.error()));
+    if (!sequence || page.value().records.size()!=1 || page.value().records[0].legacyUnverified
+        || page.value().records[0].record.stableId!=record.stableId
+        || page.value().records[0].record.payloadSha256!=record.payloadSha256
+        || identity::audit::AuditWriter::canonicalPayload(record.stableId,page.value().records[0].record.event)
+            !=identity::audit::AuditWriter::canonicalPayload(record.stableId,record.event))
+        return rollback(Result::failure({DbErrorCode::Conflict,QStringLiteral("审计稳定标识内容冲突"),
+                                         QStringLiteral("AUDIT_ID_CONTENT_CONFLICT"),false}));
+    // A live original and a permanent receipt must never coexist, even
+    // when each is separately authentic. Lock original before receipt.
+    const auto retired = retiredAuditSequence(db,record);
+    if (!retired) return rollback(Result::failure(retired.error()));
+    if (retired.value())
+        return rollback(Result::failure({DbErrorCode::Conflict,QStringLiteral("归档记录与去重回执冲突"),
+                                         QStringLiteral("AUDIT_RETENTION_RECEIPT_CONFLICT"),false}));
+    return rollback(Result::success(sequence));
 }
 DbResult<AuditPage> MySqlAuditRepository::readPage(const AuditPageRequest &request){
     const auto owner=m_impl->owner.verifyAccess(QStringLiteral("mysql-shared-audit"));if(!owner)return DbResult<AuditPage>::failure(owner.error());

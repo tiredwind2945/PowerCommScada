@@ -1,4 +1,4 @@
-#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
+#include "MySqlAuditAppendPrivate.h"
 #include "powercommscada/identity/audit/AuditRetention.h"
 #include <QJsonDocument>
 #include <QSqlDatabase>
@@ -13,10 +13,15 @@ DbError invalid(){return {DbErrorCode::InvalidData,QStringLiteral("审计事件�
 DbResult<std::optional<quint64>> retiredAuditSequence(QSqlDatabase &database,const identity::audit::PreparedAuditEvent &record){
     using Result=DbResult<std::optional<quint64>>;
     QSqlQuery q(database);
-    q.prepare(QStringLiteral("SELECT audit_sequence,audit_id,project_id,actor_id,action,subject_type,subject_id,outcome,occurred_at,detail_json,module_id,request_id,session_id,source_id,reason_code,task_id,command_id,config_revision,authz_version,payload_sha256 FROM iam_administration_audit WHERE audit_id=? FOR UPDATE"));
+    // Receipts are immutable. Keep a current locking read without requiring
+    // UPDATE, DELETE or LOCK TABLES on the append-only runtime account.
+    q.prepare(QStringLiteral("SELECT audit_sequence,audit_id,project_id,actor_id,action,subject_type,subject_id,outcome,occurred_at,detail_json,module_id,request_id,session_id,source_id,reason_code,task_id,command_id,config_revision,authz_version,payload_sha256 FROM iam_administration_audit WHERE audit_id=? FOR SHARE"));
     q.addBindValue(identity::audit::AuditRetention::receiptId(record.stableId));
     if(!q.exec())return Result::failure({DbErrorCode::Unavailable,QStringLiteral("归档去重核验失败"),QStringLiteral("AUDIT_RETIREMENT_LOOKUP_FAILED"),false});
-    if(!q.next())return Result::success(std::nullopt);
+    if(!q.next()){
+        if(q.lastError().isValid())return Result::failure({DbErrorCode::Unavailable,QStringLiteral("归档去重核验失败"),QStringLiteral("AUDIT_RETIREMENT_LOOKUP_FAILED"),false});
+        return Result::success(std::nullopt);
+    }
     identity::audit::StoredAuditEvent r;r.sequence=q.value(0).toULongLong();auto &p=r.record;auto &e=p.event;auto &c=e.context;
     p.stableId=q.value(1).toString();e.projectId=q.value(2).toString();e.actorId=q.value(3).toString();e.action=q.value(4).toString();
     e.subjectType=q.value(5).toString();e.subjectId=q.value(6).toString();e.outcome=q.value(7).toString();e.occurredAtUtc=q.value(8).toDateTime();e.occurredAtUtc.setTimeZone(QTimeZone::UTC);
@@ -42,6 +47,10 @@ DbResult<quint64> appendPreparedAuditWithinTransaction(QSqlDatabase &database,co
     // Only MySqlAuditRepository::appendPrepared (observation delivery) may ACK a replay.
     if(retired.value())return DbResult<quint64>::failure({DbErrorCode::Conflict,
         QStringLiteral("审计标识已归档，不得重复提交业务修改"),QStringLiteral("AUDIT_ALREADY_RETIRED"),false});
+    return audit_storage::insertVerifiedRow(database,record);
+}
+DbResult<quint64> audit_storage::insertVerifiedRow(QSqlDatabase &database,
+                                                  const identity::audit::PreparedAuditEvent &record){
     const auto &e=record.event;const auto &c=e.context;
     QSqlQuery query(database);
     query.prepare(QStringLiteral("INSERT INTO iam_administration_audit(audit_id,project_id,actor_id,action,subject_type,subject_id,outcome,occurred_at,detail_json,module_id,request_id,session_id,source_id,reason_code,task_id,command_id,config_revision,authz_version,payload_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));

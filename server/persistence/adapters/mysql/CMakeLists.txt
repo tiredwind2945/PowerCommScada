@@ -75,6 +75,7 @@ add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlAuditAppend.h
     include/powercommscada/persistence/mysql/MySqlAuditRepository.h
     src/infrastructure/MySqlAuditAppend.cpp
+    src/infrastructure/MySqlAuditAppendPrivate.h
     src/repositories/MySqlAuditRepository.cpp
     src/repositories/MySqlIdentityAdministrationRepository.cpp
     src/repositories/MySqlProjectRepository.cpp

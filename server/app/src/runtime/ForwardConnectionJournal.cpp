@@ -23,6 +23,8 @@ Event ForwardConnectionJournal::event(const QString &generation, const QString &
 }
 ForwardConnectionJournal::ForwardConnectionJournal(Factory factory)
     :AuditJournal(std::move(factory),QStringLiteral("integration.forward"),QStringLiteral("forward.connection.journal")) {}
+ForwardConnectionJournal::ForwardConnectionJournal(ReplayableMemory delivery)
+    :AuditJournal(std::move(delivery),QStringLiteral("integration.forward"),QStringLiteral("forward.connection.journal")) {}
 ForwardConnectionJournal::ForwardConnectionJournal(ReliableFactory factory,AuditSpool::Options options)
     :AuditJournal(std::move(factory),std::move(options),QStringLiteral("integration.forward"),QStringLiteral("forward.connection.journal")) {}
 bool ForwardConnectionJournal::observe(const QString &project,const QString &revision,

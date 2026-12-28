@@ -56,6 +56,61 @@ private slots:
     QVERIFY(!journal.observe("p","r","n",{Observation::Status::Connected,2,QDateTime::currentDateTimeUtc()}));
     journal.stop();QCOMPARE(writes,1);QCOMPARE(journal.stats().failed,quint64(2));QCOMPARE(journal.stats().rejected,quint64(1));
  }
+ void preparedMemoryRecoversWithoutReorderingOrChangingIdentity(){
+    using Record = identity::audit::PreparedAuditEvent;
+    QVector<Record> attempts;
+    QSet<QString> written;
+    int connections=0;
+    Journal journal(Journal::ReplayableMemory{[&]()->Journal::ReliableSink {
+        if (++connections==1) return {}; // Initial connection unavailable.
+        return [&](const Record &record) {
+            attempts.push_back(record);
+            written.insert(record.stableId);
+            // The first connection that reached the table lost its receipt.
+            return attempts.size()==1 ? Journal::Delivery::Retry : Journal::Delivery::Committed;
+        };
+    }});
+    const auto now=QDateTime::currentDateTimeUtc();
+    QVERIFY(journal.observe("project","revision","node",{Observation::Status::Connected,1,now}));
+    QVERIFY(journal.observe("project","revision","node",{Observation::Status::Disconnected,1,now.addMSecs(1)}));
+    QTRY_COMPARE(journal.stats().committed,quint64(3));
+    const auto ready=journal.stats();
+    QVERIFY(!ready.durable && ready.healthy() && !ready.deliveryBlocked);
+    QCOMPARE(ready.pending,quint64(0));
+    QCOMPARE(ready.retries,quint64(2));
+    journal.stop();
+    QCOMPARE(connections,3);
+    QCOMPARE(written.size(),4);
+    QCOMPARE(attempts.size(),5);
+    for (const auto &attempt:attempts) QVERIFY(identity::audit::AuditWriter::verify(attempt));
+    QCOMPARE(attempts[0].stableId,attempts[1].stableId);
+    QCOMPARE(attempts[0].payloadSha256,attempts[1].payloadSha256);
+    QCOMPARE(attempts[0].event.occurredAtUtc,attempts[1].event.occurredAtUtc);
+    QStringList phases;
+    for (const auto &attempt:attempts) phases.append(attempt.event.details["phase"].toString());
+    QCOMPARE(phases,QStringList({"started","started","connected","disconnected","stopped"}));
+ }
+ void preparedMemoryFailsClosedOnConflictOrRetryExhaustion(){
+    for (const auto outcome : {Journal::Delivery::Conflict,Journal::Delivery::Retry}) {
+        int attempts=0;
+        Journal journal(Journal::ReplayableMemory{[&]()->Journal::ReliableSink {
+            return [&](const auto &) { ++attempts; return outcome; };
+        }});
+        QTRY_VERIFY(journal.stats().stopped);
+        journal.stop();
+        const auto stats=journal.stats();
+        const bool conflict=outcome==Journal::Delivery::Conflict;
+        QCOMPARE(attempts,conflict?1:3);
+        QCOMPARE(stats.retries,quint64(attempts-1));
+        QCOMPARE(stats.conflicts,quint64(conflict));
+        QCOMPARE(stats.failed,quint64(1));
+        QCOMPARE(stats.committed,quint64(0));
+        QVERIFY(!stats.healthy() && stats.deliveryBlocked);
+        QVERIFY(!journal.observe("project","revision","node",
+            {Observation::Status::Connected,2,QDateTime::currentDateTimeUtc()}));
+        QCOMPARE(journal.stats().rejected,quint64(1));
+    }
+ }
  void invalidInputAndFactoryFailure(){
     Journal journal([]()->Journal::Sink{throw 1;});QTRY_VERIFY(journal.stats().stopped);
     QVERIFY(!journal.observe("p","r","n",{}));QCOMPARE(journal.stats().failed,quint64(1));journal.stop();
