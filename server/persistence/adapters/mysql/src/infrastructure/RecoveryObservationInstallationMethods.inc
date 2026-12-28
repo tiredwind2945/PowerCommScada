@@ -9,13 +9,13 @@ DbResult<alarm::ObservationRecoveryInstallation> MySqlRecoveryObservationReposit
     using Out=DbResult<alarm::ObservationRecoveryInstallation>;const auto access=m_impl->owner.verifyAccess(u"recovery-observations");if(!access)return Out::failure(access.error());
     if(!W::identifier(actorId)||!identity::audit::validateAuditContext(auditContext)||!W::identifier(id)||!W::identifier(operationId)||!authorized)return Out::failure(error(DbErrorCode::InvalidData));if(!authorized())return Out::failure(error(DbErrorCode::PermissionDenied));
     auto &db=m_impl->db;QSqlQuery q(db);if(!q.exec("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")||!db.transaction())return Out::failure(error());QDeadlineTimer budget(10000);
-    const auto fail=[&](DbErrorCode c=DbErrorCode::Unavailable){if(!db.rollback())db.close();return Out::failure(error(c));};
+    const auto fail=[&](DbErrorCode c=DbErrorCode::Unavailable){if(!db.rollback())m_impl->close();return Out::failure(error(c));};
     if(!history_retention::lockGuard(db))return fail();
     q.prepare(selectObservationOperation+"WHERE operation_id=? FOR UPDATE");q.addBindValue(operationId);if(!q.exec()||!q.next())return fail(DbErrorCode::Conflict);alarm::ObservationRecoveryOperation op;if(!readObservationOperation(q,&op))return fail(DbErrorCode::InvalidData);q.finish();
     q.prepare(selectObservationInstallation+"WHERE installation_id=? OR operation_id=? FOR UPDATE");q.addBindValue(id);q.addBindValue(operationId);if(!q.exec())return fail();
     if(q.next()){alarm::ObservationRecoveryInstallation old;if(!readObservationInstallation(q,&old)||old.installationId!=id||old.operationId!=operationId||old.operationSha256!=QCryptographicHash::hash(alarm::encodeObservationRecoveryOperation(op),QCryptographicHash::Sha256).toHex()||q.next())return fail(DbErrorCode::Conflict);q.finish();
         if(old.states.isEmpty())return fail(DbErrorCode::Conflict);q.prepare("SELECT active_revision_id,project_status FROM projects WHERE project_id=? FOR UPDATE");q.addBindValue(old.projectId);if(!q.exec()||!q.next()||q.value(0).toString()!=old.states.first().rule.configRevision||q.value(1).toString()!="active")return fail(DbErrorCode::Conflict);q.finish();
-        if(!authorized())return fail(DbErrorCode::PermissionDenied);if(!db.rollback()){db.close();return Out::failure(error());}return Out::success(std::move(old));}q.finish();
+        if(!authorized())return fail(DbErrorCode::PermissionDenied);if(!db.rollback()){m_impl->close();return Out::failure(error());}return Out::success(std::move(old));}q.finish();
     if(!op.report.rulesComplete||op.report.states.isEmpty()||(op.report.monoCheckpoint&&std::any_of(op.report.states.cbegin(),op.report.states.cend(),[&](const auto &r){return !r.state.synchronized||(r.state.indeterminate&&op.report.monoCheckpoint->coverageCatalog.isEmpty());})))return fail(DbErrorCode::Conflict);alarm::ObservationRecoveryEvidence end;if(!readObservationEvidence(db,op.report.endBoundaryId,&end))return fail(DbErrorCode::InvalidData);
     q.prepare("SELECT active_revision_id,project_status FROM projects WHERE project_id=? FOR UPDATE");q.addBindValue(op.projectId);if(!q.exec()||!q.next()||q.value(0).toString()!=end.anchor.anchor.identity.configRevision||q.value(1).toString()!="active")return fail(DbErrorCode::Conflict);q.finish();
     q.prepare("SELECT project_id,revision_status FROM project_revisions WHERE revision_id=? FOR UPDATE");q.addBindValue(end.anchor.anchor.identity.configRevision);if(!q.exec()||!q.next()||q.value(0).toString()!=op.projectId||q.value(1).toString()!="published")return fail(DbErrorCode::Conflict);q.finish();
@@ -55,7 +55,7 @@ DbResult<alarm::ObservationRecoveryInstallation> MySqlRecoveryObservationReposit
     if(budget.hasExpired())return fail(DbErrorCode::Timeout);if(!authorized())return fail(DbErrorCode::PermissionDenied);if(budget.hasExpired())return fail(DbErrorCode::Timeout);
     // State CAS, acknowledgement merge and the stable operation receipt share
     // the same COMMIT. A lost COMMIT result never authorizes in-memory adoption.
-    if(!db.commit()){db.close();return Out::failure(error(DbErrorCode::CommitResultUnknown));}return Out::success(std::move(receipt));
+    if(!db.commit()){m_impl->close();return Out::failure(error(DbErrorCode::CommitResultUnknown));}return Out::success(std::move(receipt));
 }
 DbResult<std::optional<alarm::ObservationRecoveryInstallation>> MySqlRecoveryObservationRepository::installation(QStringView id){
     using Out=DbResult<std::optional<alarm::ObservationRecoveryInstallation>>;const auto access=m_impl->owner.verifyAccess(u"recovery-observations");if(!access)return Out::failure(access.error());if(!W::identifier(id.toString()))return Out::failure(error(DbErrorCode::InvalidData));

@@ -21,8 +21,8 @@ public:
     DbResult<alarm::ObservationRecoveryInstallation> install(const QString &,const QString &,const std::function<bool()> &,QString actorId=QStringLiteral("system"),identity::audit::AuditContext audit={}) override;
     DbResult<std::optional<alarm::ObservationRecoveryInstallation>> installation(QStringView) override;
 private:
-    enum class Input { SingleBatch, ValidatedGroup };
-    DbResult<alarm::RecoveryObservationReceipt> persistRecords(const QString &,const QJsonArray &,Input);
+    DbResult<alarm::RecoveryObservationReceipt> persistRecords(const QString &,const QJsonArray &,
+        const PowerComm::ForwardWire::Recovery::ValidatedGroup *);
     class Impl;explicit MySqlRecoveryObservationRepository(std::unique_ptr<Impl>);std::unique_ptr<Impl> m_impl;
 };
 }

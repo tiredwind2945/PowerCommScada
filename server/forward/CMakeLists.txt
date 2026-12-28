@@ -157,6 +157,7 @@ powercomm_forward_library(powercommforwarder_scada
     integration/scada/managedscadatlsclient.h
     integration/scada/managedobservationsender.cpp
     integration/scada/managedobservationsender.h
+    integration/scada/observationreplaypacer.h
 )
 target_link_libraries(powercommforwarder_scada PUBLIC
     powercommforwarder_scada_protocol powercommforwarder_runtime

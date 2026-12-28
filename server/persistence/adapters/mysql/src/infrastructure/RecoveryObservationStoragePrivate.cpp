@@ -4,6 +4,7 @@
 #include <QScopeGuard>
 #include <QtEndian>
 #include <cstring>
+#include <utility>
 #include <zlib.h>
 
 namespace powercommscada::persistence::mysql::observation_storage {
@@ -40,20 +41,39 @@ QByteArray streamDictionary(QStringView streamId, const QByteArray &contextBytes
         + R"(","streamId":")" + streamId.toString().toUtf8() + R"("})";
 }
 
-QByteArray encode(const QByteArray &canonical, const QByteArray &preset)
+struct GroupEncoder::Workspace {
+    z_stream stream{};
+    bool ready = deflateInit2(&stream, 1, Z_DEFLATED, 12, 5, Z_DEFAULT_STRATEGY) == Z_OK;
+    ~Workspace() { if (ready) deflateEnd(&stream); }
+};
+
+GroupEncoder::GroupEncoder(QByteArray preset) : m_preset(std::move(preset)) {}
+GroupEncoder::~GroupEncoder() = default;
+
+QByteArray GroupEncoder::encode(const QByteArray &canonical)
 {
     if (canonical.isEmpty() || canonical.size() > limit || canonical.front() != '{') return {};
     if (canonical.size() < 256) return canonical;
 
-    // A small history window and hash table keep setup bounded for short
-    // records. Never enlarge a row, including the frame and checksum.
-    z_stream stream{};
-    if (deflateInit2(&stream, 1, Z_DEFLATED, 12, 5, Z_DEFAULT_STRATEGY) != Z_OK)
+    // Reset even after falling back to plain bytes for incompressible input.
+    // deflateReset discards history, unlike deflateResetKeep. Reinstall the
+    // immutable dictionary so the frame matches a freshly initialized encoder.
+    if (!m_workspace) {
+        m_workspace = std::make_unique<Workspace>();
+        if (!m_workspace->ready) return canonical;
+    } else if (!m_workspace->ready || deflateReset(&m_workspace->stream) != Z_OK) {
         return canonical;
-    const auto release = qScopeGuard([&] { deflateEnd(&stream); });
-    const bool v2 = !preset.isEmpty();
-    if (deflateSetDictionary(&stream, v2 ? reinterpret_cast<const Bytef *>(preset.constData()) : dictionaryBytes(),
-                             v2 ? uInt(preset.size()) : dictionarySize) != Z_OK)
+    }
+    auto &stream = m_workspace->stream;
+    // A reused stream must not refer to the previous input or result.
+    const auto detach = qScopeGuard([&] {
+        stream.next_in = nullptr;
+        stream.next_out = nullptr;
+        stream.avail_in = stream.avail_out = 0;
+    });
+    const bool v2 = !m_preset.isEmpty();
+    if (deflateSetDictionary(&stream, v2 ? reinterpret_cast<const Bytef *>(m_preset.constData()) : dictionaryBytes(),
+                             v2 ? uInt(m_preset.size()) : dictionarySize) != Z_OK)
         return canonical;
     QByteArray result(canonical.size() - 1, Qt::Uninitialized);
     std::memcpy(result.data(), v2 ? streamMagic : magic, 4);
@@ -66,6 +86,11 @@ QByteArray encode(const QByteArray &canonical, const QByteArray &preset)
         return canonical;
     result.chop(stream.avail_out);
     return result;
+}
+
+QByteArray encode(const QByteArray &canonical, const QByteArray &preset)
+{
+    return GroupEncoder(preset).encode(canonical);
 }
 
 QByteArray decode(const QByteArray &stored, const QByteArray &preset)

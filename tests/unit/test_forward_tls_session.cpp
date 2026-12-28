@@ -496,6 +496,7 @@ private slots:
     void largeSingleModelTlsRequiresNegotiation();
     void publicationQuiesceBeforeMissingSnapshot_data();
     void publicationQuiesceBeforeMissingSnapshot();
+    void recoveryRecordFieldsRemainStrict();
     void validatedObservationGroupsKeepExactBudgets();
     void rejectsWrongClaimAndUnknownCertificate();
 
@@ -745,6 +746,84 @@ void TestForwardTlsSession::tlsPartialFrameAndLimit()
     QCOMPARE(frames.size(), 1);
 }
 
+void TestForwardTlsSession::recoveryRecordFieldsRemainStrict()
+{
+    namespace R=PowerComm::ForwardWire::Recovery;
+    const QJsonObject context{{"projectId","project-a"},{"nodeId","node-1"},
+        {"configRevision","revision-3"},{"captureId","capture"},{"monotonicEpoch","epoch"}};
+    const QJsonObject quality{{"validity","suspect"},{"freshness","stale"},{"test",false},
+        {"substituted",true},{"raw",QJsonValue::Null}};
+    const QJsonObject source{{"seconds","-1"},{"nanos",24000000},
+        {"precision","millisecond"},{"trust","untrusted"}};
+    const QJsonObject value{{"kind","doublePoint"},{"value","indeterminate"}};
+    auto point=pointSnapshotFixture().frames[1]["points"].toArray()[0].toObject();
+    point["sequence"]="1";
+    point["sourceTime"]=source;
+    point["value"]=value;
+    point["quality"]=quality;
+    QJsonObject record{{"schemaVersion",1},{"streamId","stream"},{"sequence","2"},
+        {"context",context},{"kind","observation"},{"storeSequence","1"},
+        {"monotonicNanos","1"},{"point",point},{"reason",""}};
+
+    // Preserve object size while replacing any required field, including
+    // nullable or empty fields. Undefined must never stand for explicit null.
+    const auto rejectsRenamed=[](const QJsonObject &object,auto accept){
+        for(const auto &key:object.keys()){
+            auto changed=object;
+            const auto old=changed.take(key);
+            changed["unexpected"]=old;
+            if(accept(changed))return false;
+        }
+        return true;
+    };
+    QVERIFY(R::record(record));
+    QVERIFY(rejectsRenamed(record,R::record));
+    QVERIFY(rejectsRenamed(context,R::context));
+    QVERIFY(rejectsRenamed(point,R::point));
+    QVERIFY(rejectsRenamed(quality,R::quality));
+    QVERIFY(rejectsRenamed(source,R::sourceTime));
+    QVERIFY(rejectsRenamed(value,R::typedValue));
+    record["schemaVersion"]=2;
+    record["fence"]=QJsonValue::Null;
+    const auto encoded=R::encode(record);
+    QVERIFY(R::record(QJsonDocument::fromJson(encoded).object()));
+    QVERIFY(rejectsRenamed(record,R::record));
+    record["reason"]=QJsonValue::Null;
+    QVERIFY(!R::record(record));
+    record["kind"]="gap";
+    record["point"]=QJsonValue::Null;
+    record["reason"]="captureStarted";
+    QVERIFY(!R::record(record));
+    record["reason"]="captureStopped";
+    QVERIFY(R::record(record));
+    record["fence"]=false;
+    QVERIFY(!R::record(record));
+
+    auto badTime=source;
+    badTime["nanos"]=24000001;
+    QVERIFY(!R::sourceTime(badTime));
+    badTime["precision"]="nanosecond";
+    QVERIFY(R::sourceTime(badTime));
+    for(const auto &n:QJsonArray{-1,1000000000,0.25,"1",true}){
+        badTime["nanos"]=n;
+        QVERIFY(!R::sourceTime(badTime));
+    }
+    badTime=source;
+    badTime["seconds"]="-0";
+    QVERIFY(!R::sourceTime(badTime));
+    badTime=source;
+    badTime["trust"]="trusted ";
+    QVERIFY(!R::sourceTime(badTime));
+    auto badQuality=quality;
+    badQuality["freshness"]="Fresh";
+    QVERIFY(!R::quality(badQuality));
+    QVERIFY(!R::typedValue(QJsonObject{{"kind","doublePoint"},{"value",1}}));
+    QVERIFY(!R::typedValue(QJsonObject{{"kind","decimal"},{"coefficient","1"},{"scale",0.5}}));
+    QVERIFY(R::typedValue(QJsonObject{{"kind","decimal"},{"coefficient","-1"},{"scale",18}}));
+    QVERIFY(R::typedValue(QJsonObject{{"kind","text"},{"value",QString(4096,u'值')}}));
+    QVERIFY(!R::typedValue(QJsonObject{{"kind","text"},{"value",QString(4097,u'值')}}));
+}
+
 void TestForwardTlsSession::validatedObservationGroupsKeepExactBudgets()
 {
     namespace R=PowerComm::ForwardWire::Recovery;
@@ -810,6 +889,11 @@ void TestForwardTlsSession::validatedObservationGroupsKeepExactBudgets()
     const auto pretty=QJsonDocument(firstObject).toJson(QJsonDocument::Indented);
     const auto decoded=R::ValidatedBatch::fromBytes(pretty);QVERIFY(decoded);
     QCOMPARE(decoded->object(),firstObject);
+    QCOMPARE(decoded->canonicalRecords().size(),1);
+    QCOMPARE(decoded->canonicalRecords().first(),R::encode(firstObject["records"].toArray().first().toObject()));
+    auto detached=decoded->canonicalRecords();
+    detached[0].fill('x');
+    QCOMPARE(decoded->canonicalRecords(),first->canonicalRecords());
     QVERIFY(pretty.size()>decoded->encodedSize());
     QVERIFY(!R::ValidatedBatch::fromBytes(QByteArray("{")));
     QVERIFY(!R::ValidatedBatch::fromBytes(QByteArray("[]")));
@@ -854,13 +938,18 @@ void TestForwardTlsSession::validatedObservationGroupsKeepExactBudgets()
     auto prefix=half(exact,false);const auto suffix=half(exact,true);QVERIFY(prefix);QVERIFY(suffix);
     QVERIFY(prefix->append(*suffix));QCOMPARE(prefix->encodedSize(),R::MaximumBatchBytes);
     QCOMPARE(prefix->object(),exact);QVERIFY(R::batch(prefix->object()));
+    QCOMPARE(prefix->canonicalRecords().size(),rows.size());
+    for(qsizetype i=0;i<rows.size();++i)
+        QCOMPARE(prefix->canonicalRecords().at(i),R::encode(rows.at(i).toObject()));
     row=rows[adjustable].toObject();auto point=row["point"].toObject();auto value=point["value"].toObject();
     value["value"]=value["value"].toString()+u'x';point["value"]=value;row["point"]=point;rows[adjustable]=row;
     auto oversized=exact;oversized["records"]=rows;QCOMPARE(R::encode(oversized).size(),R::MaximumBatchBytes+1);
     QVERIFY(!R::ValidatedBatch::fromObject(oversized));
     prefix=half(oversized,false);const auto oversizedSuffix=half(oversized,true);QVERIFY(prefix);QVERIFY(oversizedSuffix);
     const auto unchanged=prefix->object();const auto unchangedSize=prefix->encodedSize();
+    const auto unchangedCanonical=prefix->canonicalRecords();
     QVERIFY(!prefix->append(*oversizedSuffix));QCOMPARE(prefix->object(),unchanged);QCOMPARE(prefix->encodedSize(),unchangedSize);
+    QCOMPARE(prefix->canonicalRecords(),unchangedCanonical);
 
     auto counted=R::ValidatedBatch::fromObject(makeBatch(1,512,{}));
     const auto next=R::ValidatedBatch::fromObject(makeBatch(513,512,{}));
@@ -908,6 +997,17 @@ void TestForwardTlsSession::validatedObservationGroupsKeepExactBudgets()
     QCOMPARE(byteLimited.encodedSize(),R::MaximumGroupBytes);QCOMPARE(byteLimited.frameCount(),R::MaximumGroupFrames);
     const auto byteLimitRows=byteLimited.records();QVERIFY(!byteLimited.append(*extra));
     QCOMPARE(byteLimited.records(),byteLimitRows);QCOMPARE(byteLimited.encodedSize(),R::MaximumGroupBytes);
+    QCOMPARE(byteLimited.canonicalRecords().size(),byteLimitRows.size());
+    qsizetype retained=0;
+    for(qsizetype i=0;i<byteLimitRows.size();++i){
+        const auto &bytes=byteLimited.canonicalRecords().at(i);
+        QCOMPARE(bytes,R::encode(byteLimitRows.at(i).toObject()));
+        retained+=bytes.size();
+    }
+    QVERIFY(retained<=R::MaximumGroupBytes);
+    // A copy in the flattened view must not duplicate the byte payload.
+    QCOMPARE(static_cast<const void *>(byteLimited.canonicalRecords().first().constData()),
+             static_cast<const void *>(exactFirst->canonicalRecords().first().constData()));
 }
 
 void TestForwardTlsSession::boundsQueuedDispatchAndCancelsOnStop()

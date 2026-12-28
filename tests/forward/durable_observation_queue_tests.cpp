@@ -43,6 +43,92 @@ QJsonArray page(DurableObservationQueue &q,const QString &id){
 class DurableObservationTests:public QObject{
     Q_OBJECT
 private slots:
+    void replayPacingOnlyForDeepCurrentBacklogs() {
+        PowerCommForwarder::Scada::ObservationReplayPacer pace;
+        constexpr auto group = R::MaximumGroupRecords;
+        pace.observe(0, 500, 32 * group - 1, 32 * group, true);
+        QVERIFY(!pace.active());
+        pace.observe(0, 199, 100 * group, 100 * group, true);
+        QVERIFY(!pace.active());
+        pace.observe(0, 200, 100 * group, 100 * group, false);
+        QVERIFY(!pace.active());
+        pace.observe(0, 200, 100 * group, 100 * group, true);
+        QVERIFY(pace.active());
+        pace.sent(10, R::MaximumBatchRecords);
+        pace.sent(15, R::MaximumBatchRecords - 1);
+        QCOMPARE(pace.waitMilliseconds(20), 0);
+        pace.sent(25, 1);
+        QCOMPARE(pace.waitMilliseconds(30), 220);
+        QCOMPARE(pace.waitMilliseconds(250), 0);
+        pace.sent(1000, R::MaximumBatchRecords);
+        pace.sent(1010, R::MaximumBatchRecords);
+        QCOMPARE(pace.waitMilliseconds(1010), 240);
+        pace.observe(1020, 100, 20 * group, 20 * group, true);
+        QVERIFY(pace.active());
+        pace.observe(1040, 100, 4 * group, 4 * group, true);
+        QCOMPARE(pace.waitMilliseconds(1040), 0);
+        QVERIFY(!pace.active());
+    }
+    void replayPacingReleasesWindowWhenDrainSlowsOrBudgetTightens() {
+        PowerCommForwarder::Scada::ObservationReplayPacer pace;
+        constexpr auto group = R::MaximumGroupRecords;
+        pace.observe(0, 210, 100 * group, 100 * group, true);
+        pace.observe(4000, 240, 95 * group, 95 * group, true);
+        QVERIFY(pace.active());
+        // The sent cursor advanced one group, but most of it is in flight.
+        pace.observe(8000, 110, 94 * group, 95 * group - R::MaximumBatchRecords, true);
+        QVERIFY(!pace.active());
+        pace.observe(22999, 1200, 98 * group, 98 * group, true);
+        QVERIFY(!pace.active());
+        pace.observe(23000, 210, 99 * group, 99 * group, true);
+        QVERIFY(pace.active());
+        pace.observe(23100, 300, 99 * group, 99 * group, false);
+        QVERIFY(!pace.active());
+    }
+    void replayPacingIncludesReadsAndBoundsAcceleration() {
+        PowerCommForwarder::Scada::ObservationReplayPacer pace;
+        constexpr auto group = R::MaximumGroupRecords;
+        pace.observe(0, 200, 100 * group, 100 * group, true);
+        QCOMPARE(pace.intervalMilliseconds(), 250);
+        pace.readStarted(100);
+        pace.sent(145, R::MaximumBatchRecords);
+        pace.readStarted(150);
+        pace.sent(185, R::MaximumBatchRecords);
+        QCOMPARE(pace.waitMilliseconds(185), 165);
+        QCOMPARE(pace.waitMilliseconds(350), 0);
+        // Count receipt samples, not distinct sends. Eight valid ACKs per
+        // window allow a step up; two high-latency ACKs hold it back.
+        const auto sample = [&](int index, int slow) {
+            for (int i = 1; i <= 8; ++i) {
+                const auto backlog = 100 * group - (8 * index + i) * R::MaximumBatchRecords;
+                pace.observe(4000 * index + i * 500, i <= slow ? 250 : 120, backlog, backlog, true);
+            }
+        };
+        sample(0, 0);
+        QCOMPARE(pace.intervalMilliseconds(), 235);
+        sample(1, 1);
+        QCOMPARE(pace.intervalMilliseconds(), 220);
+        sample(2, 0);
+        QCOMPARE(pace.intervalMilliseconds(), 220);
+        pace.readStarted(12000);
+        pace.sent(12050, R::MaximumBatchRecords);
+        pace.readStarted(12055);
+        pace.sent(12080, R::MaximumBatchRecords);
+        QCOMPARE(pace.waitMilliseconds(12080), 140);
+        sample(3, 2);
+        QCOMPARE(pace.intervalMilliseconds(), 250);
+        sample(4, 0);
+        QCOMPARE(pace.intervalMilliseconds(), 235);
+        pace.observe(20700, 600, 90 * group, 90 * group, true);
+        QCOMPARE(pace.intervalMilliseconds(), 250);
+        // A single stalled commit backs off without releasing an unpaced burst.
+        pace.observe(24000, 350, 91 * group, 91 * group, true);
+        QVERIFY(pace.active());
+        pace.observe(28000, 800, 92 * group, 92 * group, true);
+        QVERIFY(!pace.active());
+        QVERIFY(!pace.needsSample(42999, 800));
+        QVERIFY(pace.needsSample(43000, 800));
+    }
     void managedReconnectBoundsEarlyRecovery() {
         PowerCommForwarder::Scada::ManagedReconnect retry;
         for(int wait:{1000,2000,4000,8000,16000,30000,30000})

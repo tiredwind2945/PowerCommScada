@@ -12,12 +12,12 @@ DbResult<alarm::ObservationRecoveryOperation> MySqlRecoveryObservationRepository
     using Out=DbResult<alarm::ObservationRecoveryOperation>;const auto access=m_impl->owner.verifyAccess(u"recovery-observations");if(!access)return Out::failure(access.error());
     if(!W::identifier(actorId)||!identity::audit::validateAuditContext(auditContext)||!W::identifier(id)||!W::identifier(startId)||!W::identifier(endId)||processed.nanos>=1000000000)return Out::failure(error(DbErrorCode::InvalidData));
     if(authorized&&!authorized())return Out::failure(error(DbErrorCode::PermissionDenied));auto &db=m_impl->db;QSqlQuery q(db);if(!q.exec("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")||!db.transaction())return Out::failure(error());QDeadlineTimer budget(10000);
-    const auto fail=[&](DbErrorCode c=DbErrorCode::Unavailable){if(!db.rollback())db.close();return Out::failure(error(c));};
+    const auto fail=[&](DbErrorCode c=DbErrorCode::Unavailable){if(!db.rollback())m_impl->close();return Out::failure(error(c));};
     if(!history_retention::lockGuard(db))return fail();
     q.prepare(selectObservationOperation+"WHERE operation_id=? FOR UPDATE");q.addBindValue(id);if(!q.exec())return fail();
     if(q.next()){alarm::ObservationRecoveryOperation old;if(!readObservationOperation(q,&old))return fail(DbErrorCode::InvalidData);q.finish();
         if(old.report.startBoundaryId!=startId||old.report.endBoundaryId!=endId||old.processedTime.seconds!=processed.seconds||old.processedTime.nanos!=processed.nanos)return fail(DbErrorCode::Conflict);
-        if(authorized&&!authorized())return fail(DbErrorCode::PermissionDenied);if(!db.rollback()){db.close();return Out::failure(error());}return Out::success(std::move(old));}q.finish();
+        if(authorized&&!authorized())return fail(DbErrorCode::PermissionDenied);if(!db.rollback()){m_impl->close();return Out::failure(error());}return Out::success(std::move(old));}q.finish();
     alarm::ObservationRecoveryEvidence start,end;if(!readObservationEvidence(db,startId,&start)||!readObservationEvidence(db,endId,&end))return fail(DbErrorCode::InvalidData);
     const auto sc=start.mapping.boundary["cursor"].toObject(),ec=end.mapping.boundary["cursor"].toObject();const auto from=sc["nextSequence"].toString().toULongLong(),through=ec["nextSequence"].toString().toULongLong();
     if(sc["streamId"]!=ec["streamId"]||sc["context"]!=ec["context"]||through<from||through-from>10000)return fail(DbErrorCode::Conflict);
@@ -32,7 +32,7 @@ DbResult<alarm::ObservationRecoveryOperation> MySqlRecoveryObservationRepository
     for(const auto &s:{id,op.projectId,op.nodeId,op.report.streamId,startId,endId})q.addBindValue(s);q.addBindValue(encoded);q.addBindValue(QCryptographicHash::hash(encoded,QCryptographicHash::Sha256).toHex());if(!q.exec())return fail();q.finish();
     identity::audit::AuditEvent event;event.projectId=op.projectId;event.moduleId="alarm";event.actorId=actorId;event.action="alarm.recovery.prepare";event.subjectType="alarm";event.subjectId=id;event.outcome="success";event.occurredAtUtc=QDateTime::currentDateTimeUtc();event.context=auditContext;event.context.taskId=id;event.context.configRevision=start.anchor.anchor.identity.configRevision;event.context.reasonCode="OBSERVATION_RECOVERY_ISOLATED";event.details={{"operationId",id},{"nodeId",op.nodeId},{"count",int(op.report.throughSequence-op.report.fromSequence)},{"afterDigest",QString::fromLatin1(QCryptographicHash::hash(encoded,QCryptographicHash::Sha256).toHex())}};const auto logged=appendAuditWithinTransaction(db,event);if(!logged)return fail(logged.error().code);
     if(authorized&&!authorized())return fail(DbErrorCode::PermissionDenied);
-    if(budget.hasExpired())return fail(DbErrorCode::Timeout);if(!db.commit()){db.close();return Out::failure(error(DbErrorCode::CommitResultUnknown));}return Out::success(std::move(op));
+    if(budget.hasExpired())return fail(DbErrorCode::Timeout);if(!db.commit()){m_impl->close();return Out::failure(error(DbErrorCode::CommitResultUnknown));}return Out::success(std::move(op));
 }
 DbResult<std::optional<alarm::ObservationRecoveryOperation>> MySqlRecoveryObservationRepository::operation(QStringView id){
     using Out=DbResult<std::optional<alarm::ObservationRecoveryOperation>>;const auto access=m_impl->owner.verifyAccess(u"recovery-observations");if(!access)return Out::failure(access.error());

@@ -9,6 +9,10 @@ Q_LOGGING_CATEGORY(observationTiming,"powercomm.forward.observationTiming",QtWar
 ManagedObservationSender::ManagedObservationSender(DurableObservationQueue *q,ForwardWelcome w,QString p,std::function<bool(QByteArrayView)> send,QObject *parent)
     :QObject(parent),m_queue(q),m_welcome(std::move(w)),m_project(std::move(p)),m_send(std::move(send)){
     m_deadline.setSingleShot(true);connect(&m_deadline,&QTimer::timeout,this,[this]{++m_timeouts;fail();});
+    m_elapsed.start();
+    m_resumeRead.setSingleShot(true);
+    m_resumeRead.setTimerType(Qt::PreciseTimer);
+    connect(&m_resumeRead,&QTimer::timeout,this,&ManagedObservationSender::pump);
     connect(q,&DurableObservationQueue::pageReady,this,&ManagedObservationSender::page);
     connect(q,&DurableObservationQueue::recordsCommitted,this,&ManagedObservationSender::pump);
     connect(q,&DurableObservationQueue::acknowledged,this,[this](const QString &s,quint64 n){
@@ -38,9 +42,46 @@ void ManagedObservationSender::armDeadline(){
     if(m_waitingForPrune){remaining=qMin(remaining,m_pruneDeadline.remainingTime());pending=true;}
     if(pending)m_deadline.start(int(qMax(qint64(1),remaining)));
 }
+void ManagedObservationSender::resetPacing(){
+    m_resumeRead.stop();
+    m_pacer = {};
+    m_delayedReads = 0;
+}
+void ManagedObservationSender::observeReceipt(qint64 age, quint64 acknowledgedNext){
+    const auto now = m_elapsed.elapsed();
+    if (m_suspended || m_transportPaused || !m_queue || !m_pacer.needsSample(now, age)) return;
+    const auto q = m_queue->status();
+    const auto next = q["nextSequence"].toString().toULongLong();
+    const bool current = q["ready"].toBool() && q["captureActive"].toBool()
+        && q["streamId"].toString() == m_readStream && next > m_after;
+    const auto belowLimit = [](qint64 used, qint64 limit) {
+        return used >= 0 && used < limit * 4 / 5;
+    };
+    const bool headroom = current && belowLimit(q["retainedCount"].toInteger(-1), q["maximumRetainedObservations"].toInteger())
+        && belowLimit(q["retainedBytes"].toString().toLongLong(), q["maximumRetainedBytes"].toString().toLongLong());
+    const auto unsent = current ? qint64(next - m_after - 1) : 0;
+    // The ACK is a validated frame boundary no later than m_after + 1.
+    // Local SQLite pruning may lag it, and sending alone is not progress.
+    const auto unconfirmed = current ? qint64(next - acknowledgedNext) : 0;
+    const auto previousInterval = m_pacer.intervalMilliseconds();
+    m_pacer.observe(now, age, unsent, unconfirmed, headroom);
+    if (!m_pacer.active()) m_resumeRead.stop();
+    if (previousInterval != m_pacer.intervalMilliseconds())
+        qInfo() << "OBSERVATION_REPLAY_PACING" << "active" << int(m_pacer.active())
+                << "unsent" << unsent << "receipt_ms" << age << "delayed_reads" << m_delayedReads
+                << "interval_ms" << m_pacer.intervalMilliseconds() << "unconfirmed" << unconfirmed;
+}
 void ManagedObservationSender::pump(){
     if(m_suspended||m_transportPaused||!m_queue||m_waitingForPrune||!m_request.isEmpty()
         ||m_inFlight.size()>=R::MaximumInFlightFrames||m_inFlightBytes>=R::MaximumInFlightBytes)return;
+    if (m_resumeRead.isActive()) return;
+    const auto now = m_elapsed.elapsed();
+    if (const auto wait = m_pacer.waitMilliseconds(now)) {
+        ++m_delayedReads;
+        m_resumeRead.start(wait);
+        return;
+    }
+    m_pacer.readStarted(now);
     m_request=QUuid::createUuid().toString(QUuid::WithoutBraces);m_requestDeadline=QDeadlineTimer(10000);armDeadline();
     if(m_readStream.isEmpty())m_queue->requestNextPage(m_request,int(R::MaximumBatchRecords),m_deferredStreams.keys());else m_queue->requestPage(m_request,m_readStream,m_after);
 }
@@ -52,6 +93,7 @@ void ManagedObservationSender::page(const QString &id,const QJsonObject &p){
     if(m_transportPaused){armDeadline();return;}
     const auto rows=p["records"].toArray();
     if(rows.isEmpty()){
+        resetPacing();
         if(!m_readStream.isEmpty()&&m_inFlight.isEmpty()){
             if(m_locallyPrunedNext<m_after+1){m_waitingForPrune=true;m_pruneDeadline=QDeadlineTimer(10000);armDeadline();return;}
             m_readStream.clear();m_after=m_locallyPrunedNext=0;
@@ -94,6 +136,7 @@ void ManagedObservationSender::page(const QString &id,const QJsonObject &p){
     m_after=selected.last().toObject()["sequence"].toString().toULongLong();
     m_inFlight.append({b,bytes.size(),QDeadlineTimer(10000)});m_inFlightBytes+=bytes.size();++m_sentFrames;m_peakFrames=qMax(m_peakFrames,m_inFlight.size());m_peakBytes=qMax(m_peakBytes,m_inFlightBytes);armDeadline();
     if(!m_send(bytes)){fail();return;}
+    m_pacer.sent(m_elapsed.elapsed(), count);
     pump(); // Only enqueues a bounded asynchronous read on the SQLite worker.
 }
 bool ManagedObservationSender::acknowledge(const QJsonObject &a){
@@ -119,6 +162,7 @@ bool ManagedObservationSender::acknowledge(const QJsonObject &a){
     m_queue->acknowledge(a["streamId"].toString(),end,a["checkpointId"].toString());m_lastAck=a;
     m_acknowledgedFrames+=quint64(through+1);
     for(qsizetype i=0;i<=through;++i)m_inFlightBytes-=m_inFlight.takeFirst().bytes;
+    observeReceipt(oldestAckMillis, end);
     if(observationTiming().isDebugEnabled()){
         auto counters=stats();counters["oldestAckMillis"]=oldestAckMillis;const auto queue=m_queue->status();
         for(const auto k:{"pendingWrites","pendingBytes","pendingReceipts","receiptCommits","combinedReceiptCommits",
@@ -142,6 +186,7 @@ bool ManagedObservationSender::defer(const QJsonObject &notice){
     const auto &batch=m_inFlight.first().batch;
     for(const auto k:{"schemaVersion","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId"})if(notice[k]!=batch[k])return reject();
     m_deferredStreams.insert(stream,notice);
+    resetPacing();
     // This cancels only volatile transport work, never the retained bytes or
     // local durable high water. A new connection retries the original stream.
     m_inFlight.clear();m_inFlightBytes=0;m_request.clear();m_waitingForPrune=false;
@@ -153,6 +198,7 @@ void ManagedObservationSender::fail(){m_failed=true;suspend();emit failed();}
 void ManagedObservationSender::pauseTransport(bool paused){
     if(m_suspended||m_failed||m_transportPaused==paused)return;
     m_transportPaused=paused;
+    if(paused)resetPacing();
     if(!paused)QTimer::singleShot(0,this,&ManagedObservationSender::pump);
 }
 bool ManagedObservationSender::snapshotTailWithinBudget(const QJsonObject &status,
@@ -181,5 +227,5 @@ bool ManagedObservationSender::snapshotTailWithinBudget(const QJsonObject &statu
     // must not prevent a fully acknowledged static source from taking a snapshot.
     return true;
 }
-void ManagedObservationSender::suspend(){m_suspended=true;m_deadline.stop();m_request.clear();}
+void ManagedObservationSender::suspend(){m_suspended=true;resetPacing();m_deadline.stop();m_request.clear();}
 }

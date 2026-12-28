@@ -162,6 +162,20 @@ void MySqlRecoveryObservationTests::storageFrameRoundTripAndLimits()
     QVERIFY(storage::decode(packed+packed).isEmpty());
     const auto exact=QByteArray("{")+QByteArray(R::MaximumRecordBytes-2,' ')+QByteArray("}");
     QCOMPARE(storage::decode(storage::encode(exact)),exact);
+    // A group may mix streams of deflate output sizes, a record too large
+    // to profit from compression, and a short record that bypasses zlib.
+    QByteArray incompressible(256,Qt::Uninitialized);
+    for(int i=0;i<incompressible.size();++i)incompressible[i]=char(i);
+    incompressible[0]='{';
+    for (const auto &dictionary : {QByteArray{}, actual}) {
+        storage::GroupEncoder encoder(dictionary);
+        for (const auto &bytes : {sample, exact, raw, incompressible, QByteArray("{}"), sample}) {
+            const auto stored=encoder.encode(bytes);
+            QCOMPARE(stored,storage::encode(bytes,dictionary));
+            QCOMPARE(storage::decode(stored,dictionary),bytes);
+            if (bytes==incompressible) QCOMPARE(stored,bytes);
+        }
+    }
     QVERIFY(storage::encode(exact+"x").isEmpty());
     QVERIFY(storage::decode(exact+"x").isEmpty());
     auto falseSize=storage::encode(exact);
@@ -364,6 +378,60 @@ void MySqlRecoveryObservationTests::groupTransactionsRollbackAndExactReplay(){
     QCOMPARE(repeated.value().checkpointId,retried.value().checkpointId);
     QCOMPARE(counters().value("Com_insert"),afterRetry.value("Com_insert"));
     QCOMPARE(repo->read(stream,7168,100).value(),groupRecords(stream,7169,14));
+
+    // Session-wide Com_stmt_prepare also counts automatic reprepares and
+    // unrelated statements. Track the actual retained INSERT on this writer.
+    struct Statement {
+        quint64 id=0, executions=0, prepares=0, reprepares=0;
+    };
+    const auto inspectPage=[&]() -> Statement {
+        if(!inspect.exec("SELECT p.STATEMENT_ID,p.COUNT_EXECUTE "
+                         "FROM performance_schema.prepared_statements_instances p "
+                         "JOIN performance_schema.threads t ON t.THREAD_ID=p.OWNER_THREAD_ID "
+                         "WHERE t.PROCESSLIST_ID=CONNECTION_ID() "
+                         "AND p.SQL_TEXT LIKE 'INSERT INTO recovery_observation_inputs(%'")
+            || !inspect.next())return {};
+        Statement page{inspect.value(0).toULongLong(),inspect.value(1).toULongLong()};
+        if(inspect.next())return {}; // at most one retained INSERT
+        inspect.finish();
+        if(!inspect.exec("SHOW SESSION STATUS WHERE Variable_name IN ('Com_stmt_prepare','Com_stmt_reprepare')"))
+            return {};
+        while(inspect.next()){
+            if(inspect.value(0).toString()=="Com_stmt_prepare")page.prepares=inspect.value(1).toULongLong();
+            else page.reprepares=inspect.value(1).toULongLong();
+        }
+        inspect.finish();
+        return page;
+    };
+    const auto beforeFull=inspectPage();
+    QVERIFY(beforeFull.id);
+    QCOMPARE(beforeFull.executions,quint64(2)); // retried two full pages, then a short tail and replay
+    QVERIFY(repo->persist(stream,groupRecords(stream,7183,512)));
+    const auto afterFull=inspectPage();
+    QCOMPARE(afterFull.id,beforeFull.id);
+    QCOMPARE(afterFull.executions,beforeFull.executions+1);
+    QVERIFY(repo->persist(stream,groupRecords(stream,7695,511)));
+    const auto afterTail=inspectPage();
+    QCOMPARE(afterTail.id,beforeFull.id);
+    QCOMPARE(afterTail.executions,afterFull.executions);
+    qInfo()<<"RECOVERY_INSERT_REUSE"<<"full_prepares"<<afterFull.prepares-beforeFull.prepares
+           <<"full_reprepares"<<afterFull.reprepares-beforeFull.reprepares
+           <<"tail_prepares"<<afterTail.prepares-afterFull.prepares
+           <<"tail_reprepares"<<afterTail.reprepares-afterFull.reprepares;
+    QVERIFY(repo->persist(stream,groupRecords(stream,8206,512)));
+    const auto secondFull=inspectPage();
+    QCOMPARE(secondFull.id,beforeFull.id);
+    QCOMPARE(secondFull.executions,afterFull.executions+1);
+    QCOMPARE(repo->read(stream,8205,8).value(),groupRecords(stream,8206,8));
+
+    // A different stream on this worker must bind every slot again.
+    const QString other="other-full-page-stream";
+    QVERIFY(repo->persist(other,groupRecords(other,1,512)));
+    const auto otherPage=inspectPage();
+    QCOMPARE(otherPage.id,beforeFull.id);
+    QCOMPARE(otherPage.executions,secondFull.executions+1);
+    QCOMPARE(repo->read(other,504,8).value(),groupRecords(other,505,8));
+    QCOMPARE(repo->read(stream,8709,8).value(),groupRecords(stream,8710,8));
 }
 void MySqlRecoveryObservationTests::groupCommitUnknownRequiresFreshConnection(){
     auto direct=monoConfig();const auto proxy=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_OBSERVATION_PROXY_PORT");

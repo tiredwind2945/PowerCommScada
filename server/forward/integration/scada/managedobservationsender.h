@@ -1,5 +1,7 @@
 #pragma once
 #include "forwardhandshake.h"
+#include "observationreplaypacer.h"
+#include <QElapsedTimer>
 #include "../../infrastructure/durableobservationqueue.h"
 #include <QPointer>
 #include <QTimer>
@@ -27,6 +29,12 @@ signals:
 private:
     void pump();void page(const QString &,const QJsonObject &);void armDeadline();
     void fail();
+    void resetPacing();
+    void observeReceipt(qint64 age, quint64 acknowledgedNext);
+    ObservationReplayPacer m_pacer;
+    QElapsedTimer m_elapsed;
+    QTimer m_resumeRead;
+    quint64 m_delayedReads=0;
     struct InFlight { QJsonObject batch;qsizetype bytes=0;QDeadlineTimer deadline; };
     QPointer<DurableObservationQueue> m_queue;ForwardWelcome m_welcome;QString m_project,m_request,m_readStream;
     QHash<QString,QJsonObject> m_deferredStreams;
