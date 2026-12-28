@@ -330,7 +330,21 @@ void MySqlAlarmPipelineTest::reusesWorkerConnectionsAndRechecksPublishedRevision
         // Idle must retain only the three worker-owned repositories, rather
         // than repeatedly authenticating for each point batch or drain call.
         QCOMPARE(connections(), 4);
-        for (quint64 sequence = 1; sequence <= 512; sequence += 32) {
+        // Hold the worker's publication lookup on the disposable database.
+        // The in-flight job counts toward both watermarks, even after dequeue.
+        QVERIFY(!pipeline.pointAckPressure(false));
+        {
+            QVERIFY(sql.exec("LOCK TABLES projects WRITE"));
+            const auto unlock = qScopeGuard([&] { sql.exec("UNLOCK TABLES"); });
+            for (quint64 sequence = 1; sequence <= 96; ++sequence) {
+                QVERIFY(pipeline.live(batch(sequence)));
+                QCOMPARE(pipeline.pointAckPressure(false), sequence >= 96);
+                QCOMPARE(pipeline.pointAckPressure(true), sequence > 64);
+            }
+        }
+        QTRY_COMPARE(pipeline.pendingJobs(), 0);
+        QVERIFY(!pipeline.pointAckPressure(true));
+        for (quint64 sequence = 97; sequence <= 512; sequence += 32) {
             for (quint64 offset = 0; offset < 32; ++offset) QVERIFY(pipeline.live(batch(sequence + offset)));
             QTRY_COMPARE(pipeline.pendingJobs(), 0);
             QCOMPARE(connections(), 4);

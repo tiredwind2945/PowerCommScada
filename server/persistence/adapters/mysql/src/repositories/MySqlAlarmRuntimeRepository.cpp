@@ -376,10 +376,11 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceStatesOnce(
         const auto locked = history_retention::lockGuard(m_impl->database);
         if (!locked) return fail(locked.error());
     }
+    RevisionLock revisionLock;
     std::optional<bool> replayedGroup;
     for (const auto &write : writes) {
         bool replayed = false;
-        const auto saved = writeState(write.candidate, write.expectedRowVersion, write.transition, guard, &replayed);
+        const auto saved = writeState(write.candidate, write.expectedRowVersion, write.transition, guard, revisionLock, &replayed);
         if (!saved) return fail(saved.error());
         if (replayedGroup && *replayedGroup != replayed) return fail(error(DbErrorCode::Conflict,
             QStringLiteral("告警原子组不能仅有部分已提交"), QStringLiteral("ALARM_ATOMIC_GROUP_PARTIALLY_APPLIED")));
@@ -432,7 +433,8 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceSequenceOnce(
     if(!db.transaction())return Result::failure(sqlError({},db.lastError(),QStringLiteral("MYSQL_ALARM_BEGIN_FAILED")));
     const auto fail=[&](DbError reason){if(!db.rollback())db.close();return Result::failure(std::move(reason));};
     if(alarm::observationMono(rule)){const auto locked=history_retention::lockGuard(db);if(!locked)return fail(locked.error());}
-    const auto proof=lockPublishedRule(rule);if(!proof)return fail(proof.error());
+    RevisionLock revisionLock;
+    const auto proof=lockPublishedRule(rule,revisionLock);if(!proof)return fail(proof.error());
     QSqlQuery head(db);head.prepare("SELECT row_version,commit_digest,state_json FROM alarm_runtime_states WHERE project_id=? AND config_revision=? AND rule_id=? FOR UPDATE");
     head.addBindValue(rule.projectId);head.addBindValue(rule.configRevision);head.addBindValue(rule.ruleId);
     if(!head.exec())return fail(sqlError({},head.lastError(),QStringLiteral("MYSQL_ALARM_STATE_LOCK_FAILED")));
@@ -450,7 +452,7 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceSequenceOnce(
     }else{
         if(version!=writes.first().expectedRowVersion)return fail(error(DbErrorCode::Conflict,{},QStringLiteral("ALARM_STATE_VERSION_CONFLICT")));
         for(const auto &write:writes){
-            bool replayed=false;const auto saved=writeState(write.candidate,write.expectedRowVersion,write.transition,guard,&replayed);
+            bool replayed=false;const auto saved=writeState(write.candidate,write.expectedRowVersion,write.transition,guard,revisionLock,&replayed);
             if(!saved)return fail(saved.error());
             if(replayed)return fail(invalid());
         }
@@ -463,12 +465,14 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceSequenceOnce(
     if(!db.commit()){db.rollback();db.close();return Result::failure(error(DbErrorCode::CommitResultUnknown,{},QStringLiteral("MYSQL_ALARM_COMMIT_UNKNOWN")));}
     return Result::success();
 }
-DbResult<void> MySqlAlarmRuntimeRepository::lockPublishedRule(const alarm::AlarmRule &rule)
+DbResult<void> MySqlAlarmRuntimeRepository::lockPublishedRevision(const alarm::AlarmRule &rule, RevisionLock &locked)
 {
     using Result=DbResult<void>;
     const auto fail=[](DbError reason){return Result::failure(std::move(reason));};
-    // A locking shared read fences publication until the enclosing commit,
-    // while allowing history's project foreign-key checks to proceed.
+    // Both FOR SHARE locks fence publication through commit. Keep their
+    // identities on the transaction's stack so each lock retry starts fresh.
+    if (!locked.projectId.isEmpty() && locked.projectId == rule.projectId && locked.revisionId == rule.configRevision)
+        return Result::success();
     QSqlQuery project(m_impl->database);
     project.prepare(QStringLiteral("SELECT project_status, active_revision_id FROM projects WHERE project_id=? FOR SHARE"));
     project.addBindValue(rule.projectId);
@@ -486,6 +490,16 @@ DbResult<void> MySqlAlarmRuntimeRepository::lockPublishedRule(const alarm::Alarm
     if (!revision.next() || revision.value(0).toString() != rule.projectId || revision.value(1).toString() != "published")
         return fail(error(DbErrorCode::Conflict, QStringLiteral("告警规则修订尚未发布"), QStringLiteral("ALARM_REVISION_NOT_PUBLISHED")));
     revision.finish();
+    locked = {rule.projectId, rule.configRevision};
+    return Result::success();
+}
+DbResult<void> MySqlAlarmRuntimeRepository::lockPublishedRule(const alarm::AlarmRule &rule, RevisionLock &locked)
+{
+    using Result=DbResult<void>;
+    const auto fail=[](DbError reason){return Result::failure(std::move(reason));};
+    const auto revision = lockPublishedRevision(rule, locked);
+    if (!revision) return revision;
+    // Revision locks do not prove an individual rule's content or enabled state.
     QSqlQuery storedRule(m_impl->database);
     storedRule.prepare(QStringLiteral("SELECT enabled, conditions_json, node_id, rule_version, point_id, binding_id, channel_id "
         "FROM project_alarm_rules WHERE revision_id=? AND rule_id=? FOR SHARE"));
@@ -517,7 +531,7 @@ DbResult<void> MySqlAlarmRuntimeRepository::lockPublishedRule(const alarm::Alarm
     return Result::success();
 }
 DbResult<void> MySqlAlarmRuntimeRepository::writeState(const alarm::AlarmRuntimeRecord &candidate,quint64 expectedRowVersion,
-    const std::optional<alarm::AlarmTransition> &transition,const std::function<bool()> &guard,bool *replayed)
+    const std::optional<alarm::AlarmTransition> &transition,const std::function<bool()> &guard,RevisionLock &revisionLock,bool *replayed)
 {
     using Result = DbResult<void>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-alarm-runtime-repository"));
@@ -557,7 +571,7 @@ DbResult<void> MySqlAlarmRuntimeRepository::writeState(const alarm::AlarmRuntime
     const auto fail = [](DbError reason) { return Result::failure(std::move(reason)); };
     const auto &rule = candidate.rule;
     if(alarm::observationMono(rule)){const auto locked=history_retention::lockGuard(m_impl->database);if(!locked)return fail(locked.error());}
-    const auto proof=lockPublishedRule(rule);if(!proof)return fail(proof.error());
+    const auto proof=lockPublishedRule(rule,revisionLock);if(!proof)return fail(proof.error());
     QSqlQuery current(m_impl->database);
     current.prepare(QStringLiteral("SELECT row_version, commit_digest, state_json FROM alarm_runtime_states "
         "WHERE project_id=? AND config_revision=? AND rule_id=? FOR UPDATE"));

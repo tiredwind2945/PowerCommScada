@@ -21,10 +21,10 @@ DbResult<alarm::ObservationRecoveryOperation> MySqlRecoveryObservationRepository
     alarm::ObservationRecoveryEvidence start,end;if(!readObservationEvidence(db,startId,&start)||!readObservationEvidence(db,endId,&end))return fail(DbErrorCode::InvalidData);
     const auto sc=start.mapping.boundary["cursor"].toObject(),ec=end.mapping.boundary["cursor"].toObject();const auto from=sc["nextSequence"].toString().toULongLong(),through=ec["nextSequence"].toString().toULongLong();
     if(sc["streamId"]!=ec["streamId"]||sc["context"]!=ec["context"]||through<from||through-from>10000)return fail(DbErrorCode::Conflict);
-    q.prepare("SELECT record_bytes,record_sha256 FROM recovery_observation_inputs WHERE stream_id=? AND sequence>=? AND sequence<? ORDER BY sequence LIMIT 10001");q.addBindValue(sc["streamId"].toString());q.addBindValue(QString::number(from));q.addBindValue(QString::number(through));
-    if(!q.exec())return fail();QJsonArray raw;qsizetype bytes=0;while(q.next()){if(budget.hasExpired())return fail(DbErrorCode::Timeout);const auto b=q.value(0).toByteArray();const auto v=QJsonDocument::fromJson(b).object();
-        if(raw.size()>=10000||b.size()>8*1024*1024-bytes||!R::record(v)||R::encode(v)!=b||R::digest(v)!=q.value(1).toByteArray())return fail(DbErrorCode::InvalidData);raw.append(v);bytes+=b.size();}q.finish();
-    auto report=alarm::ObservationRecovery::prepare(start,end,raw,processed);if(!report)return fail(report.error().code);
+    const auto raw=observation_mono::input(db,sc["streamId"].toString(),from,through,budget);
+    // An incomplete isolated range is invalid evidence, as in prepare().
+    if(!raw)return fail(raw.error().code==DbErrorCode::Conflict?DbErrorCode::InvalidData:raw.error().code);
+    auto report=alarm::ObservationRecovery::prepare(start,end,raw.value(),processed);if(!report)return fail(report.error().code);
     alarm::ObservationRecoveryOperation op{id,start.anchor.anchor.identity.projectId,start.anchor.anchor.identity.nodeId,processed,
         QCryptographicHash::hash(alarm::encodeObservationRecoveryEvidence(start),QCryptographicHash::Sha256).toHex(),QCryptographicHash::hash(alarm::encodeObservationRecoveryEvidence(end),QCryptographicHash::Sha256).toHex(),report.takeValue()};
     const auto encoded=alarm::encodeObservationRecoveryOperation(op);if(encoded.isEmpty())return fail(DbErrorCode::InvalidData);

@@ -1,5 +1,6 @@
 #include "PackageSnapshotPrivate.h"
 #include "PackageSnapshotRetentionPrivate.h"
+#include "../infrastructure/RecoveryObservationStoragePrivate.h"
 #include "powercommscada/project/RecoveryObservationPackageCodec.h"
 #include <powercomm/forwardwire/RecoveryObservation.h>
 namespace powercommscada::persistence::mysql::package_snapshot {
@@ -12,9 +13,11 @@ void captureRecoveryObservations(Context &c){
     QString after=QStringLiteral("");
     for(;;){
     std::optional<alarm::RecoveryObservationStream> current;
+    QByteArray dictionary;
     c.scanPrepared(QStringLiteral("SELECT stream_id,context_bytes,next_sequence,row_version,last_store_sequence,last_monotonic_nanos,checkpoint_id,project_id,node_id,config_revision,capture_id,monotonic_epoch,capture_closed,consumer_retained_from,consumer_next_sequence,consumer_row_version,consumer_installation_id,record_schema_version,last_fence_sequence,last_fence_monotonic_nanos,source_positions_bytes FROM recovery_observation_streams WHERE stream_id>? ORDER BY stream_id LIMIT 1"),{after},[&](QSqlQuery &q){
         alarm::RecoveryObservationStream s{q.value(0).toString(),object(q.value(1).toByteArray()),number(q.value(2)),number(q.value(3)),number(q.value(4)),number(q.value(5)),q.value(6).toString(),boolean(q.value(12)),number(q.value(13)),number(q.value(14)),number(q.value(15)),q.value(16).toString(),q.value(17).toInt(),number(q.value(18)),number(q.value(19)),q.value(20).isNull()?QJsonObject{}:object(q.value(20).toByteArray())};
         qsizetype at=7;for(const auto k:{"projectId","nodeId","configRevision","captureId","monotonicEpoch"})require(s.context[k]==QJsonValue(q.value(at++).toString()));
+        dictionary=observation_storage::streamDictionary(s.streamId,q.value(1).toByteArray());
         current=std::move(s);
     });
     if(!current)break;const auto &s=*current;after=s.streamId;
@@ -31,7 +34,11 @@ void captureRecoveryObservations(Context &c){
         if(lower>1){QSqlQuery q(c.db);q.prepare("SELECT record_bytes FROM history_retention_raw_baselines WHERE target_key=?");q.addBindValue(history::retentionTargetKey(target));require(q.exec()&&q.next());history::RetentionTaskRecord b;require(history::decodeRetentionTaskRecord(q.value(0).toByteArray(),&b));const auto raw=QByteArray::fromBase64(b.payload["lastRecordBase64"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);const auto r=object(raw);require(R::record(r)&&R::encode(r)==raw&&R::digest(r)==b.payload["lastRecordSha256"].toString().toLatin1()&&r["sequence"]==QJsonValue(QString::number(lower-1))&&r["streamId"]==QJsonValue(s.streamId)&&r["context"]==QJsonValue(s.context));lastStore=r["storeSequence"].toString().toULongLong();lastMono=r["monotonicNanos"].toString().toULongLong();closed=r["kind"]==QJsonValue("gap")&&r["reason"]!=QJsonValue("captureStarted");}
 
         c.scanPrepared(QStringLiteral("SELECT sequence,record_bytes,record_sha256,payload_bytes FROM recovery_observation_inputs WHERE stream_id=? ORDER BY sequence"),{s.streamId},[&](QSqlQuery &r){
-            const auto raw=r.value(1).toByteArray();const auto v=object(raw);require(R::record(v)&&R::encode(v)==raw&&R::digest(v)==r.value(2).toByteArray()&&number(r.value(3))==quint64(raw.size()));
+            const auto stored=r.value(1).toByteArray();
+            require(number(r.value(3))==quint64(stored.size()));
+            const auto raw=observation_storage::decode(stored,dictionary);
+            require(!raw.isEmpty(),"PACKAGE_SNAPSHOT_OBSERVATION_STORAGE_INVALID");
+            const auto v=object(raw);require(R::record(v)&&R::encode(v)==raw&&R::digest(v)==r.value(2).toByteArray());
             const auto sequence=number(r.value(0)),store=v["storeSequence"].toString().toULongLong(),mono=v["monotonicNanos"].toString().toULongLong();
             require(!closed&&sequence==next&&v["sequence"]==QJsonValue(QString::number(next))&&v["streamId"]==QJsonValue(s.streamId)&&v["context"]==QJsonValue(s.context)&&v["schemaVersion"]==QJsonValue(s.recordSchemaVersion)&&mono>=lastMono
                 &&(v["kind"]==QJsonValue("observation")?store>lastStore:(v["kind"]==QJsonValue("clockFence")||v["kind"]==QJsonValue("sourceValidity"))?store>=lastStore:store==lastStore));

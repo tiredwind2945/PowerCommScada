@@ -3,6 +3,7 @@
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/integration/forward/EventBatch.h"
 #include "../infrastructure/EventPersistencePrivate.h"
+#include "../infrastructure/EventWriteGuardPrivate.h"
 #include "../infrastructure/RetentionTaskPrivate.h"
 
 #include <QDeadlineTimer>
@@ -131,9 +132,15 @@ DbResult<event::EventConsumerCheckpoint> MySqlAlarmRecoveryRepository::commit(co
     }
     QDeadlineTimer deadline(10000);
     auto &db = m_impl->db;
-    if (!db.transaction()) return R::failure(error());
+    history_retention::AppendGuardTiming guardTiming("ALARM_EVENT_RECOVERY_TIMING");
+    const auto guard = beginEventWrite(db, !expected.rowVersion, guardTiming);
+    if (!guard) return R::failure(guard.error());
     auto fail = [&](DbError e) { db.rollback(); return R::failure(std::move(e)); };
-    auto guard=history_retention::lockGuard(db);if(!guard)return fail(guard.error());const auto &s=expected.stream;auto retained=retention_task::rawHead(db,{"eventInputs",s.projectId,{},s.nodeId,s.streamId});if(!retained)return fail(retained.error());if(expected.nextSequence<retained.value().payload["retainedFrom"].toString().toULongLong())return fail(retention_task::error(DbErrorCode::Conflict,"EVENT_RETAINED_INPUT_GAP"));
+    const auto &s=expected.stream;
+    const auto retained=retention_task::rawHead(db,{"eventInputs",s.projectId,{},s.nodeId,s.streamId});
+    if(!retained)return fail(retained.error());
+    if(expected.nextSequence<retained.value().payload["retainedFrom"].toString().toULongLong())
+        return fail(retention_task::error(DbErrorCode::Conflict,"EVENT_RETAINED_INPUT_GAP"));
     // Match ingress lock order. Historical processing must never get ahead of
     // the durable, contiguous raw-input high water.
     QSqlQuery input(db);

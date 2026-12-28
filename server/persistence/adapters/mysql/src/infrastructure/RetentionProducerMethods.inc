@@ -1,27 +1,51 @@
 namespace {
+// The producer row must already be locked. Do not move a protection floor
+// past an unaccounted physical input even when the head counters are zero.
+DbResult<bool> producerInboxEmpty(QSqlDatabase &db)
+{
+    QSqlQuery check(db);
+    if(!check.exec("SELECT 1 FROM history_retention_producer_inputs WHERE producer_id='calculated-history' "
+        "AND input_state='pending' LIMIT 1 FOR UPDATE"))
+        return DbResult<bool>::failure(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_PENDING_UNAVAILABLE"));
+    const bool pending=check.next();
+    if(check.lastError().isValid())return DbResult<bool>::failure(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_PENDING_UNAVAILABLE"));
+    return DbResult<bool>::success(!pending);
+}
+
 // Both callers hold the producer head lock. Fetch the whole bounded identity
 // set under row locks, then validate replay and sequence in the caller's FIFO.
 DbResult<QHash<QString,Record>> lockedProducerInputs(QSqlDatabase &db,const QSet<QString> &ids)
 {
     using R=DbResult<QHash<QString,Record>>;
-    if(ids.isEmpty()||ids.size()>MySqlRetentionTaskRepository::MaximumProducerBatch)
+    using Producer=MySqlRetentionTaskRepository;
+    if(ids.isEmpty()||ids.size()>Producer::MaximumProducerAdmission)
         return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_BATCH_INVALID"));
     const auto unavailable=[] {return R::failure(error(DbErrorCode::Unavailable,"RETENTION_RECORD_UNAVAILABLE"));};
     QSqlQuery query(db);query.setForwardOnly(true);
-    if(!query.prepare(QStringLiteral("SELECT input_id,row_version,record_bytes FROM history_retention_producer_inputs "
-        "WHERE input_id IN (")+QStringLiteral("?,").repeated(ids.size()).chopped(1)+QStringLiteral(") FOR UPDATE")))
-        return unavailable();
-    for(const auto &id:ids)query.addBindValue(id);
-    if(!query.exec())return unavailable();
+    QStringList keys=ids.values();
+    keys.sort(Qt::CaseSensitive);
     QHash<QString,Record> records;
-    while(query.next()){
-        const auto id=query.value(0).toString();Record record;
-        if(!history::decodeRetentionTaskRecord(query.value(2).toByteArray(),&record)
-            ||record.recordType!=u"producerInput"||record.recordId!=id||record.rowVersion!=query.value(1).toULongLong())
-            return R::failure(error(DbErrorCode::InvalidData,"RETENTION_RECORD_INVALID"));
-        records.insert(id,std::move(record));
+    qsizetype prepared=0;
+    for(qsizetype first=0;first<keys.size();first+=Producer::MaximumProducerBatch){
+        const auto count=qMin(Producer::MaximumProducerBatch,keys.size()-first);
+        if(prepared!=count){
+            if(!query.prepare(QStringLiteral("SELECT input_id,row_version,record_bytes FROM history_retention_producer_inputs "
+                "WHERE input_id IN (")+QStringLiteral("?,").repeated(count).chopped(1)+QStringLiteral(") FOR UPDATE")))
+                return unavailable();
+            prepared=count;
+        }
+        for(qsizetype i=0;i<count;++i)query.bindValue(int(i),keys.at(first+i));
+        if(!query.exec())return unavailable();
+        while(query.next()){
+            const auto id=query.value(0).toString();Record record;
+            if(!history::decodeRetentionTaskRecord(query.value(2).toByteArray(),&record)
+                ||record.recordType!=u"producerInput"||record.recordId!=id||record.rowVersion!=query.value(1).toULongLong())
+                return R::failure(error(DbErrorCode::InvalidData,"RETENTION_RECORD_INVALID"));
+            records.insert(id,std::move(record));
+        }
+        if(query.lastError().isValid())return unavailable();
+        query.finish();
     }
-    if(query.lastError().isValid())return unavailable();
     return R::success(std::move(records));
 }
 
@@ -62,6 +86,33 @@ DbResult<void> writeProducerInputs(QSqlDatabase &db,const QVector<ProducerInputW
     return R::success();
 }
 
+// The locked producer head describes the entire contiguous pending interval.
+// Walk the sequence index outside that interval, not the clustered table or
+// the large pending payloads. Include the unexpected high tail so corrupt
+// physical rows above the head cannot silently bypass the receipt budget.
+QString producerReceiptRange()
+{
+    return QStringLiteral(" FROM history_retention_producer_inputs FORCE INDEX (uq_retention_producer_sequence)"
+        " WHERE producer_id='calculated-history' AND (producer_sequence<=CAST(? AS UNSIGNED)"
+        " OR producer_sequence>=CAST(? AS UNSIGNED))");
+}
+
+void bindProducerReceiptRange(QSqlQuery &query,const Record &producer)
+{
+    query.addBindValue(producer.payload["retiredThrough"].toString());
+    query.addBindValue(producer.payload["nextSequence"].toString());
+}
+
+DbError receiptSqlFailure(const QSqlQuery &query,const char *stage,const QElapsedTimer &timer)
+{
+    // Only driver classification and timings can escape. In particular, a
+    // disconnected DELETE says nothing about whether a receipt changed.
+    auto failure=history_retention::guardUnavailable(query,stage).error();
+    qWarning()<<"HISTORY_PRODUCER_RECEIPT_FAILURE"<<"stage"<<failure.diagnosticCode
+              <<"elapsed_ms"<<timer.elapsed();
+    return failure;
+}
+
 // The caller already owns the instance retention guard and producer head in
 // its transaction. Receipt expiry and admission must roll back together with
 // a failed input batch. This helper never changes the cleanup protection floor.
@@ -71,27 +122,50 @@ DbResult<bool> applyProducerBarrier(QSqlDatabase &db,Record &producer,realtime::
     if(minimum.nanos>=1000000000)return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_WATERMARK_INVALID"));
     if(rt::before(minimum,rt::instant(producer.payload["minimumAcceptedAt"])))
         return R::failure(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_WATERMARK_REVERSED"));
-    QSqlQuery q(db);
-    if(!q.exec("SELECT record_bytes FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state<>'pending' ORDER BY producer_sequence LIMIT 4097 FOR UPDATE"))
-        return R::failure(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_RECEIPTS_UNAVAILABLE"));
+    QElapsedTimer timer;timer.start();
+    QSqlQuery q(db);q.setForwardOnly(true);
+    static_assert(history::RetentionTaskBudget::ProducerReceiptRecords==4096);
+    if(!q.prepare(QStringLiteral("SELECT input_id,producer_sequence,input_state,row_version,record_bytes")
+                  +producerReceiptRange()+QStringLiteral(" ORDER BY producer_sequence LIMIT 4097 FOR UPDATE")))
+        return R::failure(receiptSqlFailure(q,"RETENTION_PRODUCER_RECEIPT_READ_PREPARE",timer));
+    bindProducerReceiptRange(q,producer);
+    if(!q.exec())return R::failure(receiptSqlFailure(q,"RETENTION_PRODUCER_RECEIPT_READ",timer));
+    const auto through=producer.payload["retiredThrough"].toString().toULongLong();
     QStringList remove;quint64 count=0,bytes=0;
     while(q.next()){
-        Record record;const auto encoded=q.value(0).toByteArray();
-        if(!history::decodeRetentionTaskRecord(encoded,&record)||record.recordType!=u"producerInput"||record.payload["state"]==QJsonValue("pending"))
+        if(count+quint64(remove.size())>=history::RetentionTaskBudget::ProducerReceiptRecords)
+            return R::failure(error(DbErrorCode::CapacityExceeded,"RETENTION_PRODUCER_RECEIPT_BUDGET"));
+        Record record;const auto encoded=q.value(4).toByteArray();
+        const auto sequence=q.value(1).toULongLong();
+        if(sequence>through||!history::decodeRetentionTaskRecord(encoded,&record)||record.recordType!=u"producerInput"
+            ||record.recordId!=q.value(0).toString()||record.rowVersion!=q.value(3).toULongLong()
+            ||record.payload["state"]==QJsonValue("pending")||record.payload["state"].toString()!=q.value(2).toString()
+            ||record.payload["sequence"].toString().toULongLong()!=sequence)
             return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_RECEIPT_INVALID"));
         const QJsonValue at=record.payload.value("sample").isObject()?record.payload.value("sample").toObject().value("calculatedAt"):record.payload.value("calculatedAt");
         if(rt::before(rt::instant(at),minimum))remove.append(record.recordId);
         else{++count;bytes+=quint64(encoded.size());}
     }
-    if(q.lastError().isValid())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_RECEIPTS_UNAVAILABLE"));
+    if(q.lastError().isValid())return R::failure(receiptSqlFailure(q,"RETENTION_PRODUCER_RECEIPT_FETCH",timer));
     q.finish();
     if(count>history::RetentionTaskBudget::ProducerReceiptRecords||bytes>history::RetentionTaskBudget::ProducerReceiptBytes)
         return R::failure(error(DbErrorCode::CapacityExceeded,"RETENTION_PRODUCER_RECEIPT_BUDGET"));
     if(!remove.isEmpty()){
-        QStringList marks;for(qsizetype i=0;i<remove.size();++i)marks.append("?");
-        q.prepare("DELETE FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state<>'pending' AND input_id IN ("+marks.join(',')+")");
-        for(const auto &id:remove)q.addBindValue(id);
-        if(!q.exec()||q.numRowsAffected()!=remove.size())
+        // Only a fully expired prefix permits a range DELETE. Timestamps may
+        // repeat or arrive out of order, so mixed expiry still uses exact IDs.
+        QSqlQuery purge(db);
+        QString statement=QStringLiteral("DELETE FROM history_retention_producer_inputs "
+            "WHERE producer_id='calculated-history' AND input_state<>'pending' AND ");
+        statement+=count==0?QStringLiteral("producer_sequence<=CAST(? AS UNSIGNED)")
+            :QStringLiteral("input_id IN (")+QStringLiteral("?,").repeated(remove.size()).chopped(1)+QLatin1Char(')');
+        timer.restart();
+        if(!purge.prepare(statement))
+            return R::failure(receiptSqlFailure(purge,"RETENTION_PRODUCER_RECEIPT_DELETE_PREPARE",timer));
+        if(count==0)purge.addBindValue(QString::number(through));
+        else for(const auto &id:remove)purge.addBindValue(id);
+        if(!purge.exec())
+            return R::failure(receiptSqlFailure(purge,"RETENTION_PRODUCER_RECEIPT_DELETE",timer));
+        if(purge.numRowsAffected()!=remove.size())
             return R::failure(error(DbErrorCode::Conflict,"RETENTION_PRODUCER_RECEIPT_CHANGED"));
     }
     const bool changed=!remove.isEmpty()||producer.payload["minimumAcceptedAt"]!=rt::at(minimum);
@@ -147,21 +221,23 @@ Result MySqlRetentionTaskRepository::producerEnqueue(QStringView runId,const QJs
     return result?Result::success(result.value().first()):Result::failure(result.error());
 }
 DbResult<QVector<QJsonObject>> MySqlRetentionTaskRepository::producerEnqueueBatch(
-    QStringView runId,const QVector<QJsonObject> &samples)
+    QStringView runId,const QVector<QJsonObject> &samples,ProducerAdmission *admission)
 {
-    return producerEnqueueBatchImpl(runId,samples,std::nullopt);
+    return producerEnqueueBatchImpl(runId,samples,std::nullopt,admission);
 }
 DbResult<QVector<QJsonObject>> MySqlRetentionTaskRepository::producerBarrierAndEnqueueBatch(
-    QStringView runId,realtime::UtcInstant minimum,const QVector<QJsonObject> &samples)
+    QStringView runId,realtime::UtcInstant minimum,const QVector<QJsonObject> &samples,ProducerAdmission *admission)
 {
-    return producerEnqueueBatchImpl(runId,samples,minimum);
+    return producerEnqueueBatchImpl(runId,samples,minimum,admission);
 }
 DbResult<QVector<QJsonObject>> MySqlRetentionTaskRepository::producerEnqueueBatchImpl(
-    QStringView runId,const QVector<QJsonObject> &samples,std::optional<realtime::UtcInstant> minimum)
+    QStringView runId,const QVector<QJsonObject> &samples,std::optional<realtime::UtcInstant> minimum,
+    ProducerAdmission *admission)
 {
     using R=DbResult<QVector<QJsonObject>>;
+    if(admission)*admission={};
     if(!m_impl->owner.verifyAccess(u"retention-producer")||!event_storage::id(runId)
-        ||samples.isEmpty()||samples.size()>MaximumProducerBatch)
+        ||samples.isEmpty()||samples.size()>MaximumProducerAdmission)
         return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_BATCH_INVALID"));
     struct Sample {QJsonObject value;history::HistorySample parsed;QString sha,id;};
     QVector<Sample> validated;QSet<QString> ids;
@@ -219,14 +295,37 @@ DbResult<QVector<QJsonObject>> MySqlRetentionTaskRepository::producerEnqueueBatc
         result.append(QJsonDocument::fromJson(encoded).object());
         inserted.append({std::move(input),std::move(encoded)});
     }
-    if(!modified){db.rollback();return R::success(std::move(result));}
-    auto saved=writeProducerInputs(db,inserted,false);if(!saved)return fail(saved.error());
+    const auto confirmed=[&]{
+        if(admission){
+            // A replay may include receipts or omit older pending inputs.
+            // Only the complete contiguous FIFO can bypass producerPending.
+            bool complete=count==quint64(result.size());
+            auto through=producer.payload["retiredThrough"].toString().toULongLong();
+            for(const auto &input:result){
+                const auto payload=input["payload"].toObject();
+                if(payload["state"]!=QJsonValue("pending")
+                    ||payload["sequence"].toString().toULongLong()!=++through){complete=false;break;}
+            }
+            *admission={count,bytes,complete};
+        }
+        return R::success(std::move(result));
+    };
+    if(!modified){
+        if(!db.rollback())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_ROLLBACK_FAILED"));
+        return confirmed();
+    }
+    // Every input and replay was checked against the same locked producer.
+    // Do not expose a receipt or advance its head between INSERTs.
+    for(qsizetype first=0;first<inserted.size();first+=MaximumProducerBatch){
+        auto saved=writeProducerInputs(db,inserted.mid(first,MaximumProducerBatch),false);
+        if(!saved)return fail(saved.error());
+    }
     if(headModified){
         ++producer.rowVersion;producer.payload["pendingCount"]=QString::number(count);
         producer.payload["pendingBytes"]=QString::number(bytes);producer.payload["nextSequence"]=QString::number(sequence);
         auto stored=rt::store(db,producer);if(!stored)return fail(stored.error());
     }
-    auto committed=rt::commit(db);return committed?R::success(std::move(result)):R::failure(committed.error());
+    auto committed=rt::commit(db);return committed?confirmed():R::failure(committed.error());
 }
 DbResult<QVector<QJsonObject>> MySqlRetentionTaskRepository::producerPending(int limit)
 {
@@ -256,7 +355,18 @@ DbResult<void> MySqlRetentionTaskRepository::producerRetire(QStringView runId,QS
 DbResult<void> MySqlRetentionTaskRepository::producerRetireBatch(
     QStringView runId,const QVector<ProducerRetirement> &inputs)
 {
-    using R=DbResult<void>;
+    auto retired=producerRetireBatchImpl(runId,inputs,std::nullopt);
+    return retired?DbResult<void>::success():DbResult<void>::failure(retired.error());
+}
+DbResult<bool> MySqlRetentionTaskRepository::producerRetireAndAdvanceIfDrained(
+    QStringView runId,const QVector<ProducerRetirement> &inputs,realtime::UtcInstant minimum)
+{
+    return producerRetireBatchImpl(runId,inputs,minimum);
+}
+DbResult<bool> MySqlRetentionTaskRepository::producerRetireBatchImpl(
+    QStringView runId,const QVector<ProducerRetirement> &inputs,std::optional<realtime::UtcInstant> minimum)
+{
+    using R=DbResult<bool>;
     if(!m_impl->owner.verifyAccess(u"retention-producer")||!event_storage::id(runId)
         ||inputs.isEmpty()||inputs.size()>MaximumProducerBatch)
         return R::failure(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_BATCH_INVALID"));
@@ -305,11 +415,25 @@ DbResult<void> MySqlRetentionTaskRepository::producerRetireBatch(
             if(producer.payload["lastFailureCode"].toString().isEmpty())producer.payload["lastFailureCode"]=input.errorCode;
         }
     }
-    if(changed.isEmpty()){db.rollback();return R::success();}
+    if(changed.isEmpty()){
+        if(!db.rollback())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_ROLLBACK_FAILED"));
+        return R::success(false);
+    }
+    // Use the original locked head: the current batch is still pending in
+    // MySQL and is charged separately below using its new compact bytes.
+    QElapsedTimer timer;timer.start();
     QSqlQuery receipts(db);
-    if(!receipts.exec("SELECT COUNT(*),COALESCE(SUM(OCTET_LENGTH(record_bytes)),0) FROM history_retention_producer_inputs WHERE producer_id='calculated-history' AND input_state<>'pending'")||!receipts.next())
-        return fail(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_RECEIPTS_UNAVAILABLE"));
-    const auto retainedCount=receipts.value(0).toULongLong(),retainedBytes=receipts.value(1).toULongLong();receipts.finish();
+    if(!receipts.prepare(QStringLiteral("SELECT COUNT(*),COALESCE(SUM(OCTET_LENGTH(record_bytes)),0),"
+        "COALESCE(MAX(producer_sequence),0),COALESCE(MAX(input_state='pending'),0)")+producerReceiptRange()))
+        return fail(receiptSqlFailure(receipts,"RETENTION_PRODUCER_RECEIPT_BUDGET_PREPARE",timer));
+    bindProducerReceiptRange(receipts,producer);
+    if(!receipts.exec()||!receipts.next())
+        return fail(receiptSqlFailure(receipts,"RETENTION_PRODUCER_RECEIPT_BUDGET_READ",timer));
+    const auto retainedCount=receipts.value(0).toULongLong(),retainedBytes=receipts.value(1).toULongLong();
+    const bool invalid=receipts.value(2).toULongLong()>producer.payload["retiredThrough"].toString().toULongLong()
+        ||receipts.value(3).toInt()!=0;
+    receipts.finish();
+    if(invalid)return fail(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_RECEIPT_INVALID"));
     if(retainedCount+quint64(changed.size())>history::RetentionTaskBudget::ProducerReceiptRecords
         ||retainedBytes>history::RetentionTaskBudget::ProducerReceiptBytes
         ||receiptBytes>history::RetentionTaskBudget::ProducerReceiptBytes-retainedBytes)
@@ -317,7 +441,19 @@ DbResult<void> MySqlRetentionTaskRepository::producerRetireBatch(
     auto saved=writeProducerInputs(db,changed,true);if(!saved)return fail(saved.error());
     ++producer.rowVersion;producer.payload["retiredThrough"]=QString::number(through);
     producer.payload["pendingCount"]=QString::number(count);producer.payload["pendingBytes"]=QString::number(bytes);
-    auto stored=rt::store(db,producer);if(!stored)return fail(stored.error());return rt::commit(db);
+    bool advanced=false;
+    if(minimum&&!count&&!bytes&&producer.payload["state"]==QJsonValue("running")
+        &&producer.payload["lastFailureCode"].toString().isEmpty()
+        &&producer.payload["nextSequence"].toString().toULongLong()==through+1
+        &&producer.payload["minimumAcceptedAt"]==rt::at(*minimum)){
+        const auto empty=producerInboxEmpty(db);
+        if(!empty)return fail(empty.error());
+        if(!empty.value())return fail(error(DbErrorCode::InvalidData,"RETENTION_PRODUCER_COUNTER_INVALID"));
+        producer.payload["protectedFrom"]=rt::at(*minimum);
+        advanced=true;
+    }
+    auto stored=rt::store(db,producer);if(!stored)return fail(stored.error());
+    const auto committed=rt::commit(db);return committed?R::success(advanced):R::failure(committed.error());
 }
 DbResult<QJsonObject> MySqlRetentionTaskRepository::producerState(QStringView runId)
 {
@@ -370,13 +506,9 @@ DbResult<bool> MySqlRetentionTaskRepository::producerAdvanceImpl(QStringView run
             return fallback();
         // Retain the ordinary worker's independent check of the physical inbox
         // even if the head claims there are no remaining samples.
-        QSqlQuery check(db);
-        if(!check.exec("SELECT 1 FROM history_retention_producer_inputs WHERE producer_id='calculated-history' "
-            "AND input_state='pending' LIMIT 1 FOR UPDATE"))
-            return fail(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_PENDING_UNAVAILABLE"));
-        if(check.next()){check.finish();return fallback();}
-        if(check.lastError().isValid())return fail(error(DbErrorCode::Unavailable,"RETENTION_PRODUCER_PENDING_UNAVAILABLE"));
-        check.finish();
+        const auto empty=producerInboxEmpty(db);
+        if(!empty)return fail(empty.error());
+        if(!empty.value())return fallback();
         const auto barrier=applyProducerBarrier(db,p,minimum);
         if(!barrier)return fail(barrier.error());
     }else{

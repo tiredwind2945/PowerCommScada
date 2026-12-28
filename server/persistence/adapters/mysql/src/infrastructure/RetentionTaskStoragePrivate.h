@@ -1,5 +1,6 @@
 #pragma once
 #include "RetentionTaskPrivate.h"
+#include "RecoveryObservationStoragePrivate.h"
 #include "powercommscada/integration/forward/EventHistoryCheckpoint.h"
 #include "HistoryRetentionStoragePrivate.h"
 #include "powercommscada/alarm/AlarmEventRecovery.h"
@@ -76,20 +77,49 @@ inline QJsonObject leaf(const RawRow &r){return {{"sequence",QString::number(r.s
 inline QString prefixDigest(const QVector<RawRow> &rows){QCryptographicHash h(QCryptographicHash::Sha256);for(const auto &r:rows){const auto b=QJsonDocument(leaf(r)).toJson(QJsonDocument::Compact);h.addData(QByteArray::number(b.size()));h.addData(":");h.addData(b);}return QString::fromLatin1(h.result().toHex());}
 inline DbResult<QVector<RawRow>> rawRows(QSqlDatabase &db,const Target &t,quint64 from,quint64 ceiling,const QDateTime &cutoff,int maximum){
     using R=DbResult<QVector<RawRow>>;if(!from||ceiling<from||maximum<1||maximum>1000)return R::failure(error(DbErrorCode::InvalidData,"RETENTION_RAW_RANGE_INVALID"));QSqlQuery q(db);
+    QByteArray dictionary;
     if(t.kind==u"eventInputs"){q.prepare("SELECT /*+ MAX_EXECUTION_TIME(5000) */ sequence,event_bytes,retention_received_at,event_id FROM event_inputs WHERE project_id=? AND node_id=? AND stream_id=? AND sequence>=? AND sequence<? ORDER BY sequence LIMIT ? FOR UPDATE");q.addBindValue(t.projectId);q.addBindValue(t.nodeId);q.addBindValue(t.streamId);}
-    else {q.prepare("SELECT /*+ MAX_EXECUTION_TIME(5000) */ sequence,record_bytes,retention_received_at,record_sha256 FROM recovery_observation_inputs WHERE stream_id=? AND sequence>=? AND sequence<? ORDER BY sequence LIMIT ? FOR UPDATE");q.addBindValue(t.streamId);}
+    else {
+        q.setForwardOnly(true);
+        // Keep FOR UPDATE scoped to the input range. Read the immutable
+        // context once, including when a legacy row precedes a v2 row.
+        if(!q.prepare("SELECT /*+ MAX_EXECUTION_TIME(5000) */ sequence,record_bytes,retention_received_at,record_sha256,payload_bytes,"
+                      "IF(sequence=CAST(? AS UNSIGNED),(SELECT s.context_bytes "
+                      "FROM recovery_observation_streams s WHERE s.stream_id=i.stream_id),NULL) "
+                      "FROM recovery_observation_inputs i WHERE stream_id=? AND sequence>=CAST(? AS UNSIGNED) "
+                      "AND sequence<CAST(? AS UNSIGNED) ORDER BY sequence LIMIT ? FOR UPDATE"))
+            return R::failure(error(DbErrorCode::Unavailable,"RETENTION_RAW_SCAN_FAILED"));
+        q.addBindValue(QString::number(from));
+        q.addBindValue(t.streamId);
+    }
     q.addBindValue(QString::number(from));q.addBindValue(QString::number(ceiling));q.addBindValue(maximum+1);if(!q.exec())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_RAW_SCAN_FAILED"));QVector<RawRow> rows;quint64 next=from;qsizetype bytes=0;QDeadlineTimer budget(5000);
     while(q.next()){if(budget.hasExpired())return R::failure(error(DbErrorCode::Timeout,"RETENTION_RAW_SCAN_TIMEOUT"));RawRow r;r.sequence=q.value(0).toULongLong();r.bytes=q.value(1).toByteArray();r.acceptedAt=q.value(2).toDateTime();if(r.acceptedAt.timeSpec()!=Qt::UTC)r.acceptedAt=r.acceptedAt.toUTC();
         if(r.sequence!=next++||!r.acceptedAt.isValid())return R::failure(error(DbErrorCode::InvalidData,"RETENTION_RAW_PREFIX_GAP"));if(r.acceptedAt>=cutoff)break;
+        if(t.kind!=u"eventInputs"){
+            // Leaves, prefix proofs, chunk budgets and the retained baseline
+            // must be identical for legacy and compressed observation rows.
+            if(q.value(4).toULongLong()!=quint64(r.bytes.size()))
+                return R::failure(error(DbErrorCode::InvalidData,"RETENTION_OBSERVATION_INPUT_INVALID"));
+            if(r.sequence==from)dictionary=observation_storage::streamDictionary(t.streamId,q.value(5).toByteArray());
+            r.bytes=observation_storage::decode(r.bytes,dictionary);
+            if(r.bytes.isEmpty()||digest(r.bytes)!=q.value(3).toString())
+                return R::failure(error(DbErrorCode::InvalidData,"RETENTION_OBSERVATION_INPUT_INVALID"));
+        }
         const auto original=QJsonDocument::fromJson(r.bytes).object();if(t.kind==u"eventInputs"){integration::forward_::ForwardEvent e;if(!integration::forward_::EventBatchCodec::decodeEvent(original,&e)||e.sequence!=r.sequence||e.eventId!=q.value(3).toString()||QJsonDocument(original).toJson(QJsonDocument::Compact)!=r.bytes)return R::failure(error(DbErrorCode::InvalidData,"RETENTION_EVENT_INPUT_INVALID"));
             r.position={{"eventId",original["eventId"]},{"eventKind",original["eventKind"]},{"configRevision",original["effectiveConfigRevision"]},{"pointId",original.value("pointId")},{"bindingId",original.value("bindingId")},{"channelId",original.value("channelId")}};
-        }else {namespace W=PowerComm::ForwardWire::Recovery;if(!W::record(original)||original["streamId"]!=QJsonValue(t.streamId)||original["sequence"]!=QJsonValue(QString::number(r.sequence))||W::digest(original)!=q.value(3).toByteArray())return R::failure(error(DbErrorCode::InvalidData,"RETENTION_OBSERVATION_INPUT_INVALID"));
+        }else {namespace W=PowerComm::ForwardWire::Recovery;
+            const auto context=original["context"].toObject();
+            if(!W::record(original)||W::encode(original)!=r.bytes||original["streamId"]!=QJsonValue(t.streamId)
+                ||original["sequence"]!=QJsonValue(QString::number(r.sequence))
+                ||context["projectId"]!=QJsonValue(t.projectId)||context["nodeId"]!=QJsonValue(t.nodeId))
+                return R::failure(error(DbErrorCode::InvalidData,"RETENTION_OBSERVATION_INPUT_INVALID"));
             r.position={{"schemaVersion",original["schemaVersion"]},{"context",original["context"]},{"kind",original["kind"]},{"storeSequence",original["storeSequence"]},{"monotonicNanos",original["monotonicNanos"]},{"terminal",original["kind"]==QJsonValue("gap")&&original["reason"]!=QJsonValue("captureStarted")}};
             const auto point=original["point"].toObject();for(const auto &name:{"pointId","bindingId","channelId","sourceGeneration"})if(point.contains(name))r.position[name]=point[name];
             if(original["fence"].isObject()){const auto fence=original["fence"].toObject();r.position["fenceSha256"]=digest(QJsonDocument(fence).toJson(QJsonDocument::Compact));r.position["previousSequence"]=fence["previousSequence"];r.position["previousMonotonicNanos"]=fence["previousMonotonicNanos"]; }
         }
         if(rows.size()==maximum)break;if(bytes+r.bytes.size()>history::RetentionTaskBudget::ChunkBytes){if(rows.isEmpty())return R::failure(error(DbErrorCode::CapacityExceeded,"RETENTION_RAW_RECORD_BUDGET"));break;}bytes+=r.bytes.size();rows.append(std::move(r));
     }
+    if(q.lastError().isValid())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_RAW_SCAN_FAILED"));
     if(rows.isEmpty()&&from<ceiling&&next==from)return R::failure(error(DbErrorCode::InvalidData,"RETENTION_RAW_PREFIX_MISSING"));return R::success(std::move(rows));
 }
 }

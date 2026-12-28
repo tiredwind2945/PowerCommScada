@@ -8,6 +8,7 @@
 #include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
 #include "../../server/persistence/adapters/mysql/src/infrastructure/HistoryRetentionPrivate.h"
+#include "../../server/persistence/adapters/mysql/src/infrastructure/RecoveryObservationStoragePrivate.h"
 #include "powercommscada/alarm/ObservationMonoMachine.h"
 #include "powercommscada/identity/PasswordHasher.h"
 #include "powercommscada/alarm/AlarmInhibition.h"
@@ -21,6 +22,7 @@
 #include "powercommscada/project/PackageRecoverySourceCatalog.h"
 #include <powercomm/forwardwire/RecoveryObservation.h>
 #include <QSqlDatabase>
+#include <QElapsedTimer>
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QTest>
@@ -116,9 +118,58 @@ class MySqlRecoveryObservationTests:public QObject {
     Q_OBJECT
 private slots:void coveredMissingSourcesRoundTripAndInstall();void transactionsOverlapTamperAndRoundTrip();void boundariesAndDurableIsolation();void commitUnknownRequiresFreshConnection();void installationCommitUnknownUsesOriginalReceipt();void concurrentAcknowledgementAndCurrentFence();void monoDelayTailAcknowledgementAndNonemptyCapture();void monoRuleFamiliesAndGaps();void monoRetentionAndFreshCaptureFromCompleteCheckpoint();void monoRawCommitUnknownRequiresFreshConnection();void monoInstallationCommitUnknownUsesOriginalReceipt();
     void retentionGuardSerializesTwoRawNodesAndCalculatedHistory();
+    void sustainedRawAppend();
+    void storageFrameRoundTripAndLimits();
     void groupTransactionsRollbackAndExactReplay();
     void groupCommitUnknownRequiresFreshConnection();
 };
+#include "mysql_recovery_append_benchmark.inc"
+void MySqlRecoveryObservationTests::storageFrameRoundTripAndLimits()
+{
+    namespace storage = observation_storage;
+    // Frozen frame generated independently with Python zlib. A change to
+    // the version-1 dictionary must not strand previously written rows.
+    const auto v1=QByteArray::fromHex("89524f0100000116482c60c80320ab460aeb8a51000e01a55a0040328052");
+    QCOMPARE(storage::decode(v1),QByteArray("{\"pointId\":\"")+QByteArray(264,'x')+"\"}");
+    const auto preset=storage::streamDictionary(u"s",R"({"k":"v"})");
+    const auto wrong=storage::streamDictionary(u"t",R"({"k":"v"})");
+    const auto v2=QByteArray::fromHex("89524f0200000116482c46781cd3ab468ab88a51000e01a55a0040328052");
+    QCOMPARE(storage::decode(v2,preset),storage::decode(v1,preset));
+    QVERIFY(storage::decode(v2).isEmpty());
+    QVERIFY(storage::decode(v2,wrong).isEmpty());
+    const auto sample=R::encode(input(2));
+    const auto actual=storage::streamDictionary(u"stream-1",R::encode(context()));
+    const auto compact=storage::encode(sample,actual);
+    QVERIFY(compact.startsWith(QByteArray::fromHex("89524f02")));
+    QVERIFY(compact.size()<storage::encode(sample).size());
+    QCOMPARE(storage::decode(compact,actual),sample);
+    QVERIFY(storage::decode(compact,preset).isEmpty());
+    const auto raw=R::encode(input(42));
+    const auto packed=storage::encode(raw);
+    QVERIFY(packed.startsWith(QByteArray::fromHex("89524f01")));
+    QVERIFY(packed.size()<raw.size());
+    QCOMPARE(storage::decode(packed),raw);
+    QCOMPARE(storage::decode(raw),raw);
+    QCOMPARE(storage::encode("{}"),QByteArray("{}"));
+    for (auto size : {0, 4, 8, 9, int(packed.size()-1)})
+        QVERIFY(storage::decode(packed.left(size)).isEmpty());
+    for (auto offset : {0, 3, 4, 7, 8, 11, int(packed.size()-1)}) {
+        auto damaged=packed;
+        damaged[offset]=char(damaged.at(offset)^1);
+        QVERIFY(storage::decode(damaged).isEmpty());
+    }
+    QVERIFY(storage::decode(packed+"x").isEmpty());
+    QVERIFY(storage::decode(packed+packed).isEmpty());
+    const auto exact=QByteArray("{")+QByteArray(R::MaximumRecordBytes-2,' ')+QByteArray("}");
+    QCOMPARE(storage::decode(storage::encode(exact)),exact);
+    QVERIFY(storage::encode(exact+"x").isEmpty());
+    QVERIFY(storage::decode(exact+"x").isEmpty());
+    auto falseSize=storage::encode(exact);
+    falseSize.replace(4,4,QByteArray::fromHex("00000100"));
+    QVERIFY(storage::decode(falseSize).isEmpty());
+    falseSize.replace(4,4,QByteArray::fromHex("ffffffff"));
+    QVERIFY(storage::decode(falseSize).isEmpty());
+}
 void MySqlRecoveryObservationTests::transactionsOverlapTamperAndRoundTrip(){
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_recovery_observations_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable recovery-observations MySQL database required");
     MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
@@ -191,6 +242,7 @@ void MySqlRecoveryObservationTests::groupTransactionsRollbackAndExactReplay(){
     auto c=monoConfig();if(!c.databaseName.startsWith("powercommscada_recovery_observations_")||!c.databaseName.endsWith("_groups")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Separate disposable four-frame group database required");
     const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=c;options.connection.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=5";options.actor="raw-four-frame-group";options.backupConfirmed=true;
     const auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
+    const auto existingConnections=QSqlDatabase::connectionNames();
     auto connected=MySqlRecoveryObservationRepository::connect(c,{});QVERIFY(connected);auto repo=connected.takeValue();
     const QString stream="four-frame-stream";const auto records=groupRecords(stream,1,4096);const auto group=validatedGroup(records);QVERIFY(group);
     QCOMPARE(group->frameCount(),qsizetype(4));QCOMPARE(group->recordCount(),qsizetype(4096));
@@ -222,13 +274,30 @@ void MySqlRecoveryObservationTests::groupTransactionsRollbackAndExactReplay(){
         auto db=QSqlDatabase::addDatabase("QMYSQL",name);
         db.setHostName(c.host);db.setPort(c.port);db.setDatabaseName(c.databaseName);
         QVERIFY(db.open("root",{}));QSqlQuery q(db);
+        const auto plain=R::encode(records[4093].toObject());
+        auto packed=observation_storage::encode(plain);
+        QVERIFY(packed.size()<plain.size());
+        packed.chop(1);
+        const auto replace=[&](const QByteArray &bytes) {
+            if(!q.prepare("UPDATE recovery_observation_inputs SET record_bytes=?,payload_bytes=? "
+                          "WHERE stream_id='four-frame-stream' AND sequence=4094"))return false;
+            q.addBindValue(bytes);q.addBindValue(bytes.size());
+            return q.exec();
+        };
+        QVERIFY(replace(packed));
+        QVERIFY(!repo->read(stream,4093,1));
+        QVERIFY(!repo->persistGroup(*partial));
+        QCOMPARE(repo->stream(stream).value()->nextSequence,quint64(4097));
+        QVERIFY(replace(plain)); // retain a legacy row in the next prefix replay
         QVERIFY(q.exec("UPDATE recovery_observation_inputs SET record_sha256=REPEAT('0',64) "
                        "WHERE stream_id='four-frame-stream' AND sequence=4095"));
         QCOMPARE(q.numRowsAffected(),1);
         const auto digestMismatch=repo->persistGroup(*partial);
         QVERIFY(!digestMismatch);QCOMPARE(digestMismatch.error().diagnosticCode,QString("RECOVERY_OBSERVATION_DUPLICATE_MISMATCH"));
-        QVERIFY(q.exec("UPDATE recovery_observation_inputs SET record_sha256=LOWER(SHA2(record_bytes,256)),sequence=5000 "
-                       "WHERE stream_id='four-frame-stream' AND sequence=4095"));
+        QVERIFY(q.prepare("UPDATE recovery_observation_inputs SET record_sha256=?,sequence=5000 "
+                          "WHERE stream_id='four-frame-stream' AND sequence=4095"));
+        q.addBindValue(R::digest(records.at(4094).toObject()));
+        QVERIFY(q.exec());
         QCOMPARE(q.numRowsAffected(),1);
         const auto missing=repo->persistGroup(*partial);
         QVERIFY(!missing);QCOMPARE(missing.error().diagnosticCode,QString("RECOVERY_OBSERVATION_DUPLICATE_MISSING"));
@@ -245,6 +314,56 @@ void MySqlRecoveryObservationTests::groupTransactionsRollbackAndExactReplay(){
     QCOMPARE(repo->stream(stream).value()->nextSequence,quint64(6145));
     QJsonArray actual;for(quint64 after=0;after<6144;){const auto page=repo->read(stream,after,100);QVERIFY(page);QVERIFY(!page.value().isEmpty());for(const auto &row:page.value())actual.append(row);after=page.value().last().toObject()["sequence"].toString().toULongLong();}
     QCOMPARE(actual,groupRecords(stream,1,6144));
+
+    // This retry spans a verified prefix of 44 records, two full INSERTs
+    // and 14 final records. A late SQL failure must roll back both pages
+    // without modifying the existing head or exposing a partial receipt.
+    const auto tail=validatedGroup(groupRecords(stream,6101,1082));
+    QVERIFY(tail);
+    auto names=QSqlDatabase::connectionNames();
+    for(const auto &old:existingConnections)names.removeAll(old);
+    QCOMPARE(names.size(),1);
+    auto writer=QSqlDatabase::database(names.first(),false);
+    QVERIFY(writer.isOpen());
+    QCOMPARE(writer.databaseName(),c.databaseName);
+    QSqlQuery inspect(writer);
+    QVERIFY(inspect.exec("CREATE TRIGGER reject_insert_tail BEFORE INSERT ON recovery_observation_inputs "
+                         "FOR EACH ROW BEGIN IF NEW.sequence=7182 THEN SIGNAL SQLSTATE '45000' "
+                         "SET MESSAGE_TEXT='isolated last insert rejection'; END IF; END"));
+    const auto lateFailure=repo->persistGroup(*tail);
+    QVERIFY(inspect.exec("DROP TRIGGER reject_insert_tail"));
+    QVERIFY(!lateFailure);
+    QVERIFY(lateFailure.error().diagnosticCode.startsWith("RECOVERY_OBSERVATION_INPUT_INSERT"));
+    const auto unchanged=repo->stream(stream);
+    QVERIFY(unchanged&&unchanged.value());
+    QCOMPARE(unchanged.value()->nextSequence,quint64(6145));
+    QCOMPARE(unchanged.value()->rowVersion,advanced.value().rowVersion);
+    QCOMPARE(unchanged.value()->checkpointId,advanced.value().checkpointId);
+    QVERIFY(repo->read(stream,6144,100).value().isEmpty());
+
+    // The SQL round trips are bounded independently of the one transaction.
+    const auto counters=[&]{
+        QHash<QString,quint64> values;
+        if(inspect.exec("SHOW SESSION STATUS WHERE Variable_name IN ('Com_insert','Com_commit')"))
+            while(inspect.next())values.insert(inspect.value(0).toString(),inspect.value(1).toULongLong());
+        inspect.finish();
+        return values;
+    };
+    const auto before=counters();
+    QCOMPARE(before.size(),2);
+    const auto retried=repo->persistGroup(*tail);
+    QVERIFY2(retried,retried?"":qPrintable(retried.error().diagnosticCode));
+    QCOMPARE(retried.value().rowVersion,advanced.value().rowVersion+1);
+    QCOMPARE(retried.value().nextSequence,quint64(7183));
+    const auto afterRetry=counters();
+    QCOMPARE(afterRetry.size(),2);
+    QCOMPARE(afterRetry.value("Com_insert")-before.value("Com_insert"),quint64(3));
+    QCOMPARE(afterRetry.value("Com_commit")-before.value("Com_commit"),quint64(1));
+    const auto repeated=repo->persistGroup(*tail);
+    QVERIFY(repeated);
+    QCOMPARE(repeated.value().checkpointId,retried.value().checkpointId);
+    QCOMPARE(counters().value("Com_insert"),afterRetry.value("Com_insert"));
+    QCOMPARE(repo->read(stream,7168,100).value(),groupRecords(stream,7169,14));
 }
 void MySqlRecoveryObservationTests::groupCommitUnknownRequiresFreshConnection(){
     auto direct=monoConfig();const auto proxy=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_OBSERVATION_PROXY_PORT");
@@ -422,10 +541,83 @@ void MySqlRecoveryObservationTests::boundariesAndDurableIsolation(){
         auto conditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(isolationRule())).object();for(const auto key:{"projectId","nodeId","configRevision","ruleId","ruleVersion","pointId","bindingId","channelId"})conditions.remove(key);
         q.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) VALUES('revision-1','rule-1','node-1','v1','point-1','binding-1','channel-1',1,1,?)");q.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact));QVERIFY(q.exec());
         auto repo=MySqlRecoveryObservationRepository::connect(c,{});auto anchors=MySqlAlarmRecoveryAnchorRepository::connect(c,{});auto runtime=MySqlAlarmRuntimeRepository::connect(c,{});QVERIFY(repo&&anchors&&runtime);
-        auto first=isolationAnchor(1,3);alarm::AlarmStateMachine machine(isolationRule());QVERIFY(machine.commit(machine.prepareBoundary({first.snapshot.identity,0,"boundary-first",alarm::AlarmInputOrigin::Live,first.snapshot.points["point-1"]})));
+        auto first=isolationAnchor(1,3);
+        const auto start=isolationBoundary(first,3);
+        first.anchor.observationCursor=start["cursor"].toObject();
+        first.anchor.observationBoundaryId=start["boundaryId"].toString();
+        alarm::AlarmStateMachine machine(isolationRule());QVERIFY(machine.commit(machine.prepareBoundary({first.snapshot.identity,0,"boundary-first",alarm::AlarmInputOrigin::Live,first.snapshot.points["point-1"]})));
         alarm::AlarmRuntimeRecord state{machine.rule(),machine.state(),machine.checkpoint()};QVERIFY(runtime.value()->replaceState(state,0,std::nullopt));QVERIFY(anchors.value()->appendWithCheckpoints(first,{state},{200,0}));
-        const auto start=isolationBoundary(first,3);QVERIFY(!repo.value()->appendBoundary(start).value()); // exact raw prefix has not arrived
-        QVERIFY(repo.value()->persist("isolation-stream",{isolationInput(1),isolationInput(2)}));QVERIFY(repo.value()->appendBoundary(start).value());QVERIFY(repo.value()->appendBoundary(start).value());
+        QVERIFY(!repo.value()->appendBoundary(start).value()); // exact raw prefix has not arrived
+        QVERIFY(repo.value()->persist("isolation-stream",{isolationInput(1),isolationInput(2)}));
+        const auto replaceTail=[&](const QJsonObject &record, bool compressed) {
+            const auto raw=R::encode(record);
+            const auto stored=compressed?observation_storage::encode(raw):raw;
+            if(!q.prepare("UPDATE recovery_observation_inputs SET record_bytes=?,payload_bytes=?,record_sha256=? "
+                          "WHERE stream_id='isolation-stream' AND sequence=2"))return false;
+            q.addBindValue(stored);q.addBindValue(stored.size());q.addBindValue(R::digest(record));
+            return q.exec();
+        };
+        // A digest alone does not bind a record to its physical key.
+        for(const auto &field:{"streamId","sequence"}){
+            auto misplaced=isolationInput(2);
+            misplaced[field]=QString("3");
+            QVERIFY(R::record(misplaced));
+            QVERIFY(replaceTail(misplaced,true));
+            QVERIFY(!repo.value()->appendBoundary(start));
+            QVERIFY(!repo.value()->read(u"isolation-stream",1,1));
+        }
+        QVERIFY(replaceTail(isolationInput(2),false));
+        QVERIFY(repo.value()->persist("isolation-stream",{isolationInput(2)}));
+        QCOMPARE(repo.value()->read(u"isolation-stream",1,1).value(),QJsonArray{isolationInput(2)});
+        // Hold the revision to stop the boundary after its second project
+        // check. Both project reads must allow the history FK, while the raw
+        // stream must remain exclusive and publication must be excluded.
+        const auto probeName=QStringLiteral("boundary-history-probe");
+        {
+            auto probe=QSqlDatabase::cloneDatabase(db,probeName);
+            QVERIFY(probe.open("root",{}));
+            QSqlQuery history(probe);
+            QVERIFY(history.exec("SET SESSION innodb_lock_wait_timeout=1"));
+            QVERIFY(db.transaction());
+            QVERIFY(q.exec("SELECT revision_id FROM project_revisions WHERE revision_id='revision-1' FOR UPDATE"));
+            QVERIFY(q.next());
+            q.finish();
+            auto writing=std::async(std::launch::async,[c,start]{
+                auto peer=MySqlRecoveryObservationRepository::connect(c,{});
+                if(!peer)return false;
+                const auto result=peer.value()->appendBoundary(start);
+                return result&&result.value();
+            });
+            const auto waitingOnRevision=[&]{
+                if(!q.exec("SELECT 1 FROM performance_schema.data_locks WHERE OBJECT_SCHEMA=DATABASE() "
+                           "AND OBJECT_NAME='project_revisions' AND LOCK_STATUS='WAITING' LIMIT 1"))
+                    return false;
+                const auto found=q.next();
+                q.finish();
+                return found;
+            };
+            QTRY_VERIFY_WITH_TIMEOUT(waitingOnRevision(),2500);
+            QVERIFY(probe.transaction());
+            QVERIFY(!history.exec("SELECT project_id FROM projects WHERE project_id='project-1' FOR UPDATE NOWAIT"));
+            QCOMPARE(history.lastError().nativeErrorCode(),QStringLiteral("3572"));
+            QVERIFY(!history.exec("SELECT stream_id FROM recovery_observation_streams "
+                                  "WHERE stream_id='isolation-stream' FOR SHARE NOWAIT"));
+            QCOMPARE(history.lastError().nativeErrorCode(),QStringLiteral("3572"));
+            QElapsedTimer fk;
+            fk.start();
+            const auto inserted=history.exec("INSERT INTO calculated_history_samples "
+                "(project_id,point_id,execution_id,sequence,config_revision,definition_sha256,"
+                "calculated_seconds,calculated_nanos,sample_bytes) VALUES "
+                "('project-1','test-output','test-execution',1,'revision-1',REPEAT('a',64),101,0,REPEAT('x',64))");
+            qInfo()<<"calculated history during boundary: ms"<<fk.elapsed()
+                   <<"mysql"<<history.lastError().nativeErrorCode();
+            QVERIFY(probe.rollback());
+            QVERIFY(db.rollback());
+            QVERIFY(writing.get());
+            QVERIFY(inserted);
+        }
+        QSqlDatabase::removeDatabase(probeName);
+        QVERIFY(repo.value()->appendBoundary(start).value());QVERIFY(repo.value()->appendBoundary(start).value());
         auto changed=start;changed["snapshotId"]="changed-snapshot";QVERIFY(!repo.value()->appendBoundary(changed));
         auto last=isolationAnchor(2,5);QVERIFY(machine.commit(machine.prepareBoundary({last.snapshot.identity,0,"boundary-last",alarm::AlarmInputOrigin::Live,last.snapshot.points["point-1"]})));state={machine.rule(),machine.state(),machine.checkpoint()};QVERIFY(runtime.value()->replaceState(state,1,std::nullopt));QVERIFY(anchors.value()->appendWithCheckpoints(last,{state},{300,0}));
         QVERIFY(repo.value()->persist("isolation-stream",{isolationInput(3,true),isolationInput(4)}));const auto finish=isolationBoundary(last,5);QVERIFY(repo.value()->appendBoundary(finish).value());

@@ -21,17 +21,31 @@ public:
     DbResult<QJsonObject> automaticCleanup(QStringView batchId, bool reconcile = false);
     DbResult<QString> automaticCleanupDataDirectory();
     DbResult<QJsonObject> producerBegin(QString runId);
+    // One admission may span several statements under a single producer
+    // lock and COMMIT. SQL pages and FIFO retirements retain their old limit.
+    static constexpr qsizetype MaximumProducerAdmission = 128;
     static constexpr qsizetype MaximumProducerBatch = 32;
     struct ProducerRetirement { QString inputId, disposition, errorCode; };
+    // Taken under the same producer lock as enqueue. Only a confirmed
+    // transaction may hand its ordered pending records to the writer.
+    struct ProducerAdmission {
+        quint64 pendingCount=0,pendingBytes=0;
+        bool entirePendingBatch=false;
+    };
     DbResult<QJsonObject> producerEnqueue(QStringView runId,const QJsonObject &sample);
-    DbResult<QVector<QJsonObject>> producerEnqueueBatch(QStringView runId,const QVector<QJsonObject> &samples);
+    DbResult<QVector<QJsonObject>> producerEnqueueBatch(QStringView runId,const QVector<QJsonObject> &samples,
+        ProducerAdmission *admission=nullptr);
     // The ordered admission floor, receipt expiry, and this bounded input
     // batch commit together. This never advances protectedFrom.
     DbResult<QVector<QJsonObject>> producerBarrierAndEnqueueBatch(QStringView runId,
-        realtime::UtcInstant minimumAcceptedAt,const QVector<QJsonObject> &samples);
+        realtime::UtcInstant minimumAcceptedAt,const QVector<QJsonObject> &samples,ProducerAdmission *admission=nullptr);
     DbResult<QVector<QJsonObject>> producerPending(int limit=256);
     DbResult<void> producerRetire(QStringView runId,QStringView inputId,QStringView disposition,QString errorCode={});
     DbResult<void> producerRetireBatch(QStringView runId,const QVector<ProducerRetirement> &inputs);
+    // Retire normally. Return true only when the last input was retired and
+    // protectedFrom advanced to the already installed owner admission floor.
+    DbResult<bool> producerRetireAndAdvanceIfDrained(QStringView runId,
+        const QVector<ProducerRetirement> &inputs,realtime::UtcInstant minimumAcceptedAt);
     DbResult<QJsonObject> producerState(QStringView runId);
     // Admission barrier comes from the ordered QObject thread, never a worker wall clock.
     DbResult<void> producerBarrier(QStringView runId,realtime::UtcInstant minimumAcceptedAt);
@@ -46,6 +60,8 @@ private:
     enum class Advance { Normal, Seal, IdleBarrier };
     DbResult<bool> producerAdvanceImpl(QStringView,realtime::UtcInstant,Advance);
     DbResult<QVector<QJsonObject>> producerEnqueueBatchImpl(QStringView,const QVector<QJsonObject> &,
+        std::optional<realtime::UtcInstant> minimumAcceptedAt,ProducerAdmission *);
+    DbResult<bool> producerRetireBatchImpl(QStringView,const QVector<ProducerRetirement> &,
         std::optional<realtime::UtcInstant> minimumAcceptedAt);
     DbResult<QJsonObject> transitionImpl(QStringView,QStringView,QStringView,quint64,const history::HistoryRetentionAuthorizer &,QString,bool *replayed);
     class Impl;

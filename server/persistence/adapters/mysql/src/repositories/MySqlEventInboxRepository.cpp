@@ -1,4 +1,5 @@
 #include "../infrastructure/MySqlDriverRegistration.h"
+#include "../infrastructure/EventWriteGuardPrivate.h"
 #include "../infrastructure/RetentionTaskPrivate.h"
 #include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
@@ -59,24 +60,30 @@ DbResult<event::EventReceipt> MySqlEventInboxRepository::persist(const event::Ev
         end = seq+1;
     }
     auto &db = m_impl->db;
-    if (!db.transaction()) return R::failure(error());
+    history_retention::AppendGuardTiming guardTiming("EVENT_INBOX_APPEND_TIMING");
+    const auto guard = event_storage::beginEventWrite(db, first == 1, guardTiming);
+    if (!guard) return R::failure(guard.error());
     auto fail = [&](DbErrorCode c = DbErrorCode::Unavailable) { db.rollback(); return R::failure(error(c)); };
     auto bind = [&](QSqlQuery &q) {
         q.addBindValue(batch.projectId);q.addBindValue(batch.nodeId);q.addBindValue(batch.streamId);
     };
-    auto guard=history_retention::lockGuard(db);if(!guard){db.rollback();return R::failure(guard.error());}
     auto retained=retention_task::rawHead(db,{"eventInputs",batch.projectId,{},batch.nodeId,batch.streamId});if(!retained){db.rollback();return R::failure(retained.error());}if(first<retained.value().payload["retainedFrom"].toString().toULongLong()){db.rollback();return R::failure(retention_task::error(DbErrorCode::Conflict,"EVENT_RETAINED_INPUT_GAP"));}
-    QSqlQuery ensure(db);
-    ensure.prepare(QStringLiteral("INSERT INTO event_input_streams (project_id,node_id,stream_id,next_sequence,checkpoint_id) "
-        "VALUES (?,?,?,1,?) ON DUPLICATE KEY UPDATE stream_id=stream_id"));
-    bind(ensure);ensure.addBindValue(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    if (!ensure.exec()) return fail();
+    // A noninitial prefix cannot create a stream. Its existing row is the
+    // serialization point even for a duplicate or partially repeated batch.
+    if (first == 1) {
+        QSqlQuery ensure(db);
+        ensure.prepare(QStringLiteral("INSERT INTO event_input_streams (project_id,node_id,stream_id,next_sequence,checkpoint_id) "
+            "VALUES (?,?,?,1,?) ON DUPLICATE KEY UPDATE stream_id=stream_id"));
+        bind(ensure);ensure.addBindValue(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        if (!ensure.exec()) return fail();
+    }
     QSqlQuery lock(db);
-    lock.prepare(QStringLiteral("SELECT next_sequence,checkpoint_id FROM event_input_streams "
+    lock.prepare(QStringLiteral("SELECT next_sequence FROM event_input_streams "
         "WHERE project_id=? AND node_id=? AND stream_id=? FOR UPDATE"));bind(lock);
-    if (!lock.exec() || !lock.next()) return fail();
+    if (!lock.exec()) return fail();
+    if (!lock.next()) return fail(lock.lastError().isValid() ? DbErrorCode::Unavailable : DbErrorCode::Conflict);
     quint64 next = lock.value(0).toULongLong();
-    QString checkpoint = lock.value(1).toString();lock.finish();
+    lock.finish();
     if (first > next) return fail(DbErrorCode::Conflict);
     for (const auto &value : batch.events) {
         const auto e = value.toObject();
@@ -96,7 +103,7 @@ DbResult<event::EventReceipt> MySqlEventInboxRepository::persist(const event::Ev
             next = seq+1;
         }
     }
-    checkpoint = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto checkpoint = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QSqlQuery update(db);update.prepare(QStringLiteral("UPDATE event_input_streams SET next_sequence=?,checkpoint_id=? "
         "WHERE project_id=? AND node_id=? AND stream_id=?"));
     update.addBindValue(QString::number(next));update.addBindValue(checkpoint);bind(update);

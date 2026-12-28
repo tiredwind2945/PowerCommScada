@@ -6,6 +6,7 @@
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "../infrastructure/HistoryRetentionPrivate.h"
+#include "../infrastructure/RecoveryObservationStoragePrivate.h"
 #include "PackageSnapshotRetentionPrivate.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
 #include <QUuid>
@@ -108,9 +109,18 @@ PackageSnapshotResult captureCurrentStorage(QSqlDatabase &db,const PackageSnapsh
         {"alarm_transitions","transition_json"},{"alarm_recovery_records","record_json"},{"alarm_recovery_anchors","anchor_json"},
         {"alarm_recovery_anchors","record_bytes"},{"alarm_recovery_anchor_points","point_bytes"},{"alarm_recovery_anchor_points","rules_json"},
         {"alarm_recovery_checkpoints","record_json"},{"project_calculation_configs","configuration_json"},{"recovery_observation_streams","context_bytes"},{"recovery_observation_inputs","record_bytes"},{"recovery_observation_boundaries","boundary_json"},{"recovery_observation_operations","operation_json"},{"recovery_observation_installations","installation_json"}};
-    for(const auto &[table,column]:blobs)c.scan(QStringLiteral("SELECT COALESCE(MAX(OCTET_LENGTH(`")+column+QStringLiteral("`)),0) FROM `")+table+QStringLiteral("`"),[&](QSqlQuery &q){
-        if(number(q.value(0))>options.maximumRecordBytes)fail(QStringLiteral("PACKAGE_SNAPSHOT_SOURCE_BLOB_LIMIT"),DbErrorCode::CapacityExceeded);
-    });
+    for(const auto &[table,column]:blobs){
+        auto length=QStringLiteral("OCTET_LENGTH(`")+column+QStringLiteral("`)");
+        // Preflight both the stored and canonical bytes before calling the
+        // sink. Capture still decodes and validates every observation.
+        if(table==u"recovery_observation_inputs"&&column==u"record_bytes")
+            length=QStringLiteral("GREATEST(")+length+QLatin1Char(',')
+                +observation_storage::canonicalSizeSql(u"record_bytes")+QLatin1Char(')');
+        c.scan(QStringLiteral("SELECT COALESCE(MAX(")+length+QStringLiteral("),0) FROM `")+table+QStringLiteral("`"),[&](QSqlQuery &q){
+            if(number(q.value(0))>options.maximumRecordBytes)
+                fail(QStringLiteral("PACKAGE_SNAPSHOT_SOURCE_BLOB_LIMIT"),DbErrorCode::CapacityExceeded);
+        });
+    }
     c.scan(QStringLiteral("SELECT COALESCE(MAX(OCTET_LENGTH(state_semantics)),0) FROM logical_points"),[&](QSqlQuery &q){
         if(number(q.value(0))>1024)fail(QStringLiteral("PACKAGE_SNAPSHOT_SOURCE_BLOB_LIMIT"),DbErrorCode::CapacityExceeded);
     });

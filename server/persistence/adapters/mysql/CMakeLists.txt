@@ -1,4 +1,6 @@
 add_library(powercommscada_persistence_mysql STATIC
+    src/infrastructure/RecoveryObservationStoragePrivate.cpp
+    src/infrastructure/RecoveryObservationStoragePrivate.h
     src/package/InstanceStoragePrivate.h
     src/package/PackageRecoveryTransactionPrivate.h
     src/package/PackageRecoveryTransaction.cpp
@@ -119,8 +121,15 @@ target_link_libraries(powercommscada_persistence_mysql
            powercommscada_equipment
            powercommscada_alarm
            powercommscada_control
-    PRIVATE Qt6::Sql
+    PRIVATE Qt6::Sql ZLIB::ZLIB
 )
+
+# For an isolated raw-byte comparison build only. The reader always accepts
+# both storage formats. There is no runtime flag or wire protocol change.
+if(POWERCOMMSCADA_BUILD_TESTS AND POWERCOMMSCADA_TEST_PLAIN_OBSERVATIONS)
+    set_property(SOURCE src/repositories/MySqlRecoveryObservationRepository.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS POWERCOMMSCADA_TEST_PLAIN_OBSERVATIONS)
+endif()
 
 set(_powercommscada_mysql_migration
     "${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/0001_project.sql")

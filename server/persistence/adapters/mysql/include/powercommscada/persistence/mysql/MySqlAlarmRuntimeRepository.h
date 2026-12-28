@@ -34,9 +34,14 @@ public:
 private:
     DbResult<void> replaceStatesOnce(const QVector<alarm::AlarmRuntimeWrite> &, const std::function<bool()> &);
     DbResult<void> replaceSequenceOnce(const QVector<alarm::AlarmRuntimeWrite> &, const std::function<bool()> &);
-    DbResult<void> lockPublishedRule(const alarm::AlarmRule &);
+    struct RevisionLock {
+        QString projectId;
+        QString revisionId;
+    };
+    DbResult<void> lockPublishedRevision(const alarm::AlarmRule &, RevisionLock &);
+    DbResult<void> lockPublishedRule(const alarm::AlarmRule &, RevisionLock &);
     DbResult<void> writeState(const alarm::AlarmRuntimeRecord &,quint64,
-        const std::optional<alarm::AlarmTransition> &,const std::function<bool()> &,bool *replayed);
+        const std::optional<alarm::AlarmTransition> &,const std::function<bool()> &,RevisionLock &,bool *replayed);
     class Impl;
     explicit MySqlAlarmRuntimeRepository(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_impl;

@@ -2,7 +2,7 @@
 #include "powercommscada/integration/forward/EventHistorySampleCodec.h"
 #include "powercommscada/integration/forward/EventBatch.h"
 #include "../infrastructure/EventPersistencePrivate.h"
-#include "../infrastructure/HistoryRetentionPrivate.h"
+#include "../infrastructure/EventWriteGuardPrivate.h"
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QElapsedTimer>
@@ -47,9 +47,13 @@ DbResult<void> MySqlEventHistorySampleRepository::appendBatch(const QVector<hist
         total+=bytes.size();if(total>8*1024*1024) return R::failure(error(DbErrorCode::InvalidData));
         encoded.push_back(std::move(bytes));events.push_back(std::move(event));
     }
-    auto &db=m_impl->db;if(!db.transaction()) return R::failure(error());
-    auto fail=[&](DbError e){db.rollback();return R::failure(std::move(e));};
-    const auto retentionGuard=history_retention::lockGuard(db);if(!retentionGuard)return fail(retentionGuard.error());
+    // Appending samples never bootstraps a stream or a checkpoint. Keep
+    // cleanup fenced and serialize duplicate identities on the sample rows.
+    auto &db=m_impl->db;
+    history_retention::AppendGuardTiming timing("EVENT_HISTORY_APPEND_TIMING");
+    const auto transaction=beginEventWrite(db,false,timing);
+    if(!transaction)return R::failure(transaction.error());
+    auto fail=[&](DbError e){if(!db.rollback())db.close();return R::failure(std::move(e));};
     for(qsizetype i=0;i<samples.size();++i) {
         const auto allowed=history_retention::allowAppend(db,{samples[i].stream.projectId,*events[i].pointId,QStringLiteral("soe")},events[i].receivedTime);
         if(!allowed)return fail(allowed.error());

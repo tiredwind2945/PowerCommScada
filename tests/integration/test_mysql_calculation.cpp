@@ -463,7 +463,39 @@ void MySqlCalculationTest::activeHistoryBatchesReuseSessionsAndRecover(){
     writer.stop();QTRY_COMPARE(fixture.counter("Threads_connected"),baseline);
     QVERIFY(sql.exec("SELECT sequence FROM calculated_history_samples WHERE project_id='active-a-project' ORDER BY sequence"));
     QVector<int> sequences;while(sql.next())sequences.append(sql.value(0).toInt());
-    QCOMPARE(sequences,QVector<int>({1,3,4,6}));
+    QCOMPARE(sequences,QVector<int>({1,3,4,6}));sql.finish();
+
+    // Block only the destination in this disposable database, leaving the
+    // durable inbox writable. A RAM burst must reach the inbox in two
+    // admission transactions before retirement waits for the destination.
+    app::CalculationHistoryWriter burst(settings,std::make_shared<app::EnvironmentSecretProvider>());
+    QVERIFY(sql.exec("LOCK TABLES calculated_history_samples WRITE"));
+    auto unlock=qScopeGuard([&]{sql.exec("UNLOCK TABLES");});
+    const auto stamp=QDateTime::currentMSecsSinceEpoch();
+    const auto offer=[&](int n){return burst.submit(sample("active-b",n+2,n%2,stamp));};
+    for(int n=1;n<=256;++n)QVERIFY(offer(n));
+    QTRY_COMPARE_WITH_TIMEOUT(burst.statistics()["durablyAccepted"].toString(),QString("256"),5000);
+    QCOMPARE(burst.statistics()["ramPending"].toString(),QString("0"));
+    QCOMPARE(burst.statistics()["durablePending"].toString(),QString("256"));
+    QCOMPARE(burst.statistics()["retired"].toString(),QString("0"));
+    const auto durableAge=[&]{return burst.statistics()["oldestPendingMilliseconds"].toString().toLongLong();};
+    const auto initialAge=durableAge();
+    QTRY_VERIFY_WITH_TIMEOUT(durableAge()>initialAge,1000);
+    // More than 256 admissions while blocked, without raising either
+    // budget. Only the committed prefix has been released from RAM.
+    for(int n=257;n<=448;++n)QVERIFY(offer(n));
+    QCOMPARE(burst.statistics()["ramPending"].toString(),QString("192"));
+    QVERIFY(sql.exec("UNLOCK TABLES"));unlock.dismiss();
+    QTRY_COMPARE_WITH_TIMEOUT(burst.statistics()["retired"].toString(),QString("448"),15000);
+    QCOMPARE(burst.statistics()["durablyAccepted"].toString(),QString("448"));
+    QCOMPARE(burst.statistics()["committed"].toString(),QString("448"));
+    QCOMPARE(burst.statistics()["ramBytes"].toString(),QString("0"));
+    QCOMPARE(burst.statistics()["durableBytes"].toString(),QString("0"));
+    QCOMPARE(durableAge(),qint64(0));
+    QVERIFY(burst.healthy());burst.stop();
+    QVERIFY(sql.exec("SELECT sequence FROM calculated_history_samples WHERE project_id='active-b-project' ORDER BY sequence"));
+    int sequence=0;while(sql.next()){++sequence;QCOMPARE(sql.value(0).toInt(),sequence);}
+    QCOMPARE(sequence,450);
 }
 
 QTEST_GUILESS_MAIN(MySqlCalculationTest)

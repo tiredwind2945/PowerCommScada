@@ -460,6 +460,18 @@ void MySqlAlarmRuntimeTest::boundedGroupsAreAtomicExactAndFencePublication()
             if (!query.exec("SELECT COUNT(*) FROM "+table+" WHERE project_id='alarm-group-project'") || !query.next()) return -1;
             return query.value(0).toInt();
         };
+        // A shared revision lock cannot authorize the last rule on behalf
+        // of the first. A rollback also ends that revision's proof.
+        QVERIFY(sql.exec("UPDATE project_alarm_rules SET enabled=0 WHERE revision_id='alarm-group-revision' AND rule_id='group-rule-31'"));
+        refused=repository->replaceStatesGuarded(activations); QVERIFY(!refused);
+        QCOMPARE(refused.error().diagnosticCode,QStringLiteral("ALARM_PUBLISHED_RULE_CHANGED"));
+        QVERIFY(versionsAre(1)); QCOMPARE(count("alarm_transitions"),0); QCOMPARE(count("iam_administration_audit"),0);
+        QVERIFY(sql.exec("UPDATE project_alarm_rules SET enabled=1 WHERE revision_id='alarm-group-revision' AND rule_id='group-rule-31'"));
+        QVERIFY(sql.exec("UPDATE project_revisions SET revision_status='draft' WHERE revision_id='alarm-group-revision'"));
+        refused=repository->replaceStatesGuarded(activations); QVERIFY(!refused);
+        QCOMPARE(refused.error().diagnosticCode,QStringLiteral("ALARM_REVISION_NOT_PUBLISHED"));
+        QVERIFY(sql.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='alarm-group-revision'"));
+        QVERIFY(versionsAre(1)); QCOMPARE(count("alarm_transitions"),0); QCOMPARE(count("iam_administration_audit"),0);
         // The final audit failure rolls back the first state, transition and
         // shared audit together with every later candidate.
         QVERIFY(sql.exec("CREATE TRIGGER alarm_group_audit_fault BEFORE INSERT ON iam_administration_audit FOR EACH ROW BEGIN IF NEW.subject_id='group-rule-31' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='last group audit fails'; END IF; END"));

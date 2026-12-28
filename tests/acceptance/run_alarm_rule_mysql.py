@@ -79,8 +79,14 @@ def run(args):
                 env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
                 env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
                            POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
-                subprocess.run([str(test_binary)], env=env, check=True,
-                               timeout=120 if test_binary.name.endswith("mysql_alarm_pipeline") else 60)
+                # Process budget includes schema migrations, the 20k-point
+                # fixture and multi-connection fault/rollback cases. The
+                # individual database transactions keep their own deadlines.
+                process_timeout = {
+                    "powercommscada_integration_mysql_alarm_pipeline": 120,
+                    "powercommscada_integration_mysql_alarm_anchor": 180,
+                }.get(test_binary.name, 60)
+                subprocess.run([str(test_binary)], env=env, check=True, timeout=process_timeout)
         finally:
             subprocess.run(client + ["-e", "SHUTDOWN"], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=10)

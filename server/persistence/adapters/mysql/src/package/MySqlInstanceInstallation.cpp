@@ -1,6 +1,8 @@
 #include "InstanceStorageImagePrivate.h"
 #include "InstanceStoragePrivate.h"
 #include "../infrastructure/MySqlDriverRegistration.h"
+#include "../infrastructure/RecoveryObservationStoragePrivate.h"
+#include <powercomm/forwardwire/RecoveryObservation.h>
 #include "powercommscada/persistence/mysql/MySqlInstanceInstallation.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
@@ -91,15 +93,52 @@ QJsonArray schema(QSqlDatabase &db) {
     }
     return tables;
 }
-QString selectRows(const QJsonObject &table) {
+QString selectRows(const QJsonObject &table,bool includeObservationContext=false) {
     QStringList columns,order;
     for(const auto &v:table.value("columns").toArray()) {
         const auto c=v.toObject();const auto name=quoted(c.value("name").toString());
         columns.append(binary(c.value("type").toString())?"HEX("+name+")":"CAST("+name+" AS CHAR CHARACTER SET utf8mb4)");
     }
+    // Only capture requests this extra value. The stream primary key bounds
+    // the lookup and the image itself retains exactly the schema columns.
+    if(includeObservationContext)
+        columns.append("(SELECT s.context_bytes FROM recovery_observation_streams s "
+                       "WHERE s.stream_id=recovery_observation_inputs.stream_id)");
     for(const auto &v:table.value("primaryKey").toArray())order.append(quoted(v.toString()));
     return "SELECT "+columns.join(',')+" FROM "+quoted(table.value("name").toString())+" ORDER BY "+order.join(',');
 }
+
+// Storage image v1 uses uppercase HEX for BLOBs. Keep it portable to a
+// pre-compression reader, including the payload length checked on restore.
+struct ObservationImageColumns {
+    int stream=-1,record=-1,sha=-1,length=-1;
+    explicit ObservationImageColumns(const QJsonObject &table) {
+        if(table.value("name").toString()!=u"recovery_observation_inputs")return;
+        const auto columns=table.value("columns").toArray();
+        for(int i=0;i<columns.size();++i){
+            const auto name=columns.at(i).toObject().value("name").toString();
+            if(name==u"stream_id")stream=i;
+            if(name==u"record_bytes")record=i;
+            if(name==u"record_sha256")sha=i;
+            if(name==u"payload_bytes")length=i;
+        }
+        require(stream>=0&&record>=0&&sha>=0&&length>=0,"INSTANCE_STORAGE_SCHEMA_MISMATCH");
+    }
+    QJsonArray portableRow(QJsonArray row,const QByteArray &dictionary={})const {
+        if(record<0)return row;
+        const auto hex=row.at(record).toString();
+        require(!hex.isEmpty()&&hex.size()<=2*PowerComm::ForwardWire::Recovery::MaximumRecordBytes,
+            "INSTANCE_STORAGE_OBSERVATION_INVALID");
+        const auto stored=QByteArray::fromHex(hex.toLatin1());
+        require(row.at(length).toString()==QString::number(stored.size()),"INSTANCE_STORAGE_OBSERVATION_INVALID");
+        const auto raw=observation_storage::decode(stored,dictionary);
+        require(!raw.isEmpty()&&digest(raw)==row.at(sha).toString().toLatin1(),"INSTANCE_STORAGE_OBSERVATION_INVALID");
+        row[record]=QString::fromLatin1(raw.toHex().toUpper());
+        row[length]=QString::number(raw.size());
+        return row;
+    }
+};
+
 struct ImageWriter {
     QString directory;QJsonArray tables;quint64 total=0,count=0;bool done=false;
     ~ImageWriter(){if(!done&&!directory.isEmpty())QDir(directory).removeRecursively();}
@@ -145,13 +184,24 @@ void captureStorageImage(QSqlDatabase &db,const QString &directory,const Package
         QJsonArray segments;QCryptographicHash hash(QCryptographicHash::Sha256);quint64 count=0,bytes=0,segmentBytes=0;std::unique_ptr<QFile> file;
         QString next;
         if(included(name)) {
+            const ObservationImageColumns observation(table);
             QSqlQuery seq(db);seq.prepare("SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?");seq.addBindValue(name);
             require(seq.exec()&&seq.next(),"INSTANCE_STORAGE_SCHEMA_FAILED");if(!seq.value(0).isNull())next=QString::number(number(seq.value(0)));
-            QSqlQuery q(db);q.setForwardOnly(true);require(q.exec(selectRows(table)),"INSTANCE_STORAGE_READ_FAILED");
+            QSqlQuery q(db);q.setForwardOnly(true);require(q.exec(selectRows(table,observation.stream>=0)),"INSTANCE_STORAGE_READ_FAILED");
+            // Primary-key order groups records by stream. Keep a single
+            // dictionary even when an instance contains many capture epochs.
+            QString currentStream;
+            QByteArray dictionary;
             while(q.next()) {
                 require(!deadline.hasExpired(),"INSTANCE_STORAGE_TIMEOUT");QJsonArray row;
                 for(int i=0;i<table.value("columns").toArray().size();++i)row.append(q.value(i).isNull()?QJsonValue(QJsonValue::Null):QJsonValue(q.value(i).toString()));
-                const auto data=QJsonDocument(row).toJson(QJsonDocument::Compact)+'\n';
+                if(observation.stream>=0&&row.at(observation.stream).toString()!=currentStream){
+                    currentStream=row.at(observation.stream).toString();
+                    const auto context=q.value(row.size()).toByteArray();
+                    require(!context.isEmpty(),"INSTANCE_STORAGE_OBSERVATION_INVALID");
+                    dictionary=observation_storage::streamDictionary(currentStream,context);
+                }
+                const auto data=QJsonDocument(observation.portableRow(std::move(row),dictionary)).toJson(QJsonDocument::Compact)+'\n';
                 require(quint64(data.size())<=RowLimit&&quint64(data.size())<=options.maximumTotalBytes-writer.total&&writer.count<options.maximumRecords,"INSTANCE_STORAGE_CAPACITY");
                 if(file&&segmentBytes+quint64(data.size())>SegmentLimit){durable(*file);file.reset();segmentBytes=0;}
                 if(!file) {
@@ -254,6 +304,7 @@ DbResult<IndependentInstanceInstallation> MySqlInstanceInstallation::install(con
         QDeadlineTimer deadline(3600000);
         for(const auto &v:tables) {
             const auto table=v.toObject();const auto name=table.value("name").toString();const auto columns=table.value("columns").toArray();
+            const ObservationImageColumns observation(table);
             QStringList names,holders;for(const auto &c:columns){names.append(quoted(c.toObject().value("name").toString()));holders.append(binary(c.toObject().value("type").toString())?"UNHEX(?)":"?");}
             QSqlQuery insert(db);require(insert.prepare("INSERT INTO "+quoted(name)+" ("+names.join(',')+") VALUES ("+holders.join(',')+")"),"INSTANCE_STORAGE_PREPARE_FAILED");
             QCryptographicHash hash(QCryptographicHash::Sha256);quint64 count=0,bytes=0;const auto segments=table.value("segments").toArray();
@@ -269,6 +320,9 @@ DbResult<IndependentInstanceInstallation> MySqlInstanceInstallation::install(con
                     require(!line.isEmpty()&&line.endsWith('\n')&&quint64(line.size())<=RowLimit&&allBytes+quint64(line.size())<=10ULL*1024*1024*1024&&allCount<100000000,"INSTANCE_STORAGE_CAPACITY");
                     const auto rowDocument=QJsonDocument::fromJson(line);const auto row=rowDocument.array();
                     require(rowDocument.isArray()&&rowDocument.toJson(QJsonDocument::Compact)+'\n'==line&&row.size()==columns.size(),"INSTANCE_STORAGE_ROW_INVALID");
+                    // Only canonical bytes are admissible here. A compressed
+                    // image must not bypass the import's line/total budgets.
+                    if(observation.record>=0)require(observation.portableRow(row)==row,"INSTANCE_STORAGE_OBSERVATION_INVALID");
                     for(int col=0;col<row.size();++col) {
                         const auto definition=columns[col].toObject();require(row[col].isString()||(row[col].isNull()&&definition.value("nullable").toBool()),"INSTANCE_STORAGE_ROW_TYPE_INVALID");
                         if(row[col].isString()&&binary(definition.value("type").toString())) {

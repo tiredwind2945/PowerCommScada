@@ -1,5 +1,6 @@
 #include "../infrastructure/MySqlDriverRegistration.h"
 #include "../infrastructure/HistoryRetentionPrivate.h"
+#include "../infrastructure/RecoveryObservationStoragePrivate.h"
 #include "../infrastructure/ObservationRecoveryEvidenceSqlPrivate.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include <QDateTime>
@@ -51,7 +52,9 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
 }
 DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::persistRecords(
     const QString &stream,const QJsonArray &records,Input input){
-    QElapsedTimer timing;const bool timed=inboxTiming().isDebugEnabled();if(timed)timing.start();
+    QElapsedTimer timing;
+    timing.start();
+    const bool timed=inboxTiming().isDebugEnabled();
     using Out=DbResult<alarm::RecoveryObservationReceipt>;const auto access=m_impl->owner.verifyAccess(u"recovery-observations");if(!access)return Out::failure(access.error());
     const bool grouped=input==Input::ValidatedGroup;
     const auto maximumRecords=grouped?R::MaximumGroupRecords:R::MaximumBatchRecords;
@@ -64,27 +67,42 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
     // already passed record() and the individual wire and aggregate limits.
     struct PreparedRecord {
         quint64 sequence,store,mono;
-        QByteArray bytes,sha;
+        QByteArray bytes,sha,stored;
     };
     QVector<PreparedRecord> prepared;
     prepared.reserve(records.size());
+    qsizetype canonicalBytes=0,storedBytes=0;
     qsizetype remaining=maximumBytes-records.size()-1; // brackets and N-1 commas
     QDeadlineTimer budget(10000);
+    QByteArray dictionary;
     QJsonObject context;quint64 first=0,end=0;int recordVersion=0;
     for(const auto &v:records){
         const auto r=v.toObject();
         if(!grouped&&!R::record(r))return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_RECORD_INVALID"));
         const auto n=r["sequence"].toString().toULongLong();
         if(r["streamId"]!=QJsonValue(stream)||n==std::numeric_limits<quint64>::max()||(end&&n!=end))return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_BATCH_SEQUENCE_INVALID"));
-        if(!first){first=n;context=r["context"].toObject();recordVersion=r["schemaVersion"].toInt();}
+        if(!first){
+            first=n;context=r["context"].toObject();recordVersion=r["schemaVersion"].toInt();
+            dictionary=observation_storage::streamDictionary(stream,R::encode(context));
+        }
         else if(context!=r["context"].toObject()||recordVersion!=r["schemaVersion"].toInt())return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_BATCH_CONTEXT_MISMATCH"));
         end=n+1;
         auto bytes=R::encode(r);
         if(bytes.size()>remaining)return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_BATCH_INVALID"));
         remaining-=bytes.size();
         auto sha=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
+        // Only observations are compressed. Gaps and fences keep their
+        // original JSON shape for offline boundary inspection.
+        auto stored=bytes;
+#ifndef POWERCOMMSCADA_TEST_PLAIN_OBSERVATIONS
+        if (r["kind"]==QJsonValue("observation")) {
+            stored=observation_storage::encode(bytes,dictionary);
+            if (stored.isEmpty())return Out::failure(error(DbErrorCode::InvalidData,"RECOVERY_OBSERVATION_RECORD_INVALID"));
+        }
+#endif
+        canonicalBytes+=bytes.size();storedBytes+=stored.size();
         prepared.append({n,r["storeSequence"].toString().toULongLong(),r["monotonicNanos"].toString().toULongLong(),
-                         std::move(bytes),std::move(sha)});
+                         std::move(bytes),std::move(sha),std::move(stored)});
     }
     if(budget.hasExpired())return Out::failure(error(DbErrorCode::Timeout,"RECOVERY_OBSERVATION_PERSIST_TIMEOUT"));
     const auto decodedNanos=timed?timing.nsecsElapsed():0;
@@ -96,16 +114,35 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
     }
     const auto bootstrapNanos=timed?timing.nsecsElapsed():0;
     if(!db.transaction())return Out::failure(error(DbErrorCode::Unavailable,"RECOVERY_OBSERVATION_BEGIN_FAILED"));
-    const auto begunNanos=timed?timing.nsecsElapsed():0;
+    const auto begunNanos=timing.nsecsElapsed();
     const auto fail=[&](DbErrorCode c,const char *reason){if(!db.rollback())db.close();return Out::failure(error(c,reason));};
     const auto failError=[&](DbError e){if(!db.rollback())db.close();return Out::failure(std::move(e));};
-    const auto failSql=[&](const char *stage,const QSqlQuery &query){auto e=error();e.diagnosticCode=QString::fromLatin1(stage);bool numeric=false;const auto native=query.lastError().nativeErrorCode().toUInt(&numeric);if(numeric)e.diagnosticCode+=QStringLiteral("_MYSQL_%1").arg(native);if(!db.rollback())db.close();return Out::failure(std::move(e));};
+    qsizetype completedInserts=0;
+    const auto reportSqlFailure=[&](const char *stage,const QSqlError &failure){
+        auto code=QString::fromLatin1(stage);
+        bool numeric=false;
+        const auto native=failure.nativeErrorCode().toUInt(&numeric);
+        if(numeric)code+=QStringLiteral("_MYSQL_%1").arg(native);
+        qCWarning(inboxTiming)<<"RECOVERY_INBOX_FAILURE"<<"stage"<<code
+            <<"records"<<records.size()<<"completed_inserts"<<completedInserts
+            <<"elapsed_ms"<<timing.elapsed();
+        return code;
+    };
+    const auto failSql=[&](const char *stage,const QSqlQuery &query){
+        auto e=error();
+        e.diagnosticCode=reportSqlFailure(stage,query.lastError());
+        return failError(std::move(e));
+    };
     // Only a capture-start batch can create a stream. Choose exclusive
     // protection up front in that case, never upgrade a shared guard.
     const auto guard=history_retention::lockExistingGuard(db,first==1
         ?history_retention::GuardMode::Exclusive:history_retention::GuardMode::SharedAppend);
-    if(!guard)return failError(guard.error());
-    const auto guardNanos=timed?timing.nsecsElapsed():0;
+    const auto guardNanos=timing.nsecsElapsed();
+    if (!guard) {
+        qCWarning(inboxTiming) << "RECOVERY_GUARD_FAILURE" << "at_ms" << QDateTime::currentMSecsSinceEpoch()
+            << "stage" << guard.error().diagnosticCode << "guard_wait_us" << (guardNanos-begunNanos)/1000;
+        return failError(guard.error());
+    }
     const history::RetentionTarget retainedTarget{"recoveryObservations",context["projectId"].toString(),{},context["nodeId"].toString(),stream};auto baseline=retention_task::verifiedRawBaseline(db,retainedTarget);if(!baseline)return failError(baseline.error());if(baseline.value()&&first<baseline.value()->payload["retainedFrom"].toString().toULongLong())return fail(DbErrorCode::Conflict,"OBSERVATION_RETAINED_INPUT_GAP");
     const auto baselineNanos=timed?timing.nsecsElapsed():0;
     QSqlQuery q(db);q.prepare("SELECT stream_id,context_bytes,next_sequence,row_version,last_store_sequence,last_monotonic_nanos,checkpoint_id,capture_closed,consumer_retained_from,consumer_next_sequence,consumer_row_version,consumer_installation_id,record_schema_version,last_fence_sequence,last_fence_monotonic_nanos,source_positions_bytes FROM recovery_observation_streams WHERE stream_id=? FOR UPDATE");q.addBindValue(stream);
@@ -123,7 +160,7 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
     const qsizetype replayed=qsizetype(qMin(end,head.nextSequence)-first);
     constexpr qsizetype pageRows=R::MaximumBatchBytes/R::MaximumRecordBytes;
     static_assert(pageRows>0);
-    if(replayed && !q.prepare("SELECT sequence,record_bytes,record_sha256 FROM recovery_observation_inputs "
+    if(replayed && !q.prepare("SELECT sequence,record_bytes,record_sha256,payload_bytes FROM recovery_observation_inputs "
                               "WHERE stream_id=? AND sequence>=CAST(? AS UNSIGNED) "
                               "AND sequence<CAST(? AS UNSIGNED) ORDER BY sequence"))
         return failSql("RECOVERY_OBSERVATION_DUPLICATE_READ",q);
@@ -142,7 +179,9 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
             }
             if(q.value(0).toULongLong()!=item.sequence)
                 return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_DUPLICATE_MISSING");
-            if(q.value(1).toByteArray()!=item.bytes||q.value(2).toByteArray()!=item.sha)
+            const auto stored=q.value(1).toByteArray();
+            if(q.value(3).toLongLong()!=stored.size()||observation_storage::decode(stored,dictionary)!=item.bytes
+               ||q.value(2).toByteArray()!=item.sha)
                 return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_DUPLICATE_MISMATCH");
         }
         q.finish();
@@ -170,32 +209,87 @@ DbResult<alarm::RecoveryObservationReceipt> MySqlRecoveryObservationRepository::
         head.nextSequence=n+1;head.lastStoreSequence=store;head.lastMonotonicNanos=mono;
     }
     const auto stagedNanos=timed?timing.nsecsElapsed():0;
-    auto boundNanos=stagedNanos;
-    if(pending){
-        QStringList values;values.reserve(pending);for(qsizetype i=0;i<pending;++i)values.append(QStringLiteral("(?,?,?,?,?,UTC_TIMESTAMP(6))"));
-        if(!q.prepare(QStringLiteral("INSERT INTO recovery_observation_inputs(stream_id,sequence,record_bytes,record_sha256,payload_bytes,retention_received_at) VALUES ")+values.join(QChar(','))))return failSql("RECOVERY_OBSERVATION_INPUT_INSERT",q);
-        for(qsizetype i=replayed;i<prepared.size();++i){const auto &record=prepared.at(i);q.addBindValue(stream);q.addBindValue(QString::number(record.sequence));q.addBindValue(record.bytes);q.addBindValue(record.sha);q.addBindValue(record.bytes.size());}
-        if(timed)boundNanos=timing.nsecsElapsed();
-        if(!q.exec())return failSql("RECOVERY_OBSERVATION_INPUT_INSERT",q);q.finish();
+    // Bound each wait for a server response without releasing the stream or
+    // retention lock. Only the final COMMIT may acknowledge the whole group.
+    constexpr qsizetype maxInsertRows=512;
+    static_assert(R::MaximumRecordBytes<=R::MaximumBatchBytes);
+    qsizetype preparedRows=0;
+    qint64 executeNanos=0,maxExecuteNanos=0;
+    for(qsizetype from=replayed;from<prepared.size();){
+        if(budget.hasExpired())return fail(DbErrorCode::Timeout,"RECOVERY_OBSERVATION_PERSIST_TIMEOUT");
+        qsizetype to=from,bytes=0;
+        while(to<prepared.size()&&to-from<maxInsertRows){
+            const auto size=prepared.at(to).stored.size();
+            if(size>R::MaximumBatchBytes-bytes)break;
+            bytes+=size;
+            ++to;
+        }
+        const auto rows=to-from;
+        if(!rows)return fail(DbErrorCode::CapacityExceeded,"RECOVERY_OBSERVATION_INSERT_BUDGET");
+        if(preparedRows!=rows){
+            const auto values=QStringLiteral("(?,?,?,?,?,UTC_TIMESTAMP(6)),").repeated(rows).chopped(1);
+            if(!q.prepare(QStringLiteral("INSERT INTO recovery_observation_inputs"
+                    "(stream_id,sequence,record_bytes,record_sha256,payload_bytes,retention_received_at) VALUES ")+values))
+                return failSql("RECOVERY_OBSERVATION_INPUT_PREPARE",q);
+            preparedRows=rows;
+        }
+        int index=0;
+        for(qsizetype i=from;i<to;++i){
+            const auto &record=prepared.at(i);
+            q.bindValue(index++,stream);
+            q.bindValue(index++,QString::number(record.sequence));
+            q.bindValue(index++,record.stored);
+            q.bindValue(index++,record.sha);
+            q.bindValue(index++,record.stored.size());
+        }
+        if(budget.hasExpired())return fail(DbErrorCode::Timeout,"RECOVERY_OBSERVATION_PERSIST_TIMEOUT");
+        const auto boundNanos=timed?timing.nsecsElapsed():0;
+        if(!q.exec())return failSql("RECOVERY_OBSERVATION_INPUT_INSERT",q);
+        if(q.numRowsAffected()!=rows)return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_INSERT_COUNT");
+        q.finish();
+        if(timed){
+            const auto duration=timing.nsecsElapsed()-boundNanos;
+            executeNanos+=duration;
+            maxExecuteNanos=qMax(maxExecuteNanos,duration);
+        }
+        ++completedInserts;
+        from=to;
     }
     const auto insertedNanos=timed?timing.nsecsElapsed():0;
+    if(budget.hasExpired())return fail(DbErrorCode::Timeout,"RECOVERY_OBSERVATION_PERSIST_TIMEOUT");
     if(pending){head.rowVersion++;head.checkpointId=QUuid::createUuid().toString(QUuid::WithoutBraces);q.prepare("UPDATE recovery_observation_streams SET next_sequence=?,row_version=?,last_store_sequence=?,last_monotonic_nanos=?,checkpoint_id=?,capture_closed=?,last_fence_sequence=?,last_fence_monotonic_nanos=?,source_positions_bytes=? WHERE stream_id=?");
         q.addBindValue(QString::number(head.nextSequence));q.addBindValue(QString::number(head.rowVersion));q.addBindValue(QString::number(head.lastStoreSequence));q.addBindValue(QString::number(head.lastMonotonicNanos));q.addBindValue(head.checkpointId);q.addBindValue(head.captureClosed?1:0);q.addBindValue(QString::number(head.lastFenceSequence));q.addBindValue(QString::number(head.lastFenceMonotonicNanos));q.addBindValue(head.recordSchemaVersion==2?QVariant(R::encode(head.sourcePositions)):QVariant(QMetaType::fromType<QByteArray>()));q.addBindValue(stream);if(!q.exec())return failSql("RECOVERY_OBSERVATION_STREAM_UPDATE",q);if(q.numRowsAffected()!=1)return fail(DbErrorCode::Conflict,"RECOVERY_OBSERVATION_HEAD_UPDATE_COUNT");q.finish();}
     if(budget.hasExpired())return fail(DbErrorCode::Timeout,"RECOVERY_OBSERVATION_PERSIST_TIMEOUT");
-    const auto updatedNanos=timed?timing.nsecsElapsed():0;
+    const auto updatedNanos=timing.nsecsElapsed();
     // The original session may contain uncommitted rows if COMMIT was never
     // delivered. A rollback response cannot prove what reached the server.
     // Only a fresh explicitly authenticated connection may reconcile this.
-    if(!db.commit()){db.close();return Out::failure(error(DbErrorCode::CommitResultUnknown));}
-    const auto committedNanos=timed?timing.nsecsElapsed():0;
+    const bool committed = db.commit();
+    const auto committedNanos=timing.nsecsElapsed();
+    // Measure the actual waits even with detailed SQL diagnostics disabled.
+    // Emit a single bounded summary for slow groups and uncertain commits.
+    if (!committed || committedNanos >= 250000000) {
+        qCWarning(inboxTiming) << "RECOVERY_INBOX_STALL" << "at_ms" << QDateTime::currentMSecsSinceEpoch()
+            << "success" << int(committed) << "records" << records.size()
+            << "before_guard_us" << begunNanos/1000 << "guard_wait_us" << (guardNanos-begunNanos)/1000
+            << "write_us" << (updatedNanos-guardNanos)/1000
+            << "commit_us" << (committedNanos-updatedNanos)/1000 << "total_us" << committedNanos/1000;
+    }
+    if(!committed){
+        reportSqlFailure("RECOVERY_OBSERVATION_COMMIT",db.lastError());
+        db.close();
+        return Out::failure(error(DbErrorCode::CommitResultUnknown));
+    }
     if(timed)qCDebug(inboxTiming)<<"RECOVERY_INBOX_TIMING"<<"records"<<records.size()
+        <<"canonical_bytes"<<canonicalBytes<<"stored_bytes"<<storedBytes
         <<"decode_us"<<decodedNanos/1000<<"guard_us"<<(guardNanos-decodedNanos)/1000
         <<"bootstrap_us"<<(bootstrapNanos-decodedNanos)/1000<<"begin_us"<<(begunNanos-bootstrapNanos)/1000
         <<"guard_wait_us"<<(guardNanos-begunNanos)/1000<<"guard_hold_us"<<(committedNanos-guardNanos)/1000
         <<"baseline_us"<<(baselineNanos-guardNanos)/1000<<"stream_wait_us"<<(streamNanos-baselineNanos)/1000
         <<"stream_hold_us"<<(committedNanos-streamNanos)/1000
         <<"load_us"<<(loadedNanos-guardNanos)/1000<<"stage_us"<<(stagedNanos-loadedNanos)/1000
-        <<"prepare_bind_us"<<(boundNanos-stagedNanos)/1000<<"execute_us"<<(pending?(insertedNanos-boundNanos)/1000:0)
+        <<"prepare_bind_us"<<(insertedNanos-stagedNanos-executeNanos)/1000<<"execute_us"<<executeNanos/1000
+        <<"insert_statements"<<completedInserts<<"max_execute_us"<<maxExecuteNanos/1000
         <<"insert_us"<<(insertedNanos-stagedNanos)/1000<<"head_us"<<(updatedNanos-insertedNanos)/1000
         <<"commit_us"<<(committedNanos-updatedNanos)/1000;
     return Out::success({stream,head.checkpointId,end,head.rowVersion});
@@ -209,9 +303,20 @@ DbResult<QJsonArray> MySqlRecoveryObservationRepository::read(QStringView id,qui
     auto &db=m_impl->db;if(!db.transaction())return Out::failure(error());const auto fail=[&](DbError e=error()){if(!db.rollback())db.close();return Out::failure(std::move(e));};if(!history_retention::lockGuard(db))return fail();
     QSqlQuery q(db);q.prepare("SELECT context_bytes FROM recovery_observation_streams WHERE stream_id=?");q.addBindValue(id.toString());if(!q.exec())return fail();if(!q.next()){q.finish();if(!db.rollback()){db.close();return Out::failure(error());}return Out::success({});}const auto context=QJsonDocument::fromJson(q.value(0).toByteArray()).object();q.finish();if(!R::context(context))return fail(error(DbErrorCode::InvalidData));
     const history::RetentionTarget target{"recoveryObservations",context["projectId"].toString(),{},context["nodeId"].toString(),id.toString()};auto baseline=retention_task::verifiedRawBaseline(db,target);if(!baseline)return fail(baseline.error());if(baseline.value()&&after+1<baseline.value()->payload["retainedFrom"].toString().toULongLong())return fail(error(DbErrorCode::Conflict,"OBSERVATION_RETAINED_INPUT_GAP"));
-    q.prepare("SELECT record_bytes,record_sha256 FROM recovery_observation_inputs WHERE stream_id=? AND sequence>? ORDER BY sequence LIMIT ?");q.addBindValue(id.toString());q.addBindValue(QString::number(after));q.addBindValue(limit);if(!q.exec())return fail();QJsonArray result;qsizetype bytes=0;quint64 next=after+1;
-    while(q.next()){const auto raw=q.value(0).toByteArray();const auto r=QJsonDocument::fromJson(raw).object();if(!R::record(r)||R::encode(r)!=raw||R::digest(r)!=q.value(1).toByteArray()||r["streamId"]!=QJsonValue(id.toString())||r["sequence"]!=QJsonValue(QString::number(next++)))return fail(error(DbErrorCode::InvalidData));
-        if(bytes+raw.size()>R::MaximumBatchBytes)break;result.append(r);bytes+=raw.size();}if(q.lastError().isValid())return fail();q.finish();if(!db.rollback()){db.close();return Out::failure(error());}return Out::success(std::move(result));
+    q.prepare("SELECT record_bytes,record_sha256,payload_bytes FROM recovery_observation_inputs WHERE stream_id=? AND sequence>? ORDER BY sequence LIMIT ?");q.addBindValue(id.toString());q.addBindValue(QString::number(after));q.addBindValue(limit);if(!q.exec())return fail();QJsonArray result;qsizetype bytes=0;quint64 next=after+1;
+    const auto dictionary=observation_storage::streamDictionary(id,R::encode(context));
+    while(q.next()){
+        const auto stored=q.value(0).toByteArray();
+        if(stored.size()!=q.value(2).toLongLong())return fail(error(DbErrorCode::InvalidData));
+        const auto raw=observation_storage::decode(stored,dictionary);
+        const auto r=QJsonDocument::fromJson(raw).object();
+        if(raw.isEmpty()||!R::record(r)||R::encode(r)!=raw||R::digest(r)!=q.value(1).toByteArray()
+           ||r["context"]!=QJsonValue(context)||r["streamId"]!=QJsonValue(id.toString())
+           ||r["sequence"]!=QJsonValue(QString::number(next++)))return fail(error(DbErrorCode::InvalidData));
+        if(bytes+raw.size()>R::MaximumBatchBytes)break;
+        result.append(r);bytes+=raw.size();
+    }
+    if(q.lastError().isValid())return fail();q.finish();if(!db.rollback()){db.close();return Out::failure(error());}return Out::success(std::move(result));
 }
 DbResult<bool> MySqlRecoveryObservationRepository::appendBoundary(const QJsonObject &b){
     using Out=DbResult<bool>;const auto access=m_impl->owner.verifyAccess(u"recovery-observations");if(!access)return Out::failure(access.error());
@@ -221,14 +326,21 @@ DbResult<bool> MySqlRecoveryObservationRepository::appendBoundary(const QJsonObj
     if(!history_retention::lockGuard(db))return fail();
     QSqlQuery q(db);q.prepare("SELECT boundary_json,boundary_sha256 FROM recovery_observation_boundaries WHERE boundary_id=? FOR UPDATE");q.addBindValue(b["boundaryId"].toString());
     if(!q.exec())return fail();if(q.next()){const bool same=q.value(0).toByteArray()==bytes&&q.value(1).toByteArray()==sha;q.finish();if(!same)return fail(DbErrorCode::Conflict);if(!db.rollback()){db.close();return Out::failure(error());}return Out::success(true);}q.finish();
-    q.prepare("SELECT active_revision_id,project_status FROM projects WHERE project_id=? FOR UPDATE");q.addBindValue(b["projectId"].toString());
+    // Pin the active revision through COMMIT while allowing concurrent
+    // calculated-history inserts to check their FK to this project.
+    q.prepare("SELECT active_revision_id,project_status FROM projects WHERE project_id=? FOR SHARE");q.addBindValue(b["projectId"].toString());
     if(!q.exec()||!q.next()||q.value(0).toString()!=b["configRevision"].toString()||q.value(1).toString()!="active")return fail(DbErrorCode::Conflict);q.finish();
     q.prepare("SELECT context_bytes,next_sequence FROM recovery_observation_streams WHERE stream_id=? FOR UPDATE");q.addBindValue(streamId);
     if(!q.exec())return fail();if(!q.next()||q.value(1).toULongLong()<next){q.finish();if(!db.rollback())db.close();return Out::success(false);}
     if(QJsonDocument::fromJson(q.value(0).toByteArray()).object()!=ctx)return fail(DbErrorCode::Conflict);q.finish();
-    q.prepare("SELECT record_bytes,record_sha256 FROM recovery_observation_inputs WHERE stream_id=? AND sequence=?");q.addBindValue(streamId);q.addBindValue(QString::number(next-1));
-    if(!q.exec()||!q.next())return fail(DbErrorCode::Conflict);const auto raw=q.value(0).toByteArray();const auto tail=QJsonDocument::fromJson(raw).object();
-    if(!R::record(tail)||R::encode(tail)!=raw||R::digest(tail)!=q.value(1).toByteArray()||tail["context"]!=QJsonValue(ctx)||tail["storeSequence"]!=cursor["lastStoreSequence"]
+    q.prepare("SELECT record_bytes,record_sha256,payload_bytes FROM recovery_observation_inputs WHERE stream_id=? AND sequence=?");q.addBindValue(streamId);q.addBindValue(QString::number(next-1));
+    if(!q.exec()||!q.next())return fail(DbErrorCode::Conflict);
+    const auto stored=q.value(0).toByteArray();
+    if(stored.size()!=q.value(2).toLongLong())return fail(DbErrorCode::Conflict);
+    const auto raw=observation_storage::decode(stored,observation_storage::streamDictionary(streamId,R::encode(ctx)));
+    const auto tail=QJsonDocument::fromJson(raw).object();
+    if(raw.isEmpty()||tail["streamId"]!=QJsonValue(streamId)||tail["sequence"]!=QJsonValue(QString::number(next-1))
+        ||!R::record(tail)||R::encode(tail)!=raw||R::digest(tail)!=q.value(1).toByteArray()||tail["context"]!=QJsonValue(ctx)||tail["storeSequence"]!=cursor["lastStoreSequence"]
         ||tail["monotonicNanos"].toString().toULongLong()>cursor["monotonicNanos"].toString().toULongLong()
         ||(tail["kind"]==QJsonValue("gap")&&tail["reason"]!=QJsonValue("captureStarted")))return fail(DbErrorCode::Conflict);q.finish();
     q.prepare("SELECT ordinal,record_bytes,record_sha256 FROM alarm_recovery_anchors WHERE project_id=? AND node_id=? AND anchor_id=?");
@@ -250,7 +362,7 @@ DbResult<bool> MySqlRecoveryObservationRepository::appendBoundary(const QJsonObj
     if(!q.exec())return fail();q.finish();
     if(a.observationCursor){
         if(*a.observationCursor!=cursor||a.observationBoundaryId!=b["boundaryId"].toString())return fail(DbErrorCode::Conflict);
-        const auto definitions=observation_mono::rules(db,ctx);if(!definitions){const auto reason=definitions.error();if(!db.rollback())db.close();return Out::failure(reason);}
+        const auto definitions=observation_mono::rules(db,ctx,observation_mono::ProjectLock::Shared);if(!definitions){const auto reason=definitions.error();if(!db.rollback())db.close();return Out::failure(reason);}
         if(!definitions.value().isEmpty()){const auto bound=observation_mono::bindBoundary(db,b);if(!bound){const auto reason=bound.error();if(!db.rollback())db.close();return Out::failure(reason);}}
     }
     if(budget.hasExpired())return fail(DbErrorCode::Timeout);

@@ -66,7 +66,132 @@ private slots:
     void atomicTrustedEvidencePointScopeWatermarksAndArchive();
     void largeTrustedSnapshotPersistsWithoutRules();
     void coverageArchiveChecksUnobservedPublishedBindings();
+    void batchedCheckpointsRemainAtomic();
 };
+void MySqlAlarmAnchorTest::batchedCheckpointsRemainAtomic()
+{
+    const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_alarm_anchor_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
+        QSKIP("Disposable anchor database required");
+    MySqlProbeConfig config;
+    config.host = "127.0.0.1";
+    config.port = quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+    config.databaseName = database;
+    config.username = "root";
+    const auto name = QStringLiteral("batched-anchor-fixture");
+    {
+        auto db = QSqlDatabase::addDatabase("QMYSQL", name);
+        db.setHostName(config.host);
+        db.setPort(config.port);
+        db.setDatabaseName(database);
+        QVERIFY(db.open("root", {}));
+        QSqlQuery sql(db);
+        QVERIFY(db.transaction());
+        QVERIFY(sql.exec("INSERT INTO projects VALUES('batch-project','batch','active','batch-revision',"
+                         "1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,"
+                         "change_note,row_version,created_at,updated_at) VALUES('batch-revision','batch-project',"
+                         "1,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        auto candidate = record("batch-anchor");
+        auto &s = candidate.snapshot;
+        candidate.anchor.identity.projectId = s.identity.projectId = "batch-project";
+        candidate.anchor.identity.configRevision = s.identity.configRevision = "batch-revision";
+        s.points["point-2"].channelId = "channel-2";
+        s.points["point-2"].value = false;
+        project::Iec104ClientSettings settings;
+        settings.remoteAddress = "127.0.0.1";
+        settings.stationTimeZone = "UTC";
+        for (const auto &p : s.points) {
+            QVERIFY(sql.prepare("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,"
+                "protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES"
+                "('batch-revision',?,'node-1','acquisition','iec104',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)"));
+            sql.addBindValue(p.channelId);
+            sql.addBindValue(QString::fromUtf8(project::encodeIec104ClientSettings(settings)));
+            QVERIFY(sql.exec());
+            QVERIFY(sql.prepare("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,"
+                "row_version,created_at,updated_at,iec104_inputs) VALUES('batch-revision',?,'single_point',?,"
+                "'',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)"));
+            sql.addBindValue(p.pointId);
+            sql.addBindValue(p.pointId);
+            sql.addBindValue(QString::fromUtf8(project::encodeIec104InputBindings({{p.bindingId,p.channelId,1,1,true}})));
+            QVERIFY(sql.exec());
+        }
+        // Reverse input order and interleave two channels. The final rule falls
+        // outside both the first read batch and the first four insert batches.
+        candidate.rules.clear();
+        for (int i = 129; i >= 1; --i) {
+            const auto p = s.points.value(i % 2 ? "point-1" : "point-2");
+            auto r = rule();
+            r.projectId = s.identity.projectId;
+            r.configRevision = s.identity.configRevision;
+            r.ruleId = QStringLiteral("batch-%1").arg(i, 3, 10, QChar('0'));
+            r.pointId = p.pointId;
+            r.bindingId = p.bindingId;
+            r.channelId = p.channelId;
+            auto conditions = QJsonDocument::fromJson(alarm::encodeAlarmRule(r)).object();
+            for (const auto *field : {"projectId","configRevision","ruleId","nodeId","ruleVersion","pointId","bindingId","channelId"})
+                conditions.remove(field);
+            QVERIFY(sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,"
+                "binding_id,channel_id,enabled,row_version,conditions_json) VALUES"
+                "('batch-revision',?,'node-1','version-1',?,?,?,1,1,?)"));
+            sql.addBindValue(r.ruleId);
+            sql.addBindValue(r.pointId);
+            sql.addBindValue(r.bindingId);
+            sql.addBindValue(r.channelId);
+            sql.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact));
+            QVERIFY(sql.exec());
+            candidate.rules.append(r);
+        }
+        QVERIFY(db.commit());
+        auto repo = MySqlAlarmRecoveryAnchorRepository::connect(config, {});
+        auto runtime = MySqlAlarmRuntimeRepository::connect(config, {});
+        QVERIFY(repo && runtime);
+        alarm::AlarmRuntimeProcessor::State state;
+        alarm::AlarmRuntimeProcessor processor(*runtime.value(), state);
+        QVERIFY(processor.processBoundary(s, candidate.rules));
+        const auto frozen = processor.captureBoundary(s, candidate.rules);
+        QVERIFY(frozen);
+        QCOMPARE(frozen.value().size(), 129);
+        const auto append = [&] { return repo.value()->appendWithCheckpoints(candidate, frozen.value(), {401, 1}); };
+        QVERIFY(sql.exec("UPDATE project_channels SET enabled=0 WHERE revision_id='batch-revision' AND channel_id='channel-2'"));
+        const auto disabled = append();
+        QVERIFY(!disabled);
+        QCOMPARE(disabled.error().diagnosticCode, QStringLiteral("ALARM_ANCHOR_POINT_SOURCE_INVALID"));
+        QVERIFY(sql.exec("UPDATE project_channels SET enabled=1 WHERE revision_id='batch-revision' AND channel_id='channel-2'"));
+        QVERIFY(sql.exec("UPDATE alarm_runtime_states SET row_version=row_version+1 WHERE rule_id='batch-129'"));
+        const auto changed = append();
+        QVERIFY(!changed);
+        QCOMPARE(changed.error().diagnosticCode, QStringLiteral("ALARM_RECOVERY_CHECKPOINT_RUNTIME_CHANGED"));
+        QVERIFY(sql.exec("UPDATE alarm_runtime_states SET row_version=row_version-1 WHERE rule_id='batch-129'"));
+        QVERIFY(sql.exec("CREATE TRIGGER batch_checkpoint_fault BEFORE INSERT ON alarm_recovery_checkpoints FOR EACH ROW "
+                         "BEGIN IF NEW.rule_id='batch-129' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='late failure'; END IF; END"));
+        QVERIFY(!append());
+        QVERIFY(sql.exec("DROP TRIGGER batch_checkpoint_fault"));
+        for (const auto *table : {"alarm_recovery_anchors", "alarm_recovery_anchor_points", "alarm_recovery_checkpoints"}) {
+            QVERIFY(sql.exec(QStringLiteral("SELECT COUNT(*) FROM %1 WHERE project_id='batch-project'").arg(table)));
+            QVERIFY(sql.next());
+            QCOMPARE(sql.value(0).toInt(), 0);
+            sql.finish();
+        }
+        const auto saved = append();
+        QVERIFY2(saved, saved ? "" : qPrintable(saved.error().diagnosticCode));
+        const auto retry = append();
+        QVERIFY(retry);
+        QCOMPARE(retry.value().ordinal, saved.value().ordinal);
+        const auto rows = repo.value()->checkpoints(u"batch-project", u"point-1", saved.value().ordinal);
+        QVERIFY(rows);
+        QCOMPARE(rows.value().size(), 65);
+        QCOMPARE(rows.value().last().runtime.rule.ruleId, QStringLiteral("batch-129"));
+        const auto projection = repo.value()->find(u"batch-project", u"point-1", saved.value().ordinal);
+        QVERIFY(projection && projection.value());
+        QCOMPARE(projection.value()->pointRules.size(), 65);
+        QCOMPARE(projection.value()->pointRules.first().ruleId, QStringLiteral("batch-129"));
+        QCOMPARE(projection.value()->pointRules.last().ruleId, QStringLiteral("batch-001"));
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+}
 void MySqlAlarmAnchorTest::coverageArchiveChecksUnobservedPublishedBindings()
 {
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
@@ -199,6 +324,52 @@ void MySqlAlarmAnchorTest::atomicTrustedEvidencePointScopeWatermarksAndArchive()
         QVERIFY2(sql.exec("CREATE TRIGGER anchor_stream_fault BEFORE INSERT ON event_input_streams FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected stream fault'"),qPrintable(sql.lastError().text()));
         QVERIFY(!repository->append(candidate));QVERIFY2(sql.exec("SELECT COUNT(*) FROM alarm_recovery_anchors"),qPrintable(sql.lastError().text()));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),0);sql.finish();
         QVERIFY2(sql.exec("DROP TRIGGER anchor_stream_fault"),qPrintable(sql.lastError().text()));
+        // Pause the anchor after it has locked the active project, before it
+        // can process the published catalog. A publication must still be
+        // excluded, but an unrelated calculated-history FK check must pass.
+        QVERIFY(fixture.transaction());
+        QVERIFY(sql.exec("SELECT revision_id FROM project_revisions WHERE revision_id='revision-1' FOR UPDATE"));
+        QVERIFY(sql.next());
+        sql.finish();
+        auto writing = std::async(std::launch::async, [config, candidate] {
+            auto peer = MySqlAlarmRecoveryAnchorRepository::connect(config, {});
+            return peer && bool(peer.value()->append(candidate));
+        });
+        const auto waitingOnRevision = [&] {
+            if (!sql.exec("SELECT 1 FROM performance_schema.data_locks WHERE OBJECT_SCHEMA=DATABASE() "
+                          "AND OBJECT_NAME='project_revisions' AND LOCK_STATUS='WAITING' LIMIT 1"))
+                return false;
+            const bool found = sql.next();
+            sql.finish();
+            return found;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(waitingOnRevision(), 2500);
+        // Use a third connection, independent of the deliberate revision lock.
+        const auto probeName = QStringLiteral("anchor-history-probe");
+        bool inserted = false;
+        {
+            auto probe = QSqlDatabase::cloneDatabase(fixture, probeName);
+            QVERIFY(probe.open("root", {}));
+            QSqlQuery history(probe);
+            QVERIFY(history.exec("SET SESSION innodb_lock_wait_timeout=1"));
+            QVERIFY(probe.transaction());
+            QVERIFY(!history.exec("SELECT project_id FROM projects WHERE project_id='anchor-project' FOR UPDATE NOWAIT"));
+            QCOMPARE(history.lastError().nativeErrorCode(), QStringLiteral("3572"));
+            // This row exercises the real FK and is rolled back unconditionally.
+            QElapsedTimer fk;
+            fk.start();
+            inserted = history.exec("INSERT INTO calculated_history_samples "
+                "(project_id,point_id,execution_id,sequence,config_revision,definition_sha256,"
+                "calculated_seconds,calculated_nanos,sample_bytes) VALUES "
+                "('anchor-project','test-output','test-execution',1,'revision-1',REPEAT('a',64),101,0,REPEAT('x',64))");
+            qInfo() << "calculated history during anchor: ms" << fk.elapsed()
+                    << "mysql" << history.lastError().nativeErrorCode();
+            QVERIFY(probe.rollback());
+        }
+        QSqlDatabase::removeDatabase(probeName);
+        QVERIFY(fixture.rollback());
+        QVERIFY(writing.get());
+        QVERIFY(inserted);
         const auto persisted=repository->append(candidate);QVERIFY2(persisted,persisted?"":qPrintable(persisted.error().diagnosticCode));QVERIFY(persisted.value().ordinal>0);
         QCOMPARE(persisted.value().snapshot.availability,realtime::PartitionAvailability::Stale);
         const auto retry=repository->append(candidate);QVERIFY(retry);QCOMPARE(retry.value().ordinal,persisted.value().ordinal);

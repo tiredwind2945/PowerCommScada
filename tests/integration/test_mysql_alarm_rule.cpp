@@ -45,8 +45,14 @@ void MySqlAlarmRuleTest::mmsSourceKindFiltering()
         input.valueKind="singlePoint"; QVERIFY(!alarm_mms_private::matches(rule,input));
         input.valueKind="int64";
     }
-    rule.kind=alarm::AlarmConditionKind::QualityAbnormal;QVERIFY(alarm_mms_private::matches(rule,input));
-    for (const auto *unsupported : {"uint64", "doublePoint", "decimal", "enumeration"}) {
+    rule.kind=alarm::AlarmConditionKind::DoublePointEquals;
+    input.valueKind="singlePoint";QVERIFY(!alarm_mms_private::matches(rule,input));
+    input.valueKind="doublePoint";QVERIFY(alarm_mms_private::matches(rule,input));
+    rule.kind=alarm::AlarmConditionKind::QualityAbnormal;
+    for (const auto *supported : {"int64", "float64", "singlePoint", "doublePoint"}) {
+        input.valueKind=supported;QVERIFY(alarm_mms_private::matches(rule,input));
+    }
+    for (const auto *unsupported : {"uint64", "decimal", "enumeration"}) {
         input.valueKind=unsupported;QVERIFY(!alarm_mms_private::matches(rule,input));
     }
     input.valueKind="float64";QVERIFY(alarm_mms_private::matches(rule,input));

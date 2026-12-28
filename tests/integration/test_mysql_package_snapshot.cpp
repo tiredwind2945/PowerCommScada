@@ -20,6 +20,10 @@
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h"
+#include "powercommscada/persistence/mysql/MySqlInstanceInstallation.h"
+#include "powercommscada/persistence/mysql/MySqlRecoveryObservationRepository.h"
+#include "powercommscada/project/PlainInstanceRecords.h"
+#include "powercommscada/project/RecoveryObservationPackageCodec.h"
 #include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
 #include "powercommscada/project/AuthorizationPackageCodec.h"
 #include "powercommscada/project/Channel.h"
@@ -36,6 +40,8 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTest>
+#include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QElapsedTimer>
 
 #include <algorithm>
@@ -76,6 +82,7 @@ class MySqlPackageSnapshotTest final : public QObject
 private slots:
     void initTestCase();
     void nonemptyInstanceSnapshotSurvivesConcurrentCommit();
+    void mixedObservationStorageExportsAndRestoresCanonicalBytes();
     void forwardNodeEvidenceIsCapturedDisabledOnRestore();
     void forwardNodeTrustUsesCasFenceAndAudit();
     void sinkFailureAndCapacityCloseTheSnapshot();
@@ -91,6 +98,7 @@ private:
     MySqlProbeConfig m_config;
     QSqlDatabase m_writer;
     QString m_error;
+    quint64 m_schemaVersion = 0;
     bool m_available = false;
 };
 
@@ -173,6 +181,7 @@ void MySqlPackageSnapshotTest::initTestCase()
     const auto applied = MySqlMigrationRunner::apply(options, {}, migrations.value());
     QVERIFY2(applied, applied ? "" : qPrintable(applied.error().diagnosticCode));
     QCOMPARE(applied.value().versionAfter, quint64(migrations.value().last().logicalVersion));
+    m_schemaVersion = applied.value().versionAfter;
     m_writer = QSqlDatabase::addDatabase("QMYSQL", "package-snapshot-independent-writer");
     m_writer.setHostName(m_config.host); m_writer.setPort(m_config.port);
     m_writer.setDatabaseName(m_config.databaseName); m_writer.setConnectOptions(m_config.connectOptions);
@@ -310,7 +319,7 @@ void MySqlPackageSnapshotTest::nonemptyInstanceSnapshotSurvivesConcurrentCommit(
     QCOMPARE(result.value().identitySnapshot.roleCount, quint64(2));
     QCOMPARE(result.value().identitySnapshot.bindingCount, quint64(2));
     QVERIFY(result.value().recordCount > 0); QVERIFY(result.value().totalBytes > 0);
-    QCOMPARE(result.value().sourceSchemaVersion, quint64(54));
+    QCOMPARE(result.value().sourceSchemaVersion, m_schemaVersion);
     QCOMPARE(payloads["realtime.partitionCheckpoints"].size(),2);
     for(const auto &bytes:payloads["realtime.partitionCheckpoints"]) {
         std::optional<realtime::PartitionCheckpointRecord> restored;
@@ -392,6 +401,136 @@ void MySqlPackageSnapshotTest::nonemptyInstanceSnapshotSurvivesConcurrentCommit(
     QVERIFY(projectA != newer.value().projects.cend()); QCOMPARE(projectA->projectRowVersion, quint64(2));
     QVERIFY(newer.value().identitySnapshot.contentSha256 != result.value().identitySnapshot.contentSha256);
     QVERIFY(newer.value().identitySnapshot.authzVectorSha256 != result.value().identitySnapshot.authzVectorSha256);
+}
+
+void MySqlPackageSnapshotTest::mixedObservationStorageExportsAndRestoresCanonicalBytes()
+{
+    if (!m_available) QSKIP("Disposable fixture unavailable");
+    const QString stream = "snapshot-raw";
+    const QJsonObject context{{"projectId","snapshot-a"},{"nodeId","node-a"},{"configRevision","revision-a"},
+        {"captureId","snapshot-capture"},{"monotonicEpoch","snapshot-epoch"}};
+    const QJsonObject gap{{"schemaVersion",1},{"streamId",stream},{"sequence","1"},{"context",context},
+        {"kind","gap"},{"storeSequence","0"},{"monotonicNanos","0"},{"point",QJsonValue::Null},{"reason","captureStarted"}};
+    const auto observation = [&](int number, const QJsonObject &value) {
+        const auto sequence = QString::number(number);
+        const QJsonObject point{{"pointId","point-realtime"},{"bindingId","binding-realtime"},
+            {"channelId","channel-a"},{"sourceGeneration","7"},{"sequence",sequence},{"value",value},
+            {"quality",sourceEvent(1).value("quality")},{"sourceTime",QJsonValue::Null},
+            {"receivedTime",QJsonObject{{"seconds","1700000000"},{"nanos",number}}}};
+        return QJsonObject{{"schemaVersion",1},{"streamId",stream},{"sequence",sequence},{"context",context},
+            {"kind","observation"},{"storeSequence",sequence},{"monotonicNanos",sequence},{"point",point},{"reason",""}};
+    };
+    const QJsonArray inputs{gap,observation(2,{{"kind","singlePoint"},{"value",true}}),
+        observation(3,{{"kind","text"},{"value",QStringLiteral("测量值\n")+QString(3000,'x')}})};
+    // A second capture forces both exporters to switch stream dictionaries.
+    const QString otherStream = "snapshot-raw-z";
+    auto otherContext = context;
+    otherContext["captureId"] = "snapshot-other-capture";
+    otherContext["monotonicEpoch"] = "snapshot-other-epoch";
+    QJsonArray otherInputs;
+    for (const auto &input : inputs) {
+        auto row = input.toObject();
+        row["streamId"] = otherStream;
+        row["context"] = otherContext;
+        otherInputs.append(row);
+    }
+    QVector<QByteArray> original, envelopes;
+    for (const auto &batch : {inputs,otherInputs}) for (const auto &input : batch) {
+        original.append(QJsonDocument(input.toObject()).toJson(QJsonDocument::Compact));
+        envelopes.append(project::RecoveryObservationPackageCodec::encode(input.toObject()));
+    }
+    auto source = MySqlRecoveryObservationRepository::connect(m_config, {}); QVERIFY(source);
+    const auto accepted = source.value()->persist(stream, inputs);
+    QVERIFY2(accepted, accepted ? "" : qPrintable(accepted.error().diagnosticCode));
+    const auto removeFixture = qScopeGuard([&] {
+        execute("DELETE FROM recovery_observation_inputs WHERE stream_id IN (?,?)", {stream,otherStream});
+        execute("DELETE FROM recovery_observation_streams WHERE stream_id IN (?,?)", {stream,otherStream});
+    });
+    const auto nextCapture = source.value()->persist(otherStream, otherInputs);
+    QVERIFY2(nextCapture, nextCapture ? "" : qPrintable(nextCapture.error().diagnosticCode));
+    // A database upgraded in place can contain both storage formats.
+    QVERIFY(execute("UPDATE recovery_observation_inputs SET record_bytes=?,payload_bytes=? WHERE stream_id=? AND sequence=2",
+        {original[1],original[1].size(),stream}));
+    QSqlQuery check(m_writer);
+    QVERIFY(check.exec("SELECT record_bytes,payload_bytes FROM recovery_observation_inputs "
+        "WHERE stream_id IN ('snapshot-raw','snapshot-raw-z') ORDER BY stream_id,sequence"));
+    for (qsizetype i=0;i<original.size();++i) {
+        QVERIFY(check.next());
+        const auto stored = check.value(0).toByteArray();
+        QCOMPARE(check.value(1).toLongLong(),qint64(stored.size()));
+        if (i==0 || i==1 || i==3) QCOMPARE(stored,original[i]);
+        else {
+            QCOMPARE(stored.left(4).toHex(),QByteArray("89524f02"));
+            QVERIFY(stored.size() < original[i].size());
+        }
+    }
+    QVERIFY(!check.next()); QVERIFY(!check.lastError().isValid()); check.finish();
+    auto limited = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(limited);
+    PackageSnapshotOptions quota; quota.maximumRecordBytes = original[2].size()-1;
+    bool called = false;
+    const auto refused = limited.value()->captureInstance([&](QStringView, QByteArrayView, QString *) {
+        called = true; return true;
+    }, quota);
+    QVERIFY(!refused); QVERIFY(!called);
+    QCOMPARE(refused.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_SOURCE_BLOB_LIMIT"));
+
+    QTemporaryDir directory; QVERIFY(directory.isValid());
+    const auto records = directory.filePath("records");
+    QString error;
+    auto writer = project::PlainInstanceRecordsWriter::open(records, quint32(m_schemaVersion), &error);
+    QVERIFY2(writer,qPrintable(error));
+    PackageSnapshotOptions options; options.storageDirectory = directory.filePath("storage");
+    auto repository = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(repository);
+    QVector<QByteArray> captured;
+    const auto snapshot = repository.value()->captureInstance([&](QStringView id,QByteArrayView bytes,QString *why) {
+        if (id == u"alarm.recoveryObservations") captured.append(bytes.toByteArray());
+        return writer->append(id,bytes,why);
+    },options);
+    QVERIFY2(snapshot,snapshot ? "" : qPrintable(snapshot.error().diagnosticCode));
+    QCOMPARE(captured,envelopes);
+    const auto &s = snapshot.value();
+    QJsonArray tables;
+    for (const auto &t : s.tableCounts)
+        tables.append(QJsonObject{{"name",t.tableName},{"count",QString::number(t.recordCount)},{"payloadIncluded",t.payloadIncluded}});
+    project::PackageManifest manifest;
+    manifest.formatVersion=2; manifest.scope=project::PackageScope::Instance; manifest.packageType=project::PackageCoverage::FullBackup;
+    manifest.projects=s.projects; manifest.identitySnapshot=s.identitySnapshot; manifest.watermarks=s.watermarks;
+    const auto encoded=QJsonDocument::fromJson(project::PackageManifestCodec::encode(manifest)).object();
+    const QJsonObject metadata{{"captureId",s.captureId},{"boundaryUtc",s.boundaryUtc.toUTC().toString(Qt::ISODateWithMs)},
+        {"sourceDeploymentId","snapshot-deployment"},{"sourceIdentityDomainId","snapshot-domain"},
+        {"projects",encoded.value("projects")},{"identitySnapshot",encoded.value("identitySnapshot")},
+        {"watermarks",encoded.value("watermarks")},{"tableCounts",tables},
+        {"externalSecretRefs",QJsonArray::fromStringList(s.externalSecretRefs)}};
+    QVERIFY2(writer->finish(metadata,&error),qPrintable(error));
+    const auto installed = MySqlInstanceInstallation::install(m_config,{},records,options.storageDirectory,
+        directory.filePath("receipt.json"));
+    QVERIFY2(installed,installed ? "" : qPrintable(installed.error().diagnosticCode));
+    QCOMPARE(installed.value().recordCount,s.recordCount);
+    // Re-read raw columns without the new decoder, exactly as a legacy reader
+    // would. Installation also checks the image and participant manifests.
+    const auto target = installed.value().databaseName;
+    QVERIFY(target.startsWith("powercomm_restore_"));
+    QVERIFY(check.exec("SELECT record_bytes,payload_bytes,record_sha256 FROM `"+target
+        +"`.recovery_observation_inputs WHERE stream_id IN ('snapshot-raw','snapshot-raw-z') ORDER BY stream_id,sequence"));
+    for (const auto &raw : original) {
+        QVERIFY(check.next()); QCOMPARE(check.value(0).toByteArray(),raw);
+        QCOMPARE(check.value(1).toLongLong(),qint64(raw.size()));
+        QCOMPARE(check.value(2).toByteArray(),QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+    }
+    QVERIFY(!check.next()); QVERIFY(!check.lastError().isValid()); check.finish();
+
+    // A valid digest of the compressed bytes is not a valid observation digest.
+    QVERIFY(execute("UPDATE recovery_observation_inputs SET record_sha256=SHA2(record_bytes,256) WHERE stream_id=? AND sequence=3",
+        {stream}));
+    auto damaged = MySqlPackageSnapshotRepository::connect(m_config, {}); QVERIFY(damaged);
+    captured.clear();
+    const auto rejected = damaged.value()->captureInstance([&](QStringView id,QByteArrayView bytes,QString *) {
+        if (id == u"alarm.recoveryObservations") captured.append(bytes.toByteArray());
+        return true;
+    });
+    QVERIFY(!rejected);
+    QCOMPARE(rejected.error().diagnosticCode, QStringLiteral("PACKAGE_SNAPSHOT_ROW_INVALID"));
+    QCOMPARE(captured,envelopes.mid(0,2));
 }
 
 void MySqlPackageSnapshotTest::sinkFailureAndCapacityCloseTheSnapshot()

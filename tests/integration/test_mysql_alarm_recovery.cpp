@@ -1,13 +1,16 @@
 #include "powercommscada/alarm/AlarmRuleRecord.h"
+#include "powercommscada/integration/forward/EventHistoryCheckpoint.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRecoveryRepository.h"
 #include "powercommscada/persistence/mysql/MySqlEventConsumerRepository.h"
 #include "powercommscada/persistence/mysql/MySqlEventInboxRepository.h"
+#include "powercommscada/persistence/mysql/MySqlEventHistorySampleRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/project/AlarmRecoveryPackageCodec.h"
 #include "powercommscada/project/EventConsumerCheckpointPackageCodec.h"
 
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -45,15 +48,18 @@ alarm::AlarmEventRecovery::PolicyLoader catalog(bool intentionallyMissing = fals
 }
 class MySqlAlarmRecoveryTest final : public QObject {
     Q_OBJECT
+    MySqlProbeConfig config;
 private slots:
+    void initTestCase();
     void atomicRecordsCheckpointOriginalRulesAndBackupReplay();
+    void eventWritesShareRetentionGuardWithoutBypassingStreamOrCheckpoint();
 };
-void MySqlAlarmRecoveryTest::atomicRecordsCheckpointOriginalRulesAndBackupReplay() {
+void MySqlAlarmRecoveryTest::initTestCase() {
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
     if (!database.startsWith("powercommscada_alarm_recovery_")
         || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
         QSKIP("A disposable alarm-recovery MySQL database is required");
-    MySqlProbeConfig config; config.host="127.0.0.1";
+    config.host="127.0.0.1";
     config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
     config.databaseName=database; config.username="root";
     const auto migrations=loadMySqlMigrations(); QVERIFY(migrations);
@@ -61,6 +67,9 @@ void MySqlAlarmRecoveryTest::atomicRecordsCheckpointOriginalRulesAndBackupReplay
     const auto applied=MySqlMigrationRunner::apply(options,{},migrations.value());
     QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode)); QCOMPARE(applied.value().versionAfter,migrations.value().constLast().logicalVersion);
     QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+}
+void MySqlAlarmRecoveryTest::atomicRecordsCheckpointOriginalRulesAndBackupReplay() {
+    const auto &database=config.databaseName;
     const auto connectionName=QStringLiteral("alarm-recovery-fixture");
     {
         auto fixture=QSqlDatabase::addDatabase("QMYSQL",connectionName); fixture.setHostName(config.host);
@@ -167,6 +176,123 @@ void MySqlAlarmRecoveryTest::atomicRecordsCheckpointOriginalRulesAndBackupReplay
         repository.reset(); fixture.close();
     }
     QSqlDatabase::removeDatabase(connectionName);
+}
+
+void MySqlAlarmRecoveryTest::eventWritesShareRetentionGuardWithoutBypassingStreamOrCheckpoint()
+{
+    const QString name = QStringLiteral("event-guard-fixture");
+    const auto remove = qScopeGuard([&] { QSqlDatabase::removeDatabase(name); });
+    auto fixture = QSqlDatabase::addDatabase("QMYSQL", name);
+    fixture.setHostName(config.host);
+    fixture.setPort(config.port);
+    fixture.setDatabaseName(config.databaseName);
+    QVERIFY(fixture.open("root", {}));
+    QSqlQuery sql(fixture);
+    QVERIFY(sql.exec("INSERT INTO projects VALUES ('guard-project','事件并发回归','active','guard-current',"
+                     "1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    const event::EventStreamId stream{"guard-project", "guard-node", "guard-stream"};
+    const auto batch = [&](QJsonArray events) {
+        return event::EventInputBatch{stream.projectId,stream.nodeId,stream.streamId,std::move(events)};
+    };
+    const auto item = [](quint64 n) { return input(n, n % 2, "guard-missing"); };
+    auto inbox = MySqlEventInboxRepository::connect(config, {});
+    auto consumers = MySqlEventConsumerRepository::connect(config, {});
+    auto alarms = MySqlAlarmRecoveryRepository::connect(config, {});
+    QVERIFY(inbox && consumers && alarms);
+    // A noninitial batch must not create the stream or advance its cursor.
+    const auto gap = inbox.value()->persist(batch({item(2)}));
+    QVERIFY(!gap);
+    QCOMPARE(gap.error().code, DbErrorCode::Conflict);
+    QVERIFY(inbox.value()->persist(batch({item(1)})));
+    auto history = consumers.value()->loadPage(u"history-events-v1",stream,1);
+    auto alarmPage = consumers.value()->loadPage(u"alarm-events-v1",stream,1);
+    QVERIFY(history && alarmPage);
+    const auto state = integration::forward_::eventHistoryCheckpoint();
+    QVERIFY(consumers.value()->commit(history.value().checkpoint,2,state));
+    auto candidate = alarm::AlarmEventRecovery::prepare(alarmPage.value(),catalog(true),{200,0});
+    QVERIFY(candidate && alarms.value()->commit(candidate.value()));
+
+    const QString guard = QStringLiteral(" WHERE project_id='instance-retention-guard' "
+        "AND point_id='retention-guard' AND kind='guard'");
+    // A missing guard can be bootstrapped after rollback. Neither damage nor
+    // contention is permission to skip verification of the shared row.
+    QVERIFY(sql.exec("DELETE FROM history_retention_heads" + guard));
+    QCOMPARE(sql.numRowsAffected(),1);
+    QVERIFY(inbox.value()->persist(batch({item(2)})));
+    const auto guardRow = "SELECT row_version FROM history_retention_heads" + guard;
+    QVERIFY(fixture.transaction());
+    QVERIFY(sql.exec(guardRow + " FOR SHARE") && sql.next());
+    sql.finish();
+    // Each repository has its own connection. If any steady-state write
+    // still asks for the exclusive guard this fixture blocks it.
+    const auto append = inbox.value()->persist(batch({item(2),item(3)}));
+    QVERIFY2(append, append ? "" : qPrintable(append.error().diagnosticCode));
+    QCOMPARE(append.value().nextSequence,quint64(4));
+    auto samples = MySqlEventHistorySampleRepository::connect(config, {});
+    QVERIFY(samples);
+    const QVector<history::EventHistorySample> rows{{stream,item(2)}, {stream,item(3)}};
+    QVERIFY(samples.value()->appendBatch(rows));
+    QVERIFY(samples.value()->appendBatch(rows));
+    const auto mismatch = samples.value()->appendBatch({{stream,input(2,true,"guard-missing")}});
+    QVERIFY(!mismatch);
+    QCOMPARE(mismatch.error().code, DbErrorCode::Conflict);
+    const auto duplicate = inbox.value()->persist(batch({item(2)}));
+    QVERIFY(duplicate);
+    QCOMPARE(duplicate.value().nextSequence,quint64(3));
+    const auto different = inbox.value()->persist(batch({input(2,true,"guard-missing")}));
+    QVERIFY(!different);
+    QCOMPARE(different.error().code,DbErrorCode::Conflict);
+    history = consumers.value()->loadPage(u"history-events-v1",stream,10);
+    alarmPage = consumers.value()->loadPage(u"alarm-events-v1",stream,10);
+    QVERIFY(history && alarmPage);
+    QCOMPARE(history.value().events,QJsonArray({item(2),item(3)}));
+    QCOMPARE(alarmPage.value().events,history.value().events);
+    const auto &prior = history.value().checkpoint;
+    QVERIFY(!consumers.value()->commit(prior,5,state));
+    const auto advanced = consumers.value()->commit(prior,4,state);
+    QVERIFY2(advanced, advanced ? "" : qPrintable(advanced.error().diagnosticCode));
+    QCOMPARE(advanced.value().rowVersion,quint64(2));
+    QVERIFY(!consumers.value()->commit(prior,4,state)); // Stale CAS.
+    candidate = alarm::AlarmEventRecovery::prepare(alarmPage.value(),catalog(true),{201,0});
+    QVERIFY(candidate);
+    const auto recovered = alarms.value()->commit(candidate.value());
+    QVERIFY2(recovered, recovered ? "" : qPrintable(recovered.error().diagnosticCode));
+    const auto repeated = alarms.value()->commit(candidate.value());
+    QVERIFY(repeated);
+    QCOMPARE(repeated.value().rowVersion,quint64(2));
+    QVERIFY(fixture.rollback());
+
+    // Hold the same exclusive fence used by retention work. A queued append
+    // must see the committed guard bytes after waiting, not a cached proof.
+    QVERIFY(fixture.transaction());
+    QVERIFY(sql.exec(guardRow + " FOR UPDATE") && sql.next());
+    sql.finish();
+    const auto fourth = batch({item(4)});
+    auto writer = std::async(std::launch::async, [settings=config,fourth] {
+        auto peer = MySqlEventInboxRepository::connect(settings,{});
+        if (!peer) return DbResult<event::EventReceipt>::failure(peer.error());
+        return peer.value()->persist(fourth);
+    });
+    auto unlock = qScopeGuard([&] { fixture.rollback(); });
+    const auto blocked = [&] {
+        if (!sql.exec("SELECT 1 FROM performance_schema.data_locks WHERE OBJECT_SCHEMA=DATABASE() "
+                      "AND OBJECT_NAME='history_retention_heads' AND LOCK_STATUS='WAITING' LIMIT 1"))
+            return false;
+        const bool found = sql.next();
+        sql.finish();
+        return found;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(blocked(),2500);
+    QVERIFY(sql.exec("UPDATE history_retention_heads SET row_version=row_version+1" + guard));
+    QVERIFY(fixture.commit());
+    unlock.dismiss();
+    const auto corrupt = writer.get();
+    QVERIFY(!corrupt);
+    QCOMPARE(corrupt.error().diagnosticCode,QString("HISTORY_RETENTION_GUARD_INVALID"));
+    QVERIFY(sql.exec("UPDATE history_retention_heads SET row_version=row_version-1" + guard));
+    const auto tail = inbox.value()->read(stream.projectId,stream.nodeId,stream.streamId,3,10);
+    QVERIFY(tail && tail.value().isEmpty());
+    QVERIFY(inbox.value()->persist(fourth));
 }
 QTEST_GUILESS_MAIN(MySqlAlarmRecoveryTest)
 #include "test_mysql_alarm_recovery.moc"
