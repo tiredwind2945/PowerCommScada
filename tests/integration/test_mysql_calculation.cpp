@@ -496,6 +496,54 @@ void MySqlCalculationTest::activeHistoryBatchesReuseSessionsAndRecover(){
     QVERIFY(sql.exec("SELECT sequence FROM calculated_history_samples WHERE project_id='active-b-project' ORDER BY sequence"));
     int sequence=0;while(sql.next()){++sequence;QCOMPARE(sql.value(0).toInt(),sequence);}
     QCOMPARE(sequence,450);
+    sql.finish();
+
+    // Stop without returning to the event loop. A partial collection window
+    // must participate in the same durable drain and final producer seal.
+    app::CalculationHistoryWriter partial(settings,std::make_shared<app::EnvironmentSecretProvider>());
+    const auto stopTime=QDateTime::currentMSecsSinceEpoch();
+    QVERIFY(partial.submit(sample("active-a",7,4,stopTime)));
+    QCOMPARE(partial.statistics()["ramPending"].toString(),QString("1"));
+    partial.stop();
+    QCOMPARE(partial.statistics()["retired"].toString(),QString("1"));
+    QCOMPARE(partial.statistics()["durablePending"].toString(),QString("0"));
+    QCOMPARE(partial.rejectedCount(),quint64(0));
+    QVERIFY(partial.lastFailureCode().isEmpty());
+    QVERIFY(sql.exec("SELECT COUNT(*) FROM calculated_history_samples WHERE project_id='active-a-project' AND sequence=7"));
+    QVERIFY(sql.next());
+    QCOMPARE(sql.value(0).toInt(),1);
+    sql.finish();
+
+    // Fail before opening the first connection. The bounded retry must
+    // keep this input charged and seal only after confirming its retirement.
+    struct UnavailableOnce final : app::ISecretProvider {
+        mutable int attempts=0;
+        app::SecretResolution resolve(QStringView)const override {
+            app::SecretResolution result;
+            if(++attempts==1)result.error=app::SecretResolveError::BackendUnavailable;
+            else result.value.emplace(); // isolated MySQL uses an empty password
+            return result;
+        }
+    };
+    auto transient=std::make_shared<UnavailableOnce>();
+    auto withProvider=settings;
+    withProvider.mysql.allowEmptyPassword=false;
+    app::CalculationHistoryWriter retry(withProvider,transient);
+    QVERIFY(retry.submit(sample("active-a",8,5,QDateTime::currentMSecsSinceEpoch())));
+    retry.stop();
+    QCOMPARE(retry.statistics()["failedCycles"].toString(),QString("1"));
+    QCOMPARE(retry.statistics()["durablyAccepted"].toString(),QString("1"));
+    QCOMPARE(retry.statistics()["retired"].toString(),QString("1"));
+    QCOMPARE(retry.statistics()["ramPending"].toString(),QString("0"));
+    QVERIFY(sql.exec("SELECT COUNT(*) FROM calculated_history_samples WHERE project_id='active-a-project' AND sequence=8"));
+    QVERIFY(sql.next());
+    QCOMPARE(sql.value(0).toInt(),1);
+    sql.finish();
+    QVERIFY(sql.exec("SELECT record_bytes FROM history_retention_producers WHERE producer_id='calculated-history'"));
+    QVERIFY(sql.next());
+    const auto sealed=QJsonDocument::fromJson(sql.value(0).toByteArray()).object()["payload"].toObject();
+    QCOMPARE(sealed["state"].toString(),QString("sealed"));
+    QCOMPARE(sealed["unclean"],QJsonValue(false));
 }
 
 QTEST_GUILESS_MAIN(MySqlCalculationTest)

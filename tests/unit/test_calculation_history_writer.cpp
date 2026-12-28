@@ -22,6 +22,31 @@ QJsonObject sample(QString sequence,QString project="project"){
 class CalculationHistoryWriterTest:public QObject{
  Q_OBJECT
 private slots:
+ void adjacentOwnerTurnsKeepTheFirstSampleChargedUntilDispatch(){
+  std::atomic_int writes=0;
+  app::CalculationHistoryWriter writer({}, {},nullptr,[&](const QJsonObject &value){
+   if(value["sequence"].toString().toInt()!=writes+1)
+    return persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict,{},"ORDER",false});
+   ++writes;
+   return persistence::DbResult<void>::success();
+  });
+  QVERIFY(writer.submit(sample("1")));
+  QCoreApplication::sendPostedEvents(&writer,QEvent::MetaCall);
+  QCOMPARE(writer.statistics()["ramPending"].toString(),QString("1"));
+  QCOMPARE(writes.load(),0);
+  for(int i=2;i<=app::CalculationHistoryWriter::MaximumBatch;++i)
+   QVERIFY(writer.submit(sample(QString::number(i))));
+  // Reaching 32 bypasses the timer even when the event loop is not running.
+  QCoreApplication::sendPostedEvents(&writer,QEvent::MetaCall);
+  QDeadlineTimer deadline(3000);
+  while(writes.load()<32&&!deadline.hasExpired())QThread::msleep(1);
+  QCOMPARE(writes.load(),32);
+  QTRY_COMPARE(writer.statistics()["retired"].toString(),QString("32"));
+  QVERIFY(writer.submit(sample("33")));
+  QTRY_COMPARE_WITH_TIMEOUT(writer.statistics()["retired"].toString(),QString("33"),1000);
+  QCOMPARE(writer.rejectedCount(),quint64(0));
+  writer.stop();
+ }
  void permanentRetentionGapDoesNotBlockAnotherProject(){
   std::atomic_int committed=0;app::CalculationHistoryWriter writer({}, {},nullptr,[&](const QJsonObject &value){
    if(value["projectId"]==QJsonValue("old-project"))return persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict,{},"HISTORY_RETAINED_INPUT_GAP",false});

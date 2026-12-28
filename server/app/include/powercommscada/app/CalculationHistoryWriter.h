@@ -38,6 +38,7 @@ signals:
 private:
     void dispatch();
     void scheduleDispatch();
+    void setAdmissionFloorLocked();
     struct Rejection {QJsonObject sample;QString code;};
     struct DurableCycle {
         persistence::DbResult<void> result;
@@ -58,6 +59,8 @@ private:
     quint64 m_durablePending=0,m_durableBytes=0;bool m_durableStatusKnown=false;
     std::optional<realtime::UtcInstant> m_oldestDurableAt;
     QThreadPool m_pool;QTimer m_retry;
+    // One non-sliding window on an otherwise empty writer. No second queue.
+    QTimer m_collect;
     // Created, used and released on the single non-expiring worker.
     std::unique_ptr<persistence::mysql::MySqlRetentionTaskRepository> m_producer;
     std::unique_ptr<persistence::mysql::MySqlLogicalPointRepository> m_points;

@@ -49,38 +49,61 @@ qint64 ageMilliseconds(realtime::UtcInstant at){
 CalculationHistoryWriter::CalculationHistoryWriter(AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets,QObject *parent,Writer writer)
     :QObject(parent),m_settings(std::move(settings)),m_secrets(std::move(secrets)),m_writer(std::move(writer)),m_runId(QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     m_pool.setMaxThreadCount(1);m_pool.setExpiryTimeout(-1);m_retry.setInterval(1000);
-    connect(&m_retry,&QTimer::timeout,this,&CalculationHistoryWriter::scheduleDispatch);m_retry.start();
+    m_collect.setSingleShot(true);
+    m_collect.setTimerType(Qt::PreciseTimer);
+    m_collect.setInterval(20);
+    connect(&m_collect,&QTimer::timeout,this,&CalculationHistoryWriter::scheduleDispatch);
+    m_retry.setTimerType(Qt::PreciseTimer);
+    connect(&m_retry,&QTimer::timeout,this,[this]{
+        if(!m_collect.isActive())scheduleDispatch();
+    });
+    m_retry.start();
 }
 CalculationHistoryWriter::~CalculationHistoryWriter(){stop();}
 bool CalculationHistoryWriter::submit(QJsonObject value){
     if(QThread::currentThread()!=thread()){QMutexLocker lock(&m_mutex);++m_rejected;m_failed=true;if(m_localLossCode.isEmpty())m_localLossCode="CALCULATED_HISTORY_WRONG_THREAD";m_lastFailureCode=m_localLossCode;return false;}
     history::HistorySample sample;const auto size=QJsonDocument(value).toJson(QJsonDocument::Compact).size();
     if(!history::HistorySampleCodec::fromCalculated(value,&sample)){QMutexLocker lock(&m_mutex);++m_rejected;m_failed=true;if(m_localLossCode.isEmpty())m_localLossCode="CALCULATED_HISTORY_SAMPLE_INVALID";m_lastFailureCode=m_localLossCode;return false;}
+    bool collect=false;
     {QMutexLocker lock(&m_mutex);
         if(m_stopping||before(sample.point.receivedTime,m_minimumAcceptedAt)||m_queue.size()>=MaximumRecords||size>MaximumBytes-m_bytes){
             ++m_rejected;m_failed=true;if(m_localLossCode.isEmpty())m_localLossCode=m_stopping?"CALCULATED_HISTORY_SUBMIT_WHILE_STOPPED":before(sample.point.receivedTime,m_minimumAcceptedAt)?"CALCULATED_HISTORY_TIME_BEFORE_BARRIER":"CALCULATED_HISTORY_RAM_CAPACITY";m_lastFailureCode=m_localLossCode;return false;
         }
         m_queue.enqueue({std::move(value),size});m_bytes+=size;++m_accepted;
+        // Adjacent graph emissions may arrive on separate event-loop turns.
+        // Never postpone an existing retry, backlog, capacity or stop fence.
+        collect=!m_busy&&!m_dispatchScheduled&&!m_failed&&!m_durablePending
+            &&m_queue.size()<MaximumBatch&&m_bytes<MaximumBytes/2;
+    }
+    if(collect){
+        if(!m_collect.isActive())m_collect.start();
+        return true;
     }
     scheduleDispatch();return true;
 }
 void CalculationHistoryWriter::scheduleDispatch(){
+    m_collect.stop();
     {QMutexLocker lock(&m_mutex);if(m_stopping||m_busy||m_dispatchScheduled)return;m_dispatchScheduled=true;}
-    // One owner-turn handoff groups a graph emission without adding a timer or
-    // changing the samples, their order, or their acceptance-time evidence.
+    // Do not advance the admission floor in the middle of a graph emission.
     QMetaObject::invokeMethod(this,&CalculationHistoryWriter::dispatch,Qt::QueuedConnection);
+}
+void CalculationHistoryWriter::setAdmissionFloorLocked(){
+    // Only the ordered QObject thread establishes a new admission barrier.
+    // An undispatched prefix must start at its own time, even on shutdown.
+    const auto now=QDateTime::currentDateTimeUtc();
+    const auto safe=m_queue.isEmpty()
+        ?realtime::UtcInstant{now.toSecsSinceEpoch(),quint32(now.time().msec()*1000000)}
+        :calculatedAt(m_queue.head().value);
+    if(before(safe,m_minimumAcceptedAt)){
+        m_clockRegressed=true;
+        m_failed=true;
+        m_lastFailureCode="CALCULATED_HISTORY_CLOCK_REGRESSED";
+    }else m_minimumAcceptedAt=safe;
 }
 void CalculationHistoryWriter::dispatch(){
     QVector<QJsonObject> next;
     {QMutexLocker lock(&m_mutex);m_dispatchScheduled=false;if(m_stopping||m_busy||(m_writer&&m_queue.isEmpty()))return;
-        // Only the ordered QObject thread advances the admission barrier. A
-        // whole graph can emit several results with exactly the same time.
-        if(!m_writer){
-            const auto now=QDateTime::currentDateTimeUtc();
-            const auto safe=m_queue.isEmpty()?realtime::UtcInstant{now.toSecsSinceEpoch(),quint32(now.time().msec()*1000000)}:calculatedAt(m_queue.head().value);
-            if(before(safe,m_minimumAcceptedAt)){m_clockRegressed=true;m_failed=true;m_lastFailureCode="CALCULATED_HISTORY_CLOCK_REGRESSED";}
-            else m_minimumAcceptedAt=safe;
-        }
+        if(!m_writer)setAdmissionFloorLocked();
         // Admission may protect a larger FIFO prefix in a single durable
         // transaction. The actual history plan and its retries stay at 32.
         const bool burst = !m_writer && m_localLossCode.isEmpty() && !m_clockRegressed
@@ -100,11 +123,25 @@ void CalculationHistoryWriter::dispatch(){
             else {cycle.result=written;cycle.rejected.append({value,written.error().diagnosticCode});}
         }
         finishCycle(cycle);
-        bool more=false;{QMutexLocker lock(&m_mutex);more=!m_stopping&&(cycle.more||!m_queue.isEmpty());}
+        bool more=false,arrivedDuringIdle=false;
+        {
+            QMutexLocker lock(&m_mutex);
+            more=!m_stopping&&(cycle.more||!m_queue.isEmpty());
+            arrivedDuringIdle=next.isEmpty()&&cycle.result&&!m_queue.isEmpty();
+        }
         // A failed head retries on the bounded timer/new input. Successful SQL
         // retirement continues even with no RAM input, so old inboxes drain.
-        if(more&&(cycle.accepted||cycle.retired||cycle.removed))
+        if(more&&(arrivedDuringIdle||cycle.accepted||cycle.retired||cycle.removed))
             QMetaObject::invokeMethod(this,&CalculationHistoryWriter::scheduleDispatch,Qt::QueuedConnection);
+        else if(!m_writer&&cycle.result&&cycle.retired&&cycle.statusKnown&&!cycle.pending){
+            // A drained retirement has already advanced the durable floor.
+            // Start the idle period there, not at a fixed phase in every second.
+            QMetaObject::invokeMethod(this,[this]{
+                QMutexLocker lock(&m_mutex);
+                if(!m_stopping&&!m_busy&&!m_dispatchScheduled&&m_queue.isEmpty()
+                    &&m_durableStatusKnown&&!m_durablePending&&!m_failed)m_retry.start();
+            },Qt::QueuedConnection);
+        }
     }));
 }
 void CalculationHistoryWriter::finishCycle(const DurableCycle &cycle){
@@ -402,19 +439,38 @@ void CalculationHistoryWriter::resume(){
     m_retry.start();scheduleDispatch();
 }
 void CalculationHistoryWriter::stop(){
-    m_retry.stop();{QMutexLocker lock(&m_mutex);if(m_stopping)return;m_stopping=true;}
+    m_collect.stop();
+    m_retry.stop();
+    {
+        QMutexLocker lock(&m_mutex);
+        if(m_stopping)return;
+        m_stopping=true;
+        // An active job already has its own barrier. Never move that floor
+        // while an admission or its exact retry can still be in progress.
+        if(!m_writer&&!m_busy)setAdmissionFloorLocked();
+    }
     if(!m_writer){
         m_pool.start(QRunnable::create([this]{
             const auto release=qScopeGuard([this]{resetRepositories();});
             // The fixed existing RAM + durable capacities bound stop work.
             constexpr qsizetype attempts=MaximumRecords+qsizetype(history::RetentionTaskBudget::ProducerPendingRecords)+2;
+            bool retried=false;
             for(qsizetype i=0;i<attempts;++i){
                 QVector<QJsonObject> next;{QMutexLocker lock(&m_mutex);const auto count=qMin(MaximumBatch,m_queue.size());for(qsizetype j=0;j<count;++j)next.append(m_queue[j].value);}
                 const auto cycle=durableCycle(next);finishCycle(cycle);
                 bool empty=false;{QMutexLocker lock(&m_mutex);empty=m_queue.isEmpty();}
                 if(empty&&cycle.statusKnown&&!cycle.pending&&!m_writePlan)break;
-                if(!cycle.accepted&&!cycle.retired&&!cycle.removed)break;
+                if(!cycle.accepted&&!cycle.retired&&!cycle.removed){
+                    // One retry on the same charged prefix, including a
+                    // lost COMMIT reply. No input may be skipped for sealing.
+                    if(!retried&&!cycle.result&&retryable(cycle.result.error())){
+                        retried=true;
+                        continue;
+                    }
+                    break;
+                }
             }
+            {QMutexLocker lock(&m_mutex);if(!m_queue.isEmpty()||m_writePlan)return;}
             const auto final=durableCycle({},true);finishCycle(final);
         }));
     }
