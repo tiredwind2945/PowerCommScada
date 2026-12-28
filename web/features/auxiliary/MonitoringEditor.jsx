@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {monitoringProfiles,monitoringProfile,configureMonitoring,compatibleMonitoringSlot,validateMonitoringDirectory} from './monitoring.mjs';
+import {monitoringProfiles,monitoringProfile,configureMonitoring,removeMonitoring,compatibleMonitoringSlot,validateMonitoringDirectory} from './monitoring.mjs';
 import {newStableId} from '../equipment/model.mjs';
 
 export function MonitoringEditor({device,directory,editable,onChange}){
@@ -42,7 +42,7 @@ export function MonitoringEditor({device,directory,editable,onChange}){
     {!['camera','patrol'].includes(profile.id)&&<fieldset disabled={!editable}><legend>关联视频 / 巡视设备（最多16项）</legend>{invalidRelated.map(id=><label className="pc-equipment-check" key={id}><input type="checkbox" checked onChange={()=>patch({relatedEquipmentIds:m.relatedEquipmentIds.filter(value=>value!==id)})}/>原关联不可用 · {id}（取消勾选可移除）</label>)}{relatedCandidates.map(e=><label className="pc-equipment-check" key={e.equipmentId}><input type="checkbox" checked={m.relatedEquipmentIds.includes(e.equipmentId)} disabled={!m.relatedEquipmentIds.includes(e.equipmentId)&&m.relatedEquipmentIds.length>=16} onChange={event=>patch({relatedEquipmentIds:event.target.checked?[...m.relatedEquipmentIds,e.equipmentId]:m.relatedEquipmentIds.filter(id=>id!==e.equipmentId)})}/>{e.name}</label>)}{!directory.equipment.some(e=>e.stationId===device.stationId&&['camera','patrol'].includes(e.auxiliaryMonitoring?.profileId))&&<p>先在本站建立视频源或巡视监视设备。</p>}</fieldset>}
     <p>消防、门禁、视频与巡视的专用操作需配置相应平台接口；此处配置监视与设备关联。</p>
     {issues.length>0&&<p role="status">目录待核对：{issues.join(' ')}</p>}
-    <button type="button" disabled={!editable} onClick={()=>{const next={...device,configurationStatus:'pending'};delete next.auxiliaryMonitoring;onChange(next);}}>移除此设备专用监视配置</button>
+    <button type="button" disabled={!editable} onClick={()=>{try{onChange(removeMonitoring(device));setMessage('');}catch(error){setMessage(error.message);}}}>移除此设备专用监视配置</button>
     </>}
   </section>;
 }

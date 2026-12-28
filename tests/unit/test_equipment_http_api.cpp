@@ -320,6 +320,48 @@ private slots:
         QCOMPARE(wait(invalid.api.saveDraft(invalid.saveRequest(model))).status, 400);
         QCOMPARE(invalid.state->saves.load(), 0);
     }
+    void auxiliarySpatialUsesDirectoryAuthorizationAndOnlyPublishesWithRevision()
+    {
+        Harness h;
+        auto model = directory();
+        equipment::Equipment pump;
+        pump.equipmentId = "pump";
+        pump.stationId = "station-1";
+        pump.name = "排水泵";
+        pump.category = "water";
+        model.equipment.append(pump);
+        h.addDirectory("revision-live", model);
+        model.equipment.first().auxiliarySpatial = equipment::AuxiliarySpatial{pump.stationId,
+            "graph_studio.auxiliary.water", "1.0.0", QString(64, u'a'), "drain_pump"};
+        h.state->authorization.bindings = {binding({"equipment.edit", "equipment.read"}),
+            binding({"project.edit", "project.structure.edit", "point.edit", "point.read"})};
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model))).status, 403);
+        QCOMPARE(h.state->saves.load(), 0);
+        h.state->authorization.bindings = {binding(allPermissions())};
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model))).status, 200);
+        const auto draft = wait(h.api.draft(h.request()));
+        QCOMPARE(draft.status, 200);
+        QCOMPARE(json(draft)["directory"].toObject(), equipment::equipmentDirectoryToJson(model));
+        const auto published = wait(h.api.published(h.request(false, true)));
+        QCOMPARE(published.status, 200);
+        QVERIFY(!published.body.contains("auxiliarySpatial"));
+        h.addDirectory("revision-live", model);
+        const auto updated = wait(h.api.published(h.request(false, true)));
+        QCOMPARE(updated.status, 200);
+        QCOMPARE(json(updated)["directory"].toObject(), equipment::equipmentDirectoryToJson(model));
+
+        model.equipment.first().auxiliarySpatial.reset();
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model, "stale", "5", "0"))).status, 409);
+        h.state->authorization.bindings = {binding(allPermissions(), identity::ScopeType::Equipment, "pump")};
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest(model, "unlink", "5", "1"))).status, 403);
+        QCOMPARE(h.state->saves.load(), 1);
+        h.state->authorization.bindings = {binding(allPermissions())};
+        h.state->revokeOnRead = true;
+        const auto denied = wait(h.api.published(h.request(false, true)));
+        QCOMPARE(denied.status, 403);
+        QVERIFY(!denied.body.contains("auxiliarySpatial"));
+        QVERIFY(!denied.body.contains("drain_pump"));
+    }
     void specializedMonitoringUsesExistingSaveAndReadAuthorization()
     {
         Harness h;

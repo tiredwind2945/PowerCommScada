@@ -1,6 +1,7 @@
 import {equipmentNameReviews} from './equipment-name-review.mjs';
 import {normalizePointName,recognizePointName} from '../../../shared/point-recognition/index.mjs';
 import {cardDefinitions,cardDefinitionForCategory,configureCardType} from '../device-cards/definitions.mjs';
+import {spatialCategoryError} from '../../equipment/auxiliary-spatial.mjs';
 
 // Display-role vocabulary only. The common importer continues to own source
 // identity, grouping, protocol addresses and point bindings.
@@ -42,6 +43,8 @@ export function matchAuxiliaryEquipment(directory,points,{complete=false}={}){
   const row={equipmentId:device.equipmentId,name:device.name,typeId:type?.id,typeName:type?.name,mappings:[],missing:[],issues:[]};
   if(type?.id==='gasDensity'&&device.slots.some(s=>normalize(s.name).includes('P20'))){result.unmatched.push({...row,typeId:undefined,typeName:undefined,reason:'P20测点名称不完整或用途不明确，请核对原表；未按质量密度匹配'});continue;}
   if(!type){result.unmatched.push({...row,reason:recognition.device.status==='ambiguous'?'设备名称有歧义，请选择设备类型':recognition.device.status==='matched'?`已识别为${recognition.device.label}，暂无可自动配置的业务卡片`:'尚未识别设备类型'});continue;}
+  const spatialError=spatialCategoryError(device,type.category);
+  if(spatialError){result.unmatched.push({...row,reason:spatialError});continue;}
   const roles=type.roles.map(role=>({
    role,labels:[role.name,...(aliases[role.name]||[]),...(typeAliases[type.id]?.[role.name]||[])].map(normalize),
   }));

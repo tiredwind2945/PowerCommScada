@@ -1,0 +1,294 @@
+{
+  "id": "graph_studio.auxiliary.overview",
+  "version": "2.0.0",
+  "label": "全站总览",
+  "center": [
+    0,
+    0.65,
+    5
+  ],
+  "size": [
+    72.454,
+    14.17,
+    72.395
+  ],
+  "overview": true,
+  "storeyHeight": 4,
+  "direction": [
+    0,
+    0.689,
+    1
+  ],
+  "framing": 1.21,
+  "fieldOfView": 22,
+  "hidden": [],
+  "instances": [
+    {
+      "id": "controlBuilding",
+      "node": "environment_zone",
+      "label": "主控楼",
+      "types": [],
+      "demo": false,
+      "center": [
+        20.0,
+        2.21,
+        20.4675
+      ],
+      "size": [
+        20.6,
+        4.46,
+        12.335
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ],
+      "shortcuts": [
+        "environment",
+        "lighting"
+      ]
+    },
+    {
+      "id": "transformerWest",
+      "node": "monitoring_zone",
+      "label": "主变区",
+      "types": [],
+      "demo": false,
+      "center": [
+        -7.5,
+        4.4315,
+        7.5
+      ],
+      "size": [
+        14.0,
+        8.863,
+        9.5
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ],
+      "shortcuts": [
+        "monitoring",
+        "fire"
+      ]
+    },
+    {
+      "id": "perimeter",
+      "node": "security_zone",
+      "label": "大门及周界",
+      "types": [],
+      "demo": false,
+      "center": [
+        0.0,
+        2.02175,
+        0.183
+      ],
+      "size": [
+        66.935,
+        4.1905,
+        67.307
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ],
+      "shortcuts": [
+        "security"
+      ]
+    },
+    {
+      "id": "pumpHouse",
+      "node": "water_zone",
+      "label": "泵房",
+      "types": [],
+      "demo": false,
+      "center": [
+        -25.0,
+        2.375,
+        21.24
+      ],
+      "size": [
+        10.6,
+        4.79,
+        8.88
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ],
+      "shortcuts": [
+        "water"
+      ]
+    },
+    {
+      "id": "transformerEast",
+      "node": "fire_zone",
+      "label": "主变区",
+      "types": [],
+      "demo": false,
+      "center": [
+        7.5,
+        4.4315,
+        7.5
+      ],
+      "size": [
+        14.0,
+        8.863,
+        9.5
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ],
+      "shortcuts": [
+        "monitoring",
+        "fire"
+      ]
+    },
+    {
+      "id": "exit",
+      "node": "emergency_zone",
+      "label": "疏散口",
+      "types": [],
+      "demo": false,
+      "center": [
+        7.74851,
+        2.075,
+        22.96
+      ],
+      "size": [
+        5.77298,
+        4.17,
+        3.62
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ],
+      "shortcuts": [
+        "emergency"
+      ]
+    },
+    {
+      "id": "switchyard",
+      "node": "inspection_zone",
+      "label": "开关场",
+      "types": [],
+      "demo": false,
+      "center": [
+        0.0,
+        3.626,
+        -14.0
+      ],
+      "size": [
+        54.0,
+        7.318,
+        31.901
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ],
+      "shortcuts": [
+        "inspection"
+      ]
+    },
+    {
+      "id": "lamps",
+      "node": "lighting_zone",
+      "label": "站区路灯",
+      "types": [],
+      "demo": false,
+      "center": [
+        0.0,
+        3.974,
+        -10.76358
+      ],
+      "size": [
+        66.01,
+        8.018,
+        40.38717
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ],
+      "shortcuts": [
+        "lighting"
+      ]
+    }
+  ],
+  "sha256": "7e04dd71f53cddbc7abc031ce986074755d754887002f9d862d13f7d9cff9e4e",
+  "baseColors": {
+    "Studio 164b74": "#164b74",
+    "Studio 23507a": "#23507a",
+    "Studio 285987": "#285987",
+    "Studio 325d32": "#325d32",
+    "Studio 328dd6": "#328dd6",
+    "Studio 34678a": "#34678a",
+    "Studio 365979": "#365979",
+    "Studio 375674": "#375674",
+    "Studio 432b27": "#432b27",
+    "Studio 456884": "#456884",
+    "Studio 457538": "#457538",
+    "Studio 492f30": "#492f30",
+    "Studio 4b7192": "#4b7192",
+    "Studio 4c7339": "#4c7339",
+    "Studio 50783d": "#50783d",
+    "Studio 517e41": "#517e41",
+    "Studio 526137": "#526137",
+    "Studio 579137": "#579137",
+    "Studio 586b84": "#586b84",
+    "Studio 5d513e": "#5d513e",
+    "Studio 5e3d38": "#5e3d38",
+    "Studio 638948": "#638948",
+    "Studio 643d32": "#643d32",
+    "Studio 678098": "#678098",
+    "Studio 6989a6": "#6989a6",
+    "Studio 69904b": "#69904b",
+    "Studio 69b4f0": "#69b4f0",
+    "Studio 7393af": "#7393af",
+    "Studio 739d50": "#739d50",
+    "Studio 74869a": "#74869a",
+    "Studio 77a93e": "#77a93e",
+    "Studio 8496a8": "#8496a8",
+    "Studio 8799ac": "#8799ac",
+    "Studio 87a656": "#87a656",
+    "Studio 8cabc3": "#8cabc3",
+    "Studio 95bb4e": "#95bb4e",
+    "Studio 9fb4ca": "#9fb4ca",
+    "Studio a5b3c4": "#a5b3c4",
+    "Studio a7cd5a": "#a7cd5a",
+    "Studio aqua": "#33e1f5",
+    "Studio b5c5d7": "#b5c5d7",
+    "Studio bc473b": "#bc473b",
+    "Studio bccbda": "#bccbda",
+    "Studio brass": "#b6814d",
+    "Studio danger": "#c83025",
+    "Studio graphite": "#27384b",
+    "Studio green": "#4ce998",
+    "Studio ink": "#18293d",
+    "Studio led": "#e2fcff",
+    "Studio linen": "#d7e3eb",
+    "Studio navy": "#104273",
+    "Studio pearl": "#cbd9e4",
+    "Studio red": "#f34b39",
+    "Studio screen": "#0b315a",
+    "Studio silver": "#93aac0",
+    "Studio slate": "#3d536b",
+    "Studio steel": "#58748d",
+    "Studio steelblue": "#1c3c60",
+    "Studio teal": "#009eaf",
+    "Studio wall": "#b7cbdc",
+    "Studio white": "#f0f5f8"
+  }
+}

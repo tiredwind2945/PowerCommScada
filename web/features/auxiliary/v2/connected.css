@@ -329,8 +329,6 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 .aux-native .aux-location-plan>.sc-scene{position:absolute;inset:0;border:0;border-radius:0;box-shadow:none;background:transparent}
 
 .aux-native .aux-location-plan>.plan-marker{cursor:pointer;pointer-events:auto}
-.aux-app.aux-native[data-theme] .aux-location-plan[data-adjust-icons=true]>.plan-marker{cursor:grab}
-.aux-app.aux-native[data-theme] .aux-location-plan[data-adjust-icons=true]>.plan-marker[data-icon-dragging=true]{cursor:grabbing;z-index:35}
 
 .aux-native .aux-room-map-cluster{position:absolute;z-index:8;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:7px;pointer-events:none}
 .aux-native .aux-room-focus-outline{position:absolute;z-index:5;pointer-events:none;border:2px solid var(--blue);background:color-mix(in srgb,var(--blue) 10%,transparent)}

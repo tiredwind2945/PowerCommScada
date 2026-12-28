@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <QTest>
 
 using namespace powercommscada::equipment;
@@ -61,6 +62,10 @@ private slots:
     void auxiliaryMonitoringChecksTopologyPolarityAndReadiness();
     void fireReadOnlyAllowsProvidedRolesWithoutFabricatedSummary();
     void auxiliaryMonitoringRejectsMalformedAndPreservesOutput();
+    void auxiliarySpatialPinsAreStationLocalAndCategorySpecific();
+    void auxiliarySpatialCatalogAcceptsEveryDeclaredAssociation();
+    void auxiliarySpatialRestrictsProfilesAndScenes();
+    void auxiliarySpatialRejectsMalformedPinsAtomically();
     void emptyLegacyDirectoryHasExplicitSchema();
     void auxiliaryPresentationIsExplicitBoundedAndBackwardCompatible();
     void identifiersUseStrict64CharacterAsciiBoundaries();
@@ -359,6 +364,177 @@ void EquipmentDirectoryTest::auxiliaryMonitoringRejectsMalformedAndPreservesOutp
             change("signals", QJsonArray{QJsonObject{{"role", "fire"}, {"slotId", "signal"}, {"activeValue", 0}}})}) {
         QVERIFY(!decodeEquipmentDirectory(payload, &preserved));
         QCOMPARE(encodeEquipmentDirectory(preserved), original);
+    }
+}
+
+void EquipmentDirectoryTest::auxiliarySpatialPinsAreStationLocalAndCategorySpecific()
+{
+    auto model = sample();
+    auto &item = model.equipment.first();
+    item.category = "water";
+    const auto legacy = encodeEquipmentDirectory(model);
+    QVERIFY(!legacy.contains("auxiliarySpatial"));
+    const AuxiliarySpatial pin{item.stationId, "graph_studio.auxiliary.water", "0.1.2",
+        QString(64, u'a'), "drain_pump"};
+    item.auxiliarySpatial = pin;
+    for (const auto &instance : {"level_transmitter", "water_meter", "drain_pump", "motor_valve", "network_pressure"}) {
+        item.auxiliarySpatial->instanceId = instance;
+        const auto bytes = encodeEquipmentDirectory(model);
+        EquipmentDirectory restored;
+        QVERIFY(decodeEquipmentDirectory(bytes, &restored));
+        QVERIFY(restored.equipment.first().auxiliarySpatial.has_value());
+        QCOMPARE(restored.equipment.first().auxiliarySpatial->instanceId, QString::fromLatin1(instance));
+        QCOMPARE(encodeEquipmentDirectory(restored), bytes);
+        restored.equipment.first().auxiliarySpatial.reset();
+        QCOMPARE(encodeEquipmentDirectory(restored), legacy);
+    }
+    for (const auto &type : QStringList{"pump", "level", "levelMm"}) {
+        for (int version : {1, 2}) {
+            item.category = "aux." + type + ".v" + QString::number(version);
+            item.cardTemplate = CardTemplateInstance{type, version, {}};
+            item.auxiliarySpatial->instanceId = type == "pump" ? "drain_pump" : "level_transmitter";
+            QVERIFY(validateEquipmentDirectory(model));
+            item.auxiliarySpatial->instanceId = type == "pump" ? "level_transmitter" : "drain_pump";
+            QVERIFY(!validateEquipmentDirectory(model));
+        }
+    }
+    item.cardTemplate.reset();
+    item.auxiliarySpatial = pin;
+    item.category = "general";
+    QVERIFY(!validateEquipmentDirectory(model));
+    item.category = "water";
+    item.auxiliaryMonitoring = AuxiliaryMonitoring{};
+    item.auxiliaryMonitoring->profileId = "fireWater";
+    QVERIFY(!validateEquipmentDirectory(model));
+    item.auxiliaryMonitoring.reset();
+    auto other = item;
+    other.equipmentId = "second";
+    other.code.clear();
+    other.pointBindings.clear();
+    other.auxiliarySpatial->modelSha256 = QString(64, u'b');
+    other.auxiliarySpatial->sceneVersion = "1.0.0";
+    model.equipment.append(other);
+    QVERIFY(!validateEquipmentDirectory(model));
+    model.equipment.last().stationId = "station-2";
+    model.equipment.last().areaId = "room";
+    QVERIFY(!validateEquipmentDirectory(model));
+    model.equipment.last().auxiliarySpatial->stationId = "station-2";
+    QVERIFY(validateEquipmentDirectory(model));
+}
+
+void EquipmentDirectoryTest::auxiliarySpatialCatalogAcceptsEveryDeclaredAssociation()
+{
+    QFile file(QFINDTESTDATA("../../contracts/equipment/v1/auxiliary-spatial.json"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto catalog = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(catalog.value("schemaVersion").toInt(), 2);
+    QSet<QString> modules;
+    int count = 0;
+    for (const auto &entry : catalog.value("scenes").toArray()) {
+        const auto scene = entry.toObject();
+        modules.insert(scene.value("module").toString());
+        for (const auto &value : scene.value("instances").toArray()) {
+            const auto instance = value.toObject();
+            auto model = sample();
+            auto &item = model.equipment.first();
+            item.auxiliarySpatial = AuxiliarySpatial{item.stationId, scene.value("id").toString(),
+                scene.value("version").toString(), scene.value("sha256").toString(), instance.value("id").toString()};
+            const auto categories = instance.value("categories").toArray();
+            const auto profiles = instance.value("profiles").toArray();
+            QVERIFY(!categories.isEmpty() || !profiles.isEmpty());
+            QString error;
+            for (const auto &category : categories) {
+                item.category = category.toString();
+                item.cardTemplate.reset();
+                if (item.category.endsWith(".v2"))
+                    item.cardTemplate = CardTemplateInstance{item.category.section('.', 1, 1), 2, {}};
+                QVERIFY2(validateEquipmentDirectory(model, &error), qPrintable(item.category + " " + error));
+            }
+            item.cardTemplate.reset();
+            item.category = "general";
+            for (const auto &profile : profiles) {
+                item.auxiliaryMonitoring = AuxiliaryMonitoring{};
+                item.auxiliaryMonitoring->profileId = profile.toString();
+                QVERIFY2(validateEquipmentDirectory(model, &error), qPrintable(profile.toString() + " " + error));
+            }
+            ++count;
+        }
+    }
+    QCOMPARE(modules, (QSet<QString>{"water", "environment", "monitoring", "security", "fire", "lighting"}));
+    QCOMPARE(count, 35);
+}
+
+void EquipmentDirectoryTest::auxiliarySpatialRestrictsProfilesAndScenes()
+{
+    auto model = monitoredDirectory();
+    const auto pin = [](QString scene, QString instance) {
+        return AuxiliarySpatial{"station-1", "graph_studio.auxiliary." + scene, "0.9.0", QString(64, u'c'), instance};
+    };
+    model.equipment[0].auxiliarySpatial = pin("fire", "fire_alarm_panel");
+    model.equipment[1].auxiliarySpatial = pin("fire", "smoke_detector");
+    model.equipment[2].auxiliarySpatial = pin("security", "video_intercom");
+    model.equipment[3].auxiliarySpatial = pin("security", "access_controller");
+    QString error;
+    QVERIFY2(validateEquipmentDirectory(model, &error), qPrintable(error));
+    EquipmentDirectory copy;
+    QVERIFY(decodeEquipmentDirectory(encodeEquipmentDirectory(model), &copy));
+    QCOMPARE(encodeEquipmentDirectory(copy), encodeEquipmentDirectory(model));
+    auto &camera = copy.equipment[2];
+    camera.category = "security";
+    camera.auxiliarySpatial = pin("security", "infrared_detector");
+    QVERIFY(!validateEquipmentDirectory(copy)); // Generic security cannot override the camera profile.
+    camera.auxiliarySpatial = pin("fire", "video_intercom");
+    QVERIFY(!validateEquipmentDirectory(copy));
+    camera.auxiliarySpatial = pin("security", "video_intercom");
+    QVERIFY(validateEquipmentDirectory(copy));
+
+    auto simple = sample();
+    auto &item = simple.equipment.first();
+    item.category = "aux.water.v1";
+    item.auxiliarySpatial = pin("water", "water_meter");
+    QVERIFY(!validateEquipmentDirectory(simple));
+    item.auxiliarySpatial = AuxiliarySpatial{item.stationId, "infrastructure.station_demo.auxiliary_monitoring_room",
+        "2.1.0", QString(64, u'b'), "water_leak_monitor"};
+    QVERIFY(validateEquipmentDirectory(simple));
+    item.auxiliarySpatial->instanceId = "cooling_unit";
+    QVERIFY(!validateEquipmentDirectory(simple));
+    item.category = "aux.air.v1";
+    QVERIFY(validateEquipmentDirectory(simple));
+    item.category = "aux.air.v10";
+    QVERIFY(!validateEquipmentDirectory(simple));
+}
+
+void EquipmentDirectoryTest::auxiliarySpatialRejectsMalformedPinsAtomically()
+{
+    auto model = sample();
+    model.equipment.first().category = "water";
+    model.equipment.first().auxiliarySpatial = AuxiliarySpatial{"station-1", "graph_studio.auxiliary.water",
+        "1.0.0", QString(64, u'a'), "water_meter"};
+    auto preserved = sample();
+    const auto before = encodeEquipmentDirectory(preserved);
+    auto object = equipmentDirectoryToJson(model);
+    auto device = object["equipment"].toArray().first().toObject();
+    const auto pin = device["auxiliarySpatial"].toObject();
+    const auto reject = [&](const QJsonValue &value) {
+        device["auxiliarySpatial"] = value;
+        object["equipment"] = QJsonArray{device};
+        return !decodeEquipmentDirectory(json(object), &preserved) && encodeEquipmentDirectory(preserved) == before;
+    };
+    QVERIFY(reject(QJsonValue::Null));
+    for (const auto &key : pin.keys()) {
+        auto missing = pin;
+        missing.remove(key);
+        QVERIFY(reject(missing));
+    }
+    for (const auto &patch : {QJsonObject{{"schemaVersion", 2}}, QJsonObject{{"schemaVersion", "1"}},
+        QJsonObject{{"sceneId", "graph_studio.auxiliary.site"}}, QJsonObject{{"stationId", "station-2"}},
+        QJsonObject{{"sceneVersion", "1.0"}}, QJsonObject{{"sceneVersion", "1.0.1000000"}},
+        QJsonObject{{"sceneVersion", "1.0.0\n"}}, QJsonObject{{"modelSha256", QString(64, u'F')}},
+        QJsonObject{{"modelSha256", QString(63, u'c')}}, QJsonObject{{"instanceId", "other"}},
+        QJsonObject{{"equipmentId", "spoof"}}, QJsonObject{{"pointId", "hidden"}}}) {
+        auto changed = pin;
+        changed.insert(patch.begin().key(), patch.begin().value());
+        QVERIFY(reject(changed));
     }
 }
 

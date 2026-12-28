@@ -1,0 +1,154 @@
+{
+  "id": "graph_studio.auxiliary.security",
+  "version": "1.0.0",
+  "label": "站区安防出入口",
+  "center": [
+    0,
+    0.87,
+    0
+  ],
+  "size": [
+    7.591,
+    3.298,
+    5.79
+  ],
+  "direction": [
+    0.48,
+    0.6,
+    1
+  ],
+  "framing": 1.1,
+  "fieldOfView": 24,
+  "hidden": [],
+  "instances": [
+    {
+      "id": "electric_fence",
+      "node": "electric_fence_assembly",
+      "label": "电子围栏",
+      "types": [
+        52
+      ],
+      "demo": true,
+      "center": [
+        3.43875,
+        2.36252,
+        -0.024
+      ],
+      "size": [
+        0.2405,
+        0.84736,
+        5.076
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "access_controller",
+      "node": "access_controller_assembly",
+      "label": "门禁控制器",
+      "types": [
+        51
+      ],
+      "demo": true,
+      "center": [
+        -1.584,
+        1.378,
+        0.749
+      ],
+      "size": [
+        0.495,
+        0.602,
+        0.196
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "infrared_detector",
+      "node": "infrared_detector_assembly",
+      "label": "红外探测器",
+      "types": [
+        53
+      ],
+      "demo": true,
+      "center": [
+        -2.972,
+        2.33575,
+        0.83175
+      ],
+      "size": [
+        0.282,
+        0.3325,
+        0.3725
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "video_intercom",
+      "node": "video_intercom_assembly",
+      "label": "视频门禁终端",
+      "types": [
+        -1
+      ],
+      "demo": true,
+      "center": [
+        -0.76,
+        1.4285,
+        1.643
+      ],
+      "size": [
+        0.339,
+        0.728,
+        0.301
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    }
+  ],
+  "sha256": "ef1d29e9940cb1ffd34f57b83f7af6f9b1f1a7e42b6e82b6cabf846c3e9ac1d8",
+  "baseColors": {
+    "Studio 2a5f80": "#2a5f80",
+    "Studio 30698d": "#30698d",
+    "Studio 316d8c": "#316d8c",
+    "Studio 36789c": "#36789c",
+    "Studio 465365": "#465365",
+    "Studio 478cad": "#478cad",
+    "Studio amber": "#ffaf32",
+    "Studio aqua": "#33e1f5",
+    "Studio black": "#0a1522",
+    "Studio blue": "#1677c6",
+    "Studio frost": "#c6f6ff",
+    "Studio graphite": "#27384b",
+    "Studio green": "#4ce998",
+    "Studio ink": "#18293d",
+    "Studio led": "#e2fcff",
+    "Studio linen": "#d7e3eb",
+    "Studio navy": "#104273",
+    "Studio pale": "#7ec6d4",
+    "Studio pearl": "#cbd9e4",
+    "Studio red": "#f34b39",
+    "Studio safety": "#ef9529",
+    "Studio screen": "#0b315a",
+    "Studio silver": "#93aac0",
+    "Studio slate": "#3d536b",
+    "Studio steel": "#58748d",
+    "Studio steelblue": "#1c3c60",
+    "Studio teal": "#009eaf",
+    "Studio tile": "#aebfce",
+    "Studio wall": "#b7cbdc",
+    "Studio white": "#f0f5f8"
+  }
+}

@@ -12,7 +12,7 @@ for (let i = 0; i < args.length; i++) {
   if (args[i] !== '--outDir' || !args[i + 1]) throw new Error('Usage: build-hosts.mjs [--outDir directory]');
   output = path.resolve(args[++i]);
 }
-const mime = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
+const mime = {'.glb':'model/gltf-binary','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 async function files(dir, prefix = '') {
   const result = [];

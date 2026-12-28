@@ -1,4 +1,5 @@
 import {valueLabel,validValue} from '../data/model.mjs';
+import {spatialCompatibilityError} from '../equipment/auxiliary-spatial.mjs';
 import {monitoringProfiles,monitoringProfile,createMonitoring,compatibleMonitoringSlot,
   isMediaMonitoringProfile as media} from '../equipment/monitoring-schema.mjs';
 export {monitoringProfiles,monitoringProfile,createMonitoring,compatibleMonitoringSlot,
@@ -6,6 +7,8 @@ export {monitoringProfiles,monitoringProfile,createMonitoring,compatibleMonitori
 
 export function configureMonitoring(device,profileId,makeId=()=>`slot-${crypto.randomUUID()}`){
   const profile=monitoringProfile(profileId);if(!profile)throw Error('未知专用监视类型。');
+  const spatialError=spatialCompatibilityError({...device,auxiliaryMonitoring:{profileId}});
+  if(spatialError)throw Error(spatialError);
   const slots=[...device.slots],old=device.auxiliaryMonitoring;
   // Only an existing mapping to the same versioned role can be retained.
   const signals=profile.roles.flatMap(role=>{
@@ -19,6 +22,13 @@ export function configureMonitoring(device,profileId,makeId=()=>`slot-${crypto.r
   if(slots.length>128)throw Error('设备槽位超过128项，请先整理现有槽位。');
   const monitoring=old?.profileId===profileId?{...old,signals}:{...createMonitoring(profileId),signals};
   return {...device,configurationStatus:'pending',slots,auxiliaryMonitoring:monitoring};
+}
+export function removeMonitoring(device){
+  const next={...device,configurationStatus:'pending'};
+  delete next.auxiliaryMonitoring;
+  const spatialError=spatialCompatibilityError(next);
+  if(spatialError)throw Error(spatialError);
+  return next;
 }
 const valueKindsByType={single_point:['singlePoint'],analog:['float64','int64','uint64','decimal'],counter:['int64','uint64','decimal'],enumeration:['enumeration'],text:['text']};
 export const monitoringRoleTypes=role=>[...new Set(role.types.flatMap(type=>valueKindsByType[type]||[]))];

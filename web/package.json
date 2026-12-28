@@ -21,7 +21,8 @@
     "@powercomm/communication-inputs": "file:shared/communication-inputs",
     "@powercomm/point-ui": "file:shared/point-ui",
     "react": "19.2.0",
-    "react-dom": "19.2.0"
+    "react-dom": "19.2.0",
+    "three": "0.180.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "5.0.4",

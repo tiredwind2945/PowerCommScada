@@ -32,10 +32,11 @@ export function confirmCadEquipmentPosition(scene,equipmentId){
 }
 // Auxiliary location markers reference the existing device. Its bound points
 // stay in the device directory; do not create a second binding/value grid.
+export const auxiliaryMarkerSize=22;
 export function placeAuxiliaryEquipment(scene,device,position){
   if(scene.cadBackground?.stationId!==device.stationId)throw Error('设备与位置图不属于同一站点。');
   if(scene.elements.some(e=>e.equipmentId===device.equipmentId))throw Error('此设备已在当前图定位。');
-  const marker={...createElement('ellipse',position.x,position.y),width:22,height:22,
+  const marker={...createElement('ellipse',position.x,position.y),width:auxiliaryMarkerSize,height:auxiliaryMarkerSize,
     equipmentId:device.equipmentId,placementStatus:'manual',text:'',fill:'#eaf3ff',stroke:'#1768e8',strokeWidth:2};
   const next={...scene,elements:[...scene.elements,marker]},errors=validateScene(next);if(errors.length)throw Error(errors[0]);return next;
 }

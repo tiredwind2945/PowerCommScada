@@ -808,6 +808,10 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       refreshVersion:data.controlRefreshVersion, visible:data.view==="control", onPendingChange:pending=>engineeringPendingChanged(pending,"control"),onChanged:revisionId=>changed("control",revisionId)});
     const auxiliaryEquipmentReadOnly=host.context?.business==='auxiliary'&&!!selectedProject?.activeRevisionId&&(data.browsingPublished||!data.equipmentRevisionId);
     const equipmentPublishActor=host.session?.user?.userId;
+    const canEditPlacement=()=>current()&&data===engineering&&host.path==='/engineering'&&data.view==='equipment'
+      &&host.context?.business==='auxiliary'&&host.modules.has('configuration')&&host.modules.has('equipment')
+      &&!!canEditProject&&!data.loadingProjects&&!data.pendingEdits&&!data.sealedRevisionId&&canSelectEngineeringView('equipment')
+      &&!data.creatingDraft&&!data.discoveringDrafts&&!simpleFlowLocked(data)&&!legacyPublicationBusy(data);
     const canEnableEquipment=()=>current()&&data===engineering&&host.session?.user?.userId===equipmentPublishActor&&host.context?.business==='auxiliary'&&host.path==='/engineering'&&data.view==='equipment'
       &&host.modules.has('configuration')&&host.modules.has('equipment')&&['active','pending_activation'].includes(data.projects.find(p=>p.projectId===projectId)?.status)&&!data.browsingPublished
       &&!!data.equipmentRevisionId&&data.equipmentRevisionId===data.channelRevisionId&&!data.sealedRevisionId
@@ -832,7 +836,31 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         // Leave React's save-completion effect before switching mounted editors.
         window.setTimeout(()=>{if(canEnableEquipment()&&!data.pendingEdits&&revisionId===data.equipmentRevisionId)void publishSimpleConfiguration(revisionId,{openMonitor:true});},0);
       }:undefined,
-      readOnly:auxiliaryEquipmentReadOnly,canStartEditing:!!canEditProject&&!data.pendingEdits&&!flowLocked,onStartEditing:()=>{data.targetView='equipment';void startSimpleEditing();},initialTab:data.openReference?.target==='placement'?'location':buildDraftScope(data)?data.buildEquipmentTab:'config',onReturn:()=>runtime.returnToDevice(data.openReference),
+      readOnly:auxiliaryEquipmentReadOnly,canStartEditing:auxiliaryEquipmentReadOnly?canEditPlacement():!!canEditProject&&!data.pendingEdits&&!flowLocked,
+      placementStart:!auxiliaryEquipmentReadOnly&&data.placementStart?.projectId===projectId?data.placementStart:null,
+      preparingPlacement:auxiliaryEquipmentReadOnly&&(data.creatingDraft||data.discoveringDrafts),
+      placementDrafts:auxiliaryEquipmentReadOnly&&data.choosingPlacement&&data.view==='equipment'?{
+        choices:data.draftCandidates,more:data.draftNext,
+        loadMore:()=>{if(canEditPlacement())void discoverEngineeringDrafts(true);},
+        choose:draft=>{
+          if(!current()||draft&&(!canEditPlacement()||!data.draftCandidates.includes(draft)))return;
+          data.choosingPlacement=false;
+          if(draft)void selectEngineeringDraft(draft,'equipment');else renderEngineering();
+        }
+      }:null,
+      onStartEditing:async placement=>{
+        if(!canEditPlacement())return;
+        if(data.openReference?.editPlacement)data.openReference={...data.openReference,editPlacement:false};
+        data.placementStart=placement?{...placement,projectId}:null;
+        data.targetView='equipment';
+        if(placement&&!data.channelRevisionId){
+          const start=data.placementStart;
+          if(!await discoverEngineeringDrafts()||!canEditPlacement()||data.placementStart!==start)return;
+          if(data.draftNext||data.draftCandidates.length>1){data.choosingPlacement=true;renderEngineering();return;}
+          if(data.draftCandidates.length){void selectEngineeringDraft(data.draftCandidates[0],'equipment');return;}
+        }
+        void startSimpleEditing();
+      },initialTab:data.openReference?.target==='placement'?'location':buildDraftScope(data)?data.buildEquipmentTab:'config',onReturn:()=>runtime.returnToDevice(data.openReference),
       openReference:data.openReference,refreshVersion: data.equipmentRefreshVersion, visible: (!data.browsingPublished||host.context?.business==='auxiliary')&&data.view === "equipment"&&host.path==='/engineering',
       onPendingChange: pending => engineeringPendingChanged(pending, "equipment"), onChanged: revisionId => changed("equipment", revisionId),
       onPolicyChanged: (revisionId, kind) => changed(kind === "alarm" ? "alarm" : "point", revisionId),
@@ -1702,6 +1730,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       project.rowVersion = page.projectRowVersion;
       data.draftsLoaded = true;
       data.editingMessage = data.draftCandidates.length ? "请选择要继续的编辑版本。" : "点击开始编辑，系统会准备编辑版本。";
+      return true;
     } catch (error) {
       if (data === engineering && serial === data.draftDiscoverySerial) {
         data.draftsLoaded = false; flowFailure(error, "编辑版本读取失败，请重试。", false);
@@ -2279,7 +2308,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if(data.projects.some(project=>project.projectId===projectId)){const select=dom.querySelector('#project-select');select.value=projectId;select.dispatchEvent(new Event('change'));}
       else{stopSimplePolling();engineering=emptyEngineering();engineering.selectedProjectId=projectId;}
     }
-    const next=engineering;next.openReference=reference.projectId?runtime.reference(reference):null;
+    const next=engineering;next.placementStart=null;next.choosingPlacement=false;next.openReference=reference.projectId?runtime.reference(reference):null;
     next.controlSection=reference.controlSection==='lighting'?'lighting':'actions';
     next.targetView=['placement','equipment','control','alarms','screens','forwarding'].includes(reference.target)?(host.context?.business==='auxiliary'&&reference.target==='placement'?'equipment':reference.target):'';
     next.browsingPublished=true;next.view=['control','alarms','screens','forwarding'].includes(next.targetView)?'overview':next.targetView||'overview';runtime.onReturnReference(next.openReference);
@@ -2330,6 +2359,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if (["preparing", "submitting"].includes(engineering.flow.phase)) return;
       if (id !== "publication" && engineering.flow.phase === "review") cancelSimpleReview(false);
       if(engineering.openReference?.target&&id!==engineering.openReference.target){if(['equipment','placement'].includes(id)){engineering.targetView=id;engineering.openReference={...engineering.openReference,target:id};}else{engineering.targetView='';engineering.openReference=null;}}
+      engineering.placementStart=null;
       const scope=id==='equipment'?buildDraftScope(engineering):null;
       if(scope){
         engineering.buildEquipmentTab='config';
@@ -2378,7 +2408,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   listen(dom.querySelector("#engineering-back-button"), "click", () => navigate("/workspaces"));
   function selectEngineeringProject(projectId, discover = true) {
     if (engineering.pendingEdits || simpleFlowLocked() || engineering.creatingDraft || engineering.discoveringDrafts) return false;
-    resetSimpleScope();engineering.openReference=null;engineering.targetView="";
+    resetSimpleScope();engineering.placementStart=null;engineering.openReference=null;engineering.targetView="";
     engineering.selectedProjectId = projectId;
     engineering.browsingPublished = true;
     const published = !!engineering.projects.find(project => project.projectId === projectId)?.activeRevisionId;
@@ -2503,6 +2533,9 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
 
   function suspend() {
     stop();
+    engineering.choosingPlacement=false;
+    if(host.path==='/engineering'&&engineering.openReference?.editPlacement)
+      engineering.openReference={...engineering.openReference,editPlacement:false};
     if (engineering.runtimeAlarmProjectId) {
       engineering.runtimeAlarmProjectId = ''; engineering.runtimeAlarmStarting = false;
       delete engineering.pendingSources.alarms;

@@ -19,14 +19,19 @@ function compactBounds(scene){
 // Display-only groups. Persisted locations, equipment identities and the full
 // point subscription set remain unchanged. Arbitrary provisional coordinates
 // never establish a room association: use source room names or mark unmatched.
-export function locationRooms(scene){
+export function locationRoomLabels(scene){
   const t=scene.cadBackground?.transform,plan=scene.cadBackground?.plan;
   const compactPlan=plan?.layers?.some(layer=>layer.name==='pdf:compact-v1');
-  const labels=(plan?.texts||[]).filter(v=>v.layer==='pdf:room').map(v=>{
-    const x=v.x*t.scale+t.offsetX,y=t.offsetY-v.y*t.scale,font=compactPlan?14:18,lines=v.text.split('\n');
+  const font=plan?.layers?.some(layer=>layer.name==='pdf:source-v3')?12:compactPlan?14:18;
+  return (plan?.texts||[]).filter(v=>v.layer==='pdf:room').map(v=>{
+    const x=v.x*t.scale+t.offsetX,y=t.offsetY-v.y*t.scale,lines=v.text.split('\n');
     const width=Math.max(...lines.map(line=>[...line].reduce((n,c)=>n+(/[\x00-\x7f]/.test(c)?.55:1),0)))*font;
     return {name:v.text.replace(/\n/g,''),x,y,box:[x-width/2,y-font,x+width/2,y+(lines.length-1)*(compactPlan?20:22)+3]};
   });
+}
+
+export function locationRooms(scene){
+  const t=scene.cadBackground?.transform,plan=scene.cadBackground?.plan,labels=locationRoomLabels(scene);
   const rooms=(plan?.polygons||[]).filter(p=>p.layer==='pdf:room-area').map((p,index)=>{
     const points=p.points.map(([x,y])=>({x:x*t.scale+t.offsetX,y:t.offsetY-y*t.scale}));
     const box=[Math.min(...points.map(p=>p.x)),Math.min(...points.map(p=>p.y)),Math.max(...points.map(p=>p.x)),Math.max(...points.map(p=>p.y))];

@@ -11,7 +11,7 @@ import {build} from 'esbuild';
 const require=createRequire(import.meta.url),temporary=await mkdtemp(join(tmpdir(),'powercomm-auxiliary-render-'));
 let AuxiliaryView;
 try{
-  const compiled=await build({entryPoints:[new URL('../features/auxiliary/AuxiliaryView.jsx',import.meta.url).pathname],bundle:true,write:false,define:{'import.meta.glob':'auxiliaryTestGlob'},banner:{js:'const auxiliaryTestGlob=()=>({});'},format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty','.svg':'dataurl','.png':'dataurl'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react(?:-dom)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
+  const compiled=await build({entryPoints:[new URL('../features/auxiliary/AuxiliaryView.jsx',import.meta.url).pathname],bundle:true,write:false,define:{'import.meta.glob':'auxiliaryTestGlob'},banner:{js:'const auxiliaryTestGlob=()=>({});'},format:'esm',platform:'node',logLevel:'silent',loader:{'.glb':'empty','.css':'empty','.svg':'dataurl','.png':'dataurl'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react(?:-dom)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
   const target=join(temporary,'view.mjs');await writeFile(target,compiled.outputFiles[0].text);({AuxiliaryView}=await import(pathToFileURL(target).href));
 }finally{await rm(temporary,{recursive:true,force:true});}
 const directory={schemaVersion:1,projectId:'p',stations:[{stationId:'s',name:'真实试验站'}],areas:[],equipment:[{equipmentId:'e',stationId:'s',areaId:'',category:'environment',name:'温湿度设备',configurationStatus:'ready',slots:[{slotId:'t',name:'温度',unit:'C'}],pointBindings:[{slotId:'t',pointId:'p1'}]}]};

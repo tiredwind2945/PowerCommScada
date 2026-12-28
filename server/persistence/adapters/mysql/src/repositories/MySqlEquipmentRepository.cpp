@@ -277,7 +277,7 @@ bool wiringOnly(const equipment::EquipmentDirectory &before, const equipment::Eq
             || item.configurationStatus != equipment::ConfigurationStatus::Pending
             || !item.attributeDefinitions.isEmpty() || !item.attributeValues.isEmpty()
             || !item.pointSlots.isEmpty() || !item.pointBindings.isEmpty() || item.auxiliaryMonitoring
-            || item.cardTemplate || item.projectTemplate || item.runtimeStatistics)
+            || item.cardTemplate || item.projectTemplate || item.runtimeStatistics || item.auxiliarySpatial)
             return false;
     }
     auto previous = after;

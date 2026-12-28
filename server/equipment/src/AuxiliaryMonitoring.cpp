@@ -1,8 +1,10 @@
 #include "powercommscada/equipment/EquipmentDirectory.h"
 #include "AuxiliaryMonitoringProfiles.h"
+#include "AuxiliarySpatialCatalog.h"
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSet>
 
 namespace powercommscada::equipment {
@@ -31,6 +33,56 @@ const QHash<QString, QJsonObject> &profiles() {
         return result;
     }();
     return value;
+}
+
+using SpatialKey = QPair<QString, QString>;
+using SpatialCatalog = QHash<SpatialKey, QJsonObject>;
+
+const SpatialCatalog &spatialCatalog()
+{
+    static const auto catalog = []() -> SpatialCatalog {
+        const auto root = QJsonDocument::fromJson(QByteArray(AuxiliarySpatialCatalog)).object();
+        if (root.value("schemaVersion") != 2) return {};
+        SpatialCatalog result;
+        for (const auto &entry : root.value("scenes").toArray()) {
+            const auto scene = entry.toObject();
+            const auto sceneId = scene.value("id").toString();
+            for (const auto &value : scene.value("instances").toArray()) {
+                const auto instance = value.toObject();
+                const SpatialKey key{sceneId, instance.value("id").toString()};
+                if (!isEquipmentIdentifier(key.first) || !isEquipmentIdentifier(key.second)
+                    || result.contains(key) || !instance.value("categories").isArray()
+                    || !instance.value("profiles").isArray()) return {};
+                result.insert(key, instance);
+            }
+        }
+        return result;
+    }();
+    return catalog;
+}
+
+bool validateSpatial(const Equipment &device, QSet<QString> &occupied, QString *error)
+{
+    const auto &spatial = *device.auxiliarySpatial;
+    // Preserve valid pins to older assets. The renderer requires an exact
+    // match against its installed version and digest before resolving a pin.
+    static const QRegularExpression version(QStringLiteral(R"(\A[0-9]{1,6}(?:\.[0-9]{1,6}){2}\z)"));
+    static const QRegularExpression digest(QStringLiteral(R"(\A[a-f0-9]{64}\z)"));
+    const auto instance = spatialCatalog().value({spatial.sceneId, spatial.instanceId});
+    if (spatial.stationId != device.stationId || instance.isEmpty()
+        || !version.match(spatial.sceneVersion).hasMatch() || !digest.match(spatial.modelSha256).hasMatch())
+        return fail(error, QStringLiteral("三维关联的站点、场景、实例或模型版本无效"));
+
+    const bool compatible = device.auxiliaryMonitoring
+        ? instance.value("profiles").toArray().contains(device.auxiliaryMonitoring->profileId)
+        : instance.value("categories").toArray().contains(device.category);
+    if (!compatible) return fail(error, QStringLiteral("设备类别或专用监视类型与三维实例不匹配"));
+
+    // Neither a stale version nor a different model digest releases an instance.
+    const auto key = spatial.stationId + u'/' + spatial.sceneId + u'/' + spatial.instanceId;
+    if (occupied.contains(key)) return fail(error, QStringLiteral("同站三维实例已关联其他设备"));
+    occupied.insert(key);
+    return true;
 }
 }
 QJsonObject auxiliaryMonitoringToJson(const AuxiliaryMonitoring &v) {
@@ -81,8 +133,13 @@ bool validateAuxiliaryMonitoring(const EquipmentDirectory &directory, QString *e
     for (const auto &e : directory.equipment) equipment.insert(e.equipmentId, &e);
     for (const auto &a : directory.areas) areas.insert(a.areaId, &a);
     qsizetype relations = 0;
+    QSet<QString> occupied;
     for (const auto &e : directory.equipment) {
         relations += e.attributeDefinitions.size() + e.attributeValues.size() + e.pointSlots.size() + e.pointBindings.size();
+        if (e.auxiliarySpatial) {
+            ++relations;
+            if (!validateSpatial(e, occupied, error)) return false;
+        }
         if (!e.auxiliaryMonitoring) continue;
         const auto &m = *e.auxiliaryMonitoring;
         const auto profile = profiles().value(m.profileId);

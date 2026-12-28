@@ -1,0 +1,295 @@
+{
+  "id": "graph_studio.auxiliary.monitoring",
+  "version": "1.1.0",
+  "label": "主变在线监测间",
+  "center": [
+    0,
+    1.06,
+    0
+  ],
+  "size": [
+    7.591,
+    3.72,
+    5.79
+  ],
+  "direction": [
+    0.48,
+    0.6,
+    1
+  ],
+  "framing": 1.1,
+  "fieldOfView": 24,
+  "hidden": [],
+  "instances": [
+    {
+      "id": "bushing_monitor",
+      "node": "bushing_monitor_assembly",
+      "label": "套管监测",
+      "types": [
+        68
+      ],
+      "demo": true,
+      "center": [
+        -1.14,
+        1.958,
+        -0.697
+      ],
+      "size": [
+        0.428,
+        0.207,
+        0.71
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "oil_temperature",
+      "node": "oil_temperature_assembly",
+      "label": "油温监测",
+      "types": [
+        -7
+      ],
+      "demo": true,
+      "center": [
+        -1.382,
+        1.31025,
+        -0.19525
+      ],
+      "size": [
+        0.426,
+        0.5375,
+        0.2795
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "core_clamp",
+      "node": "core_clamp_assembly",
+      "label": "铁芯夹件监测",
+      "types": [
+        67
+      ],
+      "demo": true,
+      "center": [
+        -0.566,
+        1.016,
+        -0.12325
+      ],
+      "size": [
+        0.643,
+        0.659,
+        0.3885
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "oil_chromatograph",
+      "node": "oil_chromatograph_assembly",
+      "label": "油色谱监测",
+      "types": [
+        61
+      ],
+      "demo": true,
+      "center": [
+        -2.675,
+        1.077,
+        0.83
+      ],
+      "size": [
+        0.762,
+        1.13,
+        0.702
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "partial_discharge",
+      "node": "partial_discharge_assembly",
+      "label": "局放监测",
+      "types": [
+        62
+      ],
+      "demo": true,
+      "center": [
+        0.15,
+        0.991,
+        1.4485
+      ],
+      "size": [
+        0.765,
+        0.597,
+        0.499
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "sf6_pressure",
+      "node": "sf6_pressure_assembly",
+      "label": "SF₆ 压力监测",
+      "types": [
+        64
+      ],
+      "demo": true,
+      "center": [
+        1.325,
+        1.48725,
+        -0.83725
+      ],
+      "size": [
+        0.376,
+        0.4215,
+        0.5735
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "arrester_monitor",
+      "node": "arrester_monitor_assembly",
+      "label": "避雷器监测",
+      "types": [
+        63
+      ],
+      "demo": true,
+      "center": [
+        2.337,
+        0.397,
+        1.6225
+      ],
+      "size": [
+        0.605,
+        0.39,
+        0.31
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "ups",
+      "node": "ups_assembly",
+      "label": "UPS 电源",
+      "types": [
+        -8
+      ],
+      "demo": true,
+      "center": [
+        2.786,
+        1.046,
+        -1.769
+      ],
+      "size": [
+        0.811,
+        2.09,
+        0.928
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "transformer",
+      "node": "transformer",
+      "label": "主变压器",
+      "types": [],
+      "demo": false,
+      "center": [
+        -1.12,
+        1.57575,
+        -0.9195
+      ],
+      "size": [
+        3.306,
+        3.1515,
+        2.181
+      ],
+      "direction": [
+        0.35,
+        0.56,
+        1
+      ]
+    },
+    {
+      "id": "gas_insulated_bay",
+      "node": "gas_insulated_bay",
+      "label": "GIS 气室",
+      "types": [],
+      "demo": false,
+      "center": [
+        1.325,
+        0.93825,
+        -1.425
+      ],
+      "size": [
+        0.962,
+        1.8765,
+        1.631
+      ],
+      "direction": [
+        0.34,
+        0.42,
+        1
+      ]
+    }
+  ],
+  "sha256": "c0af254fe9c3bd742b2c1746c0fced8ea4730816405eee18d7aaacd8a9e42c51",
+  "baseColors": {
+    "Studio 56788b": "#56788b",
+    "Studio 70473c": "#70473c",
+    "Studio 7196ae": "#7196ae",
+    "Studio 754337": "#754337",
+    "Studio 85574c": "#85574c",
+    "Studio 8fa8bb": "#8fa8bb",
+    "Studio amber": "#ffaf32",
+    "Studio aqua": "#33e1f5",
+    "Studio black": "#0a1522",
+    "Studio blue": "#1677c6",
+    "Studio brass": "#b6814d",
+    "Studio graphite": "#27384b",
+    "Studio green": "#4ce998",
+    "Studio ink": "#18293d",
+    "Studio led": "#e2fcff",
+    "Studio linen": "#d7e3eb",
+    "Studio navy": "#104273",
+    "Studio ocean": "#22628a",
+    "Studio pale": "#7ec6d4",
+    "Studio pearl": "#cbd9e4",
+    "Studio red": "#f34b39",
+    "Studio rubber": "#192634",
+    "Studio screen": "#0b315a",
+    "Studio silver": "#93aac0",
+    "Studio slate": "#3d536b",
+    "Studio steel": "#58748d",
+    "Studio steelblue": "#1c3c60",
+    "Studio teal": "#009eaf",
+    "Studio tile": "#aebfce",
+    "Studio wall": "#b7cbdc",
+    "Studio white": "#f0f5f8"
+  }
+}

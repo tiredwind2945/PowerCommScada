@@ -150,6 +150,8 @@ bool EquipmentDirectoryPackageCodec::decode(QByteArrayView payload, ProjectPacka
             if (!rewrite(rewrites, u"equipment", &instance.equipmentId, error)
                 || !rewrite(rewrites, u"station", &instance.stationId, error)
                 || (!instance.areaId.isEmpty() && !rewrite(rewrites, u"area", &instance.areaId, error))) return false;
+            if (instance.auxiliarySpatial && !rewrite(rewrites, u"station", &instance.auxiliarySpatial->stationId, error))
+                return false;
             if(instance.projectTemplate) {
                 auto pin=*instance.projectTemplate;auto id=pin["templateId"].toString();if(!rewrite(rewrites,u"equipmentTemplate",&id,error))return false;pin["templateId"]=id;
                 for(const auto&pair:{qMakePair(QStringLiteral("slots"),QStringLiteral("slotId")),qMakePair(QStringLiteral("attributes"),QStringLiteral("attributeId"))}) {QJsonArray mappings;for(const auto&v:pin[pair.first].toArray()){auto m=v.toObject();auto local=m[pair.second].toString();if(!localRewrite(rewrites,pair.first==u"slots"?u"equipmentSlot":u"equipmentAttribute",sourceOwner,&local,error))return false;m[pair.second]=local;mappings.append(m);}pin[pair.first]=mappings;}

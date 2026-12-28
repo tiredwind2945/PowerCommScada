@@ -13,29 +13,41 @@ export function equipmentBindingState(device){
 export function equipmentRoom(directory,device){
  return directory.areas.find(area=>area.areaId===device.areaId&&area.stationId===device.stationId);
 }
-export function equipmentPositionState(device,{locatedIds,provisionalIds,locationsKnown}){
- if(!locationsKnown)return {kind:'unknown',label:'位置待核验',detail:'当前版本的位置图尚未核验'};
- if(!locatedIds.has(device.equipmentId))return {kind:'pending',label:'未定位',detail:'尚未在当前版本的位置图上放置'};
- if(provisionalIds.has(device.equipmentId))return {kind:'pending',label:'位置待复核',detail:'请确认从图纸自动匹配的位置或调整位置'};
- return {kind:'ready',label:'已定位',detail:'已在位置图上放置并确认'};
+const positions={
+ unknown:{kind:'unknown',label:'位置待核验',detail:'当前版本的位置图尚未核验'},
+ unplaced:{kind:'pending',label:'未定位',detail:'尚未在当前版本的位置图上放置'},
+ provisional:{kind:'review',label:'位置待复核',detail:'请确认从图纸自动匹配的位置或调整位置'},
+ placed:{kind:'ready',label:'已定位',detail:'已在位置图上放置并确认'}
+};
+function positionKey(id,located,provisional){
+ return !located.has(id)?'unplaced':provisional.has(id)?'provisional':'placed';
 }
-export function equipmentFilterState(directory,{query='',module='all',filter='all',locatedIds=[],provisionalIds=[],locationsKnown=false}={}){
+export function equipmentPositionState(device,{locatedIds,provisionalIds,locationsKnown}){
+ return positions[locationsKnown?positionKey(device.equipmentId,locatedIds,provisionalIds):'unknown'];
+}
+export function equipmentFilterState(directory,{query='',module='all',filter='all',roomFilter='all',locatedIds=[],provisionalIds=[],locationsKnown=false}={}){
  const text=query.trim().toLocaleLowerCase(),located=new Set(locatedIds),provisional=new Set(provisionalIds);
  const base=(directory?.equipment||[]).filter(device=>(module==='all'||sectionForModule(moduleFor(device))===module)
   &&`${device.name} ${equipmentLocation(directory,device)}`.toLocaleLowerCase().includes(text));
- const groups={all:base,bound:[],unbound:[],assigned:[],unassigned:[]};
+ const groups={all:[],bound:[],unbound:[],assigned:[],unassigned:[],placed:[],provisional:[],unplaced:[]};
  for(const device of base){
+  const assignment=equipmentRoom(directory,device)?'assigned':'unassigned';
+  groups[assignment].push(device);
+  if(roomFilter!=='all'&&assignment!==roomFilter)continue;
+  groups.all.push(device);
   groups[device.pointBindings.length?'bound':'unbound'].push(device);
-  groups[equipmentRoom(directory,device)?'assigned':'unassigned'].push(device);
+  if(locationsKnown)groups[positionKey(device.equipmentId,located,provisional)].push(device);
  }
  const emptyMessages={bound:'当前范围没有已绑点的设备',unbound:'当前范围没有未绑点的设备',
+  placed:'当前范围没有已定位的设备',unplaced:'当前范围没有未定位的设备',provisional:'当前范围没有待复核的设备',
   assigned:'当前范围没有已分配房间的设备',unassigned:'当前范围没有未分配房间的设备'};
- const emptyMessage=!directory?.equipment.length?'暂无设备':!base.length?'当前搜索或子模块下没有设备':emptyMessages[filter];
- return {items:groups[filter]||base,counts:{
-  all:base.length,bound:groups.bound.length,unbound:groups.unbound.length,
+ const emptyMessage=!directory?.equipment.length?'暂无设备':!base.length?'当前搜索或子模块下没有设备'
+  :!groups.all.length?emptyMessages[roomFilter]:!locationsKnown&&Object.hasOwn(positions,filter)?'位置图待核验':emptyMessages[filter];
+ const positionCounts={placed:locationsKnown?groups.placed.length:null,provisional:locationsKnown?groups.provisional.length:null,unplaced:locationsKnown?groups.unplaced.length:null};
+ return {items:groups[filter]||groups.all,positionCounts,counts:{
+  all:groups.all.length,bound:groups.bound.length,unbound:groups.unbound.length,
   assigned:groups.assigned.length,unassigned:groups.unassigned.length,
-  unplaced:locationsKnown?base.filter(device=>!located.has(device.equipmentId)).length:null,
-  provisional:locationsKnown?base.filter(device=>located.has(device.equipmentId)&&provisional.has(device.equipmentId)).length:null,
+  unplaced:positionCounts.unplaced,provisional:positionCounts.provisional,
  },emptyMessage};
 }
 export function filteredEquipmentSelection(items,currentId){

@@ -1,0 +1,150 @@
+{
+  "id": "graph_studio.auxiliary.lighting",
+  "version": "1.0.0",
+  "label": "配电室照明",
+  "center": [
+    0,
+    1.06,
+    0
+  ],
+  "size": [
+    7.591,
+    3.72,
+    5.79
+  ],
+  "direction": [
+    0.48,
+    0.6,
+    1
+  ],
+  "framing": 1.1,
+  "fieldOfView": 24,
+  "hidden": [],
+  "instances": [
+    {
+      "id": "light_1",
+      "node": "light_1_assembly",
+      "label": "检修区照明回路",
+      "types": [
+        -2
+      ],
+      "demo": true,
+      "center": [
+        -1.43,
+        2.8,
+        0.879
+      ],
+      "size": [
+        2.288,
+        0.262,
+        0.502
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "light_2",
+      "node": "light_2_assembly",
+      "label": "通道照明回路",
+      "types": [
+        -2
+      ],
+      "demo": false,
+      "center": [
+        1.48,
+        2.8,
+        0.879
+      ],
+      "size": [
+        2.288,
+        0.262,
+        0.502
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "light_3",
+      "node": "light_3_assembly",
+      "label": "屏柜照明回路一",
+      "types": [
+        -2
+      ],
+      "demo": false,
+      "center": [
+        -1.43,
+        2.8,
+        -1.067
+      ],
+      "size": [
+        2.288,
+        0.262,
+        0.502
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "light_4",
+      "node": "light_4_assembly",
+      "label": "屏柜照明回路二",
+      "types": [
+        -2
+      ],
+      "demo": false,
+      "center": [
+        1.48,
+        2.8,
+        -1.067
+      ],
+      "size": [
+        2.288,
+        0.262,
+        0.502
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    }
+  ],
+  "sha256": "9e458729ddaafa673e678d1a7d873e5b1951747f180e6308bd5fb1187f303d06",
+  "baseColors": {
+    "Studio amber": "#ffaf32",
+    "Studio aqua": "#33e1f5",
+    "Studio black": "#0a1522",
+    "Studio blue": "#1677c6",
+    "Studio fff7d2": "#fff7d2",
+    "Studio graphite": "#27384b",
+    "Studio green": "#4ce998",
+    "Studio ink": "#18293d",
+    "Studio led": "#e2fcff",
+    "Studio linen": "#d7e3eb",
+    "Studio navy": "#104273",
+    "Studio ocean": "#22628a",
+    "Studio pale": "#7ec6d4",
+    "Studio pearl": "#cbd9e4",
+    "Studio red": "#f34b39",
+    "Studio rubber": "#192634",
+    "Studio safety": "#ef9529",
+    "Studio screen": "#0b315a",
+    "Studio silver": "#93aac0",
+    "Studio slate": "#3d536b",
+    "Studio steel": "#58748d",
+    "Studio steelblue": "#1c3c60",
+    "Studio teal": "#009eaf",
+    "Studio tile": "#aebfce",
+    "Studio wall": "#b7cbdc",
+    "Studio white": "#f0f5f8"
+  }
+}

@@ -1,0 +1,417 @@
+{
+  "schemaVersion": 2,
+  "scenes": [
+    {
+      "module": "water",
+      "id": "graph_studio.auxiliary.water",
+      "label": "给排水泵房",
+      "version": "1.0.0",
+      "sha256": "3727edac8cf395d96941c4eb921952aa9dda22dd353c91b093b61f4091e7751c",
+      "instances": [
+        {
+          "id": "level_transmitter",
+          "label": "水位监测",
+          "categories": [
+            "water",
+            "aux.level.v1",
+            "aux.level.v2",
+            "aux.levelMm.v1",
+            "aux.levelMm.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "water_meter",
+          "label": "水表",
+          "categories": [
+            "water"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "drain_pump",
+          "label": "排水泵",
+          "categories": [
+            "water",
+            "aux.pump.v1",
+            "aux.pump.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "motor_valve",
+          "label": "电动阀",
+          "categories": [
+            "water"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "network_pressure",
+          "label": "管网压力监测",
+          "categories": [
+            "water"
+          ],
+          "profiles": []
+        }
+      ]
+    },
+    {
+      "module": "environment",
+      "id": "infrastructure.station_demo.auxiliary_monitoring_room",
+      "label": "辅控示范间",
+      "version": "2.1.0",
+      "sha256": "a8616cfc12a138fd3939c72df11f1af878e39f59e9170c9b917c292afd82f8c4",
+      "instances": [
+        {
+          "id": "temperature_humidity",
+          "label": "壁挂温湿度传感器",
+          "categories": [
+            "environment",
+            "aux.sensor.v1",
+            "aux.sensor.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "water_leak_monitor",
+          "label": "环境水浸监测单元",
+          "categories": [
+            "environment",
+            "aux.water.v1",
+            "aux.water.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "water_leak_sensing_cable",
+          "label": "线式水浸感应绳",
+          "categories": [
+            "environment",
+            "aux.water.v1",
+            "aux.water.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "contact_probe",
+          "label": "点式水浸探头",
+          "categories": [
+            "environment",
+            "aux.water.v1",
+            "aux.water.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "cooling_unit",
+          "label": "机房空调",
+          "categories": [
+            "environment",
+            "aux.air.v1",
+            "aux.air.v2"
+          ],
+          "profiles": []
+        }
+      ]
+    },
+    {
+      "module": "monitoring",
+      "id": "graph_studio.auxiliary.monitoring",
+      "label": "主变在线监测间",
+      "version": "1.1.0",
+      "sha256": "c0af254fe9c3bd742b2c1746c0fced8ea4730816405eee18d7aaacd8a9e42c51",
+      "instances": [
+        {
+          "id": "bushing_monitor",
+          "label": "套管监测",
+          "categories": [
+            "monitoring"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "oil_temperature",
+          "label": "油温监测",
+          "categories": [
+            "monitoring",
+            "aux.oil.v1",
+            "aux.oil.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "core_clamp",
+          "label": "铁芯夹件监测",
+          "categories": [
+            "monitoring"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "oil_chromatograph",
+          "label": "油色谱监测",
+          "categories": [
+            "monitoring"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "partial_discharge",
+          "label": "局放监测",
+          "categories": [
+            "monitoring",
+            "aux.pd.v1",
+            "aux.pd.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "sf6_pressure",
+          "label": "SF₆ 压力监测",
+          "categories": [
+            "monitoring",
+            "aux.sf6.v1",
+            "aux.sf6.v2",
+            "aux.gasDensity.v1",
+            "aux.gasDensity.v2",
+            "aux.gasP20.v1",
+            "aux.gasP20.v2"
+          ],
+          "profiles": [
+            "gis"
+          ]
+        },
+        {
+          "id": "arrester_monitor",
+          "label": "避雷器监测",
+          "categories": [
+            "monitoring"
+          ],
+          "profiles": [
+            "arrester"
+          ]
+        },
+        {
+          "id": "ups",
+          "label": "UPS 电源",
+          "categories": [
+            "monitoring",
+            "aux.ups.v1",
+            "aux.ups.v2",
+            "power"
+          ],
+          "profiles": [
+            "ups"
+          ]
+        },
+        {
+          "id": "transformer",
+          "label": "主变压器",
+          "categories": [
+            "monitoring"
+          ],
+          "profiles": [
+            "transformer"
+          ]
+        },
+        {
+          "id": "gas_insulated_bay",
+          "label": "GIS 气室",
+          "categories": [
+            "monitoring"
+          ],
+          "profiles": [
+            "gis"
+          ]
+        }
+      ]
+    },
+    {
+      "module": "security",
+      "id": "graph_studio.auxiliary.security",
+      "label": "站区安防出入口",
+      "version": "1.0.0",
+      "sha256": "ef1d29e9940cb1ffd34f57b83f7af6f9b1f1a7e42b6e82b6cabf846c3e9ac1d8",
+      "instances": [
+        {
+          "id": "electric_fence",
+          "label": "电子围栏",
+          "categories": [
+            "security"
+          ],
+          "profiles": [
+            "intrusion"
+          ]
+        },
+        {
+          "id": "access_controller",
+          "label": "门禁控制器",
+          "categories": [
+            "security",
+            "aux.door.v1",
+            "aux.door.v2"
+          ],
+          "profiles": [
+            "access"
+          ]
+        },
+        {
+          "id": "infrared_detector",
+          "label": "红外探测器",
+          "categories": [
+            "security",
+            "aux.infrared.v1",
+            "aux.infrared.v2"
+          ],
+          "profiles": [
+            "intrusion"
+          ]
+        },
+        {
+          "id": "video_intercom",
+          "label": "视频门禁终端",
+          "categories": [
+            "security"
+          ],
+          "profiles": [
+            "access",
+            "camera"
+          ]
+        }
+      ]
+    },
+    {
+      "module": "fire",
+      "id": "graph_studio.auxiliary.fire",
+      "label": "消防设备间",
+      "version": "1.0.0",
+      "sha256": "c939a254f5140d692f0225e30361d49c3437bc9c049c37f57e6c1f2adc72e770",
+      "instances": [
+        {
+          "id": "fire_pump_a",
+          "label": "消防泵 A",
+          "categories": [
+            "fire"
+          ],
+          "profiles": [
+            "fireWater"
+          ]
+        },
+        {
+          "id": "fire_pump_b",
+          "label": "消防泵 B",
+          "categories": [
+            "fire"
+          ],
+          "profiles": [
+            "fireWater"
+          ]
+        },
+        {
+          "id": "fire_alarm_panel",
+          "label": "火灾报警系统",
+          "categories": [
+            "fire"
+          ],
+          "profiles": [
+            "fireController"
+          ]
+        },
+        {
+          "id": "manual_call_point",
+          "label": "手动报警按钮",
+          "categories": [
+            "fire",
+            "aux.manual.v1",
+            "aux.manual.v2"
+          ],
+          "profiles": [
+            "fireDevice"
+          ]
+        },
+        {
+          "id": "sounder_beacon",
+          "label": "声光报警器",
+          "categories": [
+            "fire"
+          ],
+          "profiles": [
+            "fireDevice"
+          ]
+        },
+        {
+          "id": "smoke_detector",
+          "label": "烟雾探测器",
+          "categories": [
+            "fire",
+            "aux.smoke.v1",
+            "aux.smoke.v2"
+          ],
+          "profiles": [
+            "fireDevice"
+          ]
+        },
+        {
+          "id": "heat_detector",
+          "label": "感温探测器",
+          "categories": [
+            "fire"
+          ],
+          "profiles": [
+            "fireDevice"
+          ]
+        }
+      ]
+    },
+    {
+      "module": "lighting",
+      "id": "graph_studio.auxiliary.lighting",
+      "label": "配电室照明",
+      "version": "1.0.0",
+      "sha256": "9e458729ddaafa673e678d1a7d873e5b1951747f180e6308bd5fb1187f303d06",
+      "instances": [
+        {
+          "id": "light_1",
+          "label": "检修区照明回路",
+          "categories": [
+            "lighting",
+            "aux.light.v1",
+            "aux.light.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "light_2",
+          "label": "通道照明回路",
+          "categories": [
+            "lighting",
+            "aux.light.v1",
+            "aux.light.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "light_3",
+          "label": "屏柜照明回路一",
+          "categories": [
+            "lighting",
+            "aux.light.v1",
+            "aux.light.v2"
+          ],
+          "profiles": []
+        },
+        {
+          "id": "light_4",
+          "label": "屏柜照明回路二",
+          "categories": [
+            "lighting",
+            "aux.light.v1",
+            "aux.light.v2"
+          ],
+          "profiles": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import {cardTemplateDefinition,cardTemplateCatalog,compatibleTemplateSlot,templateRoleSlotId,templateDeviceErrors} from './card-template-model.mjs';
+import {spatialCategoryError} from './auxiliary-spatial.mjs';
 
 export function templateChoices(device){
   if(device.auxiliaryMonitoring)return [];
@@ -19,6 +20,8 @@ export function defaultTemplateMappings(device,target){
 export function previewTemplateMigration(device,targetId,version,mappings,scopeKey,makeId=()=>`slot-${crypto.randomUUID()}`){
   const target=cardTemplateDefinition(targetId,version);
   if(!target||!templateChoices(device).includes(target))throw new Error('目标模板不可采用或升级，请重新读取当前设备。');
+  const spatialError=spatialCategoryError(device,target.category);
+  if(spatialError)throw new Error(spatialError);
   const slots=[...device.slots],roles=[],changes=[],used=new Set();
   for(const role of target.roles){
     const choice=mappings[role.id];

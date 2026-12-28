@@ -247,6 +247,7 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
       ruleConfiguration:show('alarms')?engineering.alarmConfiguration(state.projectId):null});
     ui.updateScreenRuntime?.({...common, ...account, visible:show('screen'), embeddedShell:true,
       monitorNavigation:business==='auxiliary'?state.monitor:null,
+      canEditPlacement:canConfigure&&host.modules.has('configuration')&&host.modules.has('equipment'),
       onCloseAlarmLocation:()=>{
         if(state.view!=='screen'||host.path!=='/ops')return;
         if(history.state?.auxiliaryRuntimeView?.fromAlarm)history.back();

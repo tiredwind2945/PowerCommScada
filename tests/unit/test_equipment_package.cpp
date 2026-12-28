@@ -4,6 +4,7 @@
 #include "powercommscada/project/ProjectRevisionPackageCodec.h"
 
 #include <QCryptographicHash>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSet>
@@ -246,6 +247,8 @@ private slots:
         QVERIFY(!project::EquipmentDirectoryPackageCodec::decode(payload,project::ProjectPackageImportMode::Clone,cloneRewrites(),&cloned));
     }
     void pinnedTemplateMappingsRoundTripAndClone();
+    void auxiliarySpatialRoundTripsAndClonesOnlyStationIdentity();
+    void auxiliarySpatialCloneRewritesMonitoredDevicesWithoutExternalIdentities();
     void directoryRoundTripsAllCoverageAndExactValues();
     void cloneRewritesHierarchyAndInstanceLocalDefinitions();
     void rejectCorruptionAndIncompleteMappingsAtomically();
@@ -258,6 +261,86 @@ private slots:
     void specializedMonitoringImportAndCloneRemainInactive();
     void specializedMonitoringRejectsResealedSemanticCorruption();
 };
+
+void EquipmentPackageTest::auxiliarySpatialRoundTripsAndClonesOnlyStationIdentity()
+{
+    auto directory = sourceDirectory();
+    auto &device = directory.equipment.first();
+    device.category = "water";
+    device.auxiliarySpatial = equipment::AuxiliarySpatial{device.stationId, "graph_studio.auxiliary.water",
+        "0.7.4", QString(64, u'c'), "motor_valve"};
+    auto source = sourceRecord();
+    source.directoryJson = equipment::encodeEquipmentDirectory(directory);
+    source.sha256 = QCryptographicHash::hash(source.directoryJson, QCryptographicHash::Sha256);
+    using Codec = project::EquipmentDirectoryPackageCodec;
+    using Mode = project::ProjectPackageImportMode;
+    QVERIFY(Codec::encode(source, project::PackageCoverage::SanitizedTemplate).isEmpty());
+    for (auto coverage : {project::PackageCoverage::FullProject, project::PackageCoverage::FullBackup}) {
+        const auto payload = Codec::encode(source, coverage);
+        QVERIFY(!payload.isEmpty());
+        for (auto mode : {Mode::ProjectImport, Mode::BackupRestore, Mode::Clone}) {
+            equipment::EquipmentDirectoryRecord result;
+            QString error;
+            QVERIFY2(Codec::decode(payload, mode, cloneRewrites(), &result, &error), qPrintable(error));
+            if (mode != Mode::Clone) QCOMPARE(result.directoryJson, source.directoryJson);
+            equipment::EquipmentDirectory copy;
+            QVERIFY(equipment::decodeEquipmentDirectory(result.directoryJson, &copy));
+            const auto &first = copy.equipment.first();
+            QVERIFY(first.auxiliarySpatial.has_value());
+            QVERIFY(!copy.equipment.last().auxiliarySpatial);
+            QCOMPARE(first.auxiliarySpatial->stationId, mode == Mode::Clone ? QStringLiteral("station-copy") : device.stationId);
+            QCOMPARE(first.auxiliarySpatial->stationId, first.stationId);
+            QCOMPARE(first.auxiliarySpatial->sceneId, device.auxiliarySpatial->sceneId);
+            QCOMPARE(first.auxiliarySpatial->instanceId, device.auxiliarySpatial->instanceId);
+            QCOMPARE(first.auxiliarySpatial->sceneVersion, device.auxiliarySpatial->sceneVersion);
+            QCOMPARE(first.auxiliarySpatial->modelSha256, device.auxiliarySpatial->modelSha256);
+        }
+    }
+}
+
+void EquipmentPackageTest::auxiliarySpatialCloneRewritesMonitoredDevicesWithoutExternalIdentities()
+{
+    auto model = specializedDirectory();
+    auto record = specializedRecord();
+    const QHash<QString, QPair<QString, QString>> pins{
+        {"intrusion", {"graph_studio.auxiliary.security", "electric_fence"}},
+        {"access", {"graph_studio.auxiliary.security", "access_controller"}},
+        {"gis", {"graph_studio.auxiliary.monitoring", "sf6_pressure"}},
+        {"ups", {"graph_studio.auxiliary.monitoring", "ups"}}};
+    for (auto &device : model.equipment) {
+        const auto match = pins.constFind(device.auxiliaryMonitoring->profileId);
+        if (match != pins.cend())
+            device.auxiliarySpatial = equipment::AuxiliarySpatial{device.stationId, match->first,
+                "0.1.0", QString(64, u'b'), match->second};
+    }
+    record.directoryJson = equipment::encodeEquipmentDirectory(model);
+    record.sha256 = QCryptographicHash::hash(record.directoryJson, QCryptographicHash::Sha256);
+    using Codec = project::EquipmentDirectoryPackageCodec;
+    const auto payload = Codec::encode(record, project::PackageCoverage::FullProject);
+    QVERIFY(!payload.isEmpty());
+    equipment::EquipmentDirectoryRecord restored;
+    QVERIFY(Codec::decode(payload, project::ProjectPackageImportMode::Clone, specializedRewrites(), &restored));
+    equipment::EquipmentDirectory copy;
+    QVERIFY(equipment::decodeEquipmentDirectory(restored.directoryJson, &copy));
+    qsizetype seen = 0;
+    for (const auto &device : copy.equipment) {
+        QVERIFY(device.auxiliaryMonitoring);
+        const auto &monitor = *device.auxiliaryMonitoring;
+        QVERIFY(monitor.externalSystemId.isEmpty() && monitor.externalObjectId.isEmpty());
+        QCOMPARE(device.configurationStatus, equipment::ConfigurationStatus::Pending);
+        const auto match = pins.constFind(monitor.profileId);
+        QCOMPARE(device.auxiliarySpatial.has_value(), match != pins.cend());
+        if (match == pins.cend()) continue;
+        const auto &spatial = *device.auxiliarySpatial;
+        QCOMPARE(spatial.stationId, QStringLiteral("copy-specialized-station"));
+        QCOMPARE(spatial.sceneId, match->first);
+        QCOMPARE(spatial.instanceId, match->second);
+        QCOMPARE(spatial.sceneVersion, QStringLiteral("0.1.0"));
+        QCOMPARE(spatial.modelSha256, QString(64, u'b'));
+        ++seen;
+    }
+    QCOMPARE(seen, pins.size());
+}
 
 void EquipmentPackageTest::directoryRoundTripsAllCoverageAndExactValues()
 {

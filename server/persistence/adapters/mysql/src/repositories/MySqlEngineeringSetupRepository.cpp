@@ -356,7 +356,7 @@ public:
             const auto device=deviceById.value(owner);origins[id]=QJsonObject{{"channelId",candidate["channelId"]},{"sourcePointKey",candidate["sourceKey"]},{"fileId",candidate["fileId"]},{"row",candidate["sourceRow"]},{"sourceSheet",candidate["sheetName"]},{"equipmentId",owner},{"equipmentCode",candidate["equipmentCode"]},{"stationId",device["stationId"]},{"stationCode",candidate["stationCode"]}};
         }
         QJsonObject baselineDevices;
-        for(const auto &value:origins){const auto origin=value.toObject();if(origin["unassigned"].toBool())reject(DbErrorCode::Conflict,"存在未分配设备的来源点，请先在候选审阅中核对全部相关点的设备归属后再提交","ENGINEERING_COMMIT_UNASSIGNED_SOURCE");const auto owner=origin["equipmentId"].toString();auto device=deviceById.value(owner);if(device.isEmpty())reject(DbErrorCode::InvalidData,"来源设备身份缺失","ENGINEERING_COMMIT_BASELINE");device["areaId"]=QString{};device["slots"]=QJsonArray{};device["pointBindings"]=QJsonArray{};device.remove("auxiliaryMonitoring");device.remove("cardTemplate");device.remove("projectTemplate");baselineDevices[owner]=device;}
+        for(const auto &value:origins){const auto origin=value.toObject();if(origin["unassigned"].toBool())reject(DbErrorCode::Conflict,"存在未分配设备的来源点，请先在候选审阅中核对全部相关点的设备归属后再提交","ENGINEERING_COMMIT_UNASSIGNED_SOURCE");const auto owner=origin["equipmentId"].toString();auto device=deviceById.value(owner);if(device.isEmpty())reject(DbErrorCode::InvalidData,"来源设备身份缺失","ENGINEERING_COMMIT_BASELINE");device["areaId"]=QString{};device["slots"]=QJsonArray{};device["pointBindings"]=QJsonArray{};device.remove("auxiliaryMonitoring");device.remove("auxiliarySpatial");device.remove("cardTemplate");device.remove("projectTemplate");baselineDevices[owner]=device;}
         generated["channels"]=baselineChannels;generated["points"]=baselinePoints;generated["origins"]=origins;generated["equipment"]=baselineDevices;
         generated["inputSha256"]=QString::fromLatin1(engineeringDigest(engineeringEditableSetup(setup)));generated["revisionRowVersion"]=QString::number(task.revisionRowVersion+1);setup["generated"]=generated;
         const auto data=QJsonDocument(setup).toJson(QJsonDocument::Compact);QJsonObject checked;equipment::EquipmentDirectory checkedDirectory;
@@ -438,7 +438,7 @@ public:
         const auto directoryJson=QJsonDocument::fromJson(directory(task.projectId,task.revisionId).directoryJson).object();
         QHash<QString,QJsonObject> devices;QJsonObject baselineDevices;
         for(const auto &v:directoryJson["equipment"].toArray()){auto d=v.toObject();devices[d["equipmentId"].toString()]=d;
-            d["areaId"]=QString{};d["slots"]=QJsonArray{};d["pointBindings"]=QJsonArray{};d.remove("auxiliaryMonitoring");d.remove("cardTemplate");d.remove("projectTemplate");baselineDevices[d["equipmentId"].toString()]=d;}
+            d["areaId"]=QString{};d["slots"]=QJsonArray{};d["pointBindings"]=QJsonArray{};d.remove("auxiliaryMonitoring");d.remove("auxiliarySpatial");d.remove("cardTemplate");d.remove("projectTemplate");baselineDevices[d["equipmentId"].toString()]=d;}
         // The frozen sequence and digest have already been verified under the
         // project lock. Write in destination primary-key order to avoid random
         // page churn when the 100k model exceeds the MySQL buffer pool.

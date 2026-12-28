@@ -107,6 +107,17 @@ struct AuxiliaryMonitoring
     QVector<AuxiliarySignal> signalBindings;
 };
 
+/// A manually selected instance in a built-in auxiliary scene. The device
+/// owns the association, which grants no access to points or other devices.
+struct AuxiliarySpatial
+{
+    QString stationId;
+    QString sceneId;
+    QString sceneVersion;
+    QString modelSha256;
+    QString instanceId;
+};
+
 struct CardTemplateRole
 {
     QString roleId;
@@ -140,6 +151,7 @@ struct Equipment
     std::optional<CardTemplateInstance> cardTemplate;
     std::optional<QJsonObject> projectTemplate;
     std::optional<RuntimeStatisticsConfig> runtimeStatistics;
+    std::optional<AuxiliarySpatial> auxiliarySpatial;
 };
 
 /// Electrical node IDs are directory-local and distinct from acquisition node IDs.

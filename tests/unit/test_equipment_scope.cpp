@@ -105,6 +105,41 @@ private slots:
     a=assignments();a.assignments.append(a.assignments[0]);QVERIFY(equipment::encodePointAssignments(a).isEmpty());
     a=assignments();QVERIFY(!equipment::validatePointAssignments(a,directory(),{"other"}));
  }
+ void spatialBindingDoesNotExtendReadScopeToNearbyEquipmentOrItsPoint() {
+    using namespace identity;
+    auto model = directory();
+    auto &pump = model.equipment.first();
+    pump.category = "water";
+    pump.auxiliarySpatial = equipment::AuxiliarySpatial{"station", "graph_studio.auxiliary.water",
+        "1.0.0", QString(64, u'a'), "drain_pump"};
+    pump.pointSlots = {{"level", "液位", {equipment::PointSemantic::Analog}, "m", false}};
+    pump.pointBindings = {{"level-binding", "level", "point"}};
+    auto other = pump;
+    other.equipmentId = "other";
+    other.auxiliarySpatial->instanceId = "level_transmitter";
+    other.pointBindings.first().bindingId = "other-binding";
+    model.equipment.append(other);
+    auto owners = assignments();
+    owners.assignments.first().ownerId = other.equipmentId;
+    equipment::SecurityGraphRecord record;
+    QVERIFY(equipment::buildSecurityGraph(model, owners, {"point"}, {}, {4,1,2,3,1}, &record));
+    ScopeGraph graph;
+    QVERIFY(decodeScopeGraph(record.graphJson, &graph));
+    const auto visible = resolveScopeGraphResource(graph, ScopeType::Equipment, u"device");
+    const auto hidden = resolveScopeGraphResource(graph, ScopeType::Equipment, u"other");
+    const auto point = resolveScopeGraphResource(graph, ScopeType::Point, u"point");
+    QVERIFY(visible && hidden && point);
+    RoleBinding grant;
+    grant.subjectId = "reader"; grant.roleId = "pump-reader"; grant.projectId = "project";
+    grant.scopeType = ScopeType::Equipment; grant.scopeId = "device";
+    grant.scopeMatchPolicy = ScopeMatchPolicy::DescendantReadV1;
+    grant.permissions = {"workspace.ops.enter", "equipment.read", "point.read"};
+    const AuthorizationEvaluator evaluator;
+    const auto now = QDateTime::currentDateTimeUtc();
+    QVERIFY(evaluator.allowsRead(u"reader", {grant}, u"equipment.read", *visible, now));
+    QVERIFY(!evaluator.allowsRead(u"reader", {grant}, u"equipment.read", *hidden, now));
+    QVERIFY(!evaluator.allowsRead(u"reader", {grant}, u"point.read", *point, now));
+ }
  void pumpStatisticsScopesRequireFeedbackOwnership() {
     using namespace identity;
     auto model=directory();

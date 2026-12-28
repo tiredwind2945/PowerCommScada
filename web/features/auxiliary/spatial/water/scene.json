@@ -1,0 +1,175 @@
+{
+  "id": "graph_studio.auxiliary.water",
+  "version": "1.0.0",
+  "label": "给排水泵房",
+  "center": [
+    0,
+    1.06,
+    0
+  ],
+  "size": [
+    7.591,
+    3.72,
+    5.79
+  ],
+  "direction": [
+    0.48,
+    0.6,
+    1
+  ],
+  "framing": 1.1,
+  "fieldOfView": 24,
+  "hidden": [],
+  "instances": [
+    {
+      "id": "level_transmitter",
+      "node": "level_transmitter_assembly",
+      "label": "水位监测",
+      "types": [
+        -9
+      ],
+      "demo": true,
+      "center": [
+        -2.587,
+        0.984,
+        0.02375
+      ],
+      "size": [
+        0.375,
+        1.533,
+        0.3575
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "water_meter",
+      "node": "water_meter_assembly",
+      "label": "水表",
+      "types": [
+        -6
+      ],
+      "demo": true,
+      "center": [
+        -0.759,
+        0.81125,
+        1.115
+      ],
+      "size": [
+        0.76,
+        0.6945,
+        0.382
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "drain_pump",
+      "node": "drain_pump_assembly",
+      "label": "排水泵",
+      "types": [
+        71
+      ],
+      "demo": true,
+      "center": [
+        0.98475,
+        0.69175,
+        1.102
+      ],
+      "size": [
+        2.2375,
+        0.9505,
+        0.697
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "motor_valve",
+      "node": "motor_valve_assembly",
+      "label": "电动阀",
+      "types": [
+        72
+      ],
+      "demo": true,
+      "center": [
+        1.177,
+        1.82053,
+        -0.69078
+      ],
+      "size": [
+        0.928,
+        0.99106,
+        0.42456
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "network_pressure",
+      "node": "network_pressure_assembly",
+      "label": "管网压力监测",
+      "types": [
+        73
+      ],
+      "demo": true,
+      "center": [
+        2.414,
+        1.803,
+        -0.6355
+      ],
+      "size": [
+        0.428,
+        0.786,
+        0.357
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    }
+  ],
+  "sha256": "3727edac8cf395d96941c4eb921952aa9dda22dd353c91b093b61f4091e7751c",
+  "baseColors": {
+    "Studio 037baa": "#037baa",
+    "Studio 27afcb": "#27afcb",
+    "Studio amber": "#ffaf32",
+    "Studio aqua": "#33e1f5",
+    "Studio black": "#0a1522",
+    "Studio blue": "#1677c6",
+    "Studio brass": "#b6814d",
+    "Studio graphite": "#27384b",
+    "Studio green": "#4ce998",
+    "Studio ink": "#18293d",
+    "Studio led": "#e2fcff",
+    "Studio linen": "#d7e3eb",
+    "Studio navy": "#104273",
+    "Studio ocean": "#22628a",
+    "Studio pale": "#7ec6d4",
+    "Studio pearl": "#cbd9e4",
+    "Studio red": "#f34b39",
+    "Studio rubber": "#192634",
+    "Studio screen": "#0b315a",
+    "Studio silver": "#93aac0",
+    "Studio slate": "#3d536b",
+    "Studio steel": "#58748d",
+    "Studio steelblue": "#1c3c60",
+    "Studio teal": "#009eaf",
+    "Studio tile": "#aebfce",
+    "Studio wall": "#b7cbdc",
+    "Studio white": "#f0f5f8"
+  }
+}

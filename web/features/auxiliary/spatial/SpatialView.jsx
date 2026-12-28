@@ -1,0 +1,139 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import {ArrowsOutSimple,Crosshair,Minus,Plus} from '@phosphor-icons/react';
+import {auxiliarySections} from '../v2/navigation.mjs';
+import {LocationAlarmGroup} from '../LocationAlarms.jsx';
+import {spatialSceneForModule} from '../../equipment/auxiliary-spatial.mjs';
+import {spatialProjection,stationDisplay} from './live.mjs';
+import {spatialEnabled,spatialTabLabel} from './sections.mjs';
+import {scenes} from './scenes.mjs';
+import './spatial.css';
+
+const nameOf=item=>({transformerWest:'主变区（西）',transformerEast:'主变区（东）'})[item.id]||item.label;
+
+// Labels move with the camera without putting per-frame positions in React state.
+function positionLabels(host,points){
+  if(!host)return;
+  const occupied=[];
+  const {clientWidth:width,clientHeight:height}=host;
+  const nodes=[...host.children].sort((a,b)=>Number(b.ariaPressed==='true')-Number(a.ariaPressed==='true'));
+  for(const node of nodes){
+    const first=points.find(item=>item.id===node.dataset.instance);
+    const peer=node.dataset.peer&&points.find(item=>item.id===node.dataset.peer);
+    const point=first&&peer?{x:(first.x+peer.x)/2,y:Math.min(first.y,peer.y)}:first||peer;
+    node.hidden=!point;
+    if(!point)continue;
+    const w=node.offsetWidth,h=node.offsetHeight;
+    const x=Math.max(4,Math.min(point.x*width-w/2,width-w-4));
+    const preferred=Math.max(4,point.y*height-h-8);
+    const candidates=[preferred,...occupied.flatMap(box=>[box.top-h-4,box.bottom+4])];
+    const y=candidates.sort((a,b)=>Math.abs(a-preferred)-Math.abs(b-preferred)).find(top=>
+      top>=4&&top+h<=height-4&&!occupied.some(box=>x<box.right+4&&x+w+4>box.left&&top<box.bottom+4&&top+h+4>box.top));
+    if(y===undefined){node.hidden=true;continue;}
+    node.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)';
+    occupied.push({left:x,top:y,right:x+w,bottom:y+h});
+  }
+}
+
+export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFailure,preview=false,selectedId,onPick}){
+  const {manifest,url}=scenes[kind];
+  const container=useRef(null),labels=useRef(null),viewer=useRef(null),callbacks=useRef(null);
+  const [ready,setReady]=useState(false),[loose,setLoose]=useState('');
+  const overview=kind==='overview';
+  const modules=snapshot?.sites[context?.stationId]?.modules||[];
+  useEffect(()=>{if(context?.selectedEquipmentId)setLoose('');},[context?.selectedEquipmentId]);
+  const projection=spatialProjection(snapshot,context,kind);
+  const {items,records,tones,stale}=projection;
+  const station=overview&&stationDisplay(projection);
+  const title=overview?'站区':kind==='water'?'泵房':manifest.label;
+  const linked=!overview&&items.find(item=>item.device.id===context?.selectedEquipmentId);
+  const byInstance=id=>items.find(item=>item.instanceId===id);
+  const canLink=id=>spatialSceneForModule(kind)?.instances.some(item=>item.id===id);
+  const selected=preview?selectedId:overview?loose:context.selectedEquipmentId?linked?.instanceId||'':loose;
+  const instance=manifest.instances.find(item=>item.id===selected);
+  const shortcuts=overview?auxiliarySections.filter(section=>!section.deferred&&spatialEnabled(section.id,modules)
+    &&(!instance||instance.shortcuts?.includes(section.id))):[];
+  const display=overview?station.tones:tones;
+  const count=items.length?'已关联 '+items.length+' 台':'当前范围无已关联设备';
+  function pick(id){
+    if(preview){onPick(id);return;}
+    if(overview){setLoose(id);return;}
+    const item=byInstance(id);
+    setLoose(item?'':id);
+    onSelectDevice(item?.device.id||null);
+  }
+  callbacks.current={pick,onFailure};
+  useEffect(()=>{
+    const abort=new AbortController();
+    const {signal}=abort;
+    const fail=message=>{
+      if(signal.aborted)return;
+      abort.abort();
+      callbacks.current.onFailure(message);
+    };
+    const timeout=setTimeout(()=>fail('三维资源加载超时，已返回常规视图。'),20000);
+    async function open(){
+      const catalog=spatialSceneForModule(kind);
+      if(!overview&&(!catalog||catalog.id!==manifest.id||catalog.version!==manifest.version||catalog.sha256!==manifest.sha256)){
+        fail('三维模型版本不一致，已返回常规视图。');return;
+      }
+      const {mountSpatial}=await import('./viewport.mjs');
+      if(signal.aborted)return;
+      const scene=await mountSpatial(container.current,{manifest,url,signal,
+        onProject:points=>positionLabels(labels.current,points),onSelect:id=>callbacks.current.pick(id),fail});
+      if(!signal.aborted&&scene){viewer.current=scene;setReady(true);}
+    }
+    open().catch(()=>fail('三维场景加载失败，已返回常规视图。')).finally(()=>clearTimeout(timeout));
+    return ()=>{clearTimeout(timeout);abort.abort();viewer.current=null;};
+  },[manifest,url,kind,overview]);
+  const badges=overview?station.badges:items.map(item=>({...item,name:item.device.name}));
+  const signature=JSON.stringify(badges.map(({instanceId,tone,name,status})=>[instanceId,tone,name,status]));
+  useEffect(()=>{if(ready)viewer.current.setDisplay(selected,display);},[ready,selected,signature]);
+  useEffect(()=>{
+    if(ready&&linked&&!overview)viewer.current.fit(linked.instanceId);
+  },[ready,context?.focus,linked?.instanceId,overview]);
+  const tools=[
+    [Minus,'缩小',()=>viewer.current.zoom(1.25)],
+    [Plus,'放大',()=>viewer.current.zoom(.8)],
+    [Crosshair,'聚焦所选对象',()=>viewer.current.fit(selected),!selected],
+    [ArrowsOutSimple,'恢复全景',()=>viewer.current.fit('')],
+  ];
+  return <section className={'aux-spatial'+(preview?' is-preview':'')} aria-label={manifest.label+'三维示意'}>
+    <header>
+      <span className="spatial-kind">{title}示意{!preview&&!overview&&' · '+count}</span>
+      {stale>0&&<span className="spatial-stale">{stale} 台关联待复核</span>}
+      <div className="spatial-tools">
+        {tools.map(([Icon,label,action,disabled])=><button key={label} type="button" className="button" title={label}
+          aria-label={label} disabled={!ready||disabled} onClick={action}><Icon size={17}/></button>)}
+      </div>
+    </header>
+    <div className="spatial-stage">
+      <div className="spatial-canvas" ref={container}/>
+      {!ready&&<span role="status">正在加载三维场景…</span>}
+      {ready&&<div className="spatial-labels" ref={labels}>
+        {badges.map(({instanceId:id,peer,tone,name,status})=><button key={id} type="button" className="spatial-badge"
+          data-tone={tone} data-instance={id} data-peer={peer} aria-pressed={id===selected||!!peer&&peer===selected} title={[name,status].filter(Boolean).join(' · ')} onClick={()=>pick(id)}>
+          <strong>{name}</strong>{status&&<span>{status}</span>}
+        </button>)}
+      </div>}
+    </div>
+    {!preview&&<footer>
+      <select aria-label={overview?'站区设施':title+'设备示意'} className="filter-select" disabled={!ready} value={selected}
+        onChange={event=>pick(event.target.value)}>
+        <option value="">{overview?'选择站区设施':'选择示意设备'}</option>
+        {manifest.instances.map(item=><option value={item.id} key={item.id}>{nameOf(item)}
+          {!overview&&' · '+(byInstance(item.id)?.device.name||(canLink(item.id)?'无可见关联':'仅作示意'))}</option>)}
+      </select>
+      {overview&&shortcuts.map(section=>
+        <button type="button" className="button" data-spatial-open={section.id} key={section.id}
+          title={'进入'+spatialTabLabel(section.id)}>{instance?'进入'+spatialTabLabel(section.id):spatialTabLabel(section.id)}</button>)}
+      {overview&&instance&&!shortcuts.length&&<span className="muted">暂无可用的子系统入口</span>}
+      {!overview&&linked&&<span className="spatial-value" title={linked.device.name}>{linked.status} · 源时标 {linked.device.sourceTime}</span>}
+      {!overview&&!linked&&(instance||context.selectedEquipmentId)&&<span className="muted">{instance&&!canLink(instance.id)?'该对象仅作示意':'当前范围无对应关联'}</span>}
+      {!overview&&<button type="button" className="button" data-spatial-open="overview">返回三维站区</button>}
+    </footer>}
+    {!overview&&alarmHost&&records.length>0&&createPortal(<LocationAlarmGroup title={title+'关联告警'} records={records}
+      models={new Map(items.map(item=>[item.device.id,item.device]))} selectedId={context.selectedEquipmentId}
+      onSelect={id=>{setLoose('');onSelectDevice(id);}} expanded/>,alarmHost)}
+  </section>;
+}

@@ -24,7 +24,7 @@ export function useLocationMapNavigation(canvas,fitted,size,{enabled,scope,iconD
     function wheel(event){
       if(!event.deltaY||event.ctrlKey||event.metaKey)return;
       event.preventDefault();
-      if(iconDrag.current||pan.current)return;
+      if(iconDrag?.current||pan.current)return;
       const {fitted,size}=config.current;
       const rect=element.getBoundingClientRect();
       if(!fitted.frame||!(rect.width>0&&rect.height>0))return;
@@ -64,7 +64,7 @@ export function useLocationMapNavigation(canvas,fitted,size,{enabled,scope,iconD
   const zoomed=enabled&&!!camera;
   const viewport=zoomed?canvasViewport(fitted,size,camera):fitted;
   function zoomBy(factor){
-    if(!enabled||iconDrag.current||pan.current)return;
+    if(!enabled||iconDrag?.current||pan.current)return;
     const {frame,scale=1}=viewport,next=clamp(scale*factor,1,5);
     setCamera(next===1?null:{scale:next,x:frame.x+frame.width/2,y:frame.y+frame.height/2});
   }

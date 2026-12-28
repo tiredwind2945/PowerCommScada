@@ -15,7 +15,7 @@ export function createMonitoring(profileId){
 export function compatibleMonitoringSlot(role,slot){return !!slot&&Array.isArray(slot.allowedPointTypes)&&slot.allowedPointTypes.length>0&&slot.allowedPointTypes.every(type=>role.types.includes(type))&&role.units.includes(slot.unit);}
 export function validateMonitoringDirectory(directory){
   const errors=[],devices=new Map(directory.equipment.map(e=>[e.equipmentId,e])),areas=new Map(directory.areas.map(a=>[a.areaId,a]));
-  let relations=directory.equipment.reduce((sum,e)=>sum+['attributeDefinitions','attributeValues','slots','pointBindings'].reduce((n,k)=>n+e[k].length,0),0);
+  let relations=directory.equipment.reduce((sum,e)=>sum+Number(!!e.auxiliarySpatial)+['attributeDefinitions','attributeValues','slots','pointBindings'].reduce((n,k)=>n+e[k].length,0),0);
   const fail=message=>errors.push(message);
   for(const e of directory.equipment){
     if(!Object.hasOwn(e,'auxiliaryMonitoring'))continue;

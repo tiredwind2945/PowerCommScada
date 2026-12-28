@@ -1,13 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {overviewRoomMarkers,locationRoomGroups,roomLocationFrame,locationMarkerPresentation} from '../features/auxiliary/overview-room-markers.mjs';
+import {overviewRoomMarkers,locationRoomGroups,roomLocationFrame,locationMarkerPresentation,locationRoomLabels} from '../features/auxiliary/overview-room-markers.mjs';
 import {equipmentCardVisual} from '../features/auxiliary/device-cards/visuals.mjs';
+import {describeRoom,moduleRoomLayout} from '../features/auxiliary/module-location-rooms.mjs';
 
 const room=(x,name)=>({polygon:{layer:'pdf:room-area',points:[[x,0],[x+200,0],[x+200,-200],[x,-200]]},label:{layer:'pdf:room',x:x+100,y:-30,text:name}});
 const rooms=[room(0,'控制室'),room(220,'设备室')];
 const scene={width:960,height:560,elements:[],cadBackground:{transform:{scale:1,offsetX:0,offsetY:0},plan:{polygons:rooms.map(r=>r.polygon),texts:rooms.map(r=>r.label)}}};
 const device=(id,name,module='fire',tone='normal')=>({id,name,module,code:id,room:'站点',sourceTime:'—',readings:[],card:{type:{id:'generic',name:'通用设备',roles:[]},sample:{tone,unknown:tone==='unknown',status:tone,values:{}}}});
 const marker=(id,x=80,y=90,status='provisional')=>({key:id,equipmentId:id,x,y,placementStatus:status});
+
+test('map density follows zoom and keeps coincident alarms selectable at the saved point',()=>{
+  const members=[80,105,240,240,360,470,580,690,800].map((x,i)=>({
+    marker:marker(String(i),x),device:{id:String(i),activeAlarm:i===3},view:{visualId:'smoke',icon:'fire'}
+  }));
+  const room=describeRoom({key:'r',members}),frame={x:0,y:0,width:960,height:560};
+  const overview=moduleRoomLayout([room],frame,1);
+  assert.equal(overview.individuals.length,5);
+  assert.equal(new Set(overview.typeGroups.map(g=>g.key)).size,2);
+  assert.deepEqual(overview.typeGroups[0].room.types[0].members.map(m=>m.device.id),['2','3']);
+  const detail=moduleRoomLayout([room],frame,3,'3');
+  assert.equal(detail.individuals.length,8);
+  assert.ok(detail.individuals.includes(members[3].marker));
+  assert.equal(detail.typeGroups.length,1);
+  assert.equal(detail.typeGroups[0].room.alarms,1);
+  assert.equal(room.members.length,9);
+});
+
+test('group counts clear the floor label without changing equipment coordinates',()=>{
+  const members=['a','b'].map(id=>({marker:marker(id,100,26),device:{id},view:{visualId:'air',icon:'air'}}));
+  const labels=locationRoomLabels(scene);
+  const {typeGroups}=moduleRoomLayout([describeRoom({key:'control',members})],{x:0,y:0,width:960,height:560},1,null,labels);
+  assert.ok(typeGroups[0].y>labels[0].box[3]);
+  assert.deepEqual(members.map(m=>m.marker.y),[26,26]);
+});
 
 test('source-derived provisional locations remain individually visible at exact PDF coordinates',()=>{
   const source={...scene,cadBackground:{...scene.cadBackground,plan:{layers:[{name:'pdf:source-v3'}],polygons:[],texts:[]}}};

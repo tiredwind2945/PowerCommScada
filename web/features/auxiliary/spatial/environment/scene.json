@@ -1,0 +1,231 @@
+{
+  "id": "infrastructure.station_demo.auxiliary_monitoring_room",
+  "version": "2.1.0",
+  "sha256": "a8616cfc12a138fd3939c72df11f1af878e39f59e9170c9b917c292afd82f8c4",
+  "label": "辅控示范间",
+  "center": [
+    0,
+    1.06,
+    0
+  ],
+  "size": [
+    7.59,
+    3.72,
+    5.79
+  ],
+  "direction": [
+    0.48,
+    0.6,
+    1
+  ],
+  "framing": 1.12,
+  "fieldOfView": 24,
+  "hidden": [],
+  "instances": [
+    {
+      "id": "cabinet",
+      "node": "aux_control_cabinet_assembly",
+      "label": "站用辅控汇聚柜",
+      "types": [],
+      "demo": false,
+      "center": [
+        0.01,
+        1.15,
+        -1.965
+      ],
+      "size": [
+        0.72,
+        2.3,
+        1.03
+      ],
+      "direction": [
+        0.28,
+        0.14,
+        1.0
+      ]
+    },
+    {
+      "id": "temperature_humidity",
+      "node": "th_sensor_assembly",
+      "label": "壁挂温湿度传感器",
+      "types": [
+        84
+      ],
+      "demo": true,
+      "center": [
+        1.228,
+        1.491,
+        -2.35925
+      ],
+      "size": [
+        0.293,
+        0.381,
+        0.2115
+      ],
+      "direction": [
+        0.27,
+        0.17,
+        1.0
+      ]
+    },
+    {
+      "id": "water_leak_monitor",
+      "node": "water_leak_monitor_assembly",
+      "label": "环境水浸监测单元",
+      "types": [
+        94,
+        -10
+      ],
+      "demo": false,
+      "center": [
+        2.651,
+        1.37025,
+        -2.30625
+      ],
+      "size": [
+        0.839,
+        0.9545,
+        0.3975
+      ],
+      "direction": [
+        0.28,
+        0.2,
+        1.0
+      ]
+    },
+    {
+      "id": "smoke_detector",
+      "node": "smoke_detector_assembly",
+      "label": "吸顶烟感",
+      "types": [
+        11
+      ],
+      "demo": true,
+      "center": [
+        -0.57,
+        2.89525,
+        -0.296
+      ],
+      "size": [
+        0.31947,
+        0.2405,
+        0.31947
+      ],
+      "direction": [
+        0.28,
+        -0.73,
+        1.0
+      ]
+    },
+    {
+      "id": "water_leak_sensing_cable",
+      "node": "water_leak_sensing_cable_assembly",
+      "label": "线式水浸感应绳",
+      "types": [
+        94,
+        -10
+      ],
+      "demo": false,
+      "center": [
+        2.0615,
+        0.14819,
+        0.48241
+      ],
+      "size": [
+        1.914,
+        0.10538,
+        1.44819
+      ],
+      "direction": [
+        0.22,
+        1.7,
+        1.0
+      ]
+    },
+    {
+      "id": "contact_probe",
+      "node": "water_probe_assembly",
+      "label": "点式水浸探头",
+      "types": [
+        94,
+        -10
+      ],
+      "demo": true,
+      "center": [
+        2.052,
+        0.19925,
+        0.48937
+      ],
+      "size": [
+        0.41547,
+        0.2115,
+        0.45674
+      ],
+      "direction": [
+        0.53,
+        0.85,
+        1.0
+      ]
+    },
+    {
+      "id": "cooling_unit",
+      "node": "cooling_unit",
+      "label": "机房空调",
+      "types": [],
+      "demo": false,
+      "center": [
+        -3.28638,
+        1.29548,
+        -0.7055
+      ],
+      "size": [
+        0.59423,
+        2.58295,
+        1.415
+      ],
+      "direction": [
+        1,
+        0.34,
+        0.32
+      ]
+    }
+  ],
+  "baseColors": {
+    "E01 08765e": "#08765e",
+    "E01 205168": "#205168",
+    "E01 244363": "#244363",
+    "E01 324e69": "#324e69",
+    "E01 45271d": "#45271d",
+    "E01 6387a0": "#6387a0",
+    "E01 718c9e": "#718c9e",
+    "E01 94c1bf": "#94c1bf",
+    "E01 amber": "#ffaf32",
+    "E01 aqua": "#33e1f5",
+    "E01 black": "#0a1522",
+    "E01 blue": "#1677c6",
+    "E01 brass": "#b6814d",
+    "E01 danger": "#c83025",
+    "E01 frost": "#c6f6ff",
+    "E01 graphite": "#27384b",
+    "E01 green": "#4ce998",
+    "E01 ink": "#18293d",
+    "E01 led": "#e2fcff",
+    "E01 linen": "#d7e3eb",
+    "E01 navy": "#104273",
+    "E01 ocean": "#22628a",
+    "E01 pale": "#7ec6d4",
+    "E01 pearl": "#cbd9e4",
+    "E01 red": "#f34b39",
+    "E01 rubber": "#192634",
+    "E01 safety": "#ef9529",
+    "E01 screen": "#0b315a",
+    "E01 silver": "#93aac0",
+    "E01 slate": "#3d536b",
+    "E01 steel": "#58748d",
+    "E01 steelblue": "#1c3c60",
+    "E01 teal": "#009eaf",
+    "E01 tile": "#aebfce",
+    "E01 wall": "#b7cbdc",
+    "E01 white": "#f0f5f8"
+  }
+}

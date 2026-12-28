@@ -137,30 +137,57 @@ function roomTypeColumns(typeCount,width,height){
   return Math.ceil(typeCount/columns)*(typeHeight+typeGap)-typeGap<=height?columns:0;
 }
 
-// Use projected bounds to budget display space without moving saved anchors.
-export function moduleRoomLayout(rooms,frame,zoom,selectedId,movedIcons){
-  const individuals=[],typeGroups=[];
-  const overlaps=(a,b)=>Math.abs(a.x-b.x)*zoom<48&&Math.abs(a.y-b.y)*zoom<52;
+// Only touching hit targets belong together. Zooming in can split a cluster
+// without affecting the room directory, saved positions or other types.
+function markerClusters(members,zoom,width,height){
+  const groups=[];
+  for(const member of members){
+    const {x,y}=member.marker;
+    let group;
+    for(let i=groups.length-1;i>=0;i--){
+      if(!groups[i].some(({marker})=>Math.abs(x-marker.x)*zoom<width&&Math.abs(y-marker.y)*zoom<height))continue;
+      if(group)group.push(...groups.splice(i,1)[0]);
+      else group=groups[i];
+    }
+    if(group)group.push(member);
+    else groups.push([member]);
+  }
+  return groups;
+}
+
+export function moduleRoomLayout(rooms,frame,zoom,selectedId,labels=[],showCodes=false){
+  const individuals=[],typeGroups=[],clusters=[];
+  const markerWidth=showCodes?72:44,markerHeight=showCodes?60:52;
   for(const room of rooms){
     if(room.key==='unmatched')continue;
-    const markers=room.members.map(member=>member.marker);
-    const crowded=room.equipmentIds.length>6||markers.some((point,index)=>markers.slice(index+1).some(other=>overlaps(point,other)));
-    if(!crowded){individuals.push(...markers);continue;}
+    for(const members of markerClusters(room.members,zoom,markerWidth,markerHeight)){
+      if(members.length===1){individuals.push(members[0].marker);continue;}
+      const selected=members.find(({device})=>device.id===selectedId);
+      if(selected)individuals.push(selected.marker);
+      clusters.push(describeRoom({...room,box:markerBounds(members),members}));
+    }
+  }
+  const occupied=individuals.map(({x,y})=>({x:x*zoom,y:y*zoom+(showCodes?10:0),w:markerWidth,h:markerHeight}));
+  for(const {box:[left,top,right,bottom]} of labels)occupied.push({
+    x:(left+right)*zoom/2,y:(top+bottom)*zoom/2,w:(right-left)*zoom,h:(bottom-top)*zoom
+  });
+  const planWidth=frame.width*zoom,planHeight=frame.height*zoom;
+  for(const room of clusters.sort((a,b)=>b.alarms-a.alarms)){
     const [left,top,right,bottom]=room.box;
-    const planWidth=frame.width*zoom,planHeight=frame.height*zoom;
-    const above=(top-frame.y)*zoom-9,below=(frame.y+frame.height-bottom)*zoom-9;
     const typeCount=room.types.length;
-    const inRoomColumns=room.room?roomTypeColumns(typeCount,(right-left)*zoom-8,(bottom-top)*zoom-8):0;
-    const columns=inRoomColumns||roomTypeColumns(typeCount,Math.min(221,planWidth-8),Math.max(above,below))
+    const columns=roomTypeColumns(typeCount,Math.min(221,planWidth-8),planHeight-8)
       ||roomTypeColumns(typeCount,planWidth-8,planHeight-8);
-    if(!columns){individuals.push(...markers);continue;}
+    if(!columns){individuals.push(...room.members.filter(({device})=>device.id!==selectedId).map(m=>m.marker));continue;}
     const width=columns*(typeWidth+typeGap)-typeGap;
     const height=Math.ceil(typeCount/columns)*(typeHeight+typeGap)-typeGap;
-    const x=clamp((left+right)/2,frame.x+(width/2+4)/zoom,frame.x+frame.width-(width/2+4)/zoom);
-    const anchorY=inRoomColumns?top+4/zoom:above>=height||above>=below?top-(height+5)/zoom:bottom+5/zoom;
-    const y=clamp(anchorY,frame.y+4/zoom,frame.y+frame.height-(height+4)/zoom);
-    individuals.push(...markers.filter(marker=>marker.equipmentId===selectedId||movedIcons?.has(marker.key)));
-    typeGroups.push({room,x,y,width});
+    const dx=width/2+markerWidth/2+6,dy=height/2+(showCodes?46:34);
+    const choices=[[0,0],[0,-dy],[0,dy],[-dx,0],[dx,0],[-dx,-dy],[dx,-dy],[-dx,dy],[dx,dy]].map(([sx,sy])=>({
+      x:clamp((left+right)*zoom/2+sx,frame.x*zoom+width/2+4,(frame.x+frame.width)*zoom-width/2-4),
+      y:clamp((top+bottom)*zoom/2+sy,frame.y*zoom+height/2+4,(frame.y+frame.height)*zoom-height/2-4)
+    }));
+    const point=choices.find(p=>!occupied.some(q=>Math.abs(p.x-q.x)<(width+q.w)/2+4&&Math.abs(p.y-q.y)<(height+q.h)/2+4))||choices[0];
+    occupied.push({...point,w:width,h:height});
+    typeGroups.push({key:JSON.stringify([room.key,room.members[0].marker.key]),room,x:point.x/zoom,y:(point.y-height/2)/zoom,width});
   }
   return {individuals,typeGroups};
 }

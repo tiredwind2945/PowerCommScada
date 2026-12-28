@@ -16,6 +16,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {auxiliaryModules,moduleFor} from '../../features/auxiliary/model.mjs';
 import {cardDefinitions,cardDefinitionForCategory,configureCardType} from '../../features/auxiliary/device-cards/definitions.mjs';
 import {createEquipmentClient} from '../../features/equipment/client.mjs';
+import {spatialCategoryError} from '../../features/equipment/auxiliary-spatial.mjs';
 import {areaTypes,attributeTypes,pointTypes,validateDirectory,createStation,createArea,createEquipment,newStableId,equipmentLocation,compatiblePoints,setAttributeValue,bindPoint} from '../../features/equipment/model.mjs';
 import {readPendingEquipmentOperation,persistPendingEquipmentOperation,clearPendingEquipmentOperation} from '../../features/equipment/pending.mjs';
 import {AuxiliaryConfiguration} from '../../features/auxiliary/AuxiliaryConfiguration.jsx';
@@ -72,7 +73,15 @@ export function EquipmentWorkspace({context,renderWorkspace}){
   function install(body){setTemplateApplications([]);setCheckEvidence(null);setPointReview(null);setPage(body);setDirectory(body.directory);setBaseline(JSON.stringify(body.directory));setConflict(false);setTypeChange(null);setSelection(current=>context.openReference?.equipmentId?(body.directory.equipment.some(item=>item.equipmentId===context.openReference.equipmentId)?{list:'equipment',id:context.openReference.equipmentId}:null):current && body.directory[current.list].some(item=>item[ids[current.list]]===current.id)?current:null);setPoints([]);setPointCursor('');setPointVersion('');}
   async function load(){const n=begin();setLoadError('');try{const body=await (context.readOnly?client.published(controller.current.signal):client.draft(controller.current.signal));if(n!==serial.current)return;if(context.readOnly&&body.revisionId!==context.revisionId){setDirectory(null);throw Object.assign(Error('已发布版本已变化，请刷新工程后查看。'),{status:409});}install(body);setMessage(context.openReference?.equipmentId&&!body.directory.equipment.some(item=>item.equipmentId===context.openReference.equipmentId)?'目标设备不在当前草稿中，请核对工程和草稿版本。':(central?'':'保存只修改草稿；运行目录在工程检查与发布后更新。'));}catch(error){if(n===serial.current){setLoadError(error.message||'设备目录读取失败，请重试。');failure(error);}}finally{if(n===serial.current)setBusy(false);}}
   function update(transform){if(editable){setTemplateApplications([]);setDirectory(previous=>transform(structuredClone(previous)));}}
-  function patch(values){if(!selected)return;update(next=>{next[selection.list]=next[selection.list].map(item=>item[ids[selection.list]]===selection.id?{...item,...values}:item);return next;});}
+  function patch(values){
+    if(!selected||!editable)return false;
+    if(selection.list==='equipment'&&Object.hasOwn(values,'category')){
+      const error=spatialCategoryError(selected,values.category);
+      if(error){setMessage(error);return false;}
+    }
+    update(next=>{next[selection.list]=next[selection.list].map(item=>item[ids[selection.list]]===selection.id?{...item,...values}:item);return next;});
+    return true;
+  }
   function modifyEquipment(transform){if(selection?.list!=='equipment')return;update(next=>{next.equipment=next.equipment.map(item=>item.equipmentId===selection.id?transform(item):item);return next;});}
   function create(list){if(!editable || !directory)return;let item;
     if(list==='stations')item=createStation();else{const stationId=selected?.stationId || directory.stations[0]?.stationId;if(!stationId){setMessage('先新建站点，再建立区域或设备。');return;}item=list==='areas'?createArea(stationId,selection?.list==='areas'?selected.areaId:''):createEquipment(stationId,selection?.list==='areas'?selected.areaId:'');}
@@ -182,7 +191,7 @@ export function EquipmentWorkspace({context,renderWorkspace}){
   const roleReport=selected&&selection.list==='equipment'&&!selected.auxiliaryMonitoring?cardBindingReport(selected,points,{complete:pointVersion===page?.revisionRowVersion&&!pointCursor}):[];
   function applyTypeChange(){
     if(!editable||!typeChange||selected?.equipmentId!==typeChange.equipmentId)return;
-    try{patch(typeChange.typeId?configureCardType(selected,typeChange.typeId):{category:typeChange.to,configurationStatus:'pending'});setTypeChange(null);setMessage('类型调整已应用到本地草稿。请核对角色绑定并保存；现有槽、绑定和属性已保留。');}catch(error){setMessage(error.message);}
+    try{if(!patch(typeChange.typeId?configureCardType(selected,typeChange.typeId):{category:typeChange.to,configurationStatus:'pending'}))return;setTypeChange(null);setMessage('类型调整已应用到本地草稿。请核对角色绑定并保存；现有槽、绑定和属性已保留。');}catch(error){setMessage(error.message);}
   }
   function addAttribute(){modifyEquipment(item=>({...item,attributeDefinitions:[...item.attributeDefinitions,{attributeId:newStableId('attribute'),name:'新属性',type:'text',unit:'',required:false,maxLength:256}]}));}
   function patchAttribute(id,values){modifyEquipment(item=>({...item,attributeDefinitions:item.attributeDefinitions.map(definition=>definition.attributeId===id?{...definition,...values}:definition)}));}

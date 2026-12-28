@@ -6,6 +6,11 @@ file(READ "${_auxiliary_profiles}" AUXILIARY_MONITORING_PROFILES)
 configure_file(src/AuxiliaryMonitoringProfiles.h.in "${CMAKE_CURRENT_BINARY_DIR}/AuxiliaryMonitoringProfiles.h" @ONLY)
 target_include_directories(powercommscada_equipment PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
+set(_auxiliary_spatial "${PROJECT_SOURCE_DIR}/contracts/equipment/v1/auxiliary-spatial.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_auxiliary_spatial}")
+file(READ "${_auxiliary_spatial}" AUXILIARY_SPATIAL_CATALOG)
+configure_file(src/AuxiliarySpatialCatalog.h.in "${CMAKE_CURRENT_BINARY_DIR}/AuxiliarySpatialCatalog.h" @ONLY)
+
 set(_card_templates "${PROJECT_SOURCE_DIR}/contracts/equipment/v1/card-template-catalog.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_card_templates}")
 file(READ "${_card_templates}" CARD_TEMPLATE_CATALOG)

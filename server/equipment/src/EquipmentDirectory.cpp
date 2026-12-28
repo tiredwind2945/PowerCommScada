@@ -681,6 +681,12 @@ QJsonObject equipmentDirectoryToJson(const EquipmentDirectory &directory)
         if (instance.cardTemplate) item.insert("cardTemplate", cardTemplateToJson(*instance.cardTemplate));
         if (instance.projectTemplate) item.insert("projectTemplate", *instance.projectTemplate);
         if (instance.runtimeStatistics) item.insert("runtimeStatistics", runtimeStatisticsToJson(*instance.runtimeStatistics));
+        if (instance.auxiliarySpatial) {
+            const auto &spatial = *instance.auxiliarySpatial;
+            item.insert("auxiliarySpatial", QJsonObject{{"schemaVersion", 1}, {"stationId", spatial.stationId},
+                {"sceneId", spatial.sceneId}, {"sceneVersion", spatial.sceneVersion},
+                {"modelSha256", spatial.modelSha256}, {"instanceId", spatial.instanceId}});
+        }
         instances.append(item);
     }
     QJsonObject result{{"schemaVersion", 1}, {"projectId", directory.projectId},
@@ -782,7 +788,8 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
         QString status;
         QJsonArray definitions, values, slotValues, bindings;
         if (!fields(instance, {"equipmentId", "stationId", "areaId", "name", "category", "code", "description",
-                "configurationStatus", "attributeDefinitions", "attributeValues", "slots", "pointBindings"}, {"auxiliaryMonitoring", "cardTemplate", "projectTemplate", "runtimeStatistics"}, error)
+                "configurationStatus", "attributeDefinitions", "attributeValues", "slots", "pointBindings"},
+                {"auxiliaryMonitoring", "cardTemplate", "projectTemplate", "runtimeStatistics", "auxiliarySpatial"}, error)
             || !stringField(instance, "equipmentId", &value.equipmentId, error)
             || !stringField(instance, "stationId", &value.stationId, error)
             || !stringField(instance, "areaId", &value.areaId, error)
@@ -860,6 +867,18 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
             if (!instance["runtimeStatistics"].isObject()
                 || !decodeRuntimeStatistics(instance["runtimeStatistics"].toObject(), &statistics, error)) return false;
             value.runtimeStatistics = std::move(statistics);
+        }
+        if (instance.contains("auxiliarySpatial")) {
+            const auto object = instance.value("auxiliarySpatial").toObject();
+            AuxiliarySpatial spatial;
+            if (!fields(object, {"schemaVersion", "stationId", "sceneId", "sceneVersion", "modelSha256", "instanceId"}, {}, error)
+                || !integerField(object, "schemaVersion", 1, 1, &schemaVersion, error)
+                || !stringField(object, "stationId", &spatial.stationId, error)
+                || !stringField(object, "sceneId", &spatial.sceneId, error)
+                || !stringField(object, "sceneVersion", &spatial.sceneVersion, error)
+                || !stringField(object, "modelSha256", &spatial.modelSha256, error)
+                || !stringField(object, "instanceId", &spatial.instanceId, error)) return false;
+            value.auxiliarySpatial = std::move(spatial);
         }
         result.equipment.append(value);
     }

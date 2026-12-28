@@ -537,6 +537,9 @@
         },
         "runtimeStatistics": {
           "$ref": "#/$defs/runtimeStatistics"
+        },
+        "auxiliarySpatial": {
+          "$ref": "#/$defs/auxiliarySpatial"
         }
       },
       "required": [
@@ -552,6 +555,26 @@
         "attributeValues",
         "slots",
         "pointBindings"
+      ]
+    },
+    "auxiliarySpatial": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "stationId", "sceneId", "sceneVersion", "modelSha256", "instanceId"],
+      "properties": {
+        "schemaVersion": {"const": 1},
+        "stationId": {"$ref": "#/$defs/identifier"},
+        "sceneId": {"type": "string"},
+        "sceneVersion": {"type": "string", "pattern": "^[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}$", "not": {"pattern": "[\\r\\n]"}},
+        "modelSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$", "not": {"pattern": "[\\r\\n]"}},
+        "instanceId": {"type": "string"}
+      },
+      "oneOf": [
+        {"properties": {"sceneId": {"const": "graph_studio.auxiliary.water"}, "instanceId": {"enum": ["level_transmitter", "water_meter", "drain_pump", "motor_valve", "network_pressure"]}}},
+        {"properties": {"sceneId": {"const": "infrastructure.station_demo.auxiliary_monitoring_room"}, "instanceId": {"enum": ["temperature_humidity", "water_leak_monitor", "water_leak_sensing_cable", "contact_probe", "cooling_unit"]}}},
+        {"properties": {"sceneId": {"const": "graph_studio.auxiliary.monitoring"}, "instanceId": {"enum": ["bushing_monitor", "oil_temperature", "core_clamp", "oil_chromatograph", "partial_discharge", "sf6_pressure", "arrester_monitor", "ups", "transformer", "gas_insulated_bay"]}}},
+        {"properties": {"sceneId": {"const": "graph_studio.auxiliary.security"}, "instanceId": {"enum": ["electric_fence", "access_controller", "infrared_detector", "video_intercom"]}}},
+        {"properties": {"sceneId": {"const": "graph_studio.auxiliary.fire"}, "instanceId": {"enum": ["fire_pump_a", "fire_pump_b", "fire_alarm_panel", "manual_call_point", "sounder_beacon", "smoke_detector", "heat_detector"]}}},
+        {"properties": {"sceneId": {"const": "graph_studio.auxiliary.lighting"}, "instanceId": {"enum": ["light_1", "light_2", "light_3", "light_4"]}}}
       ]
     },
     "auxiliaryMonitoring": {

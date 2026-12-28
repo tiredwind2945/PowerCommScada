@@ -1,0 +1,225 @@
+{
+  "id": "graph_studio.auxiliary.fire",
+  "version": "1.0.0",
+  "label": "消防设备间",
+  "center": [
+    0,
+    1.06,
+    0
+  ],
+  "size": [
+    7.591,
+    3.72,
+    5.79
+  ],
+  "direction": [
+    0.48,
+    0.6,
+    1
+  ],
+  "framing": 1.1,
+  "fieldOfView": 24,
+  "hidden": [],
+  "instances": [
+    {
+      "id": "fire_pump_a",
+      "node": "fire_pump_a_assembly",
+      "label": "消防泵 A",
+      "types": [
+        32
+      ],
+      "demo": false,
+      "center": [
+        -2.33469,
+        1.22317,
+        -0.7775
+      ],
+      "size": [
+        0.76939,
+        2.04634,
+        2.515
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "fire_pump_b",
+      "node": "fire_pump_b_assembly",
+      "label": "消防泵 B",
+      "types": [
+        32
+      ],
+      "demo": false,
+      "center": [
+        -1.00469,
+        1.22317,
+        -0.7775
+      ],
+      "size": [
+        0.76939,
+        2.04634,
+        2.515
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "fire_alarm_panel",
+      "node": "fire_alarm_panel_assembly",
+      "label": "火灾报警系统",
+      "types": [
+        36
+      ],
+      "demo": true,
+      "center": [
+        0.65,
+        1.715,
+        -2.21775
+      ],
+      "size": [
+        1.246,
+        1.423,
+        0.5385
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "manual_call_point",
+      "node": "manual_call_point_assembly",
+      "label": "手动报警按钮",
+      "types": [
+        14
+      ],
+      "demo": true,
+      "center": [
+        2.67,
+        1.215,
+        -2.2845
+      ],
+      "size": [
+        0.519,
+        0.571,
+        0.409
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "sounder_beacon",
+      "node": "sounder_beacon_assembly",
+      "label": "声光报警器",
+      "types": [
+        13
+      ],
+      "demo": true,
+      "center": [
+        2.67,
+        2.338,
+        -2.306
+      ],
+      "size": [
+        0.508,
+        0.766,
+        0.41462
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "smoke_detector",
+      "node": "smoke_detector_assembly",
+      "label": "烟雾探测器",
+      "types": [
+        11
+      ],
+      "demo": true,
+      "center": [
+        -2.026,
+        2.66975,
+        1.155
+      ],
+      "size": [
+        0.56508,
+        0.3085,
+        0.56508
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    },
+    {
+      "id": "heat_detector",
+      "node": "heat_detector_assembly",
+      "label": "感温探测器",
+      "types": [
+        12
+      ],
+      "demo": true,
+      "center": [
+        0.595,
+        2.6025,
+        1.155
+      ],
+      "size": [
+        0.56508,
+        0.443,
+        0.56508
+      ],
+      "direction": [
+        0.36,
+        0.48,
+        1
+      ]
+    }
+  ],
+  "sha256": "c939a254f5140d692f0225e30361d49c3437bc9c049c37f57e6c1f2adc72e770",
+  "baseColors": {
+    "Studio amber": "#ffaf32",
+    "Studio aqua": "#33e1f5",
+    "Studio blue": "#1677c6",
+    "Studio brass": "#b6814d",
+    "Studio danger": "#c83025",
+    "Studio ff8760": "#ff8760",
+    "Studio graphite": "#27384b",
+    "Studio green": "#4ce998",
+    "Studio grip": "#253445",
+    "Studio ink": "#18293d",
+    "Studio led": "#e2fcff",
+    "Studio linen": "#d7e3eb",
+    "Studio navy": "#104273",
+    "Studio ocean": "#22628a",
+    "Studio pale": "#7ec6d4",
+    "Studio pearl": "#cbd9e4",
+    "Studio red": "#f34b39",
+    "Studio rubber": "#192634",
+    "Studio safety": "#ef9529",
+    "Studio screen": "#0b315a",
+    "Studio silver": "#93aac0",
+    "Studio slate": "#3d536b",
+    "Studio steel": "#58748d",
+    "Studio steelblue": "#1c3c60",
+    "Studio stripe": "#238ea0",
+    "Studio teal": "#009eaf",
+    "Studio tile": "#aebfce",
+    "Studio wall": "#b7cbdc",
+    "Studio white": "#f0f5f8"
+  }
+}
