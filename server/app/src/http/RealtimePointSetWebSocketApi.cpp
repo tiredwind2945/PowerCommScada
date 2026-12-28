@@ -19,9 +19,11 @@ struct RealtimePointSetWebSocketApi::Client
     qint64 eligibleAt = 0;
     qint64 dirtyAt = 0;
     qint64 receiveLagMillis = -1;
-    QHash<QString, QSet<QString>> pointIds;
+    QHash<QString, QHash<QString, qsizetype>> pointIds;
     QByteArray lastState;
-    bool pending = false;
+    std::array<realtime::UtcInstant, RealtimePointSetHttpApi::MaximumPoints> lastReceived{};
+    std::shared_ptr<RealtimePointSetHttpApi::ReadTiming> pending;
+    qint64 nextSlowLog = 0;
     bool dirty = false;
     bool resync = false;
     quint64 generation = 0;
@@ -30,6 +32,8 @@ struct RealtimePointSetWebSocketApi::Client
 namespace {
 Q_LOGGING_CATEGORY(pointSetTiming, "powercommscada.realtime.pointSetTiming", QtWarningMsg)
 constexpr int RefreshInterval = 100;
+constexpr int SlowLogInterval = 5000;
+constexpr int MaximumSlowLogs = 4;
 
 QByteArray pointStates(const QByteArray &body)
 {
@@ -54,11 +58,23 @@ RealtimePointSetWebSocketApi::RealtimePointSetWebSocketApi(
                 this, &RealtimePointSetWebSocketApi::pointChanged);
         const auto dirtyPoints = [this](const realtime::PointPartitionBatch &batch) {
             for (const auto &client : std::as_const(m_clients)) {
-                if (client->dirty || client->resync || client->query.projectId != batch.identity.projectId) continue;
+                if (client->resync || client->query.projectId != batch.identity.projectId) continue;
+                const auto &pending = client->pending;
+                const bool awaiting = pending && pending->sessionMicros < 0;
+                if (client->dirty && !awaiting) continue;
                 const auto points = client->pointIds.constFind(batch.identity.nodeId);
                 if (points == client->pointIds.cend()) continue;
                 for (const auto &update : batch.updates) {
-                    if (!points->contains(update.point.pointId)) continue;
+                    const auto slot = points->constFind(update.point.pointId);
+                    if (slot == points->cend()) continue;
+                    if (awaiting) {
+                        pending->pendingPoints.set(*slot);
+                        const auto now = m_clock.elapsed();
+                        if (pending->pendingUpdates == 0) pending->firstPendingMillis = now;
+                        ++pending->pendingUpdates;
+                        pending->lastPendingMillis = now;
+                        if (client->dirty) continue;
+                    }
                     markDirty(client);
                     // This is the first triggering observation, not necessarily
                     // the latest state selected after authorization.
@@ -68,7 +84,7 @@ RealtimePointSetWebSocketApi::RealtimePointSetWebSocketApi(
                         const auto lag = now - time.seconds * 1000 - time.nanos / 1000000;
                         if (lag >= 0) client->receiveLagMillis = lag;
                     }
-                    break;
+                    if (!awaiting) break;
                 }
             }
         };
@@ -78,7 +94,9 @@ RealtimePointSetWebSocketApi::RealtimePointSetWebSocketApi(
             for(const auto &client:std::as_const(m_clients)){
                 if(client->dirty||client->query.projectId!=project)continue;
                 const auto points=client->pointIds.constFind(node);if(points==client->pointIds.cend())continue;
-                for(const auto &point:*points)if(changed.contains(point)){markDirty(client);break;}
+                for (auto point = points->cbegin(); point != points->cend(); ++point) {
+                    if (changed.contains(point.key())) { markDirty(client); break; }
+                }
             }
         });
     }
@@ -146,9 +164,9 @@ void RealtimePointSetWebSocketApi::accept(
     client->peer = peer;
     client->request = request;
     client->query = query;
-    for (const auto &reference : query.points) {
-        client->pointIds[reference.nodeId].insert(reference.pointId);
-    }
+    qsizetype slot = 0;
+    for (const auto &reference : query.points)
+        client->pointIds[reference.nodeId].insert(reference.pointId, slot++);
     m_clients.insert(peer, client);
     connect(peer, &transport::IWebSocketPeer::disconnected,
             this, [this, peer] { m_clients.remove(peer); });
@@ -166,7 +184,7 @@ void RealtimePointSetWebSocketApi::invalidateScopes(QStringView projectId)
         if (!projectId.isEmpty() && client->query.projectId != projectId) continue;
         ++client->generation;
         client->resync = true;
-        client->pending = false;
+        client->pending.reset();
         client->dirty = false;
         client->lastState.clear();
         client->request.headers.clear();
@@ -200,20 +218,22 @@ void RealtimePointSetWebSocketApi::refresh(const std::shared_ptr<Client> &client
     const auto now = m_clock.elapsed();
     const auto waitMillis = client->dirty ? now - client->dirtyAt : 0;
     const auto receiveLag = client->dirty ? client->receiveLagMillis : -1;
+    const bool recheck = client->generation != 0 && !client->dirty;
+    const auto priorDeadline = client->eligibleAt;
     client->eligibleAt = now + RefreshInterval;
-    client->pending = true;
     client->dirty = false;
     const auto generation = ++client->generation;
     std::weak_ptr<Client> weak = client;
     auto timing = std::make_shared<RealtimePointSetHttpApi::ReadTiming>();
+    client->pending = timing;
     timing->elapsed.start();
     m_http.readPoints(client->request, client->query, RealtimePointSetHttpApi::ReadContext::PointSet,
                       {}, timing).then(this,
-        [this, weak, generation, timing, waitMillis, receiveLag](transport::HttpResponse result) {
+        [this, weak, generation, timing, waitMillis, receiveLag, recheck, priorDeadline](transport::HttpResponse result) {
         const auto client = weak.lock();
         if (!client || !client->peer || m_clients.value(client->peer) != client
             || client->resync || client->generation != generation) return;
-        client->pending = false;
+        client->pending.reset();
         if (result.status == 503) {
             const auto code = QJsonDocument::fromJson(result.body).object()
                 .value(QStringLiteral("code")).toString();
@@ -226,10 +246,18 @@ void RealtimePointSetWebSocketApi::refresh(const std::shared_ptr<Client> &client
             sendResync(client, u"slowClient");
             return;
         }
-        // Changes received during the read must survive even when this
-        // particular response is unchanged.
-        schedule(*client);
-        if (result.body == client->lastState) return;
+        // A periodic authorization check often sees only an unrelated
+        // advance of the partition cursor. It must not consume the next
+        // refresh slot of this subscription. Keep the existing deadline
+        // for continuous changes and the follow-up read for a pending burst.
+        const auto scheduleNext = [&](bool advanced) {
+            if (recheck && !advanced) client->eligibleAt = priorDeadline;
+            schedule(*client);
+        };
+        if (result.body == client->lastState) {
+            scheduleNext(false);
+            return;
+        }
         const auto ready = timing->elapsed.nsecsElapsed() / 1000;
         const auto output = pointStates(result.body);
         if (client->peer->queuedBytes() + output.size() > MaximumQueuedBytes - 1024) {
@@ -247,15 +275,50 @@ void RealtimePointSetWebSocketApi::refresh(const std::shared_ptr<Client> &client
         } catch (...) { sent.reset(); }
         if (!sent && timing->viewChanged) {
             markDirty(client);
+            schedule(*client);
             return;
         }
         if (!sent) { client->lastState.clear(); if (client->peer) client->peer->abort(); return; }
         if (!*sent) { sendResync(client, u"slowClient"); return; }
         client->lastState = std::move(result.body);
         const auto total = timing->elapsed.nsecsElapsed() / 1000;
-        const bool slow = total + waitMillis * 1000 >= 500000 && m_clock.elapsed() >= m_nextSlowLog;
-        if (slow || pointSetTiming().isDebugEnabled()) {
+        // The triggering update can be older than the snapshot eventually
+        // selected. Measure actual current samples only after guarded enqueue.
+        // Skip the first observation in each slot and ignore clock outliers.
+        const auto wallNow = QDateTime::currentMSecsSinceEpoch();
+        bool advanced = false;
+        int newSamples = 0;
+        qint64 maxSampleAgeMillis = 0;
+        for (qsizetype i = 0; i < client->query.points.size(); ++i) {
+            const auto &received = timing->received[i];
+            auto &previous = client->lastReceived[i];
+            if (received.seconds <= 0 || received.nanos >= 1000000000
+                || received.seconds > wallNow / 1000
+                || received.seconds < previous.seconds
+                || (received.seconds == previous.seconds && received.nanos <= previous.nanos)) continue;
+            const auto age = wallNow - received.seconds * 1000 - received.nanos / 1000000;
+            if (age < 0) continue;
+            advanced = true;
+            if (previous.seconds && age <= 60000) {
+                ++newSamples;
+                maxSampleAgeMillis = qMax(maxSampleAgeMillis, age);
+            }
+            previous = received;
+        }
+        scheduleNext(advanced);
+        const bool slow = total + waitMillis * 1000 >= 500000 || maxSampleAgeMillis >= 500;
+        const auto sentAt = m_clock.elapsed();
+        if (slow && sentAt >= m_slowLogWindowEnd) {
+            m_slowLogWindowEnd = sentAt + SlowLogInterval;
+            m_slowLogs = 0;
+        }
+        // One long identity operation may delay several clients simultaneously.
+        // Keep distinct samples while also bounding rapid reconnects.
+        const bool warn = slow && sentAt >= client->nextSlowLog && m_slowLogs < MaximumSlowLogs;
+        if (warn || pointSetTiming().isDebugEnabled()) {
             QJsonObject sample{{"schemaVersion", 1}, {"waitMillis", waitMillis},
+                {"newSamples", newSamples}, {"maxSampleAgeMillis", maxSampleAgeMillis},
+                {"recheck", int(recheck)},
                 {"sessionMicros", timing->sessionMicros}, {"scopeMicros", timing->scopeMicros},
                 {"snapshotMicros", ready - timing->sessionMicros - timing->scopeMicros},
                 {"enqueueMicros", total - ready}, {"totalMicros", total}};
@@ -268,9 +331,16 @@ void RealtimePointSetWebSocketApi::refresh(const std::shared_ptr<Client> &client
                 sample["sessionDispatchMicros"] = timing->sessionMicros - queue - backend;
             }
             if (receiveLag >= 0) sample["receiveToDirtyMillis"] = receiveLag;
-            const auto json = QJsonDocument(sample).toJson(QJsonDocument::Compact);
             if (slow) {
-                m_nextSlowLog = m_clock.elapsed() + 5000;
+                sample["at_ms"] = wallNow;
+                sample["pendingUpdates"] = timing->pendingUpdates;
+                sample["pendingPoints"] = qint64(timing->pendingPoints.count());
+                sample["pendingSpanMillis"] = timing->lastPendingMillis - timing->firstPendingMillis;
+            }
+            const auto json = QJsonDocument(sample).toJson(QJsonDocument::Compact);
+            if (warn) {
+                ++m_slowLogs;
+                client->nextSlowLog = sentAt + SlowLogInterval;
                 qCWarning(pointSetTiming).noquote() << "POINT_SET_TIMING" << json;
             } else {
                 qCDebug(pointSetTiming).noquote() << "POINT_SET_TIMING" << json;

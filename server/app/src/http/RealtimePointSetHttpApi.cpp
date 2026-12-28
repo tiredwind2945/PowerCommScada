@@ -66,12 +66,6 @@ transport::HttpResponse error(const transport::HttpRequest &request,
     return session_http::publicError(request, status, std::move(code), std::move(message));
 }
 
-QJsonObject stateJson(const realtime::PointPartitionView &snapshot,
-                      const realtime::PointState &point)
-{
-    return pointReadingJson(snapshot,point.pointId);
-}
-
 } // namespace
 
 std::optional<RealtimePointSetQuery> RealtimePointSetHttpApi::parseQuery(
@@ -382,8 +376,9 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
         QJsonArray output;bool coveredResponse=false;
         CurrentPointViews views;
         const auto addReading = [&coveredResponse](QJsonObject &item, const realtime::PointPartitionView &view,
-                                                   const QString &id, CurrentPointViews *guard = nullptr) {
-            const auto reading = pointReadingJson(view, id, guard);
+                                                   const QString &id, CurrentPointViews *guard = nullptr,
+                                                   realtime::UtcInstant *received = nullptr) {
+            const auto reading = pointReadingJson(view, id, guard, received);
             if (reading.isEmpty()) return;
             item["availability"] = reading["availability"];
             if (!reading["point"].isNull()) item["state"] = reading;
@@ -394,6 +389,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
             }
         };
         for (const auto &reference : query.points) {
+            auto *received = timing && output.size() < MaximumPoints ? &timing->received[output.size()] : nullptr;
             if (!partitioned.contains(reference.nodeId) && !snapshots.contains(reference.nodeId))
                 snapshots.insert(reference.nodeId, m_reader(reference.nodeId, query.projectId));
             QJsonObject item{{QStringLiteral("nodeId"), reference.nodeId},
@@ -420,7 +416,8 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
                         } else if (entry.view && entry.value) {
                             item.insert(QStringLiteral("availability"), entry.view.availability() == realtime::PartitionAvailability::Current
                                 ? QStringLiteral("current") : QStringLiteral("stale"));
-                            item.insert(QStringLiteral("state"), stateJson(entry.view, *entry.value));
+                            item.insert(QStringLiteral("state"), pointReadingJson(
+                                entry.view, entry.value->pointId, nullptr, received));
                         }
                     }
                 }
@@ -433,7 +430,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
             if (snapshot && !fixedRevision.isEmpty() && snapshot.identity().configRevision != fixedRevision)
                 return error(context, 503, QStringLiteral("REALTIME_ROUTE_CHANGED"), QStringLiteral("运行版本已变化，请重新读取"));
             if (snapshot && snapshot.identity().projectId == query.projectId && snapshot.identity().nodeId == reference.nodeId)
-                addReading(item, snapshot, reference.pointId, m_outboundViewReader ? &views : nullptr);
+                addReading(item, snapshot, reference.pointId, m_outboundViewReader ? &views : nullptr, received);
             output.push_back(item);
         }
         QJsonObject body{{"schemaVersion",coveredResponse?2:1},{"projectId",query.projectId}};

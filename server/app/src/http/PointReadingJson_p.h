@@ -74,7 +74,8 @@ public:
 };
 
 inline QJsonObject pointReadingJson(const realtime::PointPartitionView &view,QStringView id,
-                                    CurrentPointViews *guard = nullptr) {
+                                    CurrentPointViews *guard = nullptr,
+                                    realtime::UtcInstant *received = nullptr) {
     if(!view)return {};
     const auto evidence=view.evidence(id);
     const bool covered=!view.catalogDigest().isEmpty();
@@ -97,6 +98,7 @@ inline QJsonObject pointReadingJson(const realtime::PointPartitionView &view,QSt
             {"bindingId",evidence->binding->bindingId},{"channelId",evidence->binding->channelId}};
     }
     if (guard && point && current) guard->include(view, id, covered ? &*evidence : nullptr);
+    if (received && point && current) *received = point->receivedTime;
     return result;
 }
 }

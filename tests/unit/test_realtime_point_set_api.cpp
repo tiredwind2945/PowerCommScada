@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QRegularExpression>
 #include <QSemaphore>
 #include <QScopeGuard>
 #include <QTest>
@@ -200,7 +201,10 @@ private slots:
     void responseTimeoutDiscardsLateAuthorization();
     void subscriptionChecksOriginCookieAndUnknownMessages();
     void subscriptionRechecksIdleAuthorizationAndCoalescesChanges();
+    void cursorOnlyRecheckLeavesNextChangeImmediatelyEligible();
+    void slowSubscriptionMeasuresOnlyNewlySentCurrentSamples();
     void subscriptionDispatchesIdleBurstsAndRetainsChangesDuringRead();
+    void slowSubscriptionCountsOnlyMatchedUpdatesWhileAwaitingAuthorization();
     void subscriptionRefreshesOnlyChangedPointSetsAndWholePartitionTransitions();
     void subscriptionBoundsQueueAndReportsResync();
     void subscriptionCapacityAndAuthenticationFailureAreBounded();
@@ -856,6 +860,91 @@ void TestRealtimePointSetApi::subscriptionRechecksIdleAuthorizationAndCoalescesC
     QVERIFY(worker.stop());
 }
 
+void TestRealtimePointSetApi::cursorOnlyRecheckLeavesNextChangeImmediatelyEligible()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant("point-1")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    auto data = snapshot();
+    app::ForwardIngress ingress;
+    app::RealtimePointSetHttpApi api(worker, [data](QStringView, QStringView) { return data; });
+    app::RealtimePointSetWebSocketApi subscriptions(api, ingress, {"https://scada.example.com"});
+    auto *recheck = subscriptions.findChild<QTimer *>("realtimePointSetRecheck");
+    auto *flush = subscriptions.findChild<QTimer *>("realtimePointSetFlush");
+    QVERIFY(flush && recheck);
+    Peer peer;
+    subscriptions.accept(request(identity), &peer);
+    QTRY_COMPARE(peer.sent.size(), 1);
+    QTest::qWait(110);
+
+    // An unrelated point advanced the cursor, so the authorized recheck
+    // still sends the new metadata without consuming a change refresh.
+    ++data->nextSequence;
+    QVERIFY(QMetaObject::invokeMethod(recheck, "timeout", Qt::DirectConnection));
+    QTRY_COMPARE(peer.sent.size(), 2);
+    QCOMPARE(identity->reads.load(), 2);
+    ++data->nextSequence;
+    ++data->points["point-1"].receivedTime.seconds;
+    emit ingress.pointDisplayValuesChanged({data->identity, data->sessionEpoch,
+        {{data->nextSequence - 1, data->points.value("point-1")}}});
+    QVERIFY(flush->isActive());
+    QCOMPARE(flush->interval(), 0);
+    QTRY_COMPARE(peer.sent.size(), 3);
+    QCOMPARE(identity->reads.load(), 3);
+
+    // A recheck that sees no change also keeps the idle deadline.
+    QTest::qWait(110);
+    QVERIFY(QMetaObject::invokeMethod(recheck, "timeout", Qt::DirectConnection));
+    QTRY_COMPARE(identity->reads.load(), 4);
+    QTRY_VERIFY(!api.findChild<QTimer *>("realtimePointSetResponseDeadline"));
+    ++data->nextSequence;
+    emit ingress.pointPartitionChanged("node-1", "project-1");
+    QVERIFY(flush->isActive());
+    QCOMPARE(flush->interval(), 0);
+    QTRY_COMPARE(peer.sent.size(), 4);
+    QCOMPARE(identity->reads.load(), 5);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::slowSubscriptionMeasuresOnlyNewlySentCurrentSamples()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant("point-1"), grant("point-2")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    auto data = snapshot();
+    const auto now = QDateTime::currentMSecsSinceEpoch() / 1000;
+    data->points["point-1"].receivedTime = {now - 4, 5};
+    auto second = data->points["point-1"];
+    second.pointId = "point-2";
+    data->points.insert(second.pointId, second);
+    app::ForwardIngress ingress;
+    app::RealtimePointSetHttpApi api(worker, [data](QStringView, QStringView) { return data; });
+    app::RealtimePointSetWebSocketApi subscriptions(api, ingress, {"https://scada.example.com"});
+    Peer peer;
+    subscriptions.accept(request(identity, {
+        QJsonObject{{"nodeId", "node-1"}, {"pointId", "point-1"}},
+        QJsonObject{{"nodeId", "node-1"}, {"pointId", "point-2"}}}), &peer);
+    QTRY_COMPARE(peer.sent.size(), 1);
+    // An old full snapshot and cursor-only refresh cannot count as a new
+    // sample. A nanosecond advance in the same millisecond can.
+    ++data->nextSequence;
+    emit ingress.pointPartitionChanged("node-1", "project-1");
+    QTRY_COMPARE(peer.sent.size(), 2);
+    ++data->points["point-1"].receivedTime.nanos;
+    ++data->nextSequence;
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
+        QStringLiteral(R"(POINT_SET_TIMING (?=.*"newSamples":1[,}])(?=.*"maxSampleAgeMillis":[1-9][0-9]{3,})(?=.*"recheck":0)(?=.*"at_ms":[1-9]))")));
+    emit ingress.pointPartitionChanged("node-1", "project-1");
+    QTRY_COMPARE(peer.sent.size(), 3);
+    QVERIFY(worker.stop());
+}
+
 void TestRealtimePointSetApi::subscriptionDispatchesIdleBurstsAndRetainsChangesDuringRead()
 {
     auto identity = state();
@@ -913,6 +1002,58 @@ void TestRealtimePointSetApi::subscriptionDispatchesIdleBurstsAndRetainsChangesD
     notify();
     QTRY_COMPARE(peer.sent.size(), 2);
     QCOMPARE(identity->reads.load(), reads + 3);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::slowSubscriptionCountsOnlyMatchedUpdatesWhileAwaitingAuthorization()
+{
+    const auto identity = state();
+    identity->authorization.bindings = {grant("point-1"), grant("point-2")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) {
+        return std::make_unique<Backend>(identity);
+    });
+    QVERIFY(worker.start());
+    identity->hold = true;
+    auto release = qScopeGuard([&] {
+        identity->hold = false;
+        identity->release.release();
+    });
+    auto data = snapshot();
+    const auto first = data->points.value("point-1");
+    auto second = first;
+    second.pointId = "point-2";
+    data->points.insert(second.pointId, second);
+    app::ForwardIngress ingress;
+    int snapshots = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) { ++snapshots; return data; });
+    app::RealtimePointSetWebSocketApi subscriptions(api, ingress, {"https://scada.example.com"});
+    Peer one, both;
+    subscriptions.accept(request(identity), &one);
+    subscriptions.accept(request(identity, {
+        QJsonObject{{"nodeId", "node-1"}, {"pointId", "point-1"}},
+        QJsonObject{{"nodeId", "node-1"}, {"pointId", "point-2"}}}), &both);
+    QTRY_COMPARE(identity->reads.load(), 1);
+    realtime::PointPartitionBatch batch{data->identity, data->sessionEpoch,
+        {{data->nextSequence, first}, {data->nextSequence + 1, second}}};
+    auto unrelated = batch;
+    unrelated.identity.projectId = "other-project";
+    emit ingress.pointValuesChanged(unrelated);
+    emit ingress.pointValuesChanged(batch);
+    QTest::qWait(525);
+    emit ingress.pointDisplayValuesChanged(batch);
+    QCOMPARE(snapshots, 0);
+    // Two affected clients sharing a queue must not hide one another.
+    for (int points : {1, 2}) {
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
+            QStringLiteral(R"(POINT_SET_TIMING (?=.*"at_ms":[1-9])(?=.*"pendingUpdates":%1[,}])(?=.*"pendingPoints":%2[,}])(?=.*"pendingSpanMillis":[1-9]))")
+            .arg(points * 2).arg(points)));
+    }
+    identity->hold = false;
+    identity->release.release();
+    release.dismiss();
+    QTRY_COMPARE(both.sent.size(), 1);
+    QTRY_COMPARE(one.sent.size(), 1);
+    QTRY_COMPARE(snapshots, 4);
     QVERIFY(worker.stop());
 }
 

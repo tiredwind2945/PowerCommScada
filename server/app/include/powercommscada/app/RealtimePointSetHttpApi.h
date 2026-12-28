@@ -12,6 +12,8 @@
 #include <QVector>
 #include <QMap>
 
+#include <array>
+#include <bitset>
 #include <functional>
 #include <optional>
 
@@ -73,9 +75,16 @@ private:
     struct ReadTiming {
         QElapsedTimer elapsed;
         bool viewChanged = false;
-        qint64 sessionMicros = 0;
+        qint64 sessionMicros = -1;
         qint64 sessionQueueMicros = -1, sessionBackendMicros = -1;
         qint64 scopeMicros = 0;
+        // Query order, current readings only. No extra snapshot or JSON parse.
+        std::array<realtime::UtcInstant, MaximumPoints> received{};
+        // Only the socket adapter counts matching notifications before the
+        // authorization callback. Do not retain IDs, values or extra snapshots.
+        std::bitset<MaximumPoints> pendingPoints;
+        qint64 pendingUpdates = 0;
+        qint64 firstPendingMillis = 0, lastPendingMillis = 0;
     };
     enum class ReadContext { PointSet, Screen, EquipmentScreen };
     using GroupRequirements = QHash<QString, QHash<QString, QJsonObject>>;

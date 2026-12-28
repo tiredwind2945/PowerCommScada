@@ -54,7 +54,8 @@ private:
     QTimer m_recheck;
     QTimer m_flush;
     QElapsedTimer m_clock;
-    qint64 m_nextSlowLog = 0;
+    qint64 m_slowLogWindowEnd = 0;
+    int m_slowLogs = 0;
     quint64 m_resyncCount = 0;
 };
 
