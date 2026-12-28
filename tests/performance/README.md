@@ -156,6 +156,10 @@ python3 tests/performance/benchmark_mysql_recovery.py \
 
 主组为 `managed`。沿用每秒 4,080 条持续输入，双桌面端各订阅 32 个点。使用同一组二进制文件且关闭分段计时。按顺序执行，短场景任一轮失败就不进入长场景。两个容量组和默认组只作对照。
 
+各轮首帧时间、双端收全时未入库的停服前缀、业务流交接和失败现场见[辅控长断线实时快照恢复验收](../../docs/verification/辅控长断线实时快照恢复验收.md)。
+
+使用交接预览的候选版见[辅控业务切换长尾与写入稳定性验收](../../docs/verification/辅控业务切换长尾与写入稳定性验收.md)。保留未通过的轮次，复跑使用新的输出目录。
+
 ```sh
 run_mixed_comparison() {
   python3 tests/performance/benchmark_mysql_recovery.py \
@@ -168,6 +172,110 @@ run_mixed_comparison --output .build/controls --profiles stock capacity managed-
 
 - `--mode smoke` 为默认值。每轮在线 45 秒，停 SCADA 15 秒，重启起算 120 秒内须追平，并在此期限内完成 30 秒持续观察。长场景 `qualified` 分别为 1,800、300、600 秒。完整通过还须停源排空、逐项对账和清理。验收器核对实际模式和冻结的时长。
 - 分开记录首个物理点恢复、两端收到本次发布的可信新快照、源持续运行时首次追平和观察完成时间。双端 60 秒是优化目标。未恢复时耗时留空。沿用桌面 P95 ≤ 1 秒，SCADA 和 Forward 峰值 RSS 分别 ≤ 1,024 和 512 MiB。
+- 判断显示是否独立于历史追平时，比较 `recoveryTiming.firstCurrentBacklog` 和 `bothCurrentBacklog`。这两次并行采样各自记录起止毫秒、同一采集的 Forward 待确认跨度和 MySQL 尚未写入的停服前缀 `offlineRemaining`。双端可信帧后的采样仍有未入库前缀，即可证明两端先于追平恢复。保留采样时差，不能把采样时间当成收到首帧的时间。
+- 追平还要求本次业务流已有持久边界，关联当前发布版本、节点实例、会话、点流、原始流和捕获，覆盖停服前缀及 32 个告警检查点。低积压且边界一致须连续采到三次。两端最终都要收到该业务流的可信值。`businessBoundaryObservedMilliseconds` 表示在低积压时首次观察到对应边界，受采样周期影响。显示流 ACK 不计入持久追平。
 - 在线、停服前、重启后等候基线、恢复及最终排空均检查 `calculated-alarms`。状态须为 `ok`，`rejected` 与 `failed` 均为 0。跨重启取各次样本的最大值，避免重启清零掩盖此前故障。成功证据缺少任一阶段时拒绝判为通过。计数器表示处理失败或拒绝次数，不推算丢失告警条数。
 - 诊断轮单独加 `--diagnostics`，查看 `stats.json` 的 `diagnostics.phases`。按阶段汇总调度、保留锁等待和持有、流头锁、原始批次写入与提交、告警排队与规则查询、计算历史各操作的分布。嵌套耗时有重叠。行锁等待次数和毫秒增量来自整个私有 MySQL，不能全部算给某张表。
 - 比较调度上限时，用两个独立的 Release 测试构建，均开启 `POWERCOMMSCADA_BUILD_TESTS`，分别设置 `-DPOWERCOMMSCADA_TEST_TWO_FRAME_DISPATCH=OFF` 和 `ON`。只改变 SCADA 的分组与提前调度阈值，发送窗口及协议限制保持不变。分别对两个构建运行 `--profiles managed --diagnostics`，保留独立输出目录。正式构建关闭此实验开关。
+
+### 隔离原始观测写入对照
+
+用同一份源码的两次 Release 构建，固定 MySQL `managed` 参数。两次均可读取旧 JSON 和新编码。第一个构建只在测试时关闭压缩写入。应用安装器与运行时不提供此开关。
+
+```sh
+for variant in plain encoded; do
+  plain=OFF
+  if [ "$variant" = plain ]; then plain=ON; fi
+  cmake --preset linux -B ".build/raw-$variant" -DCMAKE_BUILD_TYPE=Release \
+    -DPOWERCOMMSCADA_BUILD_TESTS=ON -DPOWERCOMMSCADA_TEST_PLAIN_OBSERVATIONS="$plain"
+  cmake --build ".build/raw-$variant" --target powercommscada_integration_mysql_recovery_observations
+done
+python3 tests/acceptance/run_recovery_observations_mysql.py --append-benchmark \
+  --build-dir .build/raw-plain --output .build/append-plain
+python3 tests/acceptance/run_recovery_observations_mysql.py --append-benchmark \
+  --build-dir .build/raw-encoded --output .build/append-encoded \
+  --compare-result .build/append-plain/result.json
+```
+
+脚本只使用新建的本机临时库，记录实际参数并核对输入。先生成固定的 4,080 点循环和开流记录，共 327,680 条，分为 160 个双帧事务。每 16 次提交采样一次。总耗时包含窗口间的状态查询，单窗口耗时只覆盖写入和回执检查。计时结束后分页读取原表，对每条核对存储大小、还原字节、原摘要、顺序和最终流头。对照还要求各窗口及全流带长度前缀的 SHA-256 一致。仅测单路入库上限，不能替代双端混合负载或长期容量验收。
+
+混合场景的 `rawConservation.encodedBytes` 和 `offlineUnacknowledgedPrefix.encodedBytes` 仍表示原始记录字节总数。`storedBytes` 是 MySQL 正文列实际字节数，`compressedRecords` 是使用版本 1 或 2 存储编码的条数。大小均不包括行头和索引。压测使用专门扩大的 Forward 持久队列，实际部署须独立检查其容量和停服范围。
+
+### Forward 原始观测待写拒绝诊断
+
+运行 `python3 tests/performance/summarize_auxiliary_recovery.py <证据目录>/auxiliary.json`。即使未开启 `--diagnostics`，脚本也会读取同名 `.diagnostics/forward.log` 中的 `OBSERVATION_PENDING_REJECTED`。报告的 `diagnostics.pendingRejections` 按条数、字节或两项同时超限（`byLimit`）及写线程所处阶段（`byWriterPhase`）统计日志条数。`first` 和 `last` 保留当时待写量、本批计费、容量上限及该阶段已用微秒数。无时间戳时仅按停服标记分段。旧日志或缺少有效记录时省略此项，不能据此认定未发生拒绝。
+
+打开诊断后，`diagnostics.phases` 还会按 ACK 采样汇总待写峰值、排队、插入、收据处理、提交、读页耗时与累计合并提交次数。累计计数看最大值，不对样本求和。拒绝日志只提取约定的枚举和数值，格式错误计入 `unparsedRecords`。这些诊断不参与验收判定。
+
+浏览器摘要保留原始 P95 和缺失样本数。若帧时间样本齐全，按本轮门槛计算实际收到的超时样本数 `observedOverLimit`。缺失样本单列为 `missingSamples`，不把空 P95 当作零延迟。`socketTotals` 汇总所记录连接的重同步、无效帧和 socket 错误计数，旧证据缺少的计数不补零。
+
+### 实时显示延迟分段
+
+沿用[托管参数下的恢复验收](#托管参数下的恢复验收)。每个 `browser[]` 条目的 `p95Milliseconds` 仍从 Forward 接收时刻算到实测表格行的接收时间发生变化。按期望与实际点样本数较大者计算排名，缺失排在慢端。浏览器用同机 UTC，DOM 变更不能证明屏幕已经完成绘制。
+
+`delivery` 是单独的定位数据。只跟踪对应工程、发布版本和 32 点订阅，按点和接收时标的秒、纳秒配对。每点最多保留 32 个待配对时标，跨目录续期保留该点最新时标。统计单位是点样本，一帧可以更新多个点。
+
+| 字段 | 含义 |
+| --- | --- |
+| `forwardToFrame` | Forward 接收至浏览器原生 WebSocket 消息回调，包含采集端排队、SCADA 处理、传输和浏览器调度。只计时标前进的样本。 |
+| `matchedForwardToFrame`、`frameToDom` | 对与 DOM 精确配对的样本，分别统计到达消息回调前和回调到 DOM 变更的耗时。各段 P95 不能相加代替端到端 P95。 |
+| `expectedFrameSampleShortfall` | 按每点 1 Hz 计算的帧内新时标不足数，不能推断网络丢包。 |
+| `matchedSamples`、`supersededBeforeDom`、`pendingAtEnd` | 配对成功、被后续时标超越、窗口结束尚待配对。 |
+| `unmatchedDomSamples`、`lateFrameSamples`、`evictedFrameSamples`、`observerErrors` | DOM 无匹配、帧晚于 DOM、待配对溢出和观测器异常。出现这些情况时先检查样本覆盖范围。 |
+
+分段耗时按毫秒向上取整。负值单列，超过 10 秒的样本保留计数和最大值，百分位落在量程外时为 `null`。旧证据不补造分段数据。
+
+#### 双端切流长尾
+
+在每轮保留的诊断日志中，Forward 的 `RECOVERY_HANDOFF_TIMING` 从冻结业务快照起算，依次记录边界发出、锚点确认、边界确认和已预览前缀发完的累计毫秒数（`sent_ms`、`anchor_ms`、`boundary_ms`、`issued_ms`）。两项确认的到达顺序可以交换。SCADA 的 `ALARM_ANCHOR_TIMING` 记录锚点存储各阶段用时，`RECOVERY_INBOX_FAILURE` 记录失败阶段、整组条数、已执行的 INSERT 数和整组耗时。语句执行成功不能证明事务已经提交。
+
+沿用同一轮真实桌面端观测。打开每轮的 `stats.json`，分别查看 `browser[]` 中两个 `phase=recovery` 条目。整窗 `p99Milliseconds` 按与 P95 相同的缺失计慢规则计算，`observedOverOneSecond` 只统计实际 DOM 样本中超过一秒的数量。两项都可从保留完整样本的旧证据重新汇总，不改变验收门槛。
+
+新增的 `handoff` 复用同一份已验证点集帧。按客户端比对 `recoveryTiming.clients[]` 的初始流与业务流 ID，后者还须匹配 `liveCatchup.businessBoundary.pointStreamId`。只有 `status=switched` 确认切换。起始流直接就是业务流记为 `businessOnly`，无可信帧、未观察到变化、缺少证据或发生额外换流分别记为 `noFrames`、`notObserved`、`unverified` 和 `unexpectedStream`。
+
+- `firstBusinessMilliseconds` 从重启起算，记录客户端首次收到完整可信业务帧的时刻。即使新帧重复了旧时标也会记录。`frameGapMilliseconds` 衡量初始流最后一帧与业务流首帧的到达间隔，`freshGapMilliseconds` 只看有新接收时标的帧，`domGapMilliseconds` 只看精确配对的 DOM 变更。后两者指任一点更新，缺少一侧样本时省略。若旧帧比新帧更晚渲染，保留有符号的 DOM 间隔。
+- `initial` 记录初始流，`opening` 记录变更后首个可信帧起 10 秒内到达的帧，`later` 记录该流余下的帧。各段只覆盖实测窗口。切流早于 DOM 观测时 `changedBeforeWindow` 为真，沿用原生订阅的到帧时刻，不补造窗口外的 DOM 样本。没有帧的阶段省略。
+- 各段分别查看 `forwardToFrame`、`frameToDom`、`forwardToDom` 的 `p99Milliseconds`、`maximumMilliseconds`、`overOneSecond` 和最大值首次出现的重启后时刻 `peakAtMilliseconds`。涉及 DOM 的两项时延只统计匹配成功的点样本，按原帧所在阶段归属。分段百分位仅用于定位，不能合并为全窗百分位。每端最多保留三组固定直方图，未通过可信帧条件或发生额外换流的帧只单列计数，不进入分段。
+
+在线或恢复期间因健康检查等原因提前中止时，`interruptedBrowser` 单列未完成窗口的客户端、观察时长和分段计数。只有成功采集到的部分窗口才有此项。不推算整窗缺失或端到端 P95，不计入正式验收。
+
+使用 `--diagnostics` 后，`diagnostics.phases` 额外汇总 SCADA 对成功入队且内容变化的点集帧输出的 `POINT_SET_TIMING`。从触发刷新到发起读的等待为 `waitMillis`。读开始到发送入队为 `totalMicros`，由会话检查（含工作队列与回调）、范围复核、快照与编码、封装与出站校验入队四段组成，分别为 `sessionMicros`、`scopeMicros`、`snapshotMicros`、`enqueueMicros`。不含后续网络传输。`receiveToDirtyMillis` 仅记录触发该次刷新的首个近期可用接收时标，最终发出的值可能已经更新。该项要求时钟同步。未开启诊断时，等待加读到入队达到 500 毫秒才限频告警，每 5 秒最多一条。此时日志样本不能代表全量分布。
+
+### Forward 待写停顿对照
+
+在 Qt 6 Release 测试构建中单独构建队列测试程序。程序通过内部队列参数依次对比原待写上限（16,384 条 / 32 MiB）和候选默认值（32,768 条 / 64 MiB），直接链接产品 SQLite 仓储，使用相同的原始载荷、持久保留预算和传输窗口。
+
+```bash
+cmake --build .build/beast-release --target forward_observation_pending_benchmark
+python3 tests/performance/benchmark_observation_pending.py \
+  --build-dir .build/beast-release --output .build/forward-stall.json
+```
+
+开流记录提交后，在通知回调里暂停写线程，按每秒 4,080 条、每批最多 128 条送入固定数据，分别模拟 3 秒和 6 秒停顿。另用每条含 4 KiB 文本的输入单独触发字节上限。达到首次拒绝就停止投递，释放写线程后核对已接纳前缀、内容摘要、末尾缺口、计费归零与临时库清理。计划条数减已接纳条数包含尚未投递的行。待写计费为点 JSON 字节加每条 1,024 字节预算，和进程 RSS、SQLite 文件大小分别统计。
+
+该对照只量化写线程停顿期间的接纳能力。没有模拟特定设备的刷盘故障，不能推断真实停顿来自哪个阶段，也不能替代同参数 MySQL 混合验收。
+
+### 三处等待的定位
+
+沿用托管参数下的恢复验收命令，单独增加 `--diagnostics` 运行定位轮。详细计时不参与连续短测判定。阶段摘要可从每轮的 `stats.json` 读取。
+
+- `OBSERVATION_TRANSPORT_TIMING` 的 `walCheckpointRuns`、`walCheckpointIncomplete`、`walCheckpointFailures` 是后台被动检查点的累计次数、部分完成次数和失败次数。`maximumWalCheckpointMicros` 是后台最长耗时。按收据采样的累计值看最大值，不能求和。检查点与提交并发，耗时不能相加。
+- `CALCULATION_HISTORY_TIMING` 中 `admissionOnly` 表示当轮仅完成持久入箱，`reusedPendingBatch` 表示入箱回执足以确定完整待处理批次，`advancedAtRetirement` 表示退役事务内已推进水位。各项只在进入对应路径时出现。
+- `POINT_SET_TIMING` 中可选的 `sessionQueueMicros`、`sessionBackendMicros`、`sessionDispatchMicros` 之和为 `sessionMicros`。分别覆盖入队至开始处理、身份查询与租约复核、构造提交与回调调度等其余耗时。按同一帧对账，三个 P95 不能相加。未开启诊断时，限频慢帧日志只说明被记录的帧。
+- `RECOVERY_INBOX_TIMING` 中 `insert_statements` 记录单个事务成功执行的插入语句数，`max_execute_us` 记录该组内最慢一次执行，`execute_us` 记录累计执行用时，`commit_us` 单列提交等待。详见 [MySQL 写入说明](../../server/persistence/adapters/mysql/README.md)。
+
+Forward 诊断中的 `backlogCommits` 统计超过常规行数或批数的本地事务，`peakCommitRows` 是单次写入的最高观测条数。常规事务最多 4,096 条、6 批、4 MiB。排队已达 12,288 条时，新建组可放宽至 8,192 条、12 批、8 MiB。每个原始批次仍单独受限，不能跨过游标、收据、读页、围栏或流切换。用 `deepBacklogCoalescesOnlyBeforeCursor` 验证分组上限和游标，在停顿对照结果的 `afterDrain` 中核对实际合批数。事务合批不改变待写总预算。
+
+重新汇总 `auxiliary.json` 后，`diagnostics.pipelinePressure` 按在线、停服前、等待基线、持续恢复和最终或失败快照分开统计计算历史、普通历史和 Forward 连接日志。`maximum` 仅包含采样所见的各计数最大值，各项可能取自不同时刻，不能相减推算丢失量。`nonOk` 为异常状态的采样次数，`unparsed` 为计数无法完整解析的条目数。没有采样的阶段省略，避免把数据缺失写成零或在重启后覆盖已有失败。连接日志单独报告，不改变现行验收器的判定。
+
+### 在线慢帧和写入停顿
+
+[辅控 MySQL 写入抖动与在线显示验收](../../docs/verification/辅控MySQL写入抖动与在线显示验收.md)记录了有意阻塞、默认参数对照、连续短测和长测。
+
+常规混合轮次也采集以下证据，无需打开逐批调试日志。
+
+- `diagnostics.stalls` 按事件保留总数、溢出数和前 256 次明细。服务器用 UTC 毫秒标记受压和释放时刻，按队列记录 `POINT_ACK_PRESSURE`，按等待时长、请求预览与否和释放时的预览量记录 `POINT_ACK_RELEASE`。确认释放后到达的在途预览不计入该值。Forward 的 `POINT_ACK_PREVIEW_TIMING` 另记到发完预览对应业务批次时的累计数量。
+- 原始入箱到提交返回达到 250 毫秒，或提交结果未知时，`RECOVERY_INBOX_STALL` 记录保护锁之前、等待保护锁、写入和提交的分段耗时。保护锁获取失败单列 `RECOVERY_GUARD_FAILURE`。该组只含慢事务与异常样本，不能用于推算总体百分位或写入吞吐量。
+- 每个桌面端对实际 WebSocket 帧新带来的样本统计从 Forward 收值到浏览器收帧的延迟。单帧至少一个样本达到 500 毫秒时，`slowFrames` 记录到达时间、最长耗时和慢样本数，限前 128 帧，另记 `omittedSlowFrames`。这些帧与 DOM 更新延迟分别统计，500 毫秒是明细采样起点，不改变验收阈值。汇总中的 `sampledOverlap` 表示该帧最慢样本与已记录的确认等待、入箱、提交或失败锁等待区间在同机墙钟上重叠。记录截断、时钟调整和网络延迟均影响判断，重叠不证明因果。
+
+单独复现实例保留锁竞争时，在 `benchmark_mysql_recovery.py` 的构建、浏览器和全新输出目录参数之后使用 `--profiles managed --mode smoke --diagnostics --pressure-probe`。仅限一次性混合库。在线约第 15 秒锁定实例保护行 2.3 秒，约第 30 秒另行锁定测试告警规则 3.2 秒。两次均在一次性库内，在同一事务内等待后回滚，不写记录。`auxiliary.json` 的 `pressureProbe` 记录请求起止时刻，实际等待以同轮保护锁及确认日志为准。该实验的日志、观测查询和锁等待会改变负载，禁止计入连续轮次、长测或对照组。

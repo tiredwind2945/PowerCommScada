@@ -44,7 +44,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def run_trial(folder, build, browser, programs, profile, mode, diagnostics):
+def run_trial(folder, build, browser, programs, profile, mode, diagnostics, pressure_probe=False):
     # Keep Qt and Playwright dependency paths, discard inherited scenario,
     # installation, logging and database overrides.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("POWERCOMM", "MYSQL"))
@@ -56,9 +56,12 @@ def run_trial(folder, build, browser, programs, profile, mode, diagnostics):
     if diagnostics:
         categories = ("powercommscada.recovery.dispatchTiming", "powercommscada.recovery.inputTiming",
                       "powercommscada.recovery.inboxTiming", "powercomm.forward.observationTiming",
-                      "powercommscada.alarm.pipelineTiming", "powercommscada.history.calculationTiming")
+                      "powercommscada.alarm.pipelineTiming", "powercommscada.history.calculationTiming",
+                      "powercommscada.realtime.pointSetTiming")
         env["QT_LOGGING_RULES"] = ";".join(name + ".debug=true" for name in categories)
     options = ["--mysql-capacity-profile"] if profile == "capacity" else ["--mysql-recovery-profile", profile]
+    if pressure_probe:
+        options.append("--auxiliary-pressure-probe")
     command = [sys.executable, runner.__file__, "--only-browser", "--browser", str(browser),
                "--build-dir", str(build), "--auxiliary-mixed", mode,
                "--auxiliary-mixed-evidence", str(folder / "auxiliary.json"), *options]
@@ -145,6 +148,8 @@ def comparison(row):
     """Flatten paired intervals without combining pre- and post-recovery samples."""
     timing = row.get("recoveryTiming", {})
     clients = (timing.get("clients") or []) + [None, None]
+    first = timing.get("firstCurrentBacklog") or {}
+    both = timing.get("bothCurrentBacklog") or {}
     online = row.get("onlineWindow") or {}
     windows = row.get("recoveryWindows", {})
     window = windows.get("observed") or {}
@@ -155,9 +160,14 @@ def comparison(row):
         "mode": row.get("mode"), "diagnostics": row.get("diagnostics"),
         "calculatedAlarmMaxRejected": alarms.get("maxRejected"), "calculatedAlarmMaxFailed": alarms.get("maxFailed"),
         "firstCurrentMs": timing.get("firstCurrentMilliseconds"),
+        "firstSampledMs": first.get("sampledMilliseconds"), "firstPending": first.get("pendingSequenceSpan"),
+        "firstOfflineRemaining": first.get("offlineRemaining"),
         "clientAMs": (clients[0] or {}).get("currentMilliseconds"),
         "clientBMs": (clients[1] or {}).get("currentMilliseconds"),
         "bothCurrentMs": timing.get("bothCurrentMilliseconds"), "targetMet": timing.get("targetMet"),
+        "bothSampledMs": both.get("sampledMilliseconds"), "bothPending": both.get("pendingSequenceSpan"),
+        "bothOfflineRemaining": both.get("offlineRemaining"),
+        "businessBoundaryObservedMs": timing.get("businessBoundaryObservedMilliseconds"),
         "catchupMs": row.get("liveCatchupMilliseconds"), "completeMs": timing.get("completedMilliseconds"),
         "lastPendingSpan": row.get("lastPendingSpan"), "lastPendingPhase": row.get("lastPendingPhase"),
         "sourceCompleted": row.get("sourceCompleted"), "sourcePhase": row.get("sourcePhase"),
@@ -194,6 +204,9 @@ def save_index(output, index):
 
 
 def benchmark(args):
+    probe = getattr(args, "pressure_probe", False)
+    if probe and (args.mode != "smoke" or set(args.profiles) != {"managed"} or not args.diagnostics):
+        raise RuntimeError("Pressure probe requires --mode smoke --profiles managed --diagnostics")
     build, browser = args.build_dir.resolve(strict=True), args.browser.resolve(strict=True)
     if not browser.is_file() or not os.access(browser, os.X_OK):
         raise RuntimeError(f"Missing browser executable: {browser}")
@@ -213,7 +226,7 @@ def benchmark(args):
     for number, profile in enumerate(args.profiles, 1):
         folder = output / f"{number:02d}-{profile}"
         row = {"profile": profile, "directory": folder.name, "startedAt": now(), "status": "running",
-               "mode": args.mode, "diagnostics": args.diagnostics}
+               "mode": args.mode, "diagnostics": args.diagnostics, "pressureProbe": probe}
         index["runs"].append(row)
         save_index(output, index)
         print(f"{folder.name} started", flush=True)
@@ -221,7 +234,7 @@ def benchmark(args):
             folder.mkdir(mode=0o700)
             if hashes != fingerprints():
                 raise RuntimeError("Build changed before trial")
-            row["exitCode"] = run_trial(folder, build, browser, programs, profile, args.mode, args.diagnostics)
+            row["exitCode"] = run_trial(folder, build, browser, programs, profile, args.mode, args.diagnostics, probe)
             row["sha256"] = fingerprints()
             if row["sha256"] != hashes:
                 raise RuntimeError("Build changed during trial")
@@ -256,6 +269,7 @@ if __name__ == "__main__":
                         default=["stock", "redo", "io", "buffer", "managed"], help="In order, repeats allowed")
     parser.add_argument("--mode", choices=("smoke", "qualified"), default="smoke")
     parser.add_argument("--diagnostics", action="store_true", help="Enable detailed timings, outside acceptance")
+    parser.add_argument("--pressure-probe", action="store_true", help="Hold the disposable retention guard and alarm rules briefly during managed smoke diagnostics")
     try:
         sys.exit(benchmark(parser.parse_args()))
     except (OSError, RuntimeError) as error:

@@ -30,13 +30,22 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
   const phase = name => {evidence.phase = name; evidence.phases.push({name, at: new Date().toISOString()});
     console.log(`Auxiliary mixed ${mode}: ${name}`); save();};
   const sqlId = value => {assert.match(value, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/); return `'${value}'`;};
+  const guardProbe = "START TRANSACTION; SELECT JSON_OBJECT('locked',1) FROM history_retention_heads "
+    + "WHERE project_id='instance-retention-guard' AND point_id='retention-guard' AND kind='guard' FOR UPDATE; "
+    + "SELECT JSON_OBJECT('interrupted',SLEEP(2.3)); ROLLBACK";
+  const alarmProbe = "START TRANSACTION; SELECT JSON_OBJECT('locked',1) FROM project_alarm_rules FOR UPDATE; "
+    + "SELECT JSON_OBJECT('interrupted',SLEEP(3.2)); ROLLBACK";
   const sql = async (query, timeout = 15000) => {
     const database = process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE;
     const socket = process.env.POWERCOMMSCADA_TEST_ADMIN_MYSQL_SOCKET;
     assert.match(database || "", /^powercommscada_loop_[A-Za-z0-9_]+$/);
     assert.ok(socket && path.isAbsolute(socket) && path.basename(socket) === "mysql.sock");
     assert.equal(process.env.POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION, "1");
-    assert.match(query, /^SELECT /);
+    if (query === guardProbe || query === alarmProbe) {
+      assert.equal(process.env.POWERCOMMSCADA_LOOP_AUX_PRESSURE_PROBE, "1");
+      assert.equal(mode, "smoke");
+      assert.equal(evidence.mysqlProfile, "managed");
+    } else assert.match(query, /^SELECT /);
     const result = await execFile(process.env.POWERCOMMSCADA_LOOP_MYSQL_CLIENT || "mysql",
       ["--no-defaults", "--protocol=SOCKET", "--host=localhost", `--socket=${socket}`, "-uroot", `--database=${database}`,
         "--batch", "--raw", "--skip-column-names", "--execute", query],
@@ -91,6 +100,29 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     + "'schemaVersion',record_schema_version) FROM recovery_observation_streams WHERE stream_id=" + sqlId(rawStream)))[0] || null;
   const localStream = state => state.observations.databases.flatMap(db => db.streams || [])
     .find(stream => stream.streamId === rawStream);
+  const boundaries = () => get("/api/v1/alarms/observation-recovery/boundaries?projectId=default-project&nodeId=loop-node", context, true);
+  // A current display stream is not a durable business baseline. The public
+  // boundary API omits the point stream identity. Correlate it using only the
+  // runner's private read-only SQL path, just as in auxiliary_rtdb_scenario.
+  const businessBoundary = async (point, frontier) => {
+    if (point.availability !== "current" || point.configRevision !== manifest.revisionId
+        || point.streamId === evidence.beforeOutage.point.streamId) return null;
+    const rows = (await boundaries())?.boundaries || [];
+    const candidates = rows.filter(row => row.streamId === rawStream && row.captureId === baseline.captureId
+      && row.monotonicEpoch === baseline.monotonicEpoch && row.configRevision === manifest.revisionId
+      && row.rawPrefixPersisted === true && row.captureClosed === false && row.checkpointCount === targets.alarmRules
+      && BigInt(row.nextSequence) >= BigInt(frontier));
+    if (!candidates.length) return null;
+    const matching = await sql("SELECT JSON_OBJECT('boundaryId',boundary_id,"
+      + "'pointStreamId',JSON_UNQUOTE(JSON_EXTRACT(CONVERT(boundary_json USING utf8mb4),'$.pointStreamId')),"
+      + "'sessionEpoch',JSON_UNQUOTE(JSON_EXTRACT(CONVERT(boundary_json USING utf8mb4),'$.sessionEpoch')),"
+      + "'instanceId',JSON_UNQUOTE(JSON_EXTRACT(CONVERT(boundary_json USING utf8mb4),'$.instanceId')))"
+      + " FROM recovery_observation_boundaries WHERE stream_id=" + sqlId(rawStream)
+      + " AND boundary_id IN (" + candidates.map(row => sqlId(row.boundaryId)).join(",") + ")");
+    const identity = matching.find(row => row.pointStreamId === point.streamId
+      && row.sessionEpoch === point.sessionEpoch && row.instanceId === point.instanceId);
+    return identity ? {...candidates.find(row => row.boundaryId === identity.boundaryId), ...identity} : null;
+  };
   const assertSource = source => {
     assert.equal(source.sourcePoints, targets.sourcePoints);
     assert.equal(source.auxMixed, true);
@@ -210,6 +242,22 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     while (Date.now() - start < seconds * 1000) {
       if (Date.now() - start >= nextSample) {
         const sampled = await sample(name, live); nextSample += 5000;
+        if (process.env.POWERCOMMSCADA_LOOP_AUX_PRESSURE_PROBE === "1" && name === "online mixed steady load") {
+          // Autocommit can release the lock before a SELECT expression sleeps.
+          // Wait in a separate statement inside the same disposable transaction.
+          const probes = evidence.pressureProbe ??= {};
+          for (const [key, after, holdMilliseconds, query] of [
+            ["retention", 15000, 2300, guardProbe], ["alarm", 30000, 3200, alarmProbe]]) {
+            if (probes[key] || Date.now() - start < after) continue;
+            const probe = probes[key] = {startedAt: Date.now(), holdMilliseconds};
+            const rows = await sql(query, 8000);
+            probe.finishedAt = Date.now();
+            assert.deepEqual(rows.pop(), {interrupted: 0});
+            assert.ok(rows.length > 0 && rows.every(row => row.locked === 1));
+            save();
+            break;
+          }
+        }
         if (Date.now() - start >= nextLog) {
           console.log(`Auxiliary mixed ${name}: ${Math.floor((Date.now() - start) / 1000)}/${seconds}s, source=${sampled.runtime.source.completed}, pendingRaw=${sampled.runtime.observations.pendingSequenceSpan}`);
           nextLog += 30000;
@@ -233,6 +281,10 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     // directory. Enter realtime via the shared navigation in engineering.
     await target.goto(origin + "/engineering");
     await enterRestoredWorkspace(target, "/engineering");
+    // The static workspace template has aria-selected=true before the
+    // controller moves the tab to the shared navigation and applies the route.
+    // Waiting only for visibility can skip the actual navigation click.
+    await target.locator('#realtime-navigation-tab-slot #ops-tab-realtime[aria-selected="false"]').waitFor();
     // Without a source file, the catalog sorts by point ID. The first
     // generated ID is on page one, while the seed ID "loop-point" is last.
     await openRuntimePointTable(target, manifest.physicalPoints[1].name);
@@ -342,6 +394,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
         this.addEventListener("error", () => {++item.socketErrors;});
         this.addEventListener("close", event => {item.closedAt = Date.now();item.closeCode = event.code;item.wasClean = event.wasClean;});
         this.addEventListener("message", event => {
+          const arrivedAt = Date.now();
           ++item.frames;
           try {
             if (typeof event.data !== "string" || event.data.length > 525312) throw new Error();
@@ -359,13 +412,32 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
             item.firstPointStateAt ??= item.lastPointStateAt;
             // Require one complete, trusted frame. A successful GET, partial
             // updates or an old page's cached values cannot establish recovery.
+            let currentStream = null;
             if (item.activeRevisionId && message.states.points.every(point => {
               const quality = point.state?.point?.quality;
               return point.availability === "current" && point.state?.availability === "current"
                 && quality?.validity === "good" && quality.freshness === "fresh"
                 && quality.test === false && quality.substituted === false;
-            }))
+            })) {
+              const streamId = message.states.points[0].state.streamId;
+              if (!streamId || message.states.points.some(point => point.state.streamId !== streamId)) throw new Error();
               item.firstCurrentAt ??= item.lastPointStateAt;
+              item.firstCurrentStreamId ??= streamId;
+              // The other client may still be restoring before our DOM window starts.
+              if (item.lastCurrentStreamId && item.lastCurrentStreamId !== streamId) {
+                item.streamChanges = (item.streamChanges || 0) + 1;
+                item.beforeChangeAt ??= item.lastCurrentAt;
+                item.firstChangedAt ??= arrivedAt;
+              }
+              item.lastCurrentAt = arrivedAt;
+              item.lastCurrentStreamId = streamId;
+              currentStream = streamId;
+            }
+            // Reuse the validated frame. Timing diagnostics must never affect
+            // current/invalid frame counts or dispatch another request.
+            const render = window.__auxRender;
+            try {render?.onFrame?.(item, message.states.points, arrivedAt, currentStream);}
+            catch {++render.deliveryErrors;}
           } catch {++item.invalidFrames;}
         });
       }
@@ -385,17 +457,23 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
       }
     };
   };
-  const captureReader = async (reader, stop = false) => {
-    const captured = await reader.page.evaluate(stop => {
+  const captureReader = async (reader, stop = false, expectedPerPoint = null) => {
+    const captured = await reader.page.evaluate(({stop, expectedPerPoint}) => {
       const state = window.__auxRender;
-      if (stop) state?.observer?.disconnect();
-      return {at: Date.now(), transport: window.__auxTransport || null,
+      if (stop && state) {
+        state.observer?.disconnect();
+        state.onFrame = null;
+      }
+      return {at: Date.now(), path: location.pathname,
+        realtimeSelected: document.querySelector("#ops-tab-realtime")?.getAttribute("aria-selected") ?? null,
+        transport: window.__auxTransport || null,
         dom: state ? {startMilliseconds: state.startMilliseconds, samples: state.samples,
           latest: Object.fromEntries(Object.entries(state.latest).map(([point, value]) => [point, String(value)])),
           negative: state.negative, overflow: state.overflow, duplicateOrOlder: state.duplicateOrOlder,
           pageAlerts: state.pageAlerts,
-          visible: document.visibilityState, elapsedMilliseconds: Date.now() - state.startMilliseconds} : null};
-    }, stop);
+          visible: document.visibilityState, elapsedMilliseconds: Date.now() - state.startMilliseconds,
+          delivery: stop ? state.deliverySummary(expectedPerPoint) : undefined} : null};
+    }, {stop, expectedPerPoint});
     reader.lastCapture = captured;
     return captured;
   };
@@ -410,7 +488,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     return reader.sockets.filter(socket => !socket.closed && socket.references.length === 32
       && JSON.stringify(socket.references.map(point => point.pointId).sort()) === JSON.stringify(wanted));
   };
-  const startRender = async reader => {
+  const startRender = async (reader, recoveryStarted = null) => {
     const sockets = matchingSockets(reader);
     assert.equal(sockets.length, 1, "one actual 32-point subscription at measurement start");
     reader.renderSocket = sockets[0]; reader.renderStartFrames = sockets[0].frames;
@@ -420,48 +498,14 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
       return [point.name, point.pointId];
     }));
     assert.equal(Object.keys(pointNames).length, 32);
-    await reader.page.evaluate(pointNames => {
-      window.__auxRender?.observer?.disconnect();
-      const data = {startMilliseconds: Date.now(), samples: [], latest: {}, negative: 0,
-        overflow: false, expectedRows: 32, duplicateOrOlder: 0, pageAlerts: []};
-      const inspect = () => {
-        for (const alert of document.querySelectorAll("#data-browser-root .pc-data-error")) {
-          const message = alert.textContent || "page_error";
-          if (!data.pageAlerts.includes(message)) {
-            if (data.pageAlerts.length >= 16) data.overflow = true;else data.pageAlerts.push(message.slice(0, 512));
-          }
-        }
-        for (const row of document.querySelectorAll("#data-browser-root tbody tr")) {
-          const name = row.querySelector(".pc-central-point-name")?.textContent;
-          const pointId = pointNames[name];
-          const cell = row.querySelector('td[title^="秒 "]');
-          const timestamp = cell?.getAttribute("title") || "";
-          const match = /^秒 (-?\d+) · 纳秒 (\d{9})$/.exec(timestamp);
-          if (!pointId || !match) continue;
-          const instant = BigInt(match[1]) * 1000000000n + BigInt(match[2]);
-          // Empty/re-sync DOM must never erase this point's high-water mark.
-          // Re-rendering an identical value/time does not create a new sample.
-          if (data.latest[pointId] !== undefined && instant <= data.latest[pointId]) {
-            ++data.duplicateOrOlder; continue;
-          }
-          data.latest[pointId] = instant;
-          const received = Number(match[1]) * 1000 + Number(match[2]) / 1e6;
-          if (received < data.startMilliseconds) continue;
-          const lag = Date.now() - received;
-          if (lag < 0) {++data.negative; continue;}
-          if (data.samples.length >= 150000) {data.overflow = true; continue;}
-          data.samples.push(lag);
-        }
-      };
-      data.observer = new MutationObserver(inspect);
-      data.observer.observe(document.querySelector("#data-browser-root"),
-        {childList: true, attributes: true, characterData: true, subtree: true});
-      window.__auxRender = data;
-    }, pointNames);
+    const wanted = JSON.stringify(manifest.browserPointSets[reader.index].map(ref => [ref.nodeId, ref.pointId]).sort());
+    await reader.page.evaluate(installRenderObservation, {pointNames, wanted,
+      projectId: manifest.projectId, revisionId: manifest.revisionId,
+      recovery: recoveryStarted === null ? null : {started: recoveryStarted,
+        ...evidence.recoveryTiming.clients[reader.index]}});
     reader.renderStart = await captureReader(reader);
     const transport = reader.renderStart.transport;
     assert.ok(transport && !transport.overflow && !reader.overflow, "bounded native transport observation installed");
-    const wanted = JSON.stringify(manifest.browserPointSets[reader.index].map(ref => [ref.nodeId, ref.pointId]).sort());
     const active = transport.sockets.filter(item => !item.closedAt && item.referencesKey === wanted);
     assert.equal(active.length, 1, "one native current subscription at measurement start");
     assert.ok(active[0].catalogId && active[0].pointStateFrames > 0, "subscription has catalog and live confirmation");
@@ -470,7 +514,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
   const finishRender = async (reader, name, expectedSeconds) => {
     // Capture and save before any assertion so a failing phase retains its DOM
     // samples, catalog changes, close causes and every socket generation.
-    const captured = await captureReader(reader, true), result = captured.dom;
+    const captured = await captureReader(reader, true, Math.floor(expectedSeconds)), result = captured.dom;
     const transport = captured.transport, start = reader.renderStart;
     const wanted = JSON.stringify(manifest.browserPointSets[reader.index].map(ref => [ref.nodeId, ref.pointId]).sort());
     const generations = transport?.sockets.filter(item => item.id === reader.renderNativeSocketId
@@ -488,6 +532,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
       p95Milliseconds: p95, maximumMilliseconds: sorted.at(-1), negative: result?.negative,
       method: "Forward receive UTC -> actual 32-row DOM receive-time mutation; each point's received time strictly increases across proved catalog renewals; missing rows count in slow tail",
       duplicateOrOlderDomReads: result?.duplicateOrOlder, socket: socketEvidence,
+      delivery: result?.delivery,
       latenciesMilliseconds: result?.samples || []});
     saveReaderEvidence();save();
     assert.ok(result && transport, "DOM and native transport evidence available");
@@ -540,6 +585,11 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     }
     const current = generations.at(-1);
     assert.equal(current.closedAt, null);assert.equal(current.clientCloseCalls, 0);
+    if (name === "recovery") {
+      assert.equal(current.lastCurrentStreamId, evidence.liveCatchup.businessBoundary.pointStreamId,
+        "browser received trusted readings on the durable business stream");
+      evidence.recoveryTiming.clients[reader.index].businessStreamId = current.lastCurrentStreamId;
+    }
     assert.ok(generations.reduce((sum, item) => sum + item.pointStateFrames, 0) > initial.pointStateFrames,
       "actual page subscriptions received new PointStates during the original window");
     for (const item of reader.sockets.filter(item => item === reader.renderSocket || item.createdAt >= start.at))
@@ -594,7 +644,9 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
         && item.firstCurrentAt >= item.createdAt && !item.invalidFrames && !item.resyncRequired,
       "complete current recovery frame matching the published point set", Math.max(1, deadline - Date.now()));
       timing.clients[reader.index] = {client: reader.index, socketId: frame.id, points: frame.references.length,
-        activeRevisionId: frame.activeRevisionId, currentMilliseconds: frame.firstCurrentAt - started};
+        activeRevisionId: frame.activeRevisionId, pointStreamId: frame.firstCurrentStreamId,
+        currentMilliseconds: frame.firstCurrentAt - started};
+      assert.notEqual(frame.firstCurrentStreamId, evidence.beforeOutage.point.streamId);
       save();
     }));
     assert.equal(timing.clients.filter(Boolean).length, targets.browserClients);
@@ -667,9 +719,9 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
       if (!runtime.observations.available) return null;
       const active = runtime.observations.databases.flatMap(db => db.streams).filter(row => row.captureOpen);
       if (active.length !== 1 || runtime.observations.pendingSequenceSpan !== "0") return null;
-      const boundaries = await get("/api/v1/alarms/observation-recovery/boundaries?projectId=default-project&nodeId=loop-node", context, true);
-      return boundaries?.boundaries.some(row => row.streamId === active[0].streamId && row.rawPrefixPersisted
-        && !row.captureClosed) ? {runtime, stream: active[0], boundaries} : null;
+      const page = await boundaries();
+      return page?.boundaries.some(row => row.streamId === active[0].streamId && row.rawPrefixPersisted
+        && !row.captureClosed) ? {runtime, stream: active[0], boundaries: page} : null;
     }, Boolean, "same raw capture has a durable initial boundary and no queued prefix", 60000);
     rawStream = ready.stream.streamId; baseline = await rawHead();
     assert.ok(baseline && baseline.captureClosed === 0 && baseline.schemaVersion === 1);
@@ -689,6 +741,8 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     const total = profile.onlineSeconds + profile.offlineSeconds + profile.recoverySeconds + 90;
     assert.ok(total <= 3600); await control("capacity-start", {seconds: total});
     evidence.online = await waitPhase("online mixed steady load", profile.onlineSeconds, true);
+    if (process.env.POWERCOMMSCADA_LOOP_AUX_PRESSURE_PROBE === "1")
+      assert.ok(evidence.pressureProbe?.retention?.finishedAt && evidence.pressureProbe?.alarm?.finishedAt);
     for (const reader of readers) await finishRender(reader, "online", profile.onlineSeconds);
     evidence.beforeOutage = await sample("before outage", true);
     assertBusinessHealth(evidence.beforeOutage.health);
@@ -723,7 +777,25 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     const recoveryStarted = Date.now(), recoveryDeadline = recoveryStarted + profile.recoverySeconds * 1000;
     const timing = evidence.recoveryTiming = {startedAt: new Date(recoveryStarted).toISOString(),
       httpReadyMilliseconds: null, firstCurrentMilliseconds: null, clients: [], bothCurrentMilliseconds: null,
-      targetMilliseconds: 60000, targetMet: null, completedMilliseconds: null};
+      targetMilliseconds: 60000, targetMet: null, businessBoundaryObservedMilliseconds: null, completedMilliseconds: null};
+    // Sample immediately after each milestone without blocking navigation or
+    // delaying the DOM observer. These are bounded later observations, not
+    // estimates of backlog interpolated to the frame's receive timestamp.
+    const recordBacklog = async key => {
+      const startedMilliseconds = Date.now() - recoveryStarted;
+      const [runtime, raw] = await Promise.all([control("aux-runtime-status"), rawHead()]);
+      const stream = localStream(runtime);
+      assertSource(runtime.source);assertResources(runtime);
+      assert.ok(runtime.source.running && stream?.captureOpen && raw?.captureClosed === 0
+        && raw.streamId === stream.streamId && raw.captureId === baseline.captureId
+        && raw.monotonicEpoch === baseline.monotonicEpoch, "same live capture while measuring display recovery");
+      const remaining = BigInt(offlineFrontier) - BigInt(raw.nextSequence);
+      timing[key] = {startedMilliseconds, sampledMilliseconds: Date.now() - recoveryStarted,
+        streamId: stream.streamId, pendingSequenceSpan: runtime.observations.pendingSequenceSpan,
+        nextSequence: stream.nextSequence, ackNextSequence: stream.ackNextSequence, rawNextSequence: raw.nextSequence,
+        offlineFrontier, offlineRemaining: String(remaining > 0n ? remaining : 0n)};
+      save();
+    };
     await control("scada-start-async");
     await until(async () => {try {return (await context.request.get(origin + "/api/v1/health", {timeout: 3000})).status();} catch {return 0;}},
       code => code === 200, "SCADA restarted HTTP host", 45000);
@@ -731,7 +803,7 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     let renderStarted = 0;
     if (mode !== "overflow") {
       let nextBaselineSample = 0;
-      await until(async () => {
+      const first = await until(async () => {
         if (Date.now() >= nextBaselineSample) {
           await keepActive();
           const current = await sample("waiting for fresh recovery baseline", false);
@@ -746,14 +818,22 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
       }, value => value.status === 200 && value.availability === "current"
         && value.configRevision === manifest.revisionId, "fresh live point snapshot after outage",
       Math.max(1, recoveryDeadline - Date.now()));
-      timing.firstCurrentMilliseconds = Date.now() - recoveryStarted; save();
-      await restoreReaders(recoveryStarted, recoveryDeadline);
-      for (const reader of readers) await startRender(reader);
-      renderStarted = Date.now();
+      timing.firstCurrentMilliseconds = Date.now() - recoveryStarted;
+      timing.firstCurrentStreamId = first.streamId; save();
+      assert.ok(first.streamId && first.streamId !== evidence.beforeOutage.point.streamId);
+      const startRendering = async () => {
+        for (const reader of readers) await startRender(reader, recoveryStarted);
+        renderStarted = Date.now();
+      };
+      const restoreAndMeasure = async () => {
+        await restoreReaders(recoveryStarted, recoveryDeadline);
+        await Promise.all([recordBacklog("bothCurrentBacklog"), startRendering()]);
+      };
+      await Promise.all([recordBacklog("firstCurrentBacklog"), restoreAndMeasure()]);
     }
     assert.ok(Date.now() < recoveryDeadline, "startup and page recovery fit inside the recovery budget");
     phase("continued live load and durable backlog drain");
-    let steady = 0, liveEnd;
+    let steady = 0, liveEnd, boundary;
     while (Date.now() < recoveryDeadline) {
       const current = await sample("live recovery", true);
       assert.equal(current.runtime.source.running, true, "recovery keeps the source running");
@@ -767,11 +847,16 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
         const offlinePrefixPersisted = current.raw?.streamId === rawStream
           && BigInt(current.raw.nextSequence) >= BigInt(offlineFrontier);
         const pending = current.runtime.observations.pendingSequenceSpan;
-        steady = offlinePrefixPersisted && BigInt(pending) <= BigInt(catchupPendingMaximum) ? steady + 1 : 0;
+        if (offlinePrefixPersisted && BigInt(pending) <= BigInt(catchupPendingMaximum)) {
+          const observed = await businessBoundary(current.point, offlineFrontier);
+          if (observed) timing.businessBoundaryObservedMilliseconds ??= Date.now() - recoveryStarted;
+          steady = !observed ? 0 : observed.boundaryId === boundary?.boundaryId ? steady + 1 : 1;
+          boundary = observed;
+        } else steady = 0;
         if (steady >= catchupSteadySamples && !evidence.liveCatchup) {
           evidence.liveCatchup = {actualCatchupMilliseconds: Date.now() - recoveryStarted,
             offlinePrefixPersisted: true, sourceRunning: true, pendingSequenceSpan: pending,
-            steadySamples: steady, pendingMaximum: catchupPendingMaximum, offlineFrontier,
+            steadySamples: steady, pendingMaximum: catchupPendingMaximum, offlineFrontier, businessBoundary: boundary,
             raw: current.raw, at: current.at}; save();
         }
         if (steady >= catchupSteadySamples && Date.now() - renderStarted >= 30000) {
@@ -819,14 +904,22 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     evidence.drained = drained; assertResources(drained.runtime);
     evidence.finalInventory = await control("aux-runtime-status", {inventory: true});
     for (const db of evidence.finalInventory.observations.databases) assert.equal(db.retainedRows, "0");
+    // encodedBytes has always measured canonical records. Keep that meaning
+    // when MySQL stores a framed record. Gaps and fences remain plain JSON.
+    const rawSizeFields = "'storedBytes',CAST(COALESCE(SUM(payload_bytes),0) AS CHAR),"
+      + "'compressedRecords',CAST(COALESCE(SUM(LEFT(record_bytes,4) IN (0x89524F01,0x89524F02)),0) AS CHAR),"
+      + "'encodedBytes',CAST(COALESCE(SUM(CASE WHEN LEFT(record_bytes,4) IN (0x89524F01,0x89524F02) "
+      + "THEN CAST(CONV(HEX(SUBSTRING(record_bytes,5,4)),16,10) AS UNSIGNED) ELSE payload_bytes END),0) AS CHAR)";
     const recordRawConservation = async () => {
       const conservation = (await sql("SELECT JSON_OBJECT('count',CAST(COUNT(*) AS CHAR),'first',CAST(MIN(sequence) AS CHAR),"
-        + "'last',CAST(MAX(sequence) AS CHAR),'encodedBytes',CAST(COALESCE(SUM(payload_bytes),0) AS CHAR)) FROM recovery_observation_inputs WHERE stream_id=" + sqlId(rawStream)
+        + "'last',CAST(MAX(sequence) AS CHAR)," + rawSizeFields + ") FROM recovery_observation_inputs WHERE stream_id=" + sqlId(rawStream)
         + " AND sequence>=" + baseline.nextSequence, 60000))[0];
+      assert.ok(BigInt(conservation.compressedRecords) <= BigInt(conservation.count));
+      assert.ok(BigInt(conservation.storedBytes) <= BigInt(conservation.encodedBytes));
       evidence.rawConservation = conservation;
       const offlineUnackedStart = localStream(evidence.beforeOutage.runtime).ackNextSequence;
       evidence.offlineUnacknowledgedPrefix = {fromSequence: offlineUnackedStart, throughSequenceExclusive: offlineFrontier,
-        ...(await sql("SELECT JSON_OBJECT('count',CAST(COUNT(*) AS CHAR),'encodedBytes',CAST(COALESCE(SUM(payload_bytes),0) AS CHAR)) FROM recovery_observation_inputs WHERE stream_id="
+        ...(await sql("SELECT JSON_OBJECT('count',CAST(COUNT(*) AS CHAR)," + rawSizeFields + ") FROM recovery_observation_inputs WHERE stream_id="
           + sqlId(rawStream) + " AND sequence>=" + offlineUnackedStart + " AND sequence<" + offlineFrontier, 60000))[0]};
       evidence.mysqlFinalCounters = await mysqlCounters();
       assert.equal(conservation.count, String(BigInt(drained.raw.nextSequence) - BigInt(baseline.nextSequence)));
@@ -966,3 +1059,210 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     for (const reader of readers) await reader.context.close().catch(() => {});
   }
 };
+
+// Passed directly to Playwright. Keep all state and helpers inside the page.
+function installRenderObservation({pointNames, wanted, projectId, revisionId, recovery}) {
+  window.__auxRender?.observer?.disconnect();
+  // Fixed 1 ms upper bounds. Keep the slow tail in the rank denominator
+  // even when the requested percentile exceeds the histogram range.
+  const latency = () => {
+    const bins = new Uint32Array(10001);
+    let count = 0, negative = 0, aboveRange = 0, overOneSecond = 0, maximumMilliseconds = null;
+    let peakAtMilliseconds;
+    const percentile = p => {
+      if (!count) return null;
+      let rank = Math.ceil(count * p / 100);
+      for (let i = 0; i < bins.length; ++i) if ((rank -= bins[i]) <= 0) return i;
+      return null;
+    };
+    return {
+      add(milliseconds, at) {
+        if (milliseconds < 0) {++negative; return;}
+        ++count;
+        if (milliseconds > 1000) ++overOneSecond;
+        const bound = Math.ceil(milliseconds);
+        if (maximumMilliseconds === null || bound > maximumMilliseconds) {
+          maximumMilliseconds = bound;
+          peakAtMilliseconds = at;
+        }
+        if (bound >= bins.length) ++aboveRange; else ++bins[bound];
+      },
+      summary: () => ({count, negative, aboveRange, overOneSecond, maximumMilliseconds, peakAtMilliseconds,
+        p50Milliseconds: percentile(50), p95Milliseconds: percentile(95), p99Milliseconds: percentile(99)})
+    };
+  };
+  const forwardToFrame = latency(), matchedForwardToFrame = latency(), frameToDom = latency();
+  const tracks = new Map(Object.values(pointNames).map(id => [id, {latest: null, samples: 0, pending: []}]));
+  const totals = {schemaVersion: 1, pointStateFrames: 0, framesWithoutNewSamples: 0,
+    frameSamples: 0, repeatedFrameReads: 0, olderFrameReads: 0, unavailableFrameTimes: 0,
+    matchedSamples: 0, unmatchedDomSamples: 0, supersededBeforeDom: 0, lateFrameSamples: 0,
+    evictedFrameSamples: 0, slowFrames: [], omittedSlowFrames: 0};
+  const data = {startMilliseconds: Date.now(), samples: [], latest: {}, negative: 0,
+    overflow: false, expectedRows: 32, duplicateOrOlder: 0, pageAlerts: [], deliveryErrors: 0};
+  // IDs name candidate streams here. Only the offline summary can compare
+  // the second ID with the business boundary that eventually became durable.
+  const makeHandoff = () => {
+    const socket = window.__auxTransport?.sockets.find(item => item.id === recovery.socketId);
+    const state = {schemaVersion: 1, initialStreamId: recovery.pointStreamId,
+      startedMilliseconds: data.startMilliseconds - recovery.started, untrustedFrames: 0,
+      unexpectedStreamFrames: 0, changedBeforeWindow: Boolean(socket?.streamChanges)};
+    if (socket?.streamChanges === 1) {
+      state.changedStreamId = socket.lastCurrentStreamId;
+      state.firstChangedMilliseconds = socket.firstChangedAt - recovery.started;
+      state.lastInitialMilliseconds = socket.beforeChangeAt - recovery.started;
+    } else if (socket?.streamChanges > 1) state.multipleChangesBeforeWindow = true;
+    else if (socket?.lastCurrentAt) state.lastInitialMilliseconds = socket.lastCurrentAt - recovery.started;
+    // Exactly three fixed histograms per stage, independent of socket count.
+    const stages = {};
+    const stageFor = (streamId, arrivedAt) => {
+      if (!streamId) {++state.untrustedFrames; return;}
+      const at = arrivedAt - recovery.started;
+      let name = "initial";
+      if (state.multipleChangesBeforeWindow || (state.changedStreamId && streamId !== state.changedStreamId)) {
+        ++state.unexpectedStreamFrames;
+        return;
+      }
+      if (streamId === state.initialStreamId) state.lastInitialMilliseconds = at;
+      else {
+        state.changedStreamId ??= streamId;
+        state.firstChangedMilliseconds ??= at;
+        name = at - state.firstChangedMilliseconds < 10000 ? "opening" : "later";
+      }
+      const stage = stages[name] ??= {frames: 0, freshFrames: 0, firstFrameMilliseconds: at,
+        forwardToFrame: latency(), frameToDom: latency(), forwardToDom: latency()};
+      ++stage.frames;
+      stage.lastFrameMilliseconds = at;
+      return stage;
+    };
+    const summary = () => {
+      const result = {...state};
+      for (const [name, stage] of Object.entries(stages))
+        result[name] = {...stage, forwardToFrame: stage.forwardToFrame.summary(),
+          frameToDom: stage.frameToDom.summary(), forwardToDom: stage.forwardToDom.summary()};
+      return result;
+    };
+    return {stageFor, summary};
+  };
+  const handoff = recovery && makeHandoff();
+  data.onFrame = (socket, points, arrivedAt, currentStream) => {
+    if (socket.referencesKey !== wanted || socket.projectId !== projectId
+        || socket.activeRevisionId !== revisionId || socket.clientClosedAt !== null) return;
+    ++totals.pointStateFrames;
+    const before = totals.frameSamples;
+    const stage = handoff?.stageFor(currentStream, arrivedAt);
+    let slowSamples = 0, maximumMilliseconds = 0;
+    for (const point of points) {
+      const track = tracks.get(point.pointId);
+      const {seconds, nanos} = point.state?.point?.receivedTime || {};
+      if (!track || typeof seconds !== "string" || !/^-?[0-9]{1,19}$/.test(seconds)
+          || !Number.isSafeInteger(Number(seconds) * 1000)
+          || !Number.isInteger(nanos) || nanos < 0 || nanos >= 1000000000) {
+        ++totals.unavailableFrameTimes; continue;
+      }
+      const received = Number(seconds) * 1000 + nanos / 1e6;
+      if (received < data.startMilliseconds) continue;
+      const instant = BigInt(seconds) * 1000000000n + BigInt(nanos);
+      if (track.latest === instant) {++totals.repeatedFrameReads; continue;}
+      if (track.latest !== null && instant < track.latest) {++totals.olderFrameReads; continue;}
+      track.latest = instant;
+      ++track.samples;
+      ++totals.frameSamples;
+      const delay = arrivedAt - received;
+      forwardToFrame.add(delay);
+      if (stage) stage.forwardToFrame.add(delay, stage.lastFrameMilliseconds);
+      if (delay >= 500) {
+        ++slowSamples;
+        maximumMilliseconds = Math.max(maximumMilliseconds, Math.ceil(delay));
+      }
+      // A simultaneous GET or an older subscription may already have
+      // rendered this instant. Never assign the later message to that DOM.
+      if (data.latest[point.pointId] >= instant) {++totals.lateFrameSamples; continue;}
+      if (track.pending.length >= 32) {track.pending.shift(); ++totals.evictedFrameSamples;}
+      track.pending.push({instant, arrivedAt, stage});
+    }
+    // Keep a bounded UTC timeline for comparing new samples with SCADA waits.
+    // The histograms above continue counting every sample after the limit.
+    if (slowSamples) {
+      if (totals.slowFrames.length < 128)
+        totals.slowFrames.push({arrivedAt, maximumMilliseconds, slowSamples});
+      else ++totals.omittedSlowFrames;
+    }
+    if (totals.frameSamples === before) ++totals.framesWithoutNewSamples;
+    else if (stage) {
+      const at = stage.lastFrameMilliseconds;
+      ++stage.freshFrames;
+      stage.firstFreshMilliseconds ??= at;
+      if (stage.lastFreshMilliseconds !== undefined)
+        stage.maximumFreshGapMilliseconds = Math.max(stage.maximumFreshGapMilliseconds ?? 0, at - stage.lastFreshMilliseconds);
+      stage.lastFreshMilliseconds = at;
+    }
+  };
+  const matchDom = (pointId, instant, received, renderedAt) => {
+    const {pending} = tracks.get(pointId);
+    while (pending.length && pending[0].instant < instant) {
+      pending.shift(); ++totals.supersededBeforeDom;
+    }
+    if (pending[0]?.instant !== instant) {++totals.unmatchedDomSamples; return;}
+    ++totals.matchedSamples;
+    const {arrivedAt, stage} = pending.shift();
+    matchedForwardToFrame.add(arrivedAt - received);
+    frameToDom.add(renderedAt - arrivedAt);
+    // A DOM mutation may follow the next stream's first frame. Retain the
+    // exact originating stage with the per-point timestamp until matched.
+    if (stage) {
+      const at = renderedAt - recovery.started;
+      stage.firstDomMilliseconds ??= at;
+      stage.lastDomMilliseconds = at;
+      stage.frameToDom.add(renderedAt - arrivedAt, at);
+      stage.forwardToDom.add(renderedAt - received, at);
+    }
+  };
+  data.deliverySummary = expectedPerPoint => {
+    let pendingAtEnd = 0, expectedFrameSampleShortfall = 0;
+    for (const track of tracks.values()) {
+      pendingAtEnd += track.pending.length;
+      // Relative to the 1 Hz workload, not a WebSocket packet loss count.
+      if (expectedPerPoint !== null) expectedFrameSampleShortfall += Math.max(0, expectedPerPoint - track.samples);
+    }
+    return {...totals, pendingAtEnd, observerErrors: data.deliveryErrors,
+      expectedFrameSampleShortfall: expectedPerPoint === null ? null : expectedFrameSampleShortfall,
+      forwardToFrame: forwardToFrame.summary(), matchedForwardToFrame: matchedForwardToFrame.summary(),
+      frameToDom: frameToDom.summary(), handoff: handoff?.summary()};
+  };
+  const inspect = () => {
+    for (const alert of document.querySelectorAll("#data-browser-root .pc-data-error")) {
+      const message = alert.textContent || "page_error";
+      if (!data.pageAlerts.includes(message)) {
+        if (data.pageAlerts.length >= 16) data.overflow = true;else data.pageAlerts.push(message.slice(0, 512));
+      }
+    }
+    for (const row of document.querySelectorAll("#data-browser-root tbody tr")) {
+      const name = row.querySelector(".pc-central-point-name")?.textContent;
+      const pointId = pointNames[name];
+      const cell = row.querySelector('td[title^="秒 "]');
+      const timestamp = cell?.getAttribute("title") || "";
+      const match = /^秒 (-?\d+) · 纳秒 (\d{9})$/.exec(timestamp);
+      if (!pointId || !match) continue;
+      const instant = BigInt(match[1]) * 1000000000n + BigInt(match[2]);
+      // Empty/re-sync DOM must never erase this point's high-water mark.
+      // Re-rendering an identical value/time does not create a new sample.
+      if (data.latest[pointId] !== undefined && instant <= data.latest[pointId]) {
+        ++data.duplicateOrOlder; continue;
+      }
+      data.latest[pointId] = instant;
+      const received = Number(match[1]) * 1000 + Number(match[2]) / 1e6;
+      if (received < data.startMilliseconds) continue;
+      const renderedAt = Date.now(), lag = renderedAt - received;
+      if (lag < 0) {++data.negative; continue;}
+      if (data.samples.length >= 150000) {data.overflow = true; continue;}
+      data.samples.push(lag);
+      try {matchDom(pointId, instant, received, renderedAt);}
+      catch {++data.deliveryErrors;}
+    }
+  };
+  data.observer = new MutationObserver(inspect);
+  data.observer.observe(document.querySelector("#data-browser-root"),
+    {childList: true, attributes: true, characterData: true, subtree: true});
+  window.__auxRender = data;
+}
+exports.installRenderObservation = installRenderObservation;

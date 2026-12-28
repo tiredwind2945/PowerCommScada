@@ -34,26 +34,111 @@ def distribution(samples):
                 **{f"p{p}": values[math.ceil(n * p / 100) - 1] for p in (50, 95, 99)})
 
 
-EVENT = re.compile(r"\b(OBSERVATION_TRANSPORT_TIMING|CALCULATION_HISTORY_TIMING|"
-                   r"ALARM_PIPELINE_TIMING|CALCULATED_ALARM_TIMING|"
+EVENT = re.compile(r"\b(POINT_SET_TIMING|OBSERVATION_PENDING_REJECTED|OBSERVATION_TRANSPORT_TIMING|CALCULATION_HISTORY_TIMING|"
+                   r"ALARM_PIPELINE_TIMING|CALCULATED_ALARM_TIMING|POINT_ACK_PRESSURE|POINT_ACK_RELEASE|"
+                   r"EVENT_HISTORY_APPEND_TIMING|ALARM_EVENT_RECOVERY_TIMING|EVENT_INBOX_APPEND_TIMING|EVENT_CHECKPOINT_TIMING|"
                    r"HISTORY_(?:APPEND|PRODUCER_(?:ENQUEUE|RETIRE|BARRIER|IDLE|ADVANCE))_TIMING|"
-                   r"RECOVERY_(?:INPUT_TIMING|INBOX_TIMING|CONNECTION_TIMING|"
+                   r"RECOVERY_(?:INPUT_TIMING|INBOX_TIMING|CONNECTION_TIMING|INBOX_STALL|GUARD_FAILURE|"
                    r"DISPATCH_(?:ENQUEUE|WAIT|SELECTED|WORKER|PERSISTED|COMPLETED)))\s+(.+)")
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+(?:Z|[+-]\d\d:\d\d)?")
+POINT_SET = ("receiveToDirtyMillis", "waitMillis", "sessionMicros", "scopeMicros",
+             "snapshotMicros", "enqueueMicros", "totalMicros")
 TRANSPORT = ("oldestAckMillis", "inFlightFrames", "inFlightBytes", "peakFrames", "peakBytes",
              "pendingWrites", "pendingBytes", "pendingReceipts", "retainedCount", "retainedBytes",
-             "lastWriteMicros")
+             "peakPendingWrites", "peakPendingBytes", "lastQueueWaitMicros", "maximumQueueWaitMicros",
+             "lastCommitMicros", "maximumCommitMicros", "lastWriteMicros", "maximumWriteMicros",
+             "lastInsertMicros", "lastReceiptMicros", "lastReadMicros", "groupedCommits", "backlogCommits",
+             "peakCommitRows",
+             "walCheckpointRuns", "walCheckpointIncomplete", "walCheckpointFailures", "maximumWalCheckpointMicros")
+SESSION_PARTS = ("sessionQueueMicros", "sessionBackendMicros", "sessionDispatchMicros")
+WRITER_PHASES = ("idle", "prepare", "insert", "receipt", "commit", "read", "notify", "checkpoint")
+REJECTION_FIELDS = ("pendingWrites", "pendingBytes", "incomingWrites", "incomingBytes",
+                    "maximumPendingWrites", "maximumPendingBytes", "writerPhaseMicros")
 HISTORY = ("connectionsOpened", "acceptedRecords", "committedRecords", "inputRecords", "filteredRecords",
-           "retiredRecords", "metadataPointIds", "metadataRevisions", "succeeded")
+           "retiredRecords", "metadataPointIds", "metadataRevisions", "succeeded",
+           "admissionOnly", "reusedPendingBatch", "advancedAtRetirement")
 COSTS = {"frames", "records", "queue_before", "queue_after", "queue_frames", "pending_frames",
-         "wire_bytes", "bytes", "remaining_ms", "queue_jobs", "peak_jobs", "peak_bytes", "peak_updates",
-         "updates", "success", "cache_hit"}
+         "wire_bytes", "canonical_bytes", "stored_bytes", "bytes", "remaining_ms", "queue_jobs", "peak_jobs", "peak_bytes", "peak_updates",
+         "updates", "success", "cache_hit", "insert_statements"}
 FIELDS = re.compile(r"\b([a-zA-Z0-9_]+)\s+([0-9]+)\b")
+GUARD_EVENTS = {"EVENT_HISTORY_APPEND_TIMING", "ALARM_EVENT_RECOVERY_TIMING",
+                "EVENT_INBOX_APPEND_TIMING", "EVENT_CHECKPOINT_TIMING"}
+STALL_FIELDS = {
+    "POINT_ACK_PRESSURE": ("alarm", "physical", "calculated"),
+    "POINT_ACK_RELEASE": ("held_ms", "requested", "preview_batches", "preview_updates"),
+    "RECOVERY_INBOX_STALL": ("success", "records", "before_guard_us", "guard_wait_us", "write_us", "commit_us", "total_us"),
+    "RECOVERY_GUARD_FAILURE": ("guard_wait_us",),
+}
+
+
+def unsigned_counter(value):
+    if isinstance(value, str) and re.fullmatch(r"0|[1-9][0-9]{0,19}", value):
+        value = int(value)
+    if type(value) is not int or not 0 <= value < 2**64:
+        raise ValueError("invalid numeric counter")
+    return value
+
+
+def stall_record(kind, body):
+    # Normal runs do not enable ISO log prefixes. Read the event's own UTC
+    # timestamp even in a diagnostic run and retain no free-form text.
+    fields = {}
+    words = body.split()
+    for key, value in zip(words[::2], words[1::2]):
+        if key in fields:
+            raise ValueError("duplicate field")
+        fields[key] = value
+    at = unsigned_counter(fields.get("at_ms"))
+    if not 0 < at < 2**53:
+        raise ValueError("invalid event time")
+    data = {}
+    for key in STALL_FIELDS[kind]:
+        value = fields.get(key)
+        if key in ("requested", "alarm", "physical", "calculated"):
+            value = {"true": 1, "false": 0}.get(value, value)
+        number = unsigned_counter(value)
+        if key in ("success", "requested", "alarm", "physical", "calculated") and number > 1:
+            raise ValueError("invalid flag")
+        # Slow groups are a subset of inbox traffic, never a throughput sample.
+        data["groupRows" if key == "records" else key] = number
+    if "commit_us" in data and data["commit_us"] > data["total_us"]:
+        raise ValueError("invalid commit interval")
+    if kind == "RECOVERY_GUARD_FAILURE":
+        code = re.fullmatch(r'"?HISTORY_RETENTION_GUARD_(?:LOCK|INSERT|PROBE)_MYSQL_([0-9]{1,5})"?',
+                            fields.get("stage", ""))
+        if code:
+            data["mysqlError"] = int(code[1])
+    return at, data
+
+
+def pending_rejection(stats):
+    if (not isinstance(stats, dict) or type(stats.get("schemaVersion")) is not int
+            or stats["schemaVersion"] != 1 or stats.get("limit") not in ("writes", "bytes", "both")
+            or stats.get("writerPhase") not in WRITER_PHASES):
+        raise ValueError("invalid queue rejection")
+    values = {}
+    for key in REJECTION_FIELDS:
+        value = stats.get(key)
+        expected = int if key.endswith("Writes") else str
+        if type(value) is not expected:
+            raise ValueError("invalid queue counter type")
+        values[key] = unsigned_counter(value)
+        if key.startswith(("incoming", "maximum")) and not values[key]:
+            raise ValueError("empty queue charge or limit")
+    for unit in ("Writes", "Bytes"):
+        pending, maximum = values["pending" + unit], values["maximumPending" + unit]
+        exceeded = pending + values["incoming" + unit] > maximum
+        if pending > maximum or exceeded != (stats["limit"] in (unit.lower(), "both")):
+            raise ValueError("inconsistent queue rejection")
+    return values
 
 
 def parse_logs(directory, bounds):
     samples = defaultdict(lambda: defaultdict(list))
     bad = Counter()
+    limits, writer_phases = Counter(), Counter()
+    stalls = {}
+    first = last = None
     for name in ("scada.log", "forward.log"):
         path = directory / name
         if not path.is_file():
@@ -67,20 +152,69 @@ def parse_logs(directory, bounds):
                 if not match:
                     continue
                 kind, body = match.groups()
+                if kind == "OBSERVATION_PENDING_REJECTED" and name != "forward.log":
+                    continue
+                if name != "scada.log" and (kind == "POINT_SET_TIMING" or kind in STALL_FIELDS or kind in GUARD_EVENTS):
+                    continue
                 stamp = STAMP.search(line, 0, match.start())
-                if stamp:
-                    at = milliseconds(stamp.group())
+                if kind in STALL_FIELDS or stamp:
+                    try:
+                        if kind in STALL_FIELDS:
+                            at, data = stall_record(kind, body)
+                        else:
+                            at = milliseconds(stamp.group())
+                    except (ValueError, OverflowError, OSError):
+                        bad[kind] += 1
+                        continue
                     phase = next((phase for phase, (a, b) in bounds.items() if a <= at <= b),
                                  "outsideMeasurement")
                 else:
                     phase = "afterStopUntimed" if after_stop else "beforeStopUntimed"
-                if kind in ("OBSERVATION_TRANSPORT_TIMING", "CALCULATION_HISTORY_TIMING"):
+                if kind in STALL_FIELDS:
+                    group = stalls.setdefault(kind, {"count": 0, "omitted": 0, "events": []})
+                    group["count"] += 1
+                    if len(group["events"]) < 256:
+                        group["events"].append(dict(phase=phase, at_ms=at, **data))
+                    else:
+                        group["omitted"] += 1
+                elif kind in GUARD_EVENTS:
+                    try:
+                        fields = dict(FIELDS.findall(body))
+                        data = {k: unsigned_counter(fields.get(k)) for k in ("guard_wait_us", "guard_hold_us")}
+                    except ValueError:
+                        bad[kind] += 1
+                        continue
+                elif kind in ("OBSERVATION_PENDING_REJECTED", "OBSERVATION_TRANSPORT_TIMING",
+                            "CALCULATION_HISTORY_TIMING", "POINT_SET_TIMING"):
                     try:
                         stats = json.loads(body)
-                        keys = TRANSPORT if kind == "OBSERVATION_TRANSPORT_TIMING" else (
-                            *HISTORY, *(key for key in stats if key.endswith("Micros")))
-                        data = {key: int(stats[key]) for key in keys if stats.get(key) is not None}
-                    except (ValueError, TypeError, AttributeError):
+                        if kind == "OBSERVATION_PENDING_REJECTED":
+                            data = pending_rejection(stats)
+                            # Keep correlated values for the first and last rejections only.
+                            # Never copy the original message or arbitrary JSON fields.
+                            limits[stats["limit"]] += 1
+                            writer_phases[stats["writerPhase"]] += 1
+                            last = dict(phase=phase, limit=stats["limit"], writerPhase=stats["writerPhase"], **data)
+                            if first is None:
+                                first = last
+                        elif kind == "POINT_SET_TIMING":
+                            if not isinstance(stats, dict) or unsigned_counter(stats.get("schemaVersion")) != 1:
+                                raise ValueError("invalid point-set timing")
+                            data = {key: unsigned_counter(stats.get(key)) for key in POINT_SET
+                                    if key != "receiveToDirtyMillis" or key in stats}
+                            if sum(data[k] for k in POINT_SET[2:-1]) != data["totalMicros"]:
+                                raise ValueError("inconsistent point-set timing")
+                            if any(key in stats for key in SESSION_PARTS):
+                                parts = {key: unsigned_counter(stats.get(key)) for key in SESSION_PARTS}
+                                if sum(parts.values()) != data["sessionMicros"]:
+                                    raise ValueError("inconsistent session timing")
+                                data.update(parts)
+                        elif kind == "OBSERVATION_TRANSPORT_TIMING":
+                            data = {key: unsigned_counter(stats[key]) for key in TRANSPORT if stats.get(key) is not None}
+                        else:
+                            keys = (*HISTORY, *(key for key in stats if key.endswith("Micros")))
+                            data = {key: int(stats[key]) for key in keys if stats.get(key) is not None}
+                    except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):
                         bad[kind] += 1
                         continue
                 else:
@@ -105,7 +239,13 @@ def parse_logs(directory, bounds):
                     if key in metrics:
                         row["perSecondIncludingReplay"][suffix] = round(len(metrics[key]) * 1000 / elapsed, 2)
         result[phase] = row
-    return {"phases": result, "unparsedRecords": dict(bad)}
+    diagnostics = {"phases": result, "unparsedRecords": dict(bad)}
+    if stalls:
+        diagnostics["stalls"] = stalls
+    if first is not None:
+        diagnostics["pendingRejections"] = {"count": sum(limits.values()), "byLimit": dict(limits),
+                                            "byWriterPhase": dict(writer_phases), "first": first, "last": last}
+    return diagnostics
 
 
 # Keep raw cumulative values as integers. In particular two LSNs or file
@@ -193,10 +333,14 @@ def recovery_windows(rows, timing):
     # the last known lag, but must not be paired with an earlier LSN.
     usable = [r for r in rows if "centerNext" in r and "checkpointLsn" in r and "currentLsn" in r]
     first, both = timing.get("firstCurrentMilliseconds"), timing.get("bothCurrentMilliseconds")
+    boundary = timing.get("businessBoundaryObservedMilliseconds")
     return {
         "observed": interval(usable),
         "waitingForCurrent": interval([r for r in usable if first is None or r["elapsedMilliseconds"] <= first]),
         "afterBothCurrent": interval([r for r in usable if both is not None and r["elapsedMilliseconds"] >= both]),
+        "bothUntilBoundaryObserved": interval([r for r in usable if both is not None and boundary is not None
+                                               and both <= r["elapsedMilliseconds"] < boundary]),
+        "afterBoundaryObserved": interval([r for r in usable if boundary is not None and r["elapsedMilliseconds"] >= boundary]),
         "after30Seconds": interval([r for r in usable if r["elapsedMilliseconds"] >= 30000]),
     }
 
@@ -249,6 +393,214 @@ def summarize_samples(samples, stream_id, start):
     return {"timeline": timeline, "resources": resources}
 
 
+def browser_number(value):
+    return type(value) is int and 0 <= value <= 2**53 - 1
+
+
+def browser_histograms(source, names):
+    result = {}
+    for key in names:
+        stats = source.get(key)
+        if not isinstance(stats, dict):
+            continue
+        counts = ("count", "negative", "aboveRange")
+        times = ("maximumMilliseconds", "p50Milliseconds", "p95Milliseconds", "p99Milliseconds")
+        if (all(browser_number(stats.get(k)) for k in counts)
+                and all(k in stats and (stats[k] is None or browser_number(stats[k])) for k in times)):
+            result[key] = {k: stats[k] for k in counts + times}
+            for extra in ("overOneSecond", "peakAtMilliseconds"):
+                if browser_number(stats.get(extra)):
+                    result[key][extra] = stats[extra]
+    return result
+
+
+def browser_delivery(delivery):
+    """Only expose aggregate observer counts and bounded histogram results."""
+    if not isinstance(delivery, dict) or type(delivery.get("schemaVersion")) is not int or delivery["schemaVersion"] != 1:
+        return None
+
+    fields = ("schemaVersion", "pointStateFrames", "framesWithoutNewSamples", "frameSamples",
+              "repeatedFrameReads", "olderFrameReads", "unavailableFrameTimes", "matchedSamples",
+              "unmatchedDomSamples", "supersededBeforeDom", "lateFrameSamples", "evictedFrameSamples",
+              "pendingAtEnd", "observerErrors", "expectedFrameSampleShortfall", "omittedSlowFrames")
+    result = {key: delivery[key] for key in fields if browser_number(delivery.get(key))}
+    result.update(browser_histograms(delivery, ("forwardToFrame", "matchedForwardToFrame", "frameToDom")))
+    frames = delivery.get("slowFrames")
+    if isinstance(frames, list):
+        keys = ("arrivedAt", "maximumMilliseconds", "slowSamples")
+        result["slowFrames"] = [{k: frame[k] for k in keys} for frame in frames[:128]
+                                if isinstance(frame, dict) and all(browser_number(frame.get(k)) for k in keys)
+                                and frame["slowSamples"] and frame["arrivedAt"] >= frame["maximumMilliseconds"] >= 500]
+        if len(frames) > 128:
+            result["omittedSlowFrames"] = result.get("omittedSlowFrames", 0) + len(frames) - 128
+    return result
+
+
+def annotate_slow_frames(rows, stalls):
+    """Time overlap only, using the retained subset of both bounded timelines."""
+    spans = defaultdict(list)
+    for kind, key, label, scale in (
+            ("POINT_ACK_RELEASE", "held_ms", "pointAckHold", 1),
+            ("RECOVERY_INBOX_STALL", "total_us", "inboxTransaction", 1000),
+            ("RECOVERY_INBOX_STALL", "commit_us", "inboxCommit", 1000),
+            ("RECOVERY_GUARD_FAILURE", "guard_wait_us", "failedGuardWait", 1000)):
+        for event in stalls.get(kind, {}).get("events", []):
+            end = event["at_ms"]
+            spans[label].append((end - (event[key] + scale - 1) // scale, end))
+    for row in rows:
+        for frame in row.get("delivery", {}).get("slowFrames", []):
+            end = frame["arrivedAt"]
+            start = end - frame["maximumMilliseconds"]
+            frame["sampledOverlap"] = [label for label, windows in spans.items()
+                                       if any(a <= end and b >= start for a, b in windows)]
+
+
+def add_browser_handoff(result, delivery, evidence):
+    """Expose only bounded counters. A changed stream alone cannot prove business handoff."""
+    raw = delivery.get("handoff")
+    if (result.get("phase") != "recovery" or not isinstance(raw, dict)
+            or type(raw.get("schemaVersion")) is not int or raw["schemaVersion"] != 1):
+        return
+    fields = ("startedMilliseconds", "lastInitialMilliseconds", "firstChangedMilliseconds",
+              "unexpectedStreamFrames", "untrustedFrames")
+    handoff = result["handoff"] = {k: raw[k] for k in fields if browser_number(raw.get(k))}
+    if type(raw.get("changedBeforeWindow")) is bool:
+        handoff["changedBeforeWindow"] = raw["changedBeforeWindow"]
+    metrics = ("frames", "freshFrames", "firstFrameMilliseconds", "lastFrameMilliseconds",
+               "firstFreshMilliseconds", "lastFreshMilliseconds", "maximumFreshGapMilliseconds",
+               "firstDomMilliseconds", "lastDomMilliseconds")
+    for name in ("initial", "opening", "later"):
+        stage = raw.get(name)
+        if isinstance(stage, dict) and browser_number(stage.get("frames")) and stage["frames"]:
+            part = handoff[name] = {k: stage[k] for k in metrics if browser_number(stage.get(k))}
+            part.update(browser_histograms(stage, ("forwardToFrame", "frameToDom", "forwardToDom")))
+
+    clients = (evidence.get("recoveryTiming") or {}).get("clients") or []
+    client = next((c for c in clients if isinstance(c, dict) and c.get("client") == result.get("client")), {})
+    boundary = (evidence.get("liveCatchup") or {}).get("businessBoundary") or {}
+    initial, changed = raw.get("initialStreamId"), raw.get("changedStreamId")
+    business = boundary.get("pointStreamId")
+    if raw.get("multipleChangesBeforeWindow") or raw.get("unexpectedStreamFrames"):
+        handoff["status"] = "unexpectedStream"
+    elif not any(k in handoff for k in ("initial", "opening", "later")):
+        handoff["status"] = "noFrames"
+    elif (not initial or initial != client.get("pointStreamId") or not business
+          or business != client.get("businessStreamId")):
+        handoff["status"] = "unverified"
+    elif not changed:
+        handoff["status"] = "businessOnly" if business == initial else "notObserved"
+    elif (changed != business or changed == initial or "firstChangedMilliseconds" not in handoff
+          or not ("opening" in handoff or "later" in handoff)):
+        handoff["status"] = "unverified"
+    else:
+        handoff["status"] = "switched"
+        handoff["firstBusinessMilliseconds"] = first = handoff["firstChangedMilliseconds"]
+        if "lastInitialMilliseconds" in handoff:
+            handoff["frameGapMilliseconds"] = first - handoff["lastInitialMilliseconds"]
+        for kind in ("Fresh", "Dom"):
+            prior = handoff.get("initial", {}).get("last" + kind + "Milliseconds")
+            next_at = next((handoff[k]["first" + kind + "Milliseconds"] for k in ("opening", "later")
+                            if "first" + kind + "Milliseconds" in handoff.get(k, {})), None)
+            if prior is not None and next_at is not None:
+                handoff[kind.lower() + "GapMilliseconds"] = next_at - prior
+
+
+def browser_measurement(row, limit, evidence=None):
+    # Missing DOM samples occupy the slow tail. A null p95 must not become
+    # zero or be recomputed from just the changes that were visible.
+    fields = ("phase", "client", "p95Milliseconds", "expectedSamples", "observedSamples",
+              "missingSamples", "maximumMilliseconds")
+    result = {key: row.get(key) for key in fields}
+    delivery = browser_delivery(row.get("delivery"))
+    if delivery:
+        result["delivery"] = delivery
+        add_browser_handoff(result, row["delivery"], evidence or {})
+    samples = row.get("latenciesMilliseconds")
+    if (isinstance(samples, list) and len(samples) == row.get("observedSamples")
+            and all(type(x) in (int, float) and math.isfinite(x) for x in samples)):
+        if type(limit) is int and limit > 0:
+            result["limitMilliseconds"] = limit
+            result["observedOverLimit"] = sum(x > limit for x in samples)
+        result["observedOverOneSecond"] = sum(x > 1000 for x in samples)
+        if browser_number(row.get("expectedSamples")):
+            rank = math.ceil(.99 * max(row["expectedSamples"], len(samples)))
+            result["p99Milliseconds"] = sorted(samples)[rank - 1] if 0 < rank <= len(samples) else None
+    generations = (row.get("socket") or {}).get("generations")
+    if isinstance(generations, list) and generations:
+        counters = {}
+        for key in ("resyncRequired", "invalidFrames", "socketErrors"):
+            if all(isinstance(g, dict) and type(g.get(key)) is int and g[key] >= 0 for g in generations):
+                counters[key] = sum(g[key] for g in generations)
+        if counters:
+            result["socketTotals"] = counters
+    return result
+
+
+def interrupted_delivery(data):
+    """Keep last observer counters when a health check ends a live window early."""
+    phase = {"online mixed steady load": "online",
+             "continued live load and durable backlog drain": "recovery"}.get(data.get("phase"))
+    if not phase or data.get("complete") or not data.get("failure") or data.get("mode") == "overflow":
+        return []
+    done = {row["client"] for row in data.get("browser", []) if row.get("phase") == phase}
+    result = []
+    for reader in data.get("readerSockets", []):
+        client = reader.get("client")
+        if type(client) is not int or client not in (0, 1) or client in done or reader.get("captureFailure"):
+            continue
+        dom = (reader.get("latestObservation") or {}).get("dom") or {}
+        elapsed = dom.get("elapsedMilliseconds")
+        delivery = browser_delivery(dom.get("delivery"))
+        if type(elapsed) is int and elapsed >= 0 and delivery:
+            # No complete sampling window, so never infer a shortfall or a pass.
+            delivery.pop("expectedFrameSampleShortfall", None)
+            result.append({"client": client, "phase": phase, "elapsedMilliseconds": elapsed,
+                           "delivery": delivery})
+            add_browser_handoff(result[-1], dom["delivery"], data)
+            done.add(client)
+    return result
+
+
+def pipeline_pressure(data):
+    """Separate current queue levels from lifetime failures at each restart."""
+    phases = {"online mixed steady load": "online", "before outage": "beforeOutage",
+              "waiting for fresh recovery baseline": "waitingForBaseline", "live recovery": "recovery"}
+    snapshots = [(phases[w["phase"]], w.get("health")) for w in data.get("windows", [])
+                 if w.get("phase") in phases]
+    snapshots.extend((key, data.get(key)) for key in ("failureHealth", "finalHealth"))
+    fields = {
+        "calculation-history": ("accepted", "committed", "failedCycles", "rejected", "ramPending",
+                                "durablePending", "oldestPendingMilliseconds"),
+        "history-batches": ("failures", "rejected", "pendingBatches", "pendingUpdates"),
+        "forward-connection-journal": ("failed", "rejected", "memoryPending", "durablePending"),
+    }
+    groups = {}
+    for phase, snapshot in snapshots:
+        for check in (snapshot or {}).get("checks", []):
+            name = check.get("name")
+            if name not in fields:
+                continue
+            group = groups.setdefault(phase, {}).setdefault(name, {"samples": 0, "nonOk": 0,
+                                                                  "unparsed": 0, "maximum": {}})
+            group["samples"] += 1
+            group["nonOk"] += int(check.get("status") != "ok")
+            detail = check.get("detail")
+            try:
+                if not isinstance(detail, str):
+                    raise ValueError
+                if name == "calculation-history":
+                    counters = json.loads(detail.partition("; stats=")[2])
+                else:
+                    counters = dict(re.findall(r"(?:^|; )([a-zA-Z]+)=([0-9]+)(?=;|$)", detail))
+                values = {key: unsigned_counter(counters[key]) for key in fields[name]}
+            except (TypeError, ValueError, KeyError, RecursionError):
+                group["unparsed"] += 1
+                continue
+            for key, value in values.items():
+                group["maximum"][key] = max(value, group["maximum"].get(key, 0))
+    return groups
+
+
 def summarize(path, logs=None):
     data = json.loads(path.read_text())
     if data.get("scope") != "auxiliary-mixed-real-chain":
@@ -266,11 +618,14 @@ def summarize(path, logs=None):
         end = period.get("stoppedAt") or data.get("finishedAt")
         if start and end:
             bounds[phase] = milliseconds(start), milliseconds(end)
+    browser_limit = data.get("targets", {}).get("limits", {}).get("browserP95Milliseconds")
     result = {"schemaVersion": 1, "mode": data["mode"], "complete": data["complete"],
               "lastPhase": data["phase"], "recoveryTiming": timing,
               "liveCatchupMilliseconds": data.get("liveCatchup", {}).get("actualCatchupMilliseconds"),
-              "browser": [{k: r.get(k) for k in ("phase", "client", "p95Milliseconds", "expectedSamples",
-                                                  "observedSamples")} for r in data.get("browser", [])]}
+              "browser": [browser_measurement(r, browser_limit, data) for r in data.get("browser", [])]}
+    interrupted = interrupted_delivery(data)
+    if interrupted:
+        result["interruptedBrowser"] = interrupted
     # Only include the runner's explicit, non-sensitive capacity settings.
     settings = data.get("mysqlConfiguration", {})
     result["mysqlProfile"] = data.get("mysqlProfile")
@@ -283,6 +638,10 @@ def summarize(path, logs=None):
         "innodb_flush_sync", "innodb_doublewrite", "innodb_max_dirty_pages_pct",
         "innodb_max_dirty_pages_pct_lwm") if key in settings}
     result["diagnostics"] = parse_logs(logs or Path(str(path) + ".diagnostics"), bounds)
+    annotate_slow_frames(result["browser"] + interrupted, result["diagnostics"].get("stalls", {}))
+    pressure = pipeline_pressure(data)
+    if pressure:
+        result["diagnostics"]["pipelinePressure"] = pressure
     result["measurements"] = {}
     for phase, (start, end) in bounds.items():
         samples = [w for w in data["windows"] if start <= milliseconds(w["at"]) <= end]

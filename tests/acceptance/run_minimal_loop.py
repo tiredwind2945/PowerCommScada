@@ -110,13 +110,24 @@ def stop_disposable_mysql(server, client, client_env):
     """Always reap our own child, even if the graceful shutdown client hangs."""
     if server.poll() is not None:
         return
+    deadline = time.monotonic() + 90
     try:
         # Some AppArmor profiles only permit shutdown over the private socket.
-        subprocess.run(client + ["-e", "SHUTDOWN"], env=client_env,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        # Slow initialization can outlive the startup probe. If that probe
+        # failed, the first SHUTDOWN can also precede socket readiness.
+        while server.poll() is None:
+            result = subprocess.run(client + ["-e", "SHUTDOWN"], env=client_env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            if result.returncode == 0 or deadline - time.monotonic() < 15:
+                break
+            try:
+                server.wait(timeout=1)
+                return
+            except subprocess.TimeoutExpired:
+                continue
     finally:
         try:
-            server.wait(timeout=90)
+            server.wait(timeout=max(0, deadline - time.monotonic()))
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
             if server.poll() is None:
                 server.kill()
@@ -222,6 +233,7 @@ def validate_recovery_timing(evidence, targets, caught_up, completed):
             socket, = matches
             if reader["client"] != index or socket["activeRevisionId"] != revision \
                     or len(socket["references"]) != client["points"] or socket["closedAt"] is not None \
+                    or not client.get("pointStreamId") or socket["firstCurrentStreamId"] != client["pointStreamId"] \
                     or socket["invalidFrames"] or socket["resyncRequired"] or not socket["catalogId"] \
                     or not started_ms <= socket["createdAt"] <= socket["firstCurrentAt"] \
                     or socket["firstCurrentAt"] != started_ms + client["currentMilliseconds"]:
@@ -235,6 +247,55 @@ def validate_recovery_timing(evidence, targets, caught_up, completed):
             or timing.get("completedMilliseconds") != completed or caught_up > completed \
             or both + 30000 > completed:
         raise RuntimeError("Inconsistent dual-client recovery timing or observation interval")
+    validate_business_handoff(evidence, targets, caught_up)
+
+
+def validate_business_handoff(evidence, targets, caught_up):
+    """Display may lead catch-up. Require a matching new durable boundary before success."""
+    timing = evidence["recoveryTiming"]
+    catchup = evidence["liveCatchup"]
+    frontier = int(catchup["offlineFrontier"])
+    raw = evidence["initial"].get("raw", {})
+    previous = evidence["beforeOutage"].get("point", {}).get("streamId")
+    if not previous or not timing.get("firstCurrentStreamId") or timing["firstCurrentStreamId"] == previous \
+            or any(client["pointStreamId"] == previous for client in timing["clients"]):
+        raise RuntimeError("Recovery must use fresh point streams")
+
+    def counter(value):
+        if not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]{0,19}", value):
+            raise ValueError()
+        return int(value)
+
+    for name in ("firstCurrent", "bothCurrent"):
+        try:
+            sample = timing[name + "Backlog"]
+            start, end = sample["startedMilliseconds"], sample["sampledMilliseconds"]
+            if type(start) is not int or type(end) is not int \
+                    or not timing[name + "Milliseconds"] <= start <= end <= caught_up \
+                    or sample["streamId"] != raw["streamId"] or counter(sample["offlineFrontier"]) != frontier \
+                    or counter(sample["nextSequence"]) < frontier \
+                    or counter(sample["nextSequence"]) - counter(sample["ackNextSequence"]) != counter(sample["pendingSequenceSpan"]) \
+                    or max(0, frontier - counter(sample["rawNextSequence"])) != counter(sample["offlineRemaining"]):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError) as error:
+            raise RuntimeError("Inconsistent backlog evidence for " + name) from error
+    try:
+        boundary = catchup["businessBoundary"]
+        point = evidence["liveRecoveryEnd"]["point"]
+        observed = timing["businessBoundaryObservedMilliseconds"]
+        if type(observed) is not int or not timing["bothCurrentMilliseconds"] <= observed <= caught_up \
+                or not boundary["boundaryId"] or boundary["rawPrefixPersisted"] is not True \
+                or boundary["captureClosed"] is not False or boundary["checkpointCount"] != targets["alarmRules"] \
+                or not frontier <= counter(boundary["nextSequence"]) <= counter(boundary["receivedNextSequence"]) \
+                or any(boundary[key] != raw[key] for key in ("streamId", "captureId", "monotonicEpoch")) \
+                or boundary["configRevision"] != evidence["initial"]["point"]["configRevision"] \
+                or point["availability"] != "current" or boundary["pointStreamId"] != point["streamId"] \
+                or point["streamId"] == previous or not point["streamId"] \
+                or any(boundary[key] != point[key] for key in ("sessionEpoch", "instanceId", "configRevision")) \
+                or any(client["businessStreamId"] != point["streamId"] for client in timing["clients"]):
+            raise ValueError()
+    except (KeyError, TypeError, ValueError) as error:
+        raise RuntimeError("Unproven recovery business boundary or browser handoff") from error
 
 
 def validate_auxiliary_mixed_evidence(filename, mode, targets):
@@ -333,6 +394,9 @@ MYSQL_RECOVERY_PROFILES = {
 
 
 def mysql_profile_options(args):
+    if getattr(args, "auxiliary_pressure_probe", False) and (
+            args.mysql_recovery_profile != "managed" or args.auxiliary_mixed != "smoke"):
+        raise RuntimeError("The pressure probe is restricted to disposable managed smoke tests")
     if args.mysql_recovery_profile:
         if not args.auxiliary_mixed or args.mysql_capacity_profile:
             raise RuntimeError("Recovery profiles require a separate disposable auxiliary mixed run")
@@ -582,6 +646,8 @@ def run(args):
                 if args.mysql_recovery_profile or args.mysql_capacity_profile:
                     env["POWERCOMMSCADA_LOOP_MYSQL_PROFILE"] = args.mysql_recovery_profile or "capacity"
                     env["POWERCOMMSCADA_LOOP_MYSQL_EXPECTED"] = json.dumps(expected_mysql_settings(capacity_options))
+                if args.auxiliary_pressure_probe:
+                    env["POWERCOMMSCADA_LOOP_AUX_PRESSURE_PROBE"] = "1"
                 env.update(POWERCOMMSCADA_LOOP_AUX_MIXED="1", POWERCOMMSCADA_LOOP_AUX_MODE=args.auxiliary_mixed,
                            POWERCOMMSCADA_LOOP_MYSQL_CLIENT=args.mysql, POWERCOMMSCADA_LOOP_RTDB_POINTS="4096",
                            POWERCOMMSCADA_LOOP_RTDB_SECONDS=str(mixed_seconds),
@@ -707,6 +773,7 @@ def create_parser():
     parser.add_argument("--auxiliary-mixed", choices=("smoke", "qualified", "overflow"),
                         help="Isolated 4096 logical-point mixed workload: alarm/history/calculation/SOE, two formal browser clients and center outage")
     parser.add_argument("--auxiliary-mixed-evidence", default=".build/auxiliary-mixed-evidence.json")
+    parser.add_argument("--auxiliary-pressure-probe", action="store_true", help="Diagnostic retention and alarm lock holds for the disposable managed smoke workload")
     mysql_profiles = parser.add_mutually_exclusive_group()
     mysql_profiles.add_argument("--mysql-recovery-profile", choices=tuple(MYSQL_RECOVERY_PROFILES),
                                 help="Select a fixed InnoDB comparison on an isolated mixed workload only")

@@ -16,6 +16,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import subprocess
+import shutil
 import signal
 from unittest.mock import Mock, patch
 
@@ -139,24 +140,37 @@ class InstalledRuntimeTests(unittest.TestCase):
                               / "performance/auxiliary-mixed-targets.json").read_text())
         profile = targets["modes"]["qualified"]
         health = {"checks": [{"name": "calculated-alarms", "status": "ok", "detail": "rejected=0; failed=0"}]}
+        raw = {"streamId": "original", "captureId": "capture", "monotonicEpoch": "clock"}
+        active = {"configRevision": "published-1", "instanceId": "node", "sessionEpoch": "1"}
+        backlog = {"streamId": raw["streamId"], "nextSequence": "1400000", "ackNextSequence": "400000",
+                   "pendingSequenceSpan": "1000000", "rawNextSequence": "400010",
+                   "offlineFrontier": "1228801", "offlineRemaining": "828791"}
         valid = {"schemaVersion": 1, "scope": "auxiliary-mixed-real-chain", "complete": True,
                  "windows": [{"phase": phase, "health": health} for phase in
                              ("online mixed steady load", "waiting for fresh recovery baseline", "live recovery")],
-                 "beforeOutage": {"health": health}, "finalHealth": health,
+                 "beforeOutage": {"health": health, "point": {"streamId": "previous"}}, "finalHealth": health,
                  "mode": "qualified", "qualified": True, "targets": targets, "profile": profile,
                  "source": {"completed": "9040000"}, "rawConservation": {"count": "9040000"},
-                 "initial": {"point": {"configRevision": "published-1"}},
+                 "initial": {"point": {"configRevision": "published-1"}, "raw": raw},
+                 "liveRecoveryEnd": {"point": {**active, "streamId": "business", "availability": "current"}},
                  "readerSockets": [{"client": i, "renderStart": {"transport": {"sockets": [
                      {"id": 1, "activeRevisionId": "published-1", "references": list(range(32)),
                       "closedAt": None, "invalidFrames": 0, "resyncRequired": 0, "catalogId": 1,
-                      "createdAt": 16000, "firstCurrentAt": 20000 + i}]}}} for i in range(2)],
+                      "createdAt": 16000, "firstCurrentAt": 20000 + i, "firstCurrentStreamId": "display"}]}}} for i in range(2)],
                  "recoveryTiming": {"startedAt": "1970-01-01T00:00:00.000Z", "httpReadyMilliseconds": 4000, "firstCurrentMilliseconds": 15000,
+                                    "firstCurrentStreamId": "display", "businessBoundaryObservedMilliseconds": 65000,
+                                    "firstCurrentBacklog": {**backlog, "startedMilliseconds": 15001, "sampledMilliseconds": 15005},
+                                    "bothCurrentBacklog": {**backlog, "startedMilliseconds": 20010, "sampledMilliseconds": 20011},
                                     "clients": [{"client": i, "points": 32, "socketId": 1,
+                                                 "pointStreamId": "display", "businessStreamId": "business",
                                                  "activeRevisionId": "published-1", "currentMilliseconds": 20000 + i}
                                                 for i in range(2)],
                                     "bothCurrentMilliseconds": 20001, "targetMilliseconds": 60000, "targetMet": True,
                                     "completedMilliseconds": profile["recoverySeconds"] * 1000},
                  "liveCatchup": {"actualCatchupMilliseconds": 250000, "offlinePrefixPersisted": True,
+                                 "businessBoundary": {**raw, **active, "boundaryId": "boundary", "pointStreamId": "business",
+                                                      "captureClosed": False, "rawPrefixPersisted": True, "checkpointCount": 32,
+                                                      "nextSequence": "1500000", "receivedNextSequence": "1500001"},
                                  "sourceRunning": True, "pendingSequenceSpan": "1024", "steadySamples": 3,
                                  "pendingMaximum": 32768, "offlineFrontier": "1228801"},
                  "durations": {phase + "Milliseconds": profile[phase + "Seconds"] * 1000
@@ -200,6 +214,18 @@ class InstalledRuntimeTests(unittest.TestCase):
             (lambda row: row["recoveryTiming"]["clients"][0].update(currentMilliseconds=100), "client snapshot"),
             (lambda row: row["recoveryTiming"].update(bothCurrentMilliseconds=20000), "dual-client recovery"),
             (lambda row: row["recoveryTiming"].update(targetMet=False), "dual-client recovery"),
+            (lambda row: row["recoveryTiming"].update(firstCurrentStreamId="previous"), "fresh point streams"),
+            (lambda row: row["recoveryTiming"].pop("firstCurrentBacklog"), "backlog evidence"),
+            (lambda row: row["recoveryTiming"]["bothCurrentBacklog"].update(startedMilliseconds=15000), "backlog evidence"),
+            (lambda row: row["recoveryTiming"]["bothCurrentBacklog"].update(offlineRemaining="0"), "backlog evidence"),
+            (lambda row: row["recoveryTiming"]["firstCurrentBacklog"].update(pendingSequenceSpan="1"), "backlog evidence"),
+            (lambda row: row["recoveryTiming"]["clients"][1].update(businessStreamId="display"), "browser handoff"),
+            (lambda row: row["recoveryTiming"].update(businessBoundaryObservedMilliseconds=250001), "business boundary"),
+            (lambda row: row["liveCatchup"].pop("businessBoundary"), "business boundary"),
+            (lambda row: row["liveCatchup"]["businessBoundary"].update(nextSequence="1228800"), "business boundary"),
+            (lambda row: row["liveCatchup"]["businessBoundary"].update(captureId="different"), "business boundary"),
+            (lambda row: row["liveCatchup"]["businessBoundary"].update(checkpointCount=31), "business boundary"),
+            (lambda row: row["liveCatchup"]["businessBoundary"].update(pointStreamId="display"), "business boundary"),
         ]
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "mixed.json"
@@ -225,6 +251,7 @@ class InstalledRuntimeTests(unittest.TestCase):
             smoke_profile = targets["modes"]["smoke"]
             smoke = {**valid, "mode": "smoke", "qualified": False, "profile": smoke_profile,
                      "recoveryTiming": {**valid["recoveryTiming"], "completedMilliseconds": 120000,
+                                        "bothCurrentBacklog": {**backlog, "startedMilliseconds": 60010, "sampledMilliseconds": 60011},
                                         "clients": [valid["recoveryTiming"]["clients"][0],
                                                     {**valid["recoveryTiming"]["clients"][1], "currentMilliseconds": 60001}],
                                         "bothCurrentMilliseconds": 60001, "targetMet": False},
@@ -273,16 +300,31 @@ class InstalledRuntimeTests(unittest.TestCase):
                 "2026-12-26T01:00:11.000Z RECOVERY_INBOX_TIMING records 10 commit_us 90000\n"
                 + "".join(f"{stamp}RECOVERY_INBOX_TIMING records 10 commit_us {i}\n" for i in range(1, 101))
                 + stamp + "RECOVERY_DISPATCH_SELECTED frames 2 records 10 wire_bytes 1234\n"
-                + stamp + 'CALCULATION_HISTORY_TIMING {"acceptedRecords":16,"metadataMicros":123}\n'
+                + stamp + 'CALCULATION_HISTORY_TIMING {"acceptedRecords":16,"metadataMicros":123,"admissionOnly":true}\n'
                 + stamp + "CALCULATED_ALARM_TIMING cache_hit 1 updates 16 wait_us 44\n"
                 + stamp + "HISTORY_PRODUCER_RETIRE_TIMING records 16 commit_us 778\n"
                 + stamp + "ALARM_PIPELINE_TIMING queue_jobs 2 wait_us 43\n"
                 + stamp + "RECOVERY_CONNECTION_TIMING open_us 121\n"
-                + stamp + "RECOVERY_INPUT_TIMING records 10 validate_us 302\n")
-            (logs / "forward.log").write_text(stamp + 'OBSERVATION_TRANSPORT_TIMING {"oldestAckMillis":51}\n')
+                + stamp + "RECOVERY_INPUT_TIMING records 10 validate_us 302\n"
+                + stamp + "RECOVERY_INBOX_TIMING insert_statements 3 max_execute_us 195\n"
+                + stamp + 'POINT_SET_TIMING {"schemaVersion":1,"waitMillis":11,"sessionMicros":234,'
+                          '"scopeMicros":43,"snapshotMicros":122,"enqueueMicros":1,"totalMicros":400,'
+                          '"sessionQueueMicros":30,"sessionBackendMicros":200,"sessionDispatchMicros":4,'
+                          '"unexpectedMicros":10000}\n')
+            (logs / "forward.log").write_text(stamp + 'OBSERVATION_TRANSPORT_TIMING {"oldestAckMillis":51,"walCheckpointRuns":"7","walCheckpointFailures":"0"}\n')
             result = recovery.summarize(path)
+            self.assertNotIn("pendingRejections", result["diagnostics"])
             phase = result["diagnostics"]["phases"]["recovery"]
             stats = phase["distributions"]
+            self.assertEqual(stats["POINT_SET_TIMING.sessionMicros"]["maximum"], 234)
+            self.assertEqual(stats["POINT_SET_TIMING.totalMicros"]["mean"], 400)
+            self.assertEqual(stats["POINT_SET_TIMING.sessionQueueMicros"]["maximum"], 30)
+            self.assertEqual(stats["POINT_SET_TIMING.sessionBackendMicros"]["maximum"], 200)
+            self.assertEqual(stats["POINT_SET_TIMING.sessionDispatchMicros"]["maximum"], 4)
+            self.assertEqual(stats["OBSERVATION_TRANSPORT_TIMING.walCheckpointRuns"]["maximum"], 7)
+            self.assertEqual(stats["CALCULATION_HISTORY_TIMING.admissionOnly"]["maximum"], 1)
+            self.assertNotIn("POINT_SET_TIMING.unexpectedMicros", stats)
+            self.assertNotIn("POINT_SET_TIMING.receiveToDirtyMillis", stats)
             self.assertEqual(stats["RECOVERY_INBOX_TIMING.commit_us"],
                              dict(count=100, mean=50.5, maximum=100, p50=50, p95=95, p99=99))
             self.assertEqual(phase["perSecondIncludingReplay"]["committedGroups"], 10)
@@ -293,6 +335,8 @@ class InstalledRuntimeTests(unittest.TestCase):
             self.assertEqual(stats["ALARM_PIPELINE_TIMING.wait_us"]["mean"], 43)
             self.assertEqual(stats["RECOVERY_CONNECTION_TIMING.open_us"]["mean"], 121)
             self.assertEqual(stats["RECOVERY_INPUT_TIMING.validate_us"]["mean"], 302)
+            self.assertEqual(stats["RECOVERY_INBOX_TIMING.insert_statements"]["mean"], 3)
+            self.assertEqual(stats["RECOVERY_INBOX_TIMING.max_execute_us"]["maximum"], 195)
             self.assertEqual(stats["RECOVERY_DISPATCH_SELECTED.frames"]["mean"], 2)
             row = result["measurements"]["recovery"]["timeline"][-1]
             self.assertEqual(row["beforeCommitSpan"], 200)
@@ -300,6 +344,333 @@ class InstalledRuntimeTests(unittest.TestCase):
             self.assertEqual(row["centerNextPerSecond"], 160)
             self.assertEqual(row["redoAgeBytes"], 1000)
             self.assertEqual(row["pagesFlushedPerSecond"], 240)
+
+    def test_browser_measurement_distinguishes_missing_and_slow_samples(self):
+        row = {"phase": "recovery", "client": 0, "expectedSamples": 5, "observedSamples": 4,
+               "missingSamples": 1, "p95Milliseconds": None, "maximumMilliseconds": 1800,
+               "latenciesMilliseconds": [11, 1000, 1001, 1800],
+               "socket": {"generations": [{"socketErrors": 0, "resyncRequired": 1, "url": "private"},
+                                          {"socketErrors": 0, "resyncRequired": 0}]}}
+        result = recovery.browser_measurement(row, 1000)
+        self.assertIsNone(result["p95Milliseconds"])
+        self.assertEqual(result["missingSamples"], 1)
+        self.assertEqual(result["observedOverLimit"], 2)
+        self.assertIsNone(result["p99Milliseconds"])
+        full = recovery.browser_measurement(dict(row, expectedSamples=4, missingSamples=0), 1500)
+        self.assertEqual(full["p99Milliseconds"], 1800)
+        self.assertEqual(full["observedOverOneSecond"], 2)
+        self.assertEqual(full["observedOverLimit"], 1)
+        self.assertEqual(result["socketTotals"], {"socketErrors": 0, "resyncRequired": 1})
+        self.assertNotIn("private", str(result))
+        self.assertNotIn("delivery", result)
+        self.assertNotIn("observedOverLimit", recovery.browser_measurement(row, None))
+        self.assertNotIn("observedOverLimit", recovery.browser_measurement({"observedSamples": 1}, 1000))
+
+    def test_pipeline_pressure_separates_restarted_counters_and_failed_reads(self):
+        journal = {"name": "forward-connection-journal", "status": "degraded",
+                   "detail": "mode=memory; memoryPending=0; durablePending=0; failed=1; rejected=5"}
+        counts = dict(accepted="320", committed="320", failedCycles="1", rejected="0", ramPending="0",
+                      durablePending="0", oldestPendingMilliseconds="0", ignored="private")
+        check = {"name": "calculation-history", "status": "degraded",
+                 "detail": "rejected=0; last=private; stats=" + json.dumps(counts)}
+        online = {"phase": "online mixed steady load", "health": {"checks": [journal]}}
+        after = {"phase": "waiting for fresh recovery baseline",
+                 "health": {"checks": [dict(journal, status="ok", detail="invalid")]}}
+        result = recovery.pipeline_pressure({"windows": [online, online, after],
+                                             "failureHealth": {"checks": [check]}})
+        first = result["online"][journal["name"]]
+        self.assertEqual(first["nonOk"], 2)
+        self.assertEqual(first["maximum"]["rejected"], 5)
+        self.assertEqual(result["waitingForBaseline"][journal["name"]]["unparsed"], 1)
+        self.assertEqual(result["waitingForBaseline"][journal["name"]]["maximum"], {})
+        history = result["failureHealth"][check["name"]]["maximum"]
+        self.assertEqual((history["failedCycles"], history["ramPending"]), (1, 0))
+        self.assertNotIn("private", str(result))
+
+    def test_interrupted_browser_retains_only_partial_delivery_diagnostics(self):
+        dom = {"elapsedMilliseconds": 16065, "samples": [123], "private": "sensitive",
+               "delivery": {"schemaVersion": 1, "matchedSamples": 512, "expectedFrameSampleShortfall": 0}}
+        evidence = {"phase": "online mixed steady load", "failure": {"message": "unhealthy"},
+                    "browser": [{"client": 1, "phase": "online"}],
+                    "readerSockets": [{"client": n, "latestObservation": {"dom": dom}} for n in [0, 1]]}
+        self.assertEqual(recovery.interrupted_delivery(evidence),
+                         [{"client": 0, "phase": "online", "elapsedMilliseconds": 16065,
+                           "delivery": {"schemaVersion": 1, "matchedSamples": 512}}])
+        evidence["readerSockets"][0]["captureFailure"] = "unavailable"
+        self.assertEqual(recovery.interrupted_delivery(evidence), [])
+        evidence["phase"] = "stop only SCADA while source and Forward continue"
+        self.assertEqual(recovery.interrupted_delivery(evidence), [])
+
+    @unittest.skipUnless(shutil.which("node"), "Browser observation needs Node.js")
+    def test_browser_delivery_pairs_exact_instants_and_bounds_frame_backlog(self):
+        # Exercise the actual Playwright observer in isolation, without a page or a network.
+        source = r"""
+        const {installRenderObservation} = require("./tests/e2e/auxiliary_mixed_scenario.cjs");
+        const epoch = 1700000000000;
+        let clock = epoch, rows = [], inspect;
+        Date.now = () => clock;
+        global.window = {};
+        global.MutationObserver = class {constructor(fn) {inspect = fn;} observe() {}};
+        global.document = {querySelector: () => ({}), querySelectorAll: key => key.endsWith(" tr") ? rows : []};
+        const pointNames = Object.fromEntries(Array.from({length: 32}, (_, i) => ["private-name"+i, "private-id"+i]));
+        installRenderObservation({pointNames, wanted: "set", projectId: "project", revisionId: "v1"});
+        const data = window.__auxRender;
+        const socket = {referencesKey: "set", projectId: "project", activeRevisionId: "v1", clientClosedAt: null};
+        const frame = (id, nanos, ms, override = {}) => data.onFrame({...socket, ...override}, [{
+          pointId: "private-id"+id, state: {point: {receivedTime: {seconds: "1700000000", nanos}, value: "private-value"}}
+        }], epoch + ms);
+        const render = (id, nanos, ms) => {
+          clock = epoch + ms;
+          rows = [{querySelector: selector => selector.startsWith(".") ? {textContent: "private-name"+id}
+            : {getAttribute: () => "秒 1700000000 · 纳秒 " + String(nanos).padStart(9, "0")}}];
+          inspect();
+        };
+        frame(0, 9, 1, {referencesKey: "wrong"});
+        frame(0, 9, 2, {activeRevisionId: "v0"});
+        frame(0, 9, 3, {clientClosedAt: epoch});
+        // 1 and 3 ns have identical floating-point UTC milliseconds.
+        frame(0, 1, 10); frame(0, 1, 11); frame(0, 3, 12); frame(0, 2, 13);
+        frame(0, 1000000000, 14);
+        render(0, 3, 20); render(0, 2, 21);
+        render(1, 3, 22); frame(1, 3, 23);
+        frame(3, 100000000, 50);
+        for (let n = 1; n <= 40; ++n) frame(2, n, 12000);
+        render(3, 100000000, 13000);
+        const initial = JSON.stringify({samples: data.samples, delivery: data.deliverySummary(2)});
+        frame(4, 0, 499);
+        frame(4, 1000000, 501);
+        frame(4, 1000000, 800);
+        for (let n = 41; n <= 130; ++n) frame(2, n, 13000);
+        const truncated = data.deliverySummary(2);
+        console.log(JSON.stringify({...JSON.parse(initial), truncated}));
+        """
+        evidence = json.loads(subprocess.check_output(["node", "-e", source], cwd=_test_root, timeout=10, text=True))
+        self.assertNotIn("private", str(evidence))
+        self.assertEqual(evidence["samples"], [20, 22, 12900])
+        delivery = evidence["delivery"]
+        self.assertEqual(len(delivery["slowFrames"]), 40)
+        self.assertEqual(delivery["slowFrames"][0],
+                         {"arrivedAt": 1700000012000, "slowSamples": 1, "maximumMilliseconds": 12000})
+        truncated = evidence["truncated"]
+        self.assertEqual(len(truncated["slowFrames"]), 128)
+        self.assertEqual(truncated["slowFrames"][40]["maximumMilliseconds"], 500)
+        self.assertEqual(truncated["omittedSlowFrames"], 3)
+        self.assertEqual(truncated["forwardToFrame"]["aboveRange"], 130)
+        self.assertEqual(delivery["frameSamples"], 44)
+        self.assertEqual(delivery["expectedFrameSampleShortfall"], 58)
+        self.assertEqual(delivery["matchedSamples"], 2)
+        for kind in ("unmatchedDomSamples", "supersededBeforeDom", "lateFrameSamples",
+                     "repeatedFrameReads", "olderFrameReads", "unavailableFrameTimes"):
+            self.assertEqual(delivery[kind], 1, kind)
+        self.assertEqual(delivery["evictedFrameSamples"], 8)
+        self.assertEqual(delivery["pendingAtEnd"], 32)
+        self.assertEqual(delivery["observerErrors"], 0)
+        delivery.update(payload="private", pendingAtEnd=True)
+        delivery["frameToDom"]["pointName"] = "private"
+        result = recovery.browser_measurement(dict(delivery=delivery, p95Milliseconds=None), 1000)
+        self.assertNotIn("private", str(result))
+        self.assertNotIn("pendingAtEnd", result["delivery"])
+        self.assertIsNone(result["p95Milliseconds"])
+        stats = result["delivery"]
+        self.assertEqual(stats["forwardToFrame"]["aboveRange"], 40)
+        self.assertIsNone(stats["forwardToFrame"]["p95Milliseconds"])
+        self.assertEqual(stats["matchedForwardToFrame"]["p95Milliseconds"], 12)
+        self.assertEqual(stats["matchedForwardToFrame"]["negative"], 1)
+        self.assertEqual(stats["frameToDom"]["p50Milliseconds"], 8)
+        self.assertIsNone(stats["frameToDom"]["p95Milliseconds"])
+
+    def test_inbox_and_ack_stalls_correlate_only_retained_slow_frames(self):
+        pressure = "POINT_ACK_PRESSURE at_ms 1800 alarm true physical false calculated false\n"
+        release = "POINT_ACK_RELEASE at_ms 2410 held_ms 610 requested true preview_batches 4 preview_updates 150\n"
+        inbox = ("RECOVERY_INBOX_STALL at_ms 2500 success 1 records 2048 before_guard_us 5000 "
+                 "guard_wait_us 5000 write_us 190000 commit_us 100001 total_us 300001 private_us 499\n")
+        guard = ('RECOVERY_GUARD_FAILURE at_ms 4000 stage "HISTORY_RETENTION_GUARD_LOCK_MYSQL_2013" '
+                 'guard_wait_us 550000\n')
+        timings = ("EVENT_HISTORY_APPEND_TIMING", "ALARM_EVENT_RECOVERY_TIMING",
+                   "EVENT_INBOX_APPEND_TIMING", "EVENT_CHECKPOINT_TIMING")
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            (logs / "forward.log").write_text(pressure + release + inbox)
+            (logs / "scada.log").write_text(
+                "2026-12-25T09:00:00.000Z " + pressure + release + inbox + guard
+                + "".join(f"{kind} guard_wait_us 3 guard_hold_us 9 private_us 88\n" for kind in timings)
+                + pressure.replace("1800", "123.2") + release.replace("true", "2")
+                + inbox.replace("success 1", "success 0.5") + guard.replace("4000", "0")
+                + "服务端已停止\n" + pressure.replace("1800", "4300") * 257)
+            result = recovery.parse_logs(logs, {"online": (1000, 2999), "recovery": (4000, 5000)})
+        self.assertNotIn("private", str(result))
+        stalls = result["stalls"]
+        self.assertEqual(result["unparsedRecords"], {key: 1 for key in stalls})
+        self.assertEqual(stalls["POINT_ACK_PRESSURE"]["count"], 258)
+        self.assertEqual(stalls["POINT_ACK_PRESSURE"]["omitted"], 2)
+        self.assertEqual(len(stalls["POINT_ACK_PRESSURE"]["events"]), 256)
+        self.assertEqual(stalls["POINT_ACK_PRESSURE"]["events"][-1]["phase"], "recovery")
+        self.assertEqual(stalls["POINT_ACK_RELEASE"]["events"][0]["requested"], 1)
+        self.assertEqual(stalls["RECOVERY_GUARD_FAILURE"]["events"][0]["mysqlError"], 2013)
+        self.assertEqual(result["phases"]["recovery"]["distributions"]["POINT_ACK_PRESSURE.alarm"]["count"], 257)
+        for kind in timings:
+            self.assertEqual(result["phases"]["beforeStopUntimed"]["distributions"][kind + ".guard_hold_us"]["maximum"], 9)
+        online = result["phases"]["online"]
+        self.assertEqual(online["distributions"]["RECOVERY_INBOX_STALL.groupRows"]["maximum"], 2048)
+        self.assertEqual(online["perSecondIncludingReplay"], {})
+        frame = {"arrivedAt": 2399, "slowSamples": 3, "maximumMilliseconds": 550, "data": "private"}
+        delivery = recovery.browser_delivery({"schemaVersion": 1, "slowFrames": [
+            frame, dict(frame, arrivedAt=2398), dict(frame, arrivedAt=4000), dict(frame, arrivedAt=5000),
+            dict(frame, arrivedAt=False), dict(frame, slowSamples="private"), dict(frame, maximumMilliseconds=499)]})
+        self.assertNotIn("private", str(delivery))
+        recovery.annotate_slow_frames([{"delivery": delivery}], stalls)
+        self.assertEqual([r["sampledOverlap"] for r in delivery["slowFrames"]], [
+            ["pointAckHold", "inboxTransaction", "inboxCommit"], ["pointAckHold", "inboxTransaction"],
+            ["failedGuardWait"], []])
+
+    @unittest.skipUnless(shutil.which("node"), "Browser observation needs Node.js")
+    def test_browser_handoff_attributes_late_dom_to_its_frame_and_confirms_the_boundary(self):
+        source = r"""
+        const {installRenderObservation} = require("./tests/e2e/auxiliary_mixed_scenario.cjs");
+        const epoch = 1700000000000, before = "private-first", after = "private-next";
+        let clock, rows, inspect;
+        Date.now = () => epoch + clock;
+        global.MutationObserver = class {constructor(fn) {inspect = fn;} observe() {}};
+        global.document = {querySelector: () => ({}), querySelectorAll: key => key.endsWith(" tr") ? rows : []};
+        const socket = {id: 1, referencesKey: "set", projectId: "p", activeRevisionId: "r", clientClosedAt: null};
+        function start(extra = {}) {
+          clock = 10000;
+          global.window = {__auxTransport: {sockets: [{...socket, ...extra}]}};
+          installRenderObservation({pointNames: {name: "id"}, wanted: "set", projectId: "p", revisionId: "r",
+            recovery: {started: epoch, pointStreamId: before, socketId: 1}});
+        }
+        const summary = () => window.__auxRender.deliverySummary(1);
+        function frame(sec, arrival, stream) {
+          clock = arrival;
+          window.__auxRender.onFrame(socket, [{pointId: "id", state: {point: {
+            receivedTime: {seconds: String(1700000000+sec), nanos: 0}}}}], Date.now(), stream);
+        }
+        function dom(sec, time) {
+          clock = time;
+          rows = [{querySelector: key => key.startsWith(".") ? {textContent: "name"}
+            : {getAttribute: () => "秒 "+(1700000000+sec)+" · 纳秒 000000000"}}];
+          inspect();
+        }
+        start();
+        const result = {empty: summary()};
+        frame(10, 11000, before); frame(10, 11200, null);
+        result.unchanged = summary();
+        frame(10, 11500, after); // First business frame repeats the prior timestamp.
+        dom(10, 11600);
+        result.repeat = summary();
+        frame(11, 18100, after); dom(11, 18103);
+        frame(21, 21500, after); dom(21, 21504);
+        result.switched = summary();
+        frame(22, 22001, before);
+        result.reversed = summary();
+        start({streamChanges: 1, beforeChangeAt: epoch + 4100, firstChangedAt: epoch + 5000,
+               lastCurrentStreamId: after});
+        frame(10, 11000, after);
+        result.early = summary();
+        console.log(JSON.stringify(result));
+        """
+        raw = json.loads(subprocess.check_output(["node", "-e", source], cwd=_test_root, timeout=10, text=True))
+
+        def handoff(key, business="private-next", boundary="private-next"):
+            client = {"client": 0, "pointStreamId": "private-first", "businessStreamId": business}
+            context = {"recoveryTiming": {"clients": [client, None]},
+                       "liveCatchup": {"businessBoundary": {"pointStreamId": boundary}}}
+            row = {"client": 0, "phase": "recovery", "delivery": raw[key]}
+            result = recovery.browser_measurement(row, 1000, context)
+            self.assertNotIn("private", str(result))
+            return result["handoff"]
+
+        self.assertEqual(handoff("empty")["status"], "noFrames")
+        self.assertEqual(handoff("unchanged")["status"], "notObserved")
+        self.assertEqual(handoff("unchanged", "private-first", "private-first")["status"], "businessOnly")
+        self.assertEqual(handoff("reversed")["status"], "unexpectedStream")
+        self.assertEqual(handoff("switched", boundary="other")["status"], "unverified")
+        self.assertNotIn("firstBusinessMilliseconds", handoff("switched", boundary="other"))
+        self.assertNotIn("freshGapMilliseconds", handoff("repeat"))
+        self.assertEqual(handoff("repeat")["opening"]["freshFrames"], 0)
+        early = handoff("early")
+        self.assertTrue(early["changedBeforeWindow"])
+        self.assertEqual(early["frameGapMilliseconds"], 900)
+        self.assertNotIn("domGapMilliseconds", early)
+        switched = handoff("switched")
+        self.assertEqual(switched["status"], "switched")
+        self.assertEqual(switched["untrustedFrames"], 1)
+        self.assertEqual(switched["firstBusinessMilliseconds"], 11500)
+        self.assertEqual(switched["frameGapMilliseconds"], 500)
+        self.assertEqual(switched["freshGapMilliseconds"], 7100)
+        self.assertEqual(switched["domGapMilliseconds"], 6503)
+        self.assertEqual(switched["initial"]["frameToDom"]["maximumMilliseconds"], 600)
+        self.assertEqual(switched["initial"]["forwardToFrame"]["overOneSecond"], 0)
+        self.assertEqual(switched["opening"]["forwardToFrame"]["p99Milliseconds"], 7100)
+        self.assertEqual(switched["opening"]["forwardToFrame"]["peakAtMilliseconds"], 18100)
+        self.assertEqual(switched["opening"]["forwardToDom"]["overOneSecond"], 1)
+        self.assertEqual(switched["opening"]["frameToDom"]["p99Milliseconds"], 3)
+        self.assertEqual(switched["later"]["forwardToDom"]["maximumMilliseconds"], 504)
+
+    def test_forward_queue_rejections_include_untimed_limits_and_preserve_writer_context(self):
+        event = {"schemaVersion": 1, "limit": "writes", "pendingWrites": 16100,
+                 "pendingBytes": "22540000", "incomingWrites": 748, "incomingBytes": "1047200",
+                 "maximumPendingWrites": 16384, "maximumPendingBytes": "33554432",
+                 "writerPhase": "commit", "writerPhaseMicros": "3765432", "streamId": "private-tag"}
+        timing = {"peakPendingWrites": 16100, "peakPendingBytes": "22540000",
+                  "lastQueueWaitMicros": "23", "maximumQueueWaitMicros": "41",
+                  "lastCommitMicros": "12", "maximumCommitMicros": "94",
+                  "lastWriteMicros": "54", "maximumWriteMicros": "126",
+                  "lastInsertMicros": "8", "lastReceiptMicros": "30", "lastReadMicros": "60",
+                  "groupedCommits": "9"}
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            marker = "OBSERVATION_PENDING_REJECTED "
+            stamp = "2026-12-27T01:00:00.000Z "
+            start = recovery.milliseconds(stamp.strip())
+            (logs / "scada.log").write_text(marker + json.dumps(event) + "\n")
+            (logs / "forward.log").write_text(
+                "private-tag " + marker + json.dumps(event) + "\n"
+                + stamp + marker + json.dumps(dict(event, pendingWrites=12000, pendingBytes="33000000",
+                                                    limit="bytes", writerPhase="read")) + "\n"
+                + stamp + "OBSERVATION_TRANSPORT_TIMING " + json.dumps(dict(timing, nodeId="private-tag")) + "\n"
+                + "SCADA managed session disconnected\n"
+                + marker + json.dumps(dict(event, pendingBytes="33000000", limit="both",
+                                           writerPhase="checkpoint", writerPhaseMicros="42")) + "\n")
+            result = recovery.parse_logs(logs, {"online": (start, start + 1000)})
+        self.assertNotIn("private-tag", json.dumps(result))
+        self.assertEqual(result["unparsedRecords"], {})
+        rejected = result["pendingRejections"]
+        self.assertEqual(rejected["count"], 3)
+        self.assertEqual(rejected["byLimit"], {"writes": 1, "bytes": 1, "both": 1})
+        self.assertEqual(rejected["byWriterPhase"], {"commit": 1, "read": 1, "checkpoint": 1})
+        self.assertEqual(rejected["first"]["phase"], "beforeStopUntimed")
+        self.assertEqual(rejected["first"]["writerPhaseMicros"], 3765432)
+        self.assertEqual(rejected["first"]["incomingWrites"], 748)
+        self.assertEqual(rejected["last"]["phase"], "afterStopUntimed")
+        self.assertEqual(rejected["last"]["maximumPendingBytes"], 33554432)
+        self.assertEqual(rejected["last"]["writerPhaseMicros"], 42)
+        metrics = result["phases"]["online"]["distributions"]
+        self.assertEqual(metrics["OBSERVATION_PENDING_REJECTED.pendingWrites"]["maximum"], 12000)
+        for key, value in timing.items():
+            self.assertEqual(metrics["OBSERVATION_TRANSPORT_TIMING." + key]["maximum"], int(value))
+
+    def test_forward_queue_rejection_discards_invalid_records_without_echoing_values(self):
+        event = {"schemaVersion": 1, "limit": "writes", "pendingWrites": 16000,
+                 "pendingBytes": "20000000", "incomingWrites": 512, "incomingBytes": "640000",
+                 "maximumPendingWrites": 16384, "maximumPendingBytes": "33554432",
+                 "writerPhase": "notify", "writerPhaseMicros": "3"}
+        invalid = [dict(event, **change) for change in (
+            {"schemaVersion": True}, {"schemaVersion": 2}, {"limit": "private-tag"},
+            {"writerPhase": "private-tag"}, {"writerPhaseMicros": "3.5"}, {"pendingWrites": -1},
+            {"pendingBytes": "private-tag"}, {"pendingBytes": 20}, {"incomingWrites": True},
+            {"pendingWrites": 17000}, {"limit": "both"}, {"incomingWrites": 384},
+            {"incomingBytes": "0"}, {"maximumPendingBytes": str(2**64)}, {"maximumPendingWrites": 0})]
+        invalid += [{}, [], None]
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            (logs / "forward.log").write_text(
+                "OBSERVATION_PENDING_REJECTED {private-tag\n"
+                + "".join("OBSERVATION_PENDING_REJECTED " + json.dumps(e) + "\n" for e in invalid)
+                + 'OBSERVATION_TRANSPORT_TIMING {"peakPendingWrites":false}\n')
+            result = recovery.parse_logs(logs, {})
+        self.assertEqual(result, {"phases": {}, "unparsedRecords": {
+            "OBSERVATION_PENDING_REJECTED": len(invalid) + 1, "OBSERVATION_TRANSPORT_TIMING": 1}})
 
     def test_calculated_alarms_include_pre_restart_and_baseline_failures(self):
         def health(detail="rejected=0; failed=0", status="ok"):
@@ -352,6 +723,21 @@ class InstalledRuntimeTests(unittest.TestCase):
             minimal.create_parser().parse_args(["--build-dir", "/tmp", "--mysql-recovery-profile", "redo",
                                                  "--mysql-capacity-profile"])
 
+    def test_pressure_probe_never_runs_in_acceptance_or_control_groups(self):
+        for mode, profiles, diagnostic in (("qualified", ["managed"], True), ("smoke", ["managed"], False),
+                                           ("smoke", ["stock"], True), ("smoke", ["managed", "capacity"], True)):
+            args = argparse.Namespace(mode=mode, profiles=profiles, diagnostics=diagnostic, pressure_probe=True)
+            with self.assertRaisesRegex(RuntimeError, "Pressure probe"):
+                mysql_benchmark.benchmark(args)
+        for mode, profile in (("qualified", "managed"), ("smoke", "stock"), (None, None)):
+            with self.assertRaisesRegex(RuntimeError, "pressure probe"):
+                minimal.mysql_profile_options(argparse.Namespace(
+                    auxiliary_pressure_probe=True, mysql_recovery_profile=profile, auxiliary_mixed=mode))
+        args = argparse.Namespace(auxiliary_pressure_probe=True, mysql_recovery_profile="managed",
+                                  auxiliary_mixed="smoke", mysql_capacity_profile=False)
+        normal = argparse.Namespace(**{**vars(args), "auxiliary_pressure_probe": False})
+        self.assertEqual(minimal.mysql_profile_options(args), minimal.mysql_profile_options(normal))
+
     def test_recovery_windows_distinguish_backlog_from_live_writes(self):
         def row(second, raw, pending, writes, ps):
             sample = {"elapsedMilliseconds": second * 1000, "pendingSequenceSpan": pending,
@@ -385,6 +771,10 @@ class InstalledRuntimeTests(unittest.TestCase):
         self.assertEqual(result["observed"]["toMilliseconds"], 41000)
         self.assertEqual(result["observed"]["dataFileMeanWriteUs"], 1.2)
         self.assertIsNone(recovery.recovery_windows(rows, {})["afterBothCurrent"])
+        self.assertIsNone(result["bothUntilBoundaryObserved"])
+        split = recovery.recovery_windows(rows, {"bothCurrentMilliseconds": 4000, "businessBoundaryObservedMilliseconds": 31000})
+        self.assertEqual(split["bothUntilBoundaryObserved"]["toMilliseconds"], 10000)
+        self.assertEqual(split["afterBoundaryObserved"]["fromMilliseconds"], 31000)
         self.assertIsNone(recovery.interval(rows[:1]))
         self.assertEqual(recovery.mysql_readings({"Innodb_redo_log_checkpoint_lsn": None}), {})
         flat = mysql_benchmark.comparison({
@@ -395,6 +785,13 @@ class InstalledRuntimeTests(unittest.TestCase):
         self.assertIsNone(flat["clientAMs"])
         self.assertEqual(flat["clientBMs"], 17000)
         self.assertIsNone(flat["bothCurrentMs"])
+        self.assertIsNone(flat["bothOfflineRemaining"])
+        flat = mysql_benchmark.comparison({"directory": "01", "status": "passed", "recoveryTiming": {
+            "firstCurrentBacklog": {"pendingSequenceSpan": "12345"},
+            "bothCurrentBacklog": {"offlineRemaining": "0"}, "businessBoundaryObservedMilliseconds": 31000}})
+        self.assertEqual(flat["firstPending"], "12345")
+        self.assertEqual(flat["bothOfflineRemaining"], "0")
+        self.assertEqual(flat["businessBoundaryObservedMs"], 31000)
 
     def test_shutdown_failure_still_reaps_disposable_database(self):
         for error in (subprocess.TimeoutExpired("mysql", 10), KeyboardInterrupt()):
@@ -406,6 +803,17 @@ class InstalledRuntimeTests(unittest.TestCase):
                     minimal.stop_disposable_mysql(daemon, ["mysql"], {})
                 daemon.kill.assert_called_once()
                 self.assertEqual(daemon.wait.call_count, 2)
+
+    def test_disposable_mysql_late_socket_still_receives_shutdown(self):
+        daemon = Mock()
+        daemon.poll.return_value = None
+        daemon.wait.side_effect = [subprocess.TimeoutExpired("mysqld", 1), 0]
+        command = ["mysql", "--protocol=SOCKET", "--socket=/tmp/private-test/mysql.sock"]
+        with patch.object(minimal.subprocess, "run",
+                          side_effect=[Mock(returncode=1), Mock(returncode=0)]) as run:
+            minimal.stop_disposable_mysql(daemon, command, {})
+        self.assertEqual([c.args[0] for c in run.call_args_list], [command + ["-e", "SHUTDOWN"]] * 2)
+        daemon.kill.assert_not_called()
 
     def test_serial_recovery_benchmark_failures_do_not_become_success(self):
         targets = json.loads((_test_root / "tests/performance/auxiliary-mixed-targets.json").read_text())
@@ -430,7 +838,8 @@ class InstalledRuntimeTests(unittest.TestCase):
             (folder / "auxiliary.json.runtime-cleanup.json").write_text(json.dumps(receipt))
             return 1
 
-        def changed(folder, build, browser, programs, profile, mode, diagnostics):
+        def changed(folder, build, browser, programs, profile, mode, diagnostics, pressure_probe):
+            self.assertFalse(pressure_probe)
             self.assertEqual((mode, diagnostics), (args.mode, args.diagnostics))
             code = failed_trial(folder, build, browser, programs, profile)
             if cause == "qualified":
