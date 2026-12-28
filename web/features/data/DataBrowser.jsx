@@ -472,17 +472,22 @@ export function DataBrowser({context}) {
     const points = sharedRealtime ? filteredDirectory : windowPoints;
     return details && !points.some(point => point.pointId === details.pointId) ? [...points, details] : points;
   }, [sharedRealtime, filteredDirectory, windowPoints, details]);
+  // The authorized auxiliary catalog already identifies the current page.
+  // Only a validated socket snapshot confirms readings. A failed first
+  // frame still goes through the point-set HTTP diagnostic in live.mjs.
+  const webSocketFirst=context.business==='auxiliary'&&!context.localForward&&!!currentRevisionId
+    &&usablePage?.activeRevisionId===currentRevisionId;
   useEffect(() => {
     setReadings({});if (!usablePage || purpose !== 'realtime') return;
     const subscribe=context.localForward?subscribeLocalPage:subscribePage;
-    return subscribe({projectId, activeRevisionId: usablePage.activeRevisionId, points: subscribedPoints,sha256:usablePage.indexFingerprint}, next => {
+    return subscribe({projectId, activeRevisionId: usablePage.activeRevisionId, points: subscribedPoints,sha256:usablePage.indexFingerprint,webSocketFirst}, next => {
       setReadings(next);
       if (Object.keys(next).length && Object.values(next).every(item => item.confirmed)) {setFailure(false);setNote('本页点位实时同步；详情点位持续更新。');}
     }, reason => {
       setFailure(!reason.recovering);setNote(reason.message);if ([401, 403].includes(reason.status)) accessLost(reason);
       else if (reason.status === 409) {setPointPage(null);setRefresh(value => value + 1);}
     });
-  }, [usablePage, subscribedPoints, purpose, projectId]);
+  }, [usablePage, subscribedPoints, purpose, projectId, context.localForward, webSocketFirst]);
   useEffect(() => {
     if (!menu) return;menuRef.current?.querySelector('button')?.focus();
     const outside = event => {if (!menuRef.current?.contains(event.target)) setMenu(null);};

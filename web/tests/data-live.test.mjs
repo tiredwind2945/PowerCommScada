@@ -18,6 +18,85 @@ function setup(fetcher) {
 const points = Array.from({length: 3}, (_, n) => ({pointId: `p${n}`, sourceStatus: 'active', canReadRealtime: true, sources: [{nodeId: n === 2 ? 'other-node' : 'node', channelId: 'channel', bindingId: `b${n}`, enabled: true}]}));
 const body = {schemaVersion: 1, projectId: 'project', points: points.map((point, n) => ({nodeId: point.sources[0].nodeId, pointId: point.pointId, availability: 'current', state: {schemaVersion: 1, projectId: 'project', nodeId: point.sources[0].nodeId, instanceId: 'instance', configRevision: 'revision', streamId: 'stream', sessionEpoch: '1', nextSequence: '2', availability: 'current', point: {pointId: point.pointId, bindingId: `b${n}`, channelId: 'channel', sourceGeneration: '1', value: {kind: 'float64', value: n}, quality: {validity: 'good', freshness: 'fresh', test: false, substituted: false, raw: null}, sourceTime: null, receivedTime: {seconds: '1', nanos: 0}}}}))};
 const context = {projectId: 'project', activeRevisionId: 'revision', points};
+function socketFirstRuntime(fetcher) {
+  const runtime = setup(fetcher), jobs = new Map();
+  let id = 0;
+  runtime.environment.timers = {
+    setTimeout(fn, ms) {jobs.set(++id, {fn, ms});return id;},
+    clearTimeout(key) {jobs.delete(key);},
+  };
+  return {...runtime, delays: () => [...jobs.values()].map(job => job.ms), runNext() {
+    const [key, job] = [...jobs][0];jobs.delete(key);job.fn();
+  }};
+}
+test('socket-first point table confirms complete frames immediately and reconnects without an HTTP preview', () => {
+  const runtime = socketFirstRuntime(assert.fail);
+  let state, failure;
+  const stop = subscribePage({...context, webSocketFirst:true}, next => state=next, error => failure=error, runtime.environment);
+  assert.equal(runtime.sockets.length,1);assert.deepEqual(runtime.delays(),[6500]);
+  assert.ok(Object.values(state).every(value=>!value.confirmed&&!value.state));
+  const first=runtime.sockets[0], frame=states=>({data:JSON.stringify({schemaVersion:1,messageType:'PointStates',states})});
+  first.emit('message',frame(body));
+  assert.ok(Object.values(state).every(value=>value.confirmed));assert.deepEqual(runtime.delays(),[]);
+  const newer=structuredClone(body);
+  newer.points[0].state.point.receivedTime.nanos=999;
+  first.emit('message',frame(newer));
+  assert.equal(Object.values(state)[0].state.point.receivedTime.nanos,999);
+  first.emit('message',{data:JSON.stringify({schemaVersion:1,messageType:'ResyncRequired',reason:'slowClient'})});
+  assert.ok(Object.values(state).every(value=>!value.confirmed&&!value.state));
+  assert.deepEqual(runtime.delays(),[1000]);runtime.runNext();
+  assert.equal(runtime.sockets.length,2);assert.deepEqual(runtime.delays(),[6500]);
+  first.emit('message',frame(newer));
+  assert.ok(Object.values(state).every(value=>!value.confirmed&&!value.state));
+  runtime.sockets[1].emit('close',{code:1008});
+  assert.equal(failure.status,403);assert.deepEqual(state,{});assert.deepEqual(runtime.delays(),[]);stop();
+});
+test('a complete business snapshot can replace recovery display on the same subscription', () => {
+  const runtime = socketFirstRuntime(assert.fail);
+  const history = [];
+  const stop = subscribePage({...context, webSocketFirst:true}, state => history.push(Object.values(state)),
+    assert.fail, runtime.environment);
+  const send = (streamId, nextSequence) => {
+    const states = structuredClone(body);
+    for (const {state} of states.points) Object.assign(state, {streamId, nextSequence});
+    runtime.sockets[0].emit('message', {data:JSON.stringify({schemaVersion:1, messageType:'PointStates', states})});
+  };
+  send('display', '12000');
+  const before = history.length;
+  send('business', '1');
+  send('business', '2');
+  assert.equal(runtime.sockets.length, 1);
+  assert.equal(history.length, before + 2);
+  for (const [index, batch] of history.slice(before).entries()) {
+    assert.equal(batch.length, points.length);
+    assert.ok(batch.every(({confirmed, state}) => confirmed && state.availability === 'current'
+      && state.configRevision === context.activeRevisionId && state.streamId === 'business'
+      && state.nextSequence === String(index + 1)));
+  }
+  stop();
+});
+test('socket-first deadline rechecks current access and never confirms the diagnostic HTTP response', async () => {
+  let state, error, calls=0;
+  const runtime=socketFirstRuntime(async()=>++calls===1
+    ? {ok:true,status:200,json:async()=>body} : {ok:false,status:403,json:async()=>({})});
+  const stop=subscribePage({...context,webSocketFirst:true},next=>state=next,reason=>error=reason,runtime.environment);
+  runtime.runNext();await flush();
+  assert.equal(runtime.sockets[0].closed,true);assert.equal(calls,1);
+  assert.ok(Object.values(state).every(value=>!value.confirmed&&!value.state));
+  assert.deepEqual(runtime.delays(),[1000]);runtime.runNext();
+  assert.deepEqual(runtime.delays(),[6500]);runtime.runNext();await flush();
+  assert.equal(calls,2);assert.equal(error.status,403);assert.deepEqual(state,{});assert.deepEqual(runtime.delays(),[]);stop();
+});
+test('socket-first frames still validate the requested scope before confirming a baseline',()=>{
+  let state,error;
+  const runtime=socketFirstRuntime(assert.fail);
+  const stop=subscribePage({...context,webSocketFirst:true},next=>state=next,reason=>error=reason,runtime.environment);
+  const invalid=structuredClone(body);
+  invalid.points[1].pointId='outside-page';
+  runtime.sockets[0].emit('message',{data:JSON.stringify({schemaVersion:1,messageType:'PointStates',states:invalid})});
+  assert.equal(error.status,502);assert.equal(runtime.sockets[0].closed,true);assert.deepEqual(runtime.delays(),[]);
+  assert.ok(Object.values(state).every(value=>!value.confirmed&&!value.state));stop();
+});
 test('one page spanning multiple nodes creates one socket and HTTP cache awaits live confirmation', async () => {
   let state, error;
   const runtime = setup(async () => ({ok: true, status: 200, json: async () => body}));

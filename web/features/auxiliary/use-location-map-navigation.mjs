@@ -63,6 +63,18 @@ export function useLocationMapNavigation(canvas,fitted,size,{enabled,scope,iconD
 
   const zoomed=enabled&&!!camera;
   const viewport=zoomed?canvasViewport(fitted,size,camera):fitted;
+  function zoomBy(factor){
+    if(!enabled||iconDrag.current||pan.current)return;
+    const {frame,scale=1}=viewport,next=clamp(scale*factor,1,5);
+    setCamera(next===1?null:{scale:next,x:frame.x+frame.width/2,y:frame.y+frame.height/2});
+  }
+  function reveal(point){
+    if(!zoomed||!point)return;
+    const {frame,zoom}=viewport,margin=20/zoom;
+    if(point.x<frame.x+margin||point.x>frame.x+frame.width-margin||
+       point.y<frame.y+margin||point.y>frame.y+frame.height-margin)
+      setCamera({scale:viewport.scale,x:point.x,y:point.y});
+  }
   function startPan(event){
     if(!event.isPrimary||event.button!==0||pan.current)return;
     draggedBackground.current=false;
@@ -92,5 +104,5 @@ export function useLocationMapNavigation(canvas,fitted,size,{enabled,scope,iconD
     draggedBackground.current=false;
     return wasDrag;
   }
-  return {...viewport,zoomed,panning,reset,startPan,movePan,finishPan,stopPan,consumePanClick};
+  return {...viewport,zoomed,panning,reset,zoomBy,reveal,startPan,movePan,finishPan,stopPan,consumePanClick};
 }

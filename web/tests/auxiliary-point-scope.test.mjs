@@ -11,11 +11,11 @@ function fixture(resolve=async()=>[{pointId:'point'}]){
   const callbacks={onMetadata:points=>metadata.push(points),onReadings:values=>readings.push(values),onError:error=>errors.push(error)};
   return {timers,metadata,readings,errors,subscriptions,start:scope=>loadAuxiliaryPointScope(scope||context,callbacks,environment)};
 }
-test('rapid scope changes clear readings immediately and read only the final scope after 150ms',async()=>{
+test('rapid scope changes clear readings immediately and read only the final scope after 30ms',async()=>{
   const calls=[],f=fixture(async(project,revision,ids)=>{calls.push({project,revision,ids});return ids.map(pointId=>({pointId}));});
   for(let index=0;index<12;index++)f.start({...context,pointIds:['old-'+index]})();
   const stop=f.start();assert.equal(f.readings.length,13);assert.ok(f.readings.every(values=>Object.keys(values).length===0));assert.deepEqual(calls,[]);
-  assert.deepEqual([...f.timers.jobs.values()].map(job=>job.ms),[150]);f.timers.flush();await settle();
+  assert.deepEqual([...f.timers.jobs.values()].map(job=>job.ms),[30]);f.timers.flush();await settle();
   assert.deepEqual(calls,[{project:'p',revision:'r',ids:['point']}]);assert.equal(f.subscriptions.length,1);stop();assert.equal(f.subscriptions[0].stopped,true);
 });
 test('late metadata or errors after cancellation cannot refill a different scope or open a socket',async()=>{

@@ -2,6 +2,57 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {subscribeAuxiliaryPoints} from '../features/auxiliary/live.mjs';
 function clock(){const jobs=new Map();let id=0;return {jobs,setTimeout(fn,ms){jobs.set(++id,{fn,ms});return id;},clearTimeout(id){jobs.delete(id);},flush(){for(const [id,{fn}] of [...jobs]){jobs.delete(id);fn();}}};}
+function paintClock(){
+  const frames=new Map();let now=0,id=0;
+  return {...clock(),frames,performance:{now:()=>now},advance(ms){now+=ms;},
+    requestAnimationFrame(fn){frames.set(++id,fn);return id;},
+    cancelAnimationFrame(id){frames.delete(id);},
+    paint(){for(const [id,fn] of [...frames]){frames.delete(id);fn();}}};
+}
+test('sparse trusted snapshots reach the next paint, bursts retain one latest update per 100ms',()=>{
+  const timers=paintClock(),updates=[];let update;
+  const stop=subscribeAuxiliaryPoints({points:[{}]},v=>updates.push(v),assert.fail,(_context,receive)=>{update=receive;return ()=>{};},timers);
+  const send=value=>update({p:{confirmed:true,value}});
+  send(1);send(2);
+  assert.equal(timers.frames.size,1);assert.equal(timers.jobs.size,1);
+  const obsoleteDeadline=[...timers.jobs.values()][0].fn;
+  timers.advance(16);timers.paint();
+  assert.deepEqual(updates.map(v=>v.p.value),[2]);assert.equal(timers.jobs.size,0);
+  timers.advance(20);
+  for(let value=3;value<=100;++value)send(value);
+  obsoleteDeadline();
+  assert.equal(updates.length,1);assert.equal(timers.frames.size,0);
+  assert.deepEqual([...timers.jobs.values()].map(job=>job.ms),[80]);
+  timers.advance(80);timers.flush();
+  assert.deepEqual(updates.map(v=>v.p.value),[2,100]);
+  timers.advance(500);send(101);
+  const suspendedFrame=[...timers.frames.values()][0];
+  assert.deepEqual([...timers.jobs.values()].map(job=>job.ms),[100]);
+  timers.advance(100);timers.flush();suspendedFrame();
+  assert.equal(timers.frames.size,0);assert.deepEqual(updates.map(v=>v.p.value),[2,100,101]);stop();
+});
+test('a missing reading, revoked scope or stop cancels both pending paint and deadline',()=>{
+  const timers=paintClock(),updates=[];let update,deny;
+  const subscribe=()=>subscribeAuxiliaryPoints({points:[{}]},v=>updates.push(v),()=>{},(_context,receive,error)=>{
+    update=receive;deny=error;return ()=>{};
+  },timers);
+  const stop=subscribe();
+  update({p:{confirmed:true,value:1}});
+  const oldFrame=[...timers.frames.values()][0];
+  update({p:{confirmed:true,state:null}});
+  assert.equal(updates.length,1);assert.equal(updates[0].p.state,null);
+  assert.equal(timers.frames.size,0);assert.equal(timers.jobs.size,0);
+  for(let value=0;value<20;value++)update({p:{confirmed:true,state:null},other:{confirmed:true,value}});
+  assert.equal(updates.length,1);assert.equal(timers.frames.size,1);
+  update({p:{confirmed:true,value:2}});oldFrame();
+  assert.equal(updates.length,1);assert.equal(timers.frames.size,1);
+  deny({status:403});
+  assert.deepEqual(updates.at(-1),{});assert.equal(timers.frames.size,0);assert.equal(timers.jobs.size,0);
+  stop();
+  const stopNext=subscribe();
+  update({p:{confirmed:true,value:3}});stopNext();timers.paint();timers.flush();
+  assert.equal(updates.length,2);assert.equal(timers.frames.size,0);assert.equal(timers.jobs.size,0);
+});
 test('overview spans four bounded point sets and revocation clears/stops every existing connection',()=>{
   const subscriptions=[],updates=[],failures=[],timers=clock();
   const points=Array.from({length:98},(_,i)=>({pointId:'p'+i}));
