@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/point-ack-deferred.schema.json",
+  "title": "SCADA → Forward PointAckDeferred v1",
+  "description": "仅限 pointAckPreviewV1。在暂缓当前业务批次的 received 时允许预览后续日志。此通知不能推进确认或延长等待期限。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "configRevision", "streamId", "sessionEpoch", "nextSequence"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "PointAckDeferred"},
+    "projectId": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "nodeId": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "instanceId": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "configRevision": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "streamId": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "sessionEpoch": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
+    "nextSequence": {"type": "string", "pattern": "^([2-9]|[1-9][0-9]{1,19})$"}
+  }
+}

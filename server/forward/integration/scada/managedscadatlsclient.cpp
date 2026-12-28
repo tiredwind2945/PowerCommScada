@@ -21,6 +21,7 @@
 #include <QSslKey>
 #include <QUuid>
 #include <powercomm/forwardwire/RecoveryObservation.h>
+#include <powercomm/app/runtime/channelmanager.h>
 #include <QtEndian>
 
 #include <algorithm>
@@ -53,6 +54,8 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
     connect(&m_bundleDeadline, &QTimer::timeout, this,
             [this]{closeWithReason("BUNDLE_TIMEOUT");});
     m_pointPumpTimer.setSingleShot(true);
+    m_previewTimer.setInterval(75);
+    connect(&m_previewTimer, &QTimer::timeout, this, &ManagedScadaTlsClient::pumpHandoffPreview);
     m_partitionDeadlineTimer.setInterval(100);
     connect(&m_partitionDeadlineTimer, &QTimer::timeout, this,
             [this] { if (m_partitionSender) schedulePointPump(); });
@@ -146,7 +149,8 @@ bool ManagedScadaTlsClient::connectToScada(
             if (dataSuspendedByActivation()) return;
             const bool monoFailed=m_welcome&&m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")
                 &&m_configService&&!m_configService->recoveryCaptureValid();
-            if (m_recoveryFence.anchor.pending() || monoFailed) closeWithReason("CAPTURE_INVALIDATED");
+            if (m_recoveryDisplay || m_handoff.preview || m_recoveryFence.anchor.pending() || monoFailed)
+                closeWithReason("CAPTURE_INVALIDATED");
         });
     m_configService->protocolEvents().transport("connecting");
     m_welcomeDeadline.start();
@@ -341,6 +345,7 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
             ||ack["boundaryId"]!=QJsonValue(m_recoveryFence.observationBoundaryId)||ack["anchorId"]!=QJsonValue(m_recoveryFence.anchorId)||ack["projectId"]!=QJsonValue(m_streamIdentity.projectId)
             ||ack["nodeId"]!=QJsonValue(m_streamIdentity.nodeId)||ack["instanceId"]!=QJsonValue(m_streamIdentity.instanceId)||ack["configRevision"]!=QJsonValue(m_streamIdentity.configRevision)
             ||ack["sessionEpoch"]!=QJsonValue(QString::number(m_welcome->sessionEpoch))||ack["status"]!=QJsonValue("locallyPersisted")){closeWithReason("OBSERVATION_BOUNDARY_ACK_REJECTED");return;}
+        if (m_handoff.elapsed.isValid()) m_handoff.boundaryMs = m_handoff.elapsed.elapsed();
         m_recoveryFence.observation.phase=RecoveryBoundary::Phase::Persisted;m_observationBoundaryDeadline.stop();schedulePointPump();return;
     }
     if(messageType=="ChannelStateRequest"){
@@ -350,9 +355,10 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
             ||query["sessionEpoch"]!=QJsonValue(QString::number(m_welcome->sessionEpoch))){close();return;}
         pumpChannelStates(query);return;
     }
-    if (messageType == QStringLiteral("DataAck") && dataSuspendedByActivation())
-        return;
-    if (messageType == QStringLiteral("AlarmRecoveryAnchorAck") && dataSuspendedByActivation())
+    if (dataSuspendedByActivation() && (messageType == QStringLiteral("DataAck")
+        || messageType == QStringLiteral("AlarmRecoveryAnchorAck")
+        || (messageType == QStringLiteral("PointAckDeferred")
+            && m_welcome->negotiatedCapabilities.contains("pointAckPreviewV1"))))
         return;
     if(messageType=="ProtocolControlJournalQuery"){receiveProtocolJournalQuery(document.object());return;}
     if(messageType=="ProtocolControlReleaseRequest"){receiveProtocolRelease(document.object());return;}
@@ -366,6 +372,11 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     }
     if(messageType=="RecoveryObservationDeferred"){
         if(!m_observationSender||!m_observationSender->defer(document.object()))closeWithReason("OBSERVATION_DEFERRAL_REJECTED");
+        return;
+    }
+    if (m_recoveryDisplay && (messageType == "DerivedPointInput" || messageType == "ControlRequest"
+        || messageType == "ProtocolControlRequest" || messageType == "ProtocolControlContextQuery")) {
+        closeWithReason("RECOVERY_DISPLAY_BUSINESS_INPUT");
         return;
     }
     if(messageType=="DerivedPointInput"){
@@ -409,6 +420,8 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
         promise->addResult(allowed);promise->finish();
     } else if (messageType == QStringLiteral("ControlRequest")) {
         receiveControl(document.object());
+    } else if (messageType == QStringLiteral("PointAckDeferred")) {
+        if (!acceptPointDeferral(document.object())) closeWithReason("POINT_ACK_DEFERRAL_REJECTED");
     } else if (messageType == QStringLiteral("DataAck")) {
         const auto object = document.object();
         if (object.value(QStringLiteral("streamKind")) == QStringLiteral("event")) {
@@ -690,6 +703,20 @@ void ManagedScadaTlsClient::receiveControl(const QJsonObject &request)
     });
 }
 
+bool ManagedScadaTlsClient::beginPointJournal(ManagedPointSource *source)
+{
+    m_streamIdentity.streamId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_streamIdentity.snapshotId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_receivedAckNextSequence = m_highestQueuedNextSequence = 0;
+    QString error;
+    if (!m_pointJournal.begin(m_streamIdentity, source->bindings(), source->lastStoreSequence(), &error)
+        || !m_pointJournal.seed(source->latest(), &error)) {
+        failPointStream(error);
+        return false;
+    }
+    return true;
+}
+
 void ManagedScadaTlsClient::startPointStream()
 {
     if (m_hello.appliedConfigRevision.isEmpty()) return;
@@ -779,17 +806,8 @@ void ManagedScadaTlsClient::startPointStream()
     // Raw backlog may need many individually acknowledged windows before a
     // snapshot can freeze. Its sender owns those deadlines; the new boundary
     // deadline begins below only when its exact cursor is requested.
-    m_streamIdentity = {projectId, m_hello.nodeId, m_hello.instanceId,
-                        revision,
-                        QUuid::createUuid().toString(QUuid::WithoutBraces),
-                        QUuid::createUuid().toString(QUuid::WithoutBraces)};
-    QString error;
-    if (!m_pointJournal.begin(m_streamIdentity, source->bindings(),
-                              source->lastStoreSequence(), &error)
-        || !m_pointJournal.seed(source->latest(), &error)) {
-        failPointStream(error);
-        return;
-    }
+    m_streamIdentity = {projectId, m_hello.nodeId, m_hello.instanceId, revision, {}, {}};
+    if (!beginPointJournal(source)) return;
     m_pointSource = source;
     m_dataPhase = DataPhase::Streaming;
     const quint64 generation = ++m_dataGeneration;
@@ -799,10 +817,10 @@ void ManagedScadaTlsClient::startPointStream()
             if (!pointContextCurrent(generation)) return;
             const auto &event = observation.event();
             const auto source=m_pointSource->bindings().constFind(event.current.pointId.value);
-            if (m_coverageDigest.isEmpty()&&m_recoveryFence.anchor.pending()&&source!=m_pointSource->bindings().cend()
+            if (m_coverageDigest.isEmpty()&&(m_recoveryDisplay||m_handoff.preview||m_recoveryFence.anchor.pending())&&source!=m_pointSource->bindings().cend()
                 &&(event.propagation.originBindingId!=source->id||event.propagation.originChannelId!=source->channelId
                     ||m_recoveryFence.sourceGenerations.value(source->id.value)!=event.propagation.originGeneration)) {
-                closeWithReason("ANCHOR_INPUT_SOURCE_CHANGED");return;
+                closeWithReason(m_recoveryDisplay ? "DISPLAY_INPUT_SOURCE_CHANGED" : "ANCHOR_INPUT_SOURCE_CHANGED");return;
             }
             QString error;
             if (!m_pointJournal.observe(observation, &error)) {
@@ -847,6 +865,8 @@ void ManagedScadaTlsClient::stopDataSession(DataPhase phase)
     if (m_eventSender) m_eventSender->suspend();
     if (m_observationSender) m_observationSender->suspend();
     m_pointPumpTimer.stop();
+    m_previewTimer.stop();
+    m_handoff = {};
     m_firstValuesClock.invalidate();
     m_partitionDeadlineTimer.stop();
     m_partitionWrites.clear();
@@ -856,7 +876,7 @@ void ManagedScadaTlsClient::stopDataSession(DataPhase phase)
     m_observationBoundaryDeadline.stop();
     for (auto *connection : {&m_pointObservedConnection, &m_pointInvalidatedConnection,
                             &m_recoveryCursorConnection, &m_observationCursorConnection,
-                            &m_channelUnavailableConnection, &m_localInvalidationConnection}) {
+                            &m_channelUnavailableConnection, &m_localInvalidationConnection, &m_recoveryChannelConnection}) {
         QObject::disconnect(*connection);
         *connection = {};
     }
@@ -864,6 +884,7 @@ void ManagedScadaTlsClient::stopDataSession(DataPhase phase)
     m_pointSource.clear();
     m_coverageCatalog.clear(); m_coverageDigest.clear();
     m_recoveryFence = {};
+    m_recoveryDisplay = false;
     m_snapshotFrames.clear();
     m_nextSnapshotFrame = 0;
     m_highestQueuedNextSequence = m_receivedAckNextSequence = 0;
@@ -875,45 +896,171 @@ void ManagedScadaTlsClient::schedulePointPump()
         && !m_pointPumpTimer.isActive()) m_pointPumpTimer.start(0);
 }
 
+void ManagedScadaTlsClient::watchPreviewChannels()
+{
+    const quint64 generation = m_dataGeneration;
+    m_recoveryChannelConnection = connect(m_configService->runtime().channelManager(),
+        &PowerComm::App::ChannelManager::channelStateChanged, this, [this, generation] {
+            if (generation == m_dataGeneration && (m_recoveryDisplay || m_handoff.preview)
+                && (!m_pointSource || !m_pointSource->hasCurrentInputGenerations()))
+                closeWithReason("DISPLAY_CHANNEL_INVALIDATED");
+        });
+}
+
+bool ManagedScadaTlsClient::acceptPointDeferral(const QJsonObject &notice)
+{
+    if (!pointContextCurrent(m_dataGeneration) || m_partitionSender || !m_coverageDigest.isEmpty()
+        || !m_welcome->negotiatedCapabilities.contains("pointAckPreviewV1")
+        || !m_publicationQuiesce.isEmpty() || m_recoveryDisplay || m_handoff.elapsed.isValid()
+        || m_recoveryFence.anchor.phase != RecoveryBoundary::Phase::Persisted
+        || m_recoveryFence.observation.phase != RecoveryBoundary::Phase::Persisted
+        || !m_receivedAckNextSequence || m_receivedAckNextSequence >= m_highestQueuedNextSequence
+        || m_pointAckDeadline.remainingTime() <= 0 || m_pointJournal.previewedUpdates())
+        return false;
+    const QJsonObject expected{{"protocolVersion", "1"}, {"schemaVersion", 1},
+        {"messageType", "PointAckDeferred"}, {"projectId", m_streamIdentity.projectId},
+        {"nodeId", m_streamIdentity.nodeId}, {"instanceId", m_streamIdentity.instanceId},
+        {"configRevision", m_streamIdentity.configRevision}, {"streamId", m_streamIdentity.streamId},
+        {"sessionEpoch", QString::number(m_welcome->sessionEpoch)},
+        {"nextSequence", QString::number(m_highestQueuedNextSequence)}};
+    if (notice != expected || !anchorContextCurrent() || !m_pointSource->hasCurrentInputGenerations())
+        return false;
+
+    // The in-flight batch has already left the send journal. Its successor
+    // is the first previewable update. Keep the real ACK and deadline intact.
+    m_handoff.deferredNext = m_highestQueuedNextSequence;
+    m_handoff.preview = true;
+    m_handoff.elapsed.start();
+    watchPreviewChannels();
+    m_previewTimer.start();
+    return true;
+}
+
+void ManagedScadaTlsClient::pumpHandoffPreview()
+{
+    // Read and timer callbacks can arrive ahead of a queued timeout.
+    if (m_handoff.deferredNext && m_receivedAckNextSequence < m_handoff.deferredNext
+        && m_pointAckDeadline.remainingTime() <= 0) {
+        closeWithReason("POINT_ACK_TIMEOUT");
+        return;
+    }
+    if (!m_handoff.preview || !pointContextCurrent(m_dataGeneration)
+        || !m_receivedAckNextSequence || m_socket.bytesToWrite() > 64 * 1024
+        || m_pointJournal.pendingCount() == m_pointJournal.previewedUpdates()) return;
+    if (m_handoff.batches >= PointStreamJournal::MaximumHandoffBatches
+        || m_handoff.updates > PointStreamJournal::MaximumPendingUpdates - PointStreamJournal::MaximumBatchUpdates) {
+        m_previewTimer.stop();
+        return;
+    }
+    // TLS preserves ordering. A preview never consumes the journal, moves
+    // either ACK or restarts a deadline. Normal traffic gets first use of
+    // the socket, with at most one extra bounded frame per timer tick.
+    const int before = m_pointJournal.previewedUpdates();
+    const int limit = std::min(m_welcome->maxBatchBytes, PointSnapshotEncoder::MaximumMessageBytes);
+    QByteArray payload;
+    QString error;
+    if (!m_pointJournal.prepareHandoffPreview(limit, &payload, &error)) {
+        // An update may fit the ordinary frame but not the longer preview
+        // type. Fall back to the original delivery for the remaining suffix.
+        m_previewTimer.stop();
+        qWarning() << "HANDOFF_PREVIEW_STOPPED" << error;
+        return;
+    }
+    if (!send(payload)) { close(); return; }
+    ++m_handoff.batches;
+    m_handoff.updates += m_pointJournal.previewedUpdates() - before;
+}
+
+void ManagedScadaTlsClient::finishHandoff()
+{
+    m_previewTimer.stop();
+    QObject::disconnect(m_recoveryChannelConnection);
+    m_recoveryChannelConnection = {};
+    if (m_handoff.deferredNext) {
+        qInfo() << "POINT_ACK_PREVIEW_TIMING" << "next=" << m_handoff.deferredNext
+                << "issued_ms=" << m_handoff.elapsed.elapsed()
+                << "preview_batches=" << m_handoff.batches << "preview_updates=" << m_handoff.updates
+                << "pending=" << m_pointJournal.pendingCount();
+    } else {
+        qInfo() << "RECOVERY_HANDOFF_TIMING" << "preview=" << m_handoff.preview
+                << "sent_ms=" << m_handoff.sentMs << "anchor_ms=" << m_handoff.anchorMs
+                << "boundary_ms=" << m_handoff.boundaryMs << "issued_ms=" << m_handoff.elapsed.elapsed()
+                << "preview_batches=" << m_handoff.batches << "preview_updates=" << m_handoff.updates
+                << "pending=" << m_pointJournal.pendingCount();
+    }
+    m_handoff = {};
+}
+
 void ManagedScadaTlsClient::pumpPointStream()
 {
     if (!pointContextCurrent(m_dataGeneration)) return;
     if (m_partitionSender) { pumpPartitionStream(); return; }
     if (m_recoveryFence.anchor.awaitingCursor() || m_recoveryFence.observation.awaitingCursor()) return;
-    const bool displayOnly = m_coverageDigest.isEmpty() && m_welcome->negotiatedCapabilities.contains("pointDisplaySubsetV1")
+    const auto &caps = m_welcome->negotiatedCapabilities;
+    const bool partialDisplay = m_coverageDigest.isEmpty() && caps.contains("pointDisplaySubsetV1")
         && m_pointSource->latest().size() != m_pointSource->bindings().size();
-    if(!displayOnly&&m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")&&m_configService&&!m_configService->observationMonoAvailable()){if(!m_configService->recoveryCaptureValid()||m_configService->observationQueue()->status()["recordSchemaVersion"]==QJsonValue(2)){closeWithReason("MONO_CAPTURE_NOT_READY_INVALID");return;}QTimer::singleShot(10,this,&ManagedScadaTlsClient::schedulePointPump);return;}
+    if(!partialDisplay&&caps.contains("recoveryObservationsV2")&&m_configService&&!m_configService->observationMonoAvailable()){if(!m_configService->recoveryCaptureValid()||m_configService->observationQueue()->status()["recordSchemaVersion"]==QJsonValue(2)){closeWithReason("MONO_CAPTURE_NOT_READY_INVALID");return;}QTimer::singleShot(10,this,&ManagedScadaTlsClient::schedulePointPump);return;}
     if (m_pointJournal.state() == PointStreamJournal::State::ResyncRequired) {
         close();
         return;
     }
     const int limit = std::min(m_welcome->maxBatchBytes,
                                PointSnapshotEncoder::MaximumMessageBytes);
-    if (m_pointJournal.state() == PointStreamJournal::State::Collecting) {
-        const auto &caps = m_welcome->negotiatedCapabilities;
-        const bool subset = m_coverageDigest.isEmpty() && (caps.contains(QStringLiteral("pointDisplaySubsetV1")) || (caps.contains(QStringLiteral("pointSnapshotSubsetV1"))
-            && !caps.contains(QStringLiteral("alarmRecoveryAnchorV1"))
-            && !caps.contains(QStringLiteral("recoveryObservationsV1"))
-            && !caps.contains(QStringLiteral("recoveryObservationsV2"))));
-        if (m_coverageDigest.isEmpty() && m_pointSource->latest().size() != m_pointSource->bindings().size()) {
-            if (!subset || m_pointSource->latest().isEmpty()) return;
-            const auto elapsed = m_firstValuesClock.elapsed();
-            if (elapsed < 1000) {
-                m_pointPumpTimer.start(int(1000 - elapsed));
+    const bool collecting = m_pointJournal.state() == PointStreamJournal::State::Collecting;
+    const bool subset = m_coverageDigest.isEmpty() && (caps.contains(QStringLiteral("pointDisplaySubsetV1")) || (caps.contains(QStringLiteral("pointSnapshotSubsetV1"))
+        && !caps.contains(QStringLiteral("alarmRecoveryAnchorV1"))
+        && !caps.contains(QStringLiteral("recoveryObservationsV1"))
+        && !caps.contains(QStringLiteral("recoveryObservationsV2"))));
+    if (collecting && m_coverageDigest.isEmpty() && m_pointSource->latest().size() != m_pointSource->bindings().size()) {
+        if (!subset || m_pointSource->latest().isEmpty()) return;
+        const auto elapsed = m_firstValuesClock.elapsed();
+        if (elapsed < 1000) {
+            m_pointPumpTimer.start(int(1000 - elapsed));
+            return;
+        }
+    }
+
+    // The display and business streams share one bounded point journal. Do
+    // not replace its identity while any delivered display bytes lack an ACK.
+    const bool displayAcknowledged = m_recoveryDisplay && m_snapshotFrames.isEmpty()
+        && m_highestQueuedNextSequence && m_receivedAckNextSequence == m_highestQueuedNextSequence;
+    if ((collecting || displayAcknowledged) && !partialDisplay && caps.contains("recoveryObservationBoundariesV1")) {
+        if (!m_configService || !m_configService->observationQueue() || !m_observationSender) return;
+        const auto status = m_configService->observationQueue()->status();
+        const bool nearTail = m_observationSender->snapshotTailWithinBudget(status,
+            m_configService->captureId(), m_configService->lastObservedInputStoreSequence());
+        if (collecting && !nearTail) {
+            if (!caps.contains("recoveryPointDisplayV1") || !m_coverageDigest.isEmpty()
+                || !status["ready"].toBool() || !status["captureActive"].toBool()
+                || !m_configService->observationCaptureEnabled() || !m_configService->canRecoveryAnchor()
+                || m_configService->isApplying() || m_configService->actualRevision() != m_streamIdentity.configRevision
+                || m_configService->activeProjectId() != m_streamIdentity.projectId
+                || !m_pointSource->hasCurrentInputGenerations()) return;
+            m_recoveryDisplay = true;
+            m_recoveryFence.captureId = m_configService->captureId();
+            m_recoveryFence.captureFailureGeneration = m_configService->captureFailureGeneration();
+            m_recoveryFence.storeSequence = m_pointSource->lastStoreSequence();
+            watchPreviewChannels();
+            qInfo() << "RECOVERY_POINT_DISPLAY" << "points=" << m_pointSource->latest().size()
+                    << "retained=" << status["retainedCount"].toInteger();
+        } else if (displayAcknowledged && nearTail) {
+            if (!anchorContextCurrent() || !m_pointSource->hasCurrentInputGenerations()) {
+                closeWithReason("DISPLAY_HANDOFF_INVALIDATED");
                 return;
             }
+            // Re-freeze from the live source on this owner turn. Any unsent
+            // visual changes are covered by the fresh image. Neither raw
+            // observations nor SOE use this journal or its received ACKs.
+            m_handoff.elapsed.start();
+            m_handoff.preview = caps.contains(QStringLiteral("recoveryPointPreviewV1"));
+            m_recoveryDisplay = false;
+            m_recoveryFence = {};
+            if (!beginPointJournal(m_pointSource)) return;
+            qInfo() << "RECOVERY_POINT_DISPLAY_HANDOFF" << "retained=" << status["retainedCount"].toInteger();
         }
-        // Keep a bounded latest-value baseline while the independent raw
-        // sender drains older durable input. Check the current source and SQL
-        // queue tails each time: a previously acknowledged probe is not proof
-        // that a moving source is near the current head. The one-frame margin
-        // is only permission to freeze; the exact new boundary ACK below is
-        // still mandatory before any live update can leave the journal.
-        if (!displayOnly && m_welcome->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")) {
-            if (!m_configService || !m_configService->observationQueue() || !m_observationSender
-                || !m_observationSender->snapshotTailWithinBudget(m_configService->observationQueue()->status(),
-                    m_configService->captureId(), m_configService->lastObservedInputStoreSequence())) return;
-        }
+    }
+    if (m_pointJournal.state() == PointStreamJournal::State::Collecting) {
+        const bool displayOnly = partialDisplay || m_recoveryDisplay;
         if (!displayOnly && m_observationSender) m_observationSender->pauseTransport(true);
         EncodedPointSnapshot snapshot;
         QString error;
@@ -921,8 +1068,9 @@ void ManagedScadaTlsClient::pumpPointStream()
         const bool compactSnapshot = m_welcome->negotiatedCapabilities.contains(
             QStringLiteral("pointSnapshotCompactV2"));
         if (!m_pointJournal.freezeSnapshot(limit, &snapshot, &error, compactSnapshot,
-                !displayOnly && m_welcome->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
-                    ? &frozenGenerations : nullptr, subset, m_coverageDigest.isEmpty() ? nullptr : &m_coverageCatalog)) {
+                !partialDisplay && caps.contains(QStringLiteral("alarmRecoveryAnchorV1"))
+                    ? &frozenGenerations : nullptr, subset && !m_recoveryDisplay,
+                m_coverageDigest.isEmpty() ? nullptr : &m_coverageCatalog, m_recoveryDisplay)) {
             // A peer's smaller message budget does not invalidate the source.
             // Keep its subscription and provenance available for the next session.
             failPointStream(error);
@@ -934,6 +1082,7 @@ void ManagedScadaTlsClient::pumpPointStream()
             m_snapshotFrames.push_back(std::move(chunk));
         m_snapshotFrames.push_back(std::move(snapshot.cursor));
         m_snapshotFrames.push_back(std::move(snapshot.end));
+        if (m_recoveryDisplay) m_recoveryFence.sourceGenerations = std::move(frozenGenerations);
         if (!displayOnly && m_welcome->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))) {
             if (!m_configService || !m_configService->canRecoveryAnchor(!m_coverageDigest.isEmpty())
                 || !m_configService->eventQueue()) { close(); return; }
@@ -980,6 +1129,10 @@ void ManagedScadaTlsClient::pumpPointStream()
                 m_pointAckDeadline.start(m_pointAckTimeoutMs);
                 m_recoveryFence.anchor.sent();
                 m_recoveryFence.observation.sent();
+                if (m_handoff.elapsed.isValid()) {
+                    m_handoff.sentMs = m_handoff.elapsed.elapsed();
+                    if (m_handoff.preview) m_previewTimer.start();
+                }
                 // Snapshot/anchor/boundary bytes now precede raw bytes on the
                 // socket. Raw must resume here, not after boundary ACK: that
                 // ACK itself requires the remaining raw prefix to be durable.
@@ -991,24 +1144,21 @@ void ManagedScadaTlsClient::pumpPointStream()
         // receiver's continuous in-memory watermark, including snapshot 1.
         if (m_recoveryFence.anchor.pending() || m_recoveryFence.observation.pending()
             || m_receivedAckNextSequence < m_highestQueuedNextSequence) return;
+        if (m_handoff.elapsed.isValid() && !m_pointJournal.previewedUpdates()) finishHandoff();
         if (m_pointJournal.pendingCount() == 0) return;
         QByteArray payload;
         QString error;
-        if (!m_pointJournal.previewBatch(limit, &payload, &error)) {
+        quint64 last = 0;
+        if (!m_pointJournal.previewBatch(limit, &payload, &error, &last)) {
             failPointStream(error);
             return;
         }
-        const QJsonArray updates = QJsonDocument::fromJson(payload).object()
-            .value(m_coverageDigest.isEmpty() ? QStringLiteral("updates") : QStringLiteral("changes")).toArray();
-        bool valid = false;
-        const quint64 last = updates.last().toObject()
-            .value(QStringLiteral("sequence")).toString().toULongLong(&valid);
-        if (!valid || last == std::numeric_limits<quint64>::max()
-            || !send(payload) || !m_pointJournal.confirmBatch()) {
+        if (!send(payload) || !m_pointJournal.confirmBatch()) {
             close();
             return;
         }
         m_highestQueuedNextSequence = last + 1;
+        if (m_handoff.elapsed.isValid() && !m_pointJournal.previewedUpdates()) finishHandoff();
         m_pointAckDeadline.start(m_pointAckTimeoutMs);
     }
     if (m_active && m_socket.bytesToWrite() <= 64 * 1024)
@@ -1180,6 +1330,7 @@ bool ManagedScadaTlsClient::acceptAnchorAck(const QJsonObject &object)
         || object.value(QStringLiteral("sessionEpoch")) != QString::number(m_welcome->sessionEpoch)
         || object.value(QStringLiteral("status")) != QStringLiteral("locallyPersisted")) return false;
     m_recoveryFence.anchor.phase = RecoveryBoundary::Phase::Persisted;
+    if (m_handoff.elapsed.isValid()) m_handoff.anchorMs = m_handoff.elapsed.elapsed();
     m_anchorDeadline.stop();
     schedulePointPump();
     return true;
@@ -1196,6 +1347,8 @@ void ManagedScadaTlsClient::failPointStream(const QString &code)
 
 bool ManagedScadaTlsClient::acceptPointAck(const QJsonObject &object)
 {
+    if (m_handoff.deferredNext && m_receivedAckNextSequence < m_handoff.deferredNext
+        && m_pointAckDeadline.remainingTime() <= 0) return false;
     if (!m_pointSource || !m_welcome || object.size() != 14
         || object.value(QStringLiteral("protocolVersion")) != QStringLiteral("1")
         || object.value(QStringLiteral("schemaVersion")) != 1
@@ -1221,6 +1374,8 @@ bool ManagedScadaTlsClient::acceptPointAck(const QJsonObject &object)
     m_receivedAckNextSequence = next;
     if (next == m_highestQueuedNextSequence) {
         m_pointAckDeadline.stop();
+        // An empty window must not race a timer tick after the real ACK.
+        if (m_handoff.deferredNext && !m_pointJournal.previewedUpdates()) finishHandoff();
         schedulePointPump();
     }
     return true;

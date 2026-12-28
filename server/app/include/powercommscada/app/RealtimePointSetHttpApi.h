@@ -5,6 +5,7 @@
 #include "powercommscada/realtime/PartitionedPointStore.h"
 #include "powercommscada/transport/HttpTypes.h"
 
+#include <QElapsedTimer>
 #include <QFuture>
 #include <QJsonObject>
 #include <QObject>
@@ -46,6 +47,7 @@ public:
     using PartitionedReader = std::function<std::optional<std::shared_ptr<realtime::PartitionedPointStore>>(
         QStringView nodeId, QStringView projectId)>;
     void setPartitionedReader(PartitionedReader reader) { m_partitionedReader = std::move(reader); }
+    void setOutboundViewReader(SnapshotReader reader) { m_outboundViewReader = std::move(reader); }
     static constexpr qsizetype MaximumPoints = 32;
     static constexpr qsizetype MaximumQueryCharacters = 16384;
     static constexpr qsizetype MaximumResponseBytes = 512 * 1024;
@@ -65,13 +67,25 @@ public:
     static bool hasSessionCookie(const transport::HttpRequest &request);
 
 private:
+    // Only the socket adapter retains a query validated at admission. It
+    // still goes through the same per-read session, scope and outbound gates.
+    friend class RealtimePointSetWebSocketApi;
+    struct ReadTiming {
+        QElapsedTimer elapsed;
+        bool viewChanged = false;
+        qint64 sessionMicros = 0;
+        qint64 sessionQueueMicros = -1, sessionBackendMicros = -1;
+        qint64 scopeMicros = 0;
+    };
     enum class ReadContext { PointSet, Screen, EquipmentScreen };
     using GroupRequirements = QHash<QString, QHash<QString, QJsonObject>>;
     QFuture<transport::HttpResponse> readPoints(const transport::HttpRequest &, const RealtimePointSetQuery &,
-                                                ReadContext context, GroupRequirements requirements = {});
+                                                ReadContext context, GroupRequirements requirements = {},
+                                                std::shared_ptr<ReadTiming> timing = {});
     ScopeReadAccess m_scopeAccess;
     identity::BoundedAuthenticationWorker &m_worker;
     SnapshotReader m_reader;
+    SnapshotReader m_outboundViewReader;
     PartitionedReader m_partitionedReader;
 };
 

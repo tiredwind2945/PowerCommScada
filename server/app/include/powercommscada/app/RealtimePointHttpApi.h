@@ -29,15 +29,20 @@ public:
     using PartitionedReader = std::function<std::optional<std::shared_ptr<realtime::PartitionedPointStore>>(
         QStringView nodeId, QStringView projectId)>;
     void setPartitionedReader(PartitionedReader reader) { m_partitionedReader = std::move(reader); }
+    void setOutboundViewReader(SnapshotReader reader) { m_outboundViewReader = std::move(reader); }
 
     RealtimePointHttpApi(identity::BoundedAuthenticationWorker &worker,
                          SnapshotReader reader, QObject *parent = nullptr);
     QFuture<transport::HttpResponse> latestPoint(const transport::HttpRequest &request);
 
 private:
+    friend class RealtimePointWebSocketApi;
+    QFuture<transport::HttpResponse> readPoint(const transport::HttpRequest &request,
+                                              std::shared_ptr<bool> viewChanged);
     ScopeReadAccess m_scopeAccess;
     identity::BoundedAuthenticationWorker &m_worker;
     SnapshotReader m_reader;
+    SnapshotReader m_outboundViewReader;
     PartitionedReader m_partitionedReader;
 };
 

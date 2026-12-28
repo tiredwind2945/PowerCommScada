@@ -88,8 +88,11 @@ void TestHistoryBatchQueue::rejectsAtBoundedCapacity()
         });
     QVERIFY(queue.submit(batch(1), {}));
     QVERIFY(entered.tryAcquire(1, 2000));
-    for (int i = 2; i <= history::HistoryBatchQueue::MaximumPendingBatches; ++i)
+    for (int i = 2; i <= history::HistoryBatchQueue::MaximumPendingBatches; ++i) {
         QVERIFY(queue.submit(batch(i * 2), {}));
+        QCOMPARE(queue.pointAckPressure(false), i >= 24);
+        QCOMPARE(queue.pointAckPressure(true), i > 16);
+    }
     QCOMPARE(queue.pendingBatches(), history::HistoryBatchQueue::MaximumPendingBatches);
     QVERIFY(!queue.submit(batch(33), {}));
     QCOMPARE(queue.rejectedCount(), quint64{1});
@@ -173,12 +176,19 @@ void TestHistoryBatchQueue::groupedUpdatesRespectCapacityAndRetryInOrder()
         }, nullptr, std::chrono::milliseconds(10));
     QVERIFY(queue.submit(batch(1), {}));
     QVERIFY(entered.tryAcquire(1, 2000));
-    for (quint64 i = 2; i <= 8192; ++i) QVERIFY(queue.submit(batch(i), {}));
+    for (quint64 i = 2; i <= 8192; ++i) {
+        QVERIFY(queue.submit(batch(i), {}));
+        if (i == 4096 || i == 4097 || i == 6143 || i == 6144) {
+            QCOMPARE(queue.pointAckPressure(false), i >= 6144);
+            QCOMPARE(queue.pointAckPressure(true), i > 4096);
+        }
+    }
     QCOMPARE(queue.pendingUpdates(), qsizetype{8192});
     QVERIFY(!queue.submit(batch(8193), {}));
     QCOMPARE(queue.rejectedCount(), quint64{1});
     release.release();
     QTRY_COMPARE_WITH_TIMEOUT(queue.committedSamples(), quint64{8192}, 3000);
+    QVERIFY(!queue.pointAckPressure(true));
     queue.stop();
     QCOMPARE(queue.failureCount(), quint64{1});
     QCOMPARE(committed.size(), qsizetype{8192});

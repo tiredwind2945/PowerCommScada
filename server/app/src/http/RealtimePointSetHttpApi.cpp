@@ -275,7 +275,8 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestScreenPoints(con
     return readPoints(request, query, requiresEquipmentRead ? ReadContext::EquipmentScreen : ReadContext::Screen);
 }
 QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const transport::HttpRequest &request,
-    const RealtimePointSetQuery &resolved, ReadContext source, GroupRequirements requirements)
+    const RealtimePointSetQuery &resolved, ReadContext source, GroupRequirements requirements,
+    std::shared_ptr<ReadTiming> timing)
 {
     auto sessionToken = token(request);
     if (sessionToken.isEmpty())
@@ -300,9 +301,14 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
     });
     deadline->start(ResponseTimeoutMilliseconds);
     current.result.then(this,
-        [this, pending, context, query = resolved, source, requirements = std::move(requirements)](
+        [this, pending, context, query = resolved, source, requirements = std::move(requirements), timing](
             identity::CurrentSessionResult result) {
         Q_ASSERT(QThread::currentThread() == thread());
+        if (timing) {
+            timing->sessionMicros = timing->elapsed.nsecsElapsed() / 1000;
+            timing->sessionQueueMicros = result.queueMicros;
+            timing->sessionBackendMicros = result.backendMicros;
+        }
         if (pending->finished)
             return error(context, 503, QStringLiteral("AUTH_UNAVAILABLE"),
                          QStringLiteral("认证服务暂不可用"));
@@ -346,6 +352,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
                 return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"),
                              QStringLiteral("无权读取请求点集"));
         }
+        if (timing) timing->scopeMicros = timing->elapsed.nsecsElapsed() / 1000 - timing->sessionMicros;
         QHash<QString, realtime::PointPartitionView> snapshots;
         QHash<QString, QVector<QString>> requestedByNode;
         for (const auto &reference : query.points) requestedByNode[reference.nodeId].append(reference.pointId);
@@ -373,9 +380,10 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
             if (it.value()) for (const auto &point : it.value()->points)
                 routedPoints[it.key()].insert(point.pointId, point);
         QJsonArray output;bool coveredResponse=false;
+        CurrentPointViews views;
         const auto addReading = [&coveredResponse](QJsonObject &item, const realtime::PointPartitionView &view,
-                                                   const QString &id) {
-            const auto reading = pointReadingJson(view, id);
+                                                   const QString &id, CurrentPointViews *guard = nullptr) {
+            const auto reading = pointReadingJson(view, id, guard);
             if (reading.isEmpty()) return;
             item["availability"] = reading["availability"];
             if (!reading["point"].isNull()) item["state"] = reading;
@@ -425,7 +433,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
             if (snapshot && !fixedRevision.isEmpty() && snapshot.identity().configRevision != fixedRevision)
                 return error(context, 503, QStringLiteral("REALTIME_ROUTE_CHANGED"), QStringLiteral("运行版本已变化，请重新读取"));
             if (snapshot && snapshot.identity().projectId == query.projectId && snapshot.identity().nodeId == reference.nodeId)
-                addReading(item, snapshot, reference.pointId);
+                addReading(item, snapshot, reference.pointId, m_outboundViewReader ? &views : nullptr);
             output.push_back(item);
         }
         QJsonObject body{{"schemaVersion",coveredResponse?2:1},{"projectId",query.projectId}};
@@ -495,6 +503,8 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
                 enqueue(); return true;
             };
         }
+        views.protect(response, m_outboundViewReader,
+            timing ? std::shared_ptr<bool>(timing, &timing->viewChanged) : std::shared_ptr<bool>{});
         return response;
     }).then(this, [pending](transport::HttpResponse response) {
         pending->complete(std::move(response));

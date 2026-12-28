@@ -9,6 +9,7 @@
 #include "powercommscada/app/ScreenWebSocketApi.h"
 #include "powercommscada/app/SessionHttpSecurity.h"
 #include "powercommscada/transport/IHttpTransport.h"
+#include <QPointer>
 
 namespace powercommscada::app {
 
@@ -53,11 +54,19 @@ void Application::registerRealtimeHealthChecks()
 
 void Application::registerRealtimeRoutes(const QSet<QString> &allowedOrigins)
 {
+    // Recheck only the current immutable root at enqueue. A newly installed
+    // partitioned route (including its tombstone) supersedes the legacy view.
+    const auto outboundView = [ingress = QPointer<ForwardIngress>(m_forwardIngress.get())](
+            QStringView node, QStringView project) -> realtime::PointPartitionView {
+        if (!ingress || ingress->partitionedPointRoute(node, project)) return {};
+        return ingress->displayPointView(node, project);
+    };
     m_realtimePointSetHttpApi = std::make_unique<RealtimePointSetHttpApi>(
         *m_authentication, [this](QStringView nodeId, QStringView projectId) {
             return m_forwardIngress ? m_forwardIngress->displayPointView(nodeId, projectId)
                 : realtime::PointPartitionView{};
         });
+    m_realtimePointSetHttpApi->setOutboundViewReader(outboundView);
     m_realtimePointSetHttpApi->setPartitionedReader([this](QStringView node, QStringView project) {
         return m_forwardIngress ? m_forwardIngress->partitionedPointRoute(node, project)
             : std::optional<std::shared_ptr<realtime::PartitionedPointStore>>{};
@@ -99,6 +108,7 @@ void Application::registerRealtimeRoutes(const QSet<QString> &allowedOrigins)
             [this](QStringView nodeId, QStringView projectId) {
                 return m_forwardIngress->displayPointView(nodeId, projectId);
             });
+        m_realtimePointHttpApi->setOutboundViewReader(outboundView);
         m_realtimePointHttpApi->setPartitionedReader([this](QStringView node, QStringView project) {
             return m_forwardIngress->partitionedPointRoute(node, project);
         });

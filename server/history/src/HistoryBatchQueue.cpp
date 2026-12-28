@@ -184,6 +184,19 @@ void HistoryBatchQueue::stop()
     m_pool.waitForDone();
 }
 
+bool HistoryBatchQueue::pointAckPressure(bool held) const
+{
+    // Charge the transaction in progress until it succeeds. The high water
+    // mark leaves room for two more 1024-update frames from concurrent peers.
+    QMutexLocker lock(&m_mutex);
+    const auto busy = [held](qsizetype used, qsizetype limit) {
+        return held ? used > limit / 2 : used >= 3 * limit / 4;
+    };
+    return m_stopping
+        || busy(qsizetype(m_pending.size()) + (m_inFlightUpdates > 0), MaximumPendingBatches)
+        || busy(m_pendingUpdates + m_inFlightUpdates, MaximumPendingUpdates);
+}
+
 qsizetype HistoryBatchQueue::pendingBatches() const
 {
     QMutexLocker lock(&m_mutex);

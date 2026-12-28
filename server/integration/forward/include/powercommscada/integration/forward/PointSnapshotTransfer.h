@@ -7,6 +7,8 @@
 
 namespace powercommscada::integration::forward_ {
 
+enum class PointSnapshotScope { Complete, AllowSubset, RecoveryDisplay };
+
 struct PointSnapshotBoundary
 {
     int schemaVersion = 1;
@@ -55,7 +57,7 @@ public:
     static constexpr int MaximumPointsPerChunk = 256;
 
     static bool decodeBegin(QByteArrayView payload, PointSnapshotBoundary *begin,
-                            QString *error = nullptr);
+                            QString *error = nullptr, PointSnapshotScope scope = PointSnapshotScope::Complete);
     static bool decodeChunk(QByteArrayView payload, PointSnapshotChunk *chunk,
                             QString *error = nullptr);
     static bool decodeEnd(QByteArrayView payload, PointSnapshotEnd *end,
@@ -69,7 +71,7 @@ class PointSnapshotVerifier final
 public:
     bool begin(QByteArrayView payload, const ForwardWelcome &trustedWelcome,
                const QSet<QString> &trustedPointIds, QString *error = nullptr,
-               bool allowSubset = false);
+               PointSnapshotScope scope = PointSnapshotScope::Complete);
     bool acceptChunk(QByteArrayView payload, PointSnapshotChunk *stagingChunk,
                      QString *error = nullptr);
     bool finish(QByteArrayView payload, const PointSnapshotCursor &cursor,

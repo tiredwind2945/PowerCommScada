@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <limits>
 #include <memory>
+#include <optional>
 namespace powercommscada::persistence::mysql {
 class MySqlHistorySampleRepository;
 class MySqlLogicalPointRepository;
@@ -27,6 +28,7 @@ public:
     ~CalculationHistoryWriter() override;
     bool submit(QJsonObject);
     void resume();void stop();
+    bool pointAckPressure(bool held) const;
     bool healthy() const;
     quint64 rejectedCount() const;
     QString lastFailureCode() const;
@@ -39,11 +41,11 @@ private:
     struct Rejection {QJsonObject sample;QString code;};
     struct DurableCycle {
         persistence::DbResult<void> result;
-        qsizetype accepted=0,removed=0,retired=0,committed=0,filtered=0;
+        qsizetype accepted=0,removed=0,released=0,retired=0,committed=0,filtered=0;
         QVector<Rejection> rejected;
         bool more=false,statusKnown=false;
         quint64 pending=0,pendingBytes=0;
-        qint64 oldestDurableMilliseconds=0;
+        std::optional<realtime::UtcInstant> oldestDurableAt;
     };
     DurableCycle durableCycle(const QVector<QJsonObject> &,bool seal=false);
     void finishCycle(const DurableCycle &);
@@ -54,7 +56,7 @@ private:
     QString m_runId,m_localLossCode;bool m_clockRegressed=false;realtime::UtcInstant m_minimumAcceptedAt{std::numeric_limits<qint64>::min(),0};
     quint64 m_rejected=0,m_accepted=0,m_durablyAccepted=0,m_retired=0,m_committed=0,m_filtered=0,m_failedCycles=0;
     quint64 m_durablePending=0,m_durableBytes=0;bool m_durableStatusKnown=false;
-    qint64 m_oldestDurableMilliseconds=0;
+    std::optional<realtime::UtcInstant> m_oldestDurableAt;
     QThreadPool m_pool;QTimer m_retry;
     // Created, used and released on the single non-expiring worker.
     std::unique_ptr<persistence::mysql::MySqlRetentionTaskRepository> m_producer;

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v1/point-preview-batch.schema.json",
+  "title": "Forward → SCADA PointPreviewBatch v1",
+  "description": "仅限 recoveryPointPreviewV1 交接或 pointAckPreviewV1 暂缓确认窗口。仅供实时显示，不能产生确认或业务输入。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "configRevision", "streamId", "updates"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"const": "PointPreviewBatch"},
+    "projectId": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "nodeId": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "instanceId": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "configRevision": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "streamId": {"$ref": "point-update-batch.schema.json#/$defs/id"},
+    "updates": {"$ref": "point-update-batch.schema.json#/properties/updates"}
+  }
+}

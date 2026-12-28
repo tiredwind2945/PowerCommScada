@@ -31,14 +31,15 @@ signals:
     void writeCapacityAvailable();
 
 private:
-    void readFrames();
-    void parseFrames();
+    void scheduleRead();
+    bool readFrames();
 
     QSslSocket *m_socket = nullptr;
     QByteArray m_buffer;
     QByteArray m_peerCertificateSha256;
     qsizetype m_receiveLimit = 16 * 1024;
     qsizetype m_sendQueueLimit = MaximumFrameBytes + 4;
+    bool m_readScheduled = false;
     bool m_closed = false;
 };
 

@@ -15,6 +15,7 @@
 #include <powercomm/forwardwire/RecoveryObservation.h>
 #include <powercomm/forwardwire/RuntimeBundleTransfer.h>
 
+#include <QDeadlineTimer>
 #include <QObject>
 #include <QTimer>
 
@@ -64,6 +65,9 @@ public:
     // Receives a fully validated batch before its final view becomes readable.
     using PointEvidenceConsumer = realtime::PointPartitionStore::EvidenceAdmission;
     bool setPointEvidenceConsumer(PointEvidenceConsumer);
+    // Owner-thread, in-memory check only. true delays the received watermark
+    // for a live business batch. held selects the low-water release check.
+    bool setPointAckPressure(std::function<bool(bool held)>);
     bool sendIsolatedPartitionReply(const PowerComm::ForwardWire::PartitionDataFrame &);
     QString reportedActualRevision() const
     { return m_guard.welcome() ? m_hello.appliedConfigRevision : QString{}; }
@@ -96,6 +100,7 @@ public:
     bool sendControlAuthorization(const QJsonObject &result);
     realtime::PointPartitionView pointView(QStringView projectId) const;
     bool pointDisplayOnly(QStringView projectId) const;
+    realtime::PointPartitionView handoffPreview(QStringView projectId) const;
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView projectId) const;
     void revoke(ForwardSessionCloseReason reason = ForwardSessionCloseReason::CenterRevoked)
@@ -139,6 +144,7 @@ signals:
     void pointSnapshotInstalled(const QString &projectId);
     // 仅已认证、归属和序号校验通过且已进入内存分区的原始增量；不是持久确认。
     void pointBatchApplied(const realtime::PointPartitionBatch &batch);
+    void pointPreviewApplied(const realtime::PointPartitionBatch &batch);
     void pointEvidenceApplied(const realtime::PointEvidenceBatch &batch,const realtime::PointPartitionView &before);
     void closed();
 
@@ -169,7 +175,9 @@ private:
     bool protocolContextCurrent(const QJsonObject &query) const;
     bool matchingContext(const ForwardConfigContext &context) const;
     bool beginConfigStateQuery(const ConfigStateQuery &, bool configurationProof);
-    bool sendReceivedPointAck(QStringView projectId);
+    QByteArray receivedPointAck(const QString &projectId) const;
+    bool sendReceivedPointAck(const QString &projectId, bool mayDefer);
+    void resumePointAcks();
     void releaseAlarmAnchor(QStringView projectId);
     void releaseObservationBoundary();
     void finishPublicationQuiesce();
@@ -183,8 +191,22 @@ private:
     ForwardSessionGuard m_guard;
     IsolatedPartitionReceiver m_isolatedPartitionReceiver;
     PointEvidenceConsumer m_pointEvidenceConsumer;
+    std::function<bool(bool)> m_pointAckPressure;
+    struct DeferredPointAck {
+        QByteArray encoded;
+        quint64 nextSequence;
+        QDeadlineTimer deadline;
+        bool previewRequested = false;
+    };
+    // One bounded received watermark per registered project, no point data.
+    QHash<QString, DeferredPointAck> m_deferredPointAcks;
+    QTimer m_pointAckTimer;
+    quint64 m_pointAckDeferrals = 0;
     ForwardHello m_hello;
     QHash<QString, std::shared_ptr<PointStreamReceiver>> m_pointReceivers;
+    // Reused across consecutive, never overlapping, windows for a project.
+    QTimer *displayDeadline(const QString &projectId);
+    QHash<QString, QTimer *> m_displayTransfers;
     std::optional<DataAck> m_eventPending;
     struct PendingObservation { QJsonObject ack,context;qsizetype bytes=0; };
     QList<PendingObservation> m_observationPending;

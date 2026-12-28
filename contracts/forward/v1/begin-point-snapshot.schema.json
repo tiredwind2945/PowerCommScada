@@ -5,6 +5,8 @@
   "description": "固定单个点值流分区的快照范围与增量边界。pointCount 最多 4096，每块 1～256 点，chunkCount 最多 256；空快照为 0 块。可信配置还须提供期望点 ID 集合。",
   "type": "object",
   "additionalProperties": false,
+  "if": {"required": ["recoveryDisplayOnly"]},
+  "then": {"properties": {"pointCount": {"minimum": 1}, "chunkCount": {"minimum": 1}}},
   "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "configRevision", "streamId", "snapshotId", "pointCount", "chunkCount", "nextSequence"],
   "properties": {
     "protocolVersion": {"const": "1"},
@@ -16,6 +18,7 @@
     "configRevision": {"$ref": "#/$defs/id"},
     "streamId": {"$ref": "#/$defs/id"},
     "snapshotId": {"$ref": "#/$defs/id"},
+    "recoveryDisplayOnly": {"const": true, "description": "需协商 recoveryPointDisplayV1，仅限非空完整显示快照。业务快照省略。"},
     "pointCount": {"type": "integer", "minimum": 0, "maximum": 4096},
     "chunkCount": {"type": "integer", "minimum": 0, "maximum": 256},
     "nextSequence": {"$ref": "#/$defs/unsigned64"}

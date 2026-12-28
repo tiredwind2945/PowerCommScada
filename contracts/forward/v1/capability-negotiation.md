@@ -50,6 +50,8 @@ Forward 不发送 anchor，原始 SOE 持久交接仍继续。模拟控制须显
 2026-11-15：中心支持集合受服务端已固定业务约束。采集转发不装配告警恢复/原始观测恢复持久器及派生输入服务，故不协商对应扩展；正常 EV8000 输出、原始 SOE 独立持久交接及点流保持。节点收到认证 Welcome 后，未协商 recoveryObservationsV1 时停止可选观测生产，先排空已接纳批次再以既有 captureStopped 缺口封口，保留旧记录，不伪造持久确认；重新启用需建立新的捕获。握手前及未连接时沿用上一已核验的运行策略；进程首次启动未取得中心声明时保持原保守捕获策略。
 # 已观测点快照
 
+辅控整节点点流可另行协商 [recoveryPointDisplayV1](recovery-point-display.md)，在原始观测追平前单独接收完整实时显示流。此能力依赖 recoveryObservationBoundariesV1、recoveryObservationsV1 和 alarmRecoveryAnchorV1，独立于显示子集。保留 32 项上限。已有恢复能力时优先给它让出互斥的普通子集快照位置，无法容纳时保留既有必要能力并回到原恢复流程。
+
 可选能力 `pointSnapshotSubsetV1` 仅供采集转发的旧式整节点点流，见 [子集快照契约](point-snapshot-subset.md)。不与告警恢复或原始观测消费能力组合；分区快照仍须完整。
 
 2026-11-19：辅控可协商独立的 [pointDisplaySubsetV1](point-display-subset.md)。已观测子集仅用于实时显示，不替代完整业务快照，不产生恢复锚点或完整检查点。全部首值齐备后沿原完整恢复流程；Hello 容量不足时先省略此新增能力，旧节点保持原门禁。
@@ -57,3 +59,5 @@ Forward 不发送 anchor，原始 SOE 持久交接仍继续。模拟控制须显
 2026-11-16：新增可选 `largeSingleModelV1`。仅在中心与节点协商成功时允许单体模型超过旧 Framework 的 16 MiB 解码上限；新模型上限 256 MiB、Prepare 帧上限 384 MiB。未协商时中心拒绝发送超旧限模型，节点保留 64 MiB 帧上限。Hello 仍最多 32 项，超限时先省略此新增能力。该能力不表示节点资源充足、发布已成功或备份可恢复。
 
 已应用修订的受管节点可同时启用协议控制、模拟控制和单调原始观测。若按既有顺序省略部分显示快照、大单体工件、网络诊断和协议事件后，Hello 仍超出 32 项，按需再省略空节点状态证明 `configEmptyStateV1` 和首次应用 `configFirstApply`。已应用修订使用 `configStateQuery` 核查，使用 `configReplace` 换版。满配节点若仍超限，完整恢复观测优先于与之互斥的普通子集快照 `pointSnapshotSubsetV1`。控制能力、恢复依赖和 32 项协议上限保持原约定。
+
+2026-12-28：辅控可另行协商 [pointAckPreviewV1](recovery-point-display.md#在线点值确认暂缓)。要求同时协商 recoveryPointPreviewV1 及其全部依赖，原接收确认和传输期限保持不变。已应用修订的恢复节点首先按既有约定省略互斥的普通子集快照。具备全部预览依赖、`configReplace` 和 `configStateQuery` 的节点，如果只需省略空节点证明、再按需省略首次应用就能保留在线预览，可按此顺序腾出名额。否则先撤下在线预览，沿用原有能力取舍。空节点不因在线预览放弃首次应用或空节点证明。

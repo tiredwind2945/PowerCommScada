@@ -66,6 +66,17 @@ AlarmPipeline::AlarmPipeline(AppConfig::IdentitySettings settings,
     m_pool.setMaxThreadCount(1); m_pool.setExpiryTimeout(-1);
 }
 AlarmPipeline::~AlarmPipeline() { stop(); }
+bool AlarmPipeline::pointAckPressure(bool held) const
+{
+    // Leave room for a full in-flight batch and other producers. Admission
+    // still checks all three hard limits under this same lock.
+    QMutexLocker lock(&m_mutex);
+    const auto busy = [held](qsizetype used, qsizetype limit) {
+        return held ? used > limit / 2 : used >= 3 * limit / 4;
+    };
+    return m_stopping || busy(m_jobs, MaximumPendingJobs)
+        || busy(m_updates, MaximumPendingUpdates) || busy(m_bytes, MaximumPendingBytes);
+}
 bool AlarmPipeline::submit(Work work)
 {
     QMutexLocker lock(&m_mutex);

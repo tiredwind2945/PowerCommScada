@@ -1,3 +1,4 @@
+#include "ParsedFrame_p.h"
 #include "powercommscada/integration/forward/PointBatchApplier.h"
 
 #include "ForwardWireFields_p.h"
@@ -35,8 +36,19 @@ PointBatchApplyOutcome PointBatchApplier::apply(
     if (applied) *applied = {};
     if (!partition || !sequenceGate)
         return reject(u"实时分区或序号闸门缺失", error);
+    if (payload.isEmpty() || payload.size() > PointUpdateBatchCodec::MaximumPayloadBytes)
+        return reject(u"点值批次大小超限", error);
+    return wire::ParsedFrame(payload).applyUpdates(session, trustedBindings, partition,
+                                                   sequenceGate, error, applied);
+}
+
+PointBatchApplyOutcome wire::ParsedFrame::applyUpdates(
+    const ForwardSessionGuard &session, const QHash<QString, TrustedSnapshotBinding> &trustedBindings,
+    realtime::PointPartitionStore *partition, PointBatchSequenceGate *sequenceGate,
+    QString *error, realtime::PointPartitionBatch *applied) const
+{
     PointUpdateBatch decoded;
-    if (!PointUpdateBatchCodec::decode(payload, &decoded, error))
+    if (!decodeUpdates(&decoded, error))
         return PointBatchApplyOutcome::Rejected;
     if (!session.allowsPointBatch(decoded, payload.size()))
         return reject(u"当前会话不允许该点值批次", error);

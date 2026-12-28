@@ -198,6 +198,146 @@ private slots:
         QCOMPARE(empty.capabilities,emptyOffer);
     }
     void explicitNegotiationRequiresBothMarkers_data();
+    void deferredAckPreviewNeedsBothPeersAndAnAppliedRecoveryOffer()
+    {
+        auto hello = managedHello();
+        hello.appliedConfigRevision = "restored";
+        const QSet<QString> base{"capabilityNegotiationV1","alarmRecoveryAnchorV1",
+            "recoveryObservationBoundariesV1","recoveryObservationsV1",
+            "recoveryObservationTransportV2","recoveryPointDisplayV1","recoveryPointPreviewV1"};
+        hello.capabilities.unite(base);
+        auto welcome = welcomeFor(hello);
+        welcome.negotiatedCapabilities = base;
+        welcome.negotiatedCapabilities.insert("pointAckPreviewV1");
+        QVERIFY(!ForwardHandshakeCodec::matchesHello(hello, welcome));
+        hello.capabilities.insert("pointAckPreviewV1");
+        QVERIFY(ForwardHandshakeCodec::matchesHello(hello, welcome));
+        for (const auto &required : base) {
+            auto invalid = welcome;
+            invalid.negotiatedCapabilities.remove(required);
+            QVERIFY(!ForwardHandshakeCodec::matchesHello(hello, invalid));
+        }
+        auto previous = welcome;
+        previous.negotiatedCapabilities.remove("pointAckPreviewV1");
+        QVERIFY(ForwardHandshakeCodec::matchesHello(hello, previous));
+
+        // The full auxiliary offer with protocol events and a configured node.
+        hello.capabilities.unite({"configReplace","configStateQuery","configEmptyStateV1",
+            "pointSnapshotSubsetV1","pointDisplaySubsetV1","largeSingleModelV1",
+            "networkDiagnosticsV1","protocolEventsV1","iec61850ResourcesV1","iec61850BundleV1",
+            "iec61850EngineeringV1","iec61850DataV1","derivedPointInputV1","ev8000PointOutputV1",
+            "pointSnapshotCompactV2","runtimeBundleV1","partitionedPointStreamV1","publicationQuiesceV1",
+            "forwardingStateV1","channelStateV1","pointUpdateBatch","pointSnapshotCursor","eventBatch",
+            "iec104ControlInventoryV1","controlContextV1"});
+        QCOMPARE(hello.capabilities.size(), 34);
+        auto mono = hello;
+        mono.capabilities.insert("recoveryObservationsV2");
+        for (const auto required : {"configReplace", "configStateQuery"}) {
+            auto limited = mono;
+            limited.capabilities.remove(required);
+            ForwardHandshakeCodec::fitManagedCapabilityBudget(limited);
+            QVERIFY(!limited.capabilities.contains("pointAckPreviewV1"));
+            QVERIFY(limited.capabilities.contains("configEmptyStateV1"));
+            QVERIFY(limited.capabilities.contains("configFirstApply"));
+        }
+        auto control = mono;
+        control.capabilities.insert("controlSimulationV1");
+        auto original = control;
+        original.capabilities.remove("pointAckPreviewV1");
+        ForwardHandshakeCodec::fitManagedCapabilityBudget(original);
+        ForwardHandshakeCodec::fitManagedCapabilityBudget(control);
+        QCOMPARE(control.capabilities, original.capabilities);
+        QVERIFY(!control.capabilities.contains("pointAckPreviewV1"));
+        for (auto *offer : {&hello, &mono}) {
+            ForwardHandshakeCodec::fitManagedCapabilityBudget(*offer);
+            QCOMPARE(offer->capabilities.size(), ForwardHandshakeCodec::MaximumCapabilities);
+            QVERIFY(offer->capabilities.contains("configReplace"));
+            QVERIFY(offer->capabilities.contains("configStateQuery"));
+            QVERIFY(!offer->capabilities.contains("configEmptyStateV1"));
+            QVERIFY(offer->capabilities.contains("pointAckPreviewV1"));
+            QVERIFY(ForwardHandshakeCodec::matchesHello(*offer, welcome));
+            QByteArray payload;
+            QVERIFY(ForwardHandshakeCodec::encodeHello(*offer, &payload));
+        }
+        QVERIFY(hello.capabilities.contains("configFirstApply"));
+        QVERIFY(!mono.capabilities.contains("configFirstApply"));
+    }
+
+    void previewRequiresDisplayAndCanBeDroppedIndependently()
+    {
+        auto hello = managedHello();
+        hello.appliedConfigRevision = "restored";
+        const QSet<QString> display{"capabilityNegotiationV1", "alarmRecoveryAnchorV1",
+            "recoveryObservationBoundariesV1", "recoveryObservationsV1",
+            "recoveryObservationTransportV2", "recoveryPointDisplayV1"};
+        hello.capabilities.unite(display);
+        auto welcome = welcomeFor(hello);
+        welcome.negotiatedCapabilities = display;
+        welcome.negotiatedCapabilities.insert("recoveryPointPreviewV1");
+        QVERIFY(!ForwardHandshakeCodec::matchesHello(hello, welcome));
+        hello.capabilities.insert("recoveryPointPreviewV1");
+        QVERIFY(ForwardHandshakeCodec::matchesHello(hello, welcome));
+        for (const auto &required : display) {
+            auto invalid = welcome;
+            invalid.negotiatedCapabilities.remove(required);
+            QVERIFY(!ForwardHandshakeCodec::matchesHello(hello, invalid));
+        }
+        auto previous = welcome;
+        previous.negotiatedCapabilities.remove("recoveryPointPreviewV1");
+        QVERIFY(ForwardHandshakeCodec::matchesHello(hello, previous));
+
+        // Prefer both recovery capabilities over partial snapshot support,
+        // then drop preview before dropping early display or its dependencies.
+        hello.capabilities.insert("pointSnapshotSubsetV1");
+        while (hello.capabilities.size() <= ForwardHandshakeCodec::MaximumCapabilities)
+            hello.capabilities.insert(QStringLiteral("optional-%1").arg(hello.capabilities.size()));
+        ForwardHandshakeCodec::fitManagedCapabilityBudget(hello);
+        QVERIFY(!hello.capabilities.contains("pointSnapshotSubsetV1"));
+        QVERIFY(ForwardHandshakeCodec::matchesHello(hello, welcome));
+        hello.capabilities.insert("pointDependencyIsolationV1");
+        ForwardHandshakeCodec::fitManagedCapabilityBudget(hello);
+        QCOMPARE(hello.capabilities.size(), ForwardHandshakeCodec::MaximumCapabilities);
+        QVERIFY(!hello.capabilities.contains("recoveryPointPreviewV1"));
+        QVERIFY(!ForwardHandshakeCodec::matchesHello(hello, welcome));
+        QVERIFY(ForwardHandshakeCodec::matchesHello(hello, previous));
+        QByteArray encoded;
+        QVERIFY(ForwardHandshakeCodec::encodeHello(hello, &encoded));
+    }
+
+    void recoveryDisplayRequiresBoundariesAndFitsManagedOffer()
+    {
+        auto hello = managedHello();
+        hello.appliedConfigRevision = "restored";
+        const QSet<QString> dependencies{"recoveryObservationsV1", "recoveryObservationBoundariesV1",
+                                         "alarmRecoveryAnchorV1", "recoveryObservationTransportV2"};
+        hello.capabilities.unite(dependencies);
+        hello.capabilities.unite({"capabilityNegotiationV1", "recoveryPointDisplayV1",
+                                  "pointSnapshotSubsetV1", "pointDisplaySubsetV1"});
+        while (hello.capabilities.size() <= ForwardHandshakeCodec::MaximumCapabilities)
+            hello.capabilities.insert(QStringLiteral("optional-%1").arg(hello.capabilities.size()));
+        auto expected = hello.capabilities;
+        expected.remove("pointSnapshotSubsetV1");
+        ForwardHandshakeCodec::fitManagedCapabilityBudget(hello);
+        QCOMPARE(hello.capabilities, expected);
+        auto welcome = welcomeFor(hello);
+        welcome.negotiatedCapabilities = dependencies;
+        welcome.negotiatedCapabilities.insert("capabilityNegotiationV1");
+        QVERIFY(ForwardHandshakeCodec::matchesHello(hello, welcome)); // Previous SCADA.
+        welcome.negotiatedCapabilities.insert("recoveryPointDisplayV1");
+        QVERIFY(ForwardHandshakeCodec::matchesHello(hello, welcome));
+        for (const auto &required : dependencies) {
+            auto invalid = welcome;
+            invalid.negotiatedCapabilities.remove(required);
+            QVERIFY(!ForwardHandshakeCodec::matchesHello(hello, invalid));
+        }
+        hello.capabilities.insert("pointDependencyIsolationV1");
+        welcome.negotiatedCapabilities.insert("pointDependencyIsolationV1");
+        QVERIFY(ForwardHandshakeCodec::matchesHello(hello, welcome));
+        ForwardHandshakeCodec::fitManagedCapabilityBudget(hello);
+        QCOMPARE(hello.capabilities.size(), ForwardHandshakeCodec::MaximumCapabilities);
+        QVERIFY(!hello.capabilities.contains("recoveryPointDisplayV1"));
+        QVERIFY(hello.capabilities.contains(dependencies));
+    }
     void explicitNegotiationRequiresBothMarkers();
     void decodedCapabilitiesStillRequireBothMarkers_data();
     void decodedCapabilitiesStillRequireBothMarkers();

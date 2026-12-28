@@ -56,6 +56,38 @@ void ForwardHandshakeCodec::fitManagedCapabilityBudget(ForwardHello &hello)
 {
     auto &capabilities = hello.capabilities;
     if (hello.mode != ForwardMode::Managed || capabilities.size() <= MaximumCapabilities) return;
+    if (capabilities.contains("recoveryPointDisplayV1")) {
+        // An ordinary subset cannot be used on a recovery stream. Prefer
+        // dropping that offer over a complete auxiliary recovery display.
+        const bool restoredRecovery = !hello.appliedConfigRevision.isEmpty()
+            && capabilities.contains("recoveryObservationBoundariesV1")
+            && capabilities.contains("recoveryObservationsV1") && capabilities.contains("alarmRecoveryAnchorV1");
+        if (restoredRecovery) capabilities.remove("pointSnapshotSubsetV1");
+        if (capabilities.size() <= MaximumCapabilities) return;
+        if (capabilities.contains("pointAckPreviewV1")) {
+            // Already-applied nodes cannot use first activation or empty
+            // state proof. Reclaim only the slots needed for online preview.
+            if (restoredRecovery && capabilities.contains("recoveryPointPreviewV1")
+                && capabilities.contains("recoveryObservationTransportV2")
+                && capabilities.contains("capabilityNegotiationV1") && capabilities.contains("configReplace")
+                && capabilities.contains("configStateQuery")) {
+                const auto extra = capabilities.size() - MaximumCapabilities;
+                const int unused = int(capabilities.contains("configEmptyStateV1"))
+                    + int(capabilities.contains("configFirstApply"));
+                if (extra <= unused) {
+                    capabilities.remove("configEmptyStateV1");
+                    if (capabilities.size() > MaximumCapabilities) capabilities.remove("configFirstApply");
+                    return;
+                }
+            }
+            capabilities.remove("pointAckPreviewV1");
+            if (capabilities.size() <= MaximumCapabilities) return;
+        }
+        capabilities.remove("recoveryPointPreviewV1");
+        if (capabilities.size() <= MaximumCapabilities) return;
+        capabilities.remove("recoveryPointDisplayV1");
+        if (capabilities.size() <= MaximumCapabilities) return;
+    }
     // Keep the existing offer for every combination previously accepted.
     for (const auto *name : {"pointDisplaySubsetV1", "largeSingleModelV1", "networkDiagnosticsV1", "protocolEventsV1"}) {
         capabilities.remove(QLatin1StringView(name));
@@ -190,6 +222,15 @@ bool ForwardHandshakeCodec::decodeWelcome(QByteArrayView payload,
 bool ForwardHandshakeCodec::matchesHello(const ForwardHello &hello,
                                          const ForwardWelcome &welcome)
 {
+    const auto &caps = welcome.negotiatedCapabilities;
+    if (caps.contains("pointAckPreviewV1") && !caps.contains("recoveryPointPreviewV1"))
+        return false;
+    if (caps.contains("recoveryPointPreviewV1") && !caps.contains("recoveryPointDisplayV1"))
+        return false;
+    if (caps.contains("recoveryPointDisplayV1")
+        && (!caps.contains("recoveryObservationBoundariesV1") || !caps.contains("recoveryObservationsV1")
+            || !caps.contains("alarmRecoveryAnchorV1")))
+        return false;
     if(welcome.negotiatedCapabilities.contains("networkDiagnosticsV1")
         &&(!welcome.negotiatedCapabilities.contains("channelStateV1")||!welcome.negotiatedCapabilities.contains("forwardingStateV1")))return false;
     if ((hello.capabilities.contains("recoveryObservationsV1")

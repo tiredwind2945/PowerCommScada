@@ -72,6 +72,8 @@ bool PointStreamJournal::begin(
     for (const auto &binding : m_bindings) m_channelPoints[binding.channelId.value].append(binding.pointId.value);
     m_generations.clear();
     m_pending.clear();
+    m_previewGroups.clear();
+    m_previewedUpdates = 0;
     m_pendingCharges.clear(); m_pendingBytes = 0;
     m_nextStoreSequence = lastStoreSequence + 1;
     m_nextStreamSequence = 1;
@@ -85,6 +87,8 @@ bool PointStreamJournal::resync(const QString &reason, QString *error)
 {
     m_state = State::ResyncRequired;
     m_pending.clear();
+    m_previewGroups.clear();
+    m_previewedUpdates = 0;
     m_pendingCharges.clear(); m_pendingBytes = 0;
     m_previewCount = 0;
     return fail(error, reason);
@@ -214,11 +218,14 @@ bool PointStreamJournal::freezeSnapshot(int maxBatchBytes,
                                         QString *error, bool compactCursor,
                                         QHash<QString, quint64> *frozenGenerations,
                                         bool allowSubset,
-                                        const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog)
+                                        const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog,
+                                        bool recoveryDisplayOnly)
 {
     if (m_state != State::Collecting || !snapshot)
         return fail(error, QStringLiteral("STREAM_NOT_COLLECTING"));
     if (allowSubset && coverageCatalog) return fail(error, QStringLiteral("COVERAGE_SUBSET_NOT_ALLOWED"));
+    if (allowSubset && recoveryDisplayOnly)
+        return fail(error, QStringLiteral("RECOVERY_DISPLAY_SUBSET_NOT_ALLOWED"));
     if (!allowSubset && !coverageCatalog && m_latest.size() != m_bindings.size())
         return fail(error, QStringLiteral("SNAPSHOT_POINT_SET_INCOMPLETE"));
     QVector<PowerComm::App::PointStoreEvent> observations;
@@ -234,7 +241,7 @@ bool PointStreamJournal::freezeSnapshot(int maxBatchBytes,
     }
     if (!PointSnapshotEncoder::encode(m_identity, snapshotBindings, observations,
                                       m_nextStreamSequence, maxBatchBytes,
-                                      snapshot, error, compactCursor, coverageCatalog))
+                                      snapshot, error, compactCursor, coverageCatalog, recoveryDisplayOnly))
         return false;
     if (coverageCatalog) {
         m_catalogDigest = PowerComm::ForwardWire::pointCoverageCatalogDigest(m_identity.projectId,
@@ -289,14 +296,14 @@ bool PointStreamJournal::invalidateScope(QStringView scopeId, bool channel, QStr
     return true;
 }
 
-QByteArray PointStreamJournal::encodePrefix(int count) const
+QByteArray PointStreamJournal::encodeRange(int offset, int count, bool handoff) const
 {
     QJsonArray updates;
-    for (int i = 0; i < count; ++i) updates.append(m_pending.at(i));
+    for (int i = 0; i < count; ++i) updates.append(m_pending.at(offset + i));
     QJsonObject batch{
         {QStringLiteral("protocolVersion"), QStringLiteral("1")},
         {QStringLiteral("schemaVersion"), 1},
-        {QStringLiteral("messageType"), QStringLiteral("PointUpdateBatch")},
+        {QStringLiteral("messageType"), handoff ? QStringLiteral("PointPreviewBatch") : QStringLiteral("PointUpdateBatch")},
         {QStringLiteral("projectId"), m_identity.projectId},
         {QStringLiteral("nodeId"), m_identity.nodeId},
         {QStringLiteral("instanceId"), m_identity.instanceId},
@@ -312,8 +319,9 @@ QByteArray PointStreamJournal::encodePrefix(int count) const
 }
 
 bool PointStreamJournal::previewBatch(int maxBatchBytes, QByteArray *payload,
-                                      QString *error)
+                                      QString *error, quint64 *lastSequence)
 {
+    if (lastSequence) *lastSequence = 0;
     if (m_state != State::SnapshotReady || !payload)
         return fail(error, QStringLiteral("STREAM_SNAPSHOT_REQUIRED"));
     m_previewCount = 0;
@@ -322,8 +330,34 @@ bool PointStreamJournal::previewBatch(int maxBatchBytes, QByteArray *payload,
     if (maxBatchBytes <= 0
         || maxBatchBytes > PointSnapshotEncoder::MaximumMessageBytes)
         return fail(error, QStringLiteral("BATCH_LIMIT_INVALID"));
-    const int maximum = std::min(int(m_pending.size()), MaximumBatchUpdates);
-    QByteArray candidate = encodePrefix(maximum);
+    int selected = 0;
+    if (m_previewGroups.isEmpty()) {
+        selected = fitRange(maxBatchBytes, 0, false, payload);
+    } else {
+        selected = m_previewGroups.head();
+        *payload = encodeRange(0, selected, false);
+        if (payload->size() > maxBatchBytes)
+            return resync(QStringLiteral("HANDOFF_REPLAY_TOO_LARGE"), error);
+    }
+    if (!selected)
+        return resync(QStringLiteral("POINT_UPDATE_TOO_LARGE"), error);
+    if (lastSequence) {
+        bool valid = false;
+        const auto last = m_pending.at(selected - 1).value(QStringLiteral("sequence"))
+                              .toString().toULongLong(&valid);
+        if (!valid || !last || last == std::numeric_limits<quint64>::max())
+            return resync(QStringLiteral("STREAM_SEQUENCE_INVALID"), error);
+        *lastSequence = last;
+    }
+    m_previewCount = selected;
+    if (error) error->clear();
+    return true;
+}
+
+int PointStreamJournal::fitRange(int maxBatchBytes, int offset, bool handoff, QByteArray *payload) const
+{
+    const int maximum = std::min(int(m_pending.size()) - offset, MaximumBatchUpdates);
+    QByteArray candidate = encodeRange(offset, maximum, handoff);
     int selected = maximum;
     if (candidate.size() > maxBatchBytes) {
         int lower = 1;
@@ -331,7 +365,7 @@ bool PointStreamJournal::previewBatch(int maxBatchBytes, QByteArray *payload,
         selected = 0;
         while (lower <= upper) {
             const int middle = lower + (upper - lower) / 2;
-            QByteArray trial = encodePrefix(middle);
+            QByteArray trial = encodeRange(offset, middle, handoff);
             if (trial.size() <= maxBatchBytes) {
                 selected = middle;
                 candidate = std::move(trial);
@@ -341,10 +375,20 @@ bool PointStreamJournal::previewBatch(int maxBatchBytes, QByteArray *payload,
             }
         }
     }
-    if (!selected)
-        return resync(QStringLiteral("POINT_UPDATE_TOO_LARGE"), error);
-    m_previewCount = selected;
-    *payload = std::move(candidate);
+    if (selected) *payload = std::move(candidate);
+    return selected;
+}
+
+bool PointStreamJournal::prepareHandoffPreview(int maxBatchBytes, QByteArray *payload, QString *error)
+{
+    if (!payload || !m_catalogDigest.isEmpty() || m_state != State::SnapshotReady
+        || m_previewCount || maxBatchBytes <= 0 || maxBatchBytes > PointSnapshotEncoder::MaximumMessageBytes
+        || m_previewGroups.size() >= MaximumHandoffBatches || m_pending.size() <= m_previewedUpdates)
+        return fail(error, QStringLiteral("HANDOFF_PREVIEW_INVALID"));
+    const int selected = fitRange(maxBatchBytes, m_previewedUpdates, true, payload);
+    if (!selected) return fail(error, QStringLiteral("HANDOFF_PREVIEW_TOO_LARGE"));
+    m_previewGroups.enqueue(selected);
+    m_previewedUpdates += selected;
     if (error) error->clear();
     return true;
 }
@@ -354,6 +398,8 @@ bool PointStreamJournal::confirmBatch(QString *error)
     if (m_state != State::SnapshotReady || m_previewCount <= 0
         || m_previewCount > m_pending.size())
         return fail(error, QStringLiteral("NO_PREVIEWED_BATCH"));
+    if (!m_previewGroups.isEmpty())
+        m_previewedUpdates -= m_previewGroups.dequeue();
     for (int i = 0; i < m_previewCount; ++i) {
         m_pending.dequeue();
         m_pendingBytes -= m_pendingCharges.dequeue();

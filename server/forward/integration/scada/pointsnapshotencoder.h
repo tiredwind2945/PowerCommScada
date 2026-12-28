@@ -43,7 +43,8 @@ public:
                        quint64 nextSequence, int maxBatchBytes,
                        EncodedPointSnapshot *result, QString *error = nullptr,
                        bool compactCursor = false,
-                       const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog = nullptr);
+                       const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog = nullptr,
+                       bool recoveryDisplayOnly = false);
 };
 
 } // namespace PowerCommForwarder::Scada

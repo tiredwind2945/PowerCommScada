@@ -486,7 +486,7 @@ void TestForwardSnapshotTransfer::coverageRequiresFullDirectoryAndIndependentCap
     authority.negotiatedCapabilities = {"pointDisplaySubsetV1"};
     QVERIFY(!staging.begin(bytes(begin), authority, bindings));
     authority.negotiatedCapabilities.insert("pointDependencyIsolationV1");
-    QVERIFY(!staging.begin(bytes(begin), authority, bindings, nullptr, true));
+    QVERIFY(!staging.begin(bytes(begin), authority, bindings, nullptr, PointSnapshotScope::AllowSubset));
     auto wrong = begin; wrong["catalogSha256"] = QString(64, 'a');
     QVERIFY(!staging.begin(bytes(wrong), authority, bindings));
     QString error;

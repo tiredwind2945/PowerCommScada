@@ -123,13 +123,19 @@ bool validId(const QString &input)
 
 bool PointSnapshotTransferCodec::decodeBegin(QByteArrayView payload,
                                               PointSnapshotBoundary *begin,
-                                              QString *error)
+                                              QString *error, PointSnapshotScope scope)
 {
     if (!begin) return fail(u"快照起始输出不能为空", error);
     QJsonObject object;
     if (!parse(payload, &object, error)) return false;
     PointSnapshotBoundary result;
     auto fields = object;
+    // Never accept a display marker by default, including in partitioned
+    // streams. The authenticated receiver must opt in for this exact Begin.
+    if (scope == PointSnapshotScope::RecoveryDisplay
+        && (fields.take(QStringLiteral("recoveryDisplayOnly")) != QJsonValue(true)
+            || object.value(QStringLiteral("schemaVersion")) == QJsonValue(3)))
+        return fail(u"恢复显示标志或快照版本无效", error);
     if (object.value(QStringLiteral("schemaVersion")) == QJsonValue(3)) fields.remove(QStringLiteral("catalogSha256"));
     if (!exactFields(fields, {QStringLiteral("protocolVersion"), QStringLiteral("schemaVersion"),
                               QStringLiteral("messageType"), QStringLiteral("projectId"),
@@ -251,15 +257,19 @@ void PointSnapshotVerifier::clear()
 bool PointSnapshotVerifier::begin(QByteArrayView payload,
                                   const ForwardWelcome &trustedWelcome,
                                   const QSet<QString> &trustedPointIds,
-                                  QString *error, bool allowSubset)
+                                  QString *error, PointSnapshotScope scope)
 {
     clear();
     if (trustedWelcome.maxBatchBytes <= 0
         || payload.size() > trustedWelcome.maxBatchBytes)
         return reject(u"快照起始超过会话消息上限", error);
     PointSnapshotBoundary decoded;
-    if (!PointSnapshotTransferCodec::decodeBegin(payload, &decoded, error))
+    if (!PointSnapshotTransferCodec::decodeBegin(payload, &decoded, error, scope))
         return reject(u"快照起始消息无效", error);
+    const bool allowSubset = scope == PointSnapshotScope::AllowSubset;
+    if (scope == PointSnapshotScope::RecoveryDisplay
+        && (!decoded.pointCount || !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("recoveryPointDisplayV1"))))
+        return reject(u"恢复显示快照为空或未协商", error);
     if (trustedWelcome.sessionEpoch == 0 || trustedWelcome.maxBatchBytes <= 0
         || trustedWelcome.nodeId != decoded.identity.nodeId
         || trustedWelcome.instanceId != decoded.identity.instanceId

@@ -45,7 +45,8 @@ QJsonObject point()
 }
 
 bool open(ForwardSessionGuard *guard,
-          QString actualRevision = QStringLiteral("revision-1"), bool compact = false)
+          QString actualRevision = QStringLiteral("revision-1"), bool compact = false,
+          QSet<QString> optional = {})
 {
     ForwardHello hello;
     hello.nodeId = QStringLiteral("node-1");
@@ -55,7 +56,11 @@ bool open(ForwardSessionGuard *guard,
     hello.appliedConfigRevision = actualRevision;
     hello.capabilities = {QStringLiteral("pointUpdateBatch"),
                           QStringLiteral("pointSnapshotCursor")};
-    if (compact) hello.capabilities.unite({QStringLiteral("capabilityNegotiationV1"),QStringLiteral("pointSnapshotCompactV2")});
+    if (compact) optional.insert(QStringLiteral("pointSnapshotCompactV2"));
+    if (!optional.isEmpty()) {
+        hello.capabilities.insert(QStringLiteral("capabilityNegotiationV1"));
+        hello.capabilities.unite(optional);
+    }
     hello.maxBatchBytes = 4096;
     hello.supportedValueKinds = {QStringLiteral("doublePoint")};
     hello.sourceProtocols = {QStringLiteral("modbusTcp")};
@@ -67,7 +72,7 @@ bool open(ForwardSessionGuard *guard,
                        {QStringLiteral("doublePoint")},
                        {QStringLiteral("modbusTcp")},
                        {{QStringLiteral("project-1"), QStringLiteral("revision-1")}}, 7,
-                       compact ? QSet<QString>{QStringLiteral("pointSnapshotCompactV2")} : QSet<QString>{});
+                       optional);
 }
 
 QByteArray chunk()
@@ -136,6 +141,35 @@ QByteArray update(QString sequence)
     object.insert(QStringLiteral("updates"), QJsonArray{value});
     return encode(object);
 }
+
+const QSet<QString> recoveryCaps{
+    "recoveryPointDisplayV1", "recoveryObservationTransportV2", "recoveryObservationsV1",
+    "recoveryObservationBoundariesV1", "alarmRecoveryAnchorV1"};
+const QHash<QString, TrustedSnapshotBinding> published{{"point-1", {"binding-1", "channel-1"}}};
+
+QVector<QByteArray> earlySnapshot(bool compact = false)
+{
+    const auto frame = [compact](const QByteArray &payload) {
+        auto object = QJsonDocument::fromJson(payload).object();
+        object["snapshotId"] = "preview-snapshot";
+        object["streamId"] = "preview-stream";
+        if (compact) object["schemaVersion"] = 2;
+        if (object["messageType"] == QJsonValue("BeginPointSnapshot"))
+            object["recoveryDisplayOnly"] = true;
+        if (compact && object.contains("sourceGenerations"))
+            object["sourceGenerations"] = QJsonArray{};
+        return encode(object);
+    };
+    const auto part = frame(chunk());
+    return {frame(begin()), part, frame(cursor()), frame(end(part))};
+}
+
+QByteArray earlyUpdate()
+{
+    auto object = QJsonDocument::fromJson(update("42")).object();
+    object["streamId"] = "preview-stream";
+    return encode(object);
+}
 }  // namespace
 
 class TestForwardPointStreamReceiver : public QObject
@@ -148,7 +182,120 @@ private slots:
     void rejectsSnapshotFromDivergentNodeRevision();
     void compactCursorRequiresNegotiationAndUsesVerifiedChunkGenerations();
     void compactSnapshotReceivesFiveThousandDistinctBindings();
+    void recoveryDisplayRequiresExplicitScopeAndCompleteBindings();
+    void recoveryDisplayTransfersAtomically();
+    void recoveryDisplayRejectsMixedStreamsAndSourceChanges();
 };
+
+void TestForwardPointStreamReceiver::recoveryDisplayRequiresExplicitScopeAndCompleteBindings()
+{
+    using Outcome = PointStreamReceiver::Outcome;
+    const auto start = earlySnapshot().first();
+    PointSnapshotBoundary boundary;
+    QVERIFY(!PointSnapshotTransferCodec::decodeBegin(start, &boundary));
+    for (const auto *missing : {"recoveryPointDisplayV1", "recoveryObservationsV1",
+                               "recoveryObservationBoundariesV1", "alarmRecoveryAnchorV1"}) {
+        auto capabilities = recoveryCaps;
+        capabilities.remove(missing);
+        ForwardSessionGuard session;
+        QVERIFY(open(&session, "revision-1", false, capabilities));
+        QVERIFY(!session.welcome()->negotiatedCapabilities.contains("recoveryPointDisplayV1"));
+        PointStreamReceiver receiver(published);
+        QCOMPARE(receiver.receive(start, session), Outcome::Rejected);
+    }
+    auto capabilities = recoveryCaps;
+    capabilities.insert("pointDisplaySubsetV1");
+    capabilities.insert("pointDependencyIsolationV1");
+    ForwardSessionGuard session;
+    QVERIFY(open(&session, "revision-1", false, capabilities));
+    PointSnapshotStaging staging;
+    QVERIFY(!staging.begin(start, *session.welcome(), published));
+    QVERIFY(!staging.begin(start, *session.welcome(), published, nullptr, PointSnapshotScope::AllowSubset));
+    auto bindings = published;
+    bindings.insert("point-2", {"binding-2", "channel-1"});
+    PointStreamReceiver partial(bindings);
+    QCOMPARE(partial.receive(start, session), Outcome::Rejected);
+    PointStreamReceiver receiver(published);
+    for (const auto &bad : QJsonArray{false, "true", 1, QJsonValue::Null}) {
+        auto object = QJsonDocument::fromJson(start).object();
+        object["recoveryDisplayOnly"] = bad;
+        QCOMPARE(receiver.receive(encode(object), session), Outcome::Rejected);
+    }
+    auto zero = QJsonDocument::fromJson(start).object();
+    zero["pointCount"] = 0;
+    zero["chunkCount"] = 0;
+    PointStreamReceiver empty({});
+    QCOMPARE(empty.receive(encode(zero), session), Outcome::Rejected);
+    QCOMPARE(receiver.receive(earlySnapshot(true).first(), session), Outcome::Rejected);
+    auto coverage = QJsonDocument::fromJson(start).object();
+    coverage["schemaVersion"] = 3;
+    coverage["catalogSha256"] = QString(64, 'a');
+    QVERIFY(!PointSnapshotTransferCodec::decodeBegin(encode(coverage), &boundary, nullptr,
+        PointSnapshotScope::RecoveryDisplay));
+    QVERIFY(!receiver.readView());
+    QVERIFY(!receiver.readSnapshot());
+}
+
+void TestForwardPointStreamReceiver::recoveryDisplayTransfersAtomically()
+{
+    using Outcome = PointStreamReceiver::Outcome;
+    for (const bool compact : {false, true}) {
+        ForwardSessionGuard session;
+        QVERIFY(open(&session, "revision-1", compact, recoveryCaps));
+        PointStreamReceiver receiver(published);
+        auto frames = earlySnapshot(compact);
+        const auto finish = frames.takeLast();
+        for (const auto &frame : frames) {
+            QCOMPARE(receiver.receive(frame, session), Outcome::AwaitingSnapshot);
+            QVERIFY(!receiver.readView());
+        }
+        QCOMPARE(receiver.receive(finish, session), Outcome::SnapshotInstalled);
+        QVERIFY(receiver.displayOnly());
+        QCOMPARE(receiver.receive(earlyUpdate(), session), Outcome::BatchApplied);
+        QCOMPARE(receiver.receive(earlyUpdate(), session), Outcome::Duplicate);
+        const auto part = chunk();
+        for (const auto &frame : {begin(), part, cursor()}) {
+            QCOMPARE(receiver.receive(frame, session), Outcome::AwaitingSnapshot);
+            QVERIFY(receiver.displayOnly());
+            QVERIFY(!receiver.readSnapshot());
+            QCOMPARE(receiver.readView().identity().streamId, QString("preview-stream"));
+            QCOMPARE(receiver.readView().nextSequence(), quint64(43));
+        }
+        QCOMPARE(receiver.receive(end(part), session), Outcome::SnapshotInstalled);
+        QVERIFY(!receiver.displayOnly());
+        QCOMPARE(receiver.readView().identity().streamId, QString("stream-1"));
+        QCOMPARE(receiver.readSnapshot()->nextSequence, quint64(42));
+        QCOMPARE(receiver.receive(update("42"), session), Outcome::BatchApplied);
+        QCOMPARE(receiver.receive(earlyUpdate(), session), Outcome::Rejected);
+        QCOMPARE(receiver.receive(frames.first(), session), Outcome::Rejected);
+        QCOMPARE(receiver.readSnapshot()->nextSequence, quint64(43));
+    }
+}
+
+void TestForwardPointStreamReceiver::recoveryDisplayRejectsMixedStreamsAndSourceChanges()
+{
+    using Outcome = PointStreamReceiver::Outcome;
+    ForwardSessionGuard session;
+    QVERIFY(open(&session, "revision-1", false, recoveryCaps));
+    const auto frames = earlySnapshot();
+    PointStreamReceiver receiver(published);
+    for (const auto &frame : frames) QVERIFY(receiver.receive(frame, session) != Outcome::Rejected);
+    QVERIFY(receiver.displayOnly());
+    QCOMPARE(receiver.receive(frames.first(), session), Outcome::Rejected);
+    QCOMPARE(receiver.receive(begin().replace("stream-1", "preview-stream"), session), Outcome::Rejected);
+    QCOMPARE(receiver.receive(begin().replace("snapshot-1", "preview-snapshot"), session), Outcome::Rejected);
+    QCOMPARE(receiver.receive(begin(), session), Outcome::AwaitingSnapshot);
+    QCOMPARE(receiver.receive(earlyUpdate(), session), Outcome::Rejected);
+    QCOMPARE(receiver.receive(begin(), session), Outcome::Rejected);
+    const auto changed = chunk().replace("\"sourceGeneration\":\"3\"", "\"sourceGeneration\":\"4\"");
+    QCOMPARE(receiver.receive(changed, session), Outcome::AwaitingSnapshot);
+    QCOMPARE(receiver.receive(cursor().replace("\"generation\":\"3\"", "\"generation\":\"4\""), session),
+        Outcome::AwaitingSnapshot);
+    QCOMPARE(receiver.receive(end(changed), session), Outcome::Rejected);
+    QVERIFY(!receiver.readSnapshot());
+    receiver.disconnect();
+    QCOMPARE(receiver.readView().availability(), powercommscada::realtime::PartitionAvailability::Stale);
+}
 
 void TestForwardPointStreamReceiver::compactSnapshotReceivesFiveThousandDistinctBindings()
 {

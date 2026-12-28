@@ -26,6 +26,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     include/powercommscada/integration/forward/DataAck.h
     include/powercommscada/integration/forward/EventBatchSequenceGate.h
     src/ForwardWireFields_p.h
+    src/ParsedFrame_p.h
     src/ForwardWireFields.cpp
     src/PointUpdateBatch.cpp
     src/PointEvidenceBatch.cpp

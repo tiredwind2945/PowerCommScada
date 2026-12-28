@@ -97,6 +97,23 @@ QVector<PowerComm::ForwardWire::PointCoverageBinding> ManagedPointSource::covera
     return result;
 }
 
+bool ManagedPointSource::hasCurrentInputGenerations() const
+{
+    if (!canStream() || !m_runtime || m_latest.isEmpty() || m_latest.size() != m_bindings.size())
+        return false;
+    for (auto it = m_channelPoints.cbegin(); it != m_channelPoints.cend(); ++it) {
+        const auto state = m_runtime->channelManager()->statistics({it.key()});
+        if (!state || state.value().state != ChannelState::Running || !state.value().generation)
+            return false;
+        for (const auto &id : it.value()) {
+            const auto point = m_latest.constFind(id);
+            if (point == m_latest.cend() || point->propagation.originGeneration != state.value().generation)
+                return false;
+        }
+    }
+    return true;
+}
+
 QJsonObject ManagedPointSource::deliveryStatus() const
 {
     quint64 received = 0;

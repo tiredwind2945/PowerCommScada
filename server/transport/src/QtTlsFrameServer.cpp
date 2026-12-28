@@ -1,8 +1,8 @@
 #include "powercommscada/transport/QtTlsFrameServer.h"
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QSslKey>
-#include <QTimer>
 #include <QtEndian>
 
 #include <algorithm>
@@ -22,12 +22,12 @@ QtTlsFrameConnection::QtTlsFrameConnection(QSslSocket *socket, QObject *parent)
     m_peerCertificateSha256 = QCryptographicHash::hash(
         socket->peerCertificate().toDer(), QCryptographicHash::Sha256).toHex();
     connect(socket, &QSslSocket::readyRead, this,
-            &QtTlsFrameConnection::readFrames);
+            &QtTlsFrameConnection::scheduleRead);
     connect(socket, &QSslSocket::disconnected, this, &QtTlsFrameConnection::close);
     connect(socket, &QSslSocket::bytesWritten, this, [this](qint64) {
         if (!m_closed) emit writeCapacityAvailable();
     });
-    QTimer::singleShot(0, this, &QtTlsFrameConnection::readFrames);
+    scheduleRead(); // TLS may have delivered data before peerConnected.
 }
 
 bool QtTlsFrameConnection::send(QByteArrayView payload)
@@ -60,6 +60,7 @@ void QtTlsFrameConnection::setReceiveLimit(qsizetype limit)
     }
     m_receiveLimit = limit;
     m_socket->setReadBufferSize(limit + 4);
+    if (m_buffer.size() >= 4) scheduleRead();
 }
 
 void QtTlsFrameConnection::setSendQueueLimit(qsizetype limit)
@@ -81,37 +82,63 @@ void QtTlsFrameConnection::close()
     deleteLater();
 }
 
-void QtTlsFrameConnection::readFrames()
+void QtTlsFrameConnection::scheduleRead()
 {
-    if (m_closed) return;
-    const qint64 remaining = m_receiveLimit + 4 - m_buffer.size();
-    if (remaining < 1) {
-        close();
-        return;
-    }
-    m_buffer += m_socket->read(remaining);
-    parseFrames();
-    if (!m_closed && m_socket->bytesAvailable() > 0)
-        QTimer::singleShot(0, this, &QtTlsFrameConnection::readFrames);
+    if (m_closed || m_readScheduled) return;
+    m_readScheduled = true;
+    QMetaObject::invokeMethod(this, [this] {
+        // Keep the flag set through synchronous frame handlers. Neither a
+        // readyRead nor a negotiated limit change can start a second drain.
+        const bool more = readFrames();
+        m_readScheduled = false;
+        if (more) scheduleRead();
+    }, Qt::QueuedConnection);
 }
 
-void QtTlsFrameConnection::parseFrames()
+bool QtTlsFrameConnection::readFrames()
 {
-    int processed = 0;
-    while (!m_closed && m_buffer.size() >= 4 && processed++ < 16) {
-        const quint32 length = qFromBigEndian<quint32>(
-            reinterpret_cast<const uchar *>(m_buffer.constData()));
-        if (length == 0 || length > quint32(m_receiveLimit)) {
-            close();
-            return;
+    constexpr int frameBudget = 16;
+    constexpr qsizetype byteBudget = 256 * 1024;
+    constexpr int timeBudgetMs = 2;
+    QElapsedTimer timer;
+    timer.start();
+    int frames = 0;
+    qsizetype readBytes = 0, deliveredBytes = 0;
+    while (!m_closed) {
+        qsizetype frameBytes = 0;
+        if (m_buffer.size() >= 4) {
+            const auto length = qFromBigEndian<quint32>(m_buffer.constData());
+            if (!length || length > quint32(m_receiveLimit)) {
+                close();
+                return false;
+            }
+            frameBytes = qsizetype(length) + 4;
         }
-        if (m_buffer.size() < qsizetype(length) + 4) return;
-        const QByteArray frame = m_buffer.mid(4, length);
-        m_buffer.remove(0, length + 4);
-        emit frameReceived(frame);
+        const bool complete = frameBytes && m_buffer.size() >= frameBytes;
+        // A partial header or payload needs another readyRead, even at the
+        // budget boundary. Never spin an idle connection on buffered bytes.
+        if (!complete && m_socket->bytesAvailable() <= 0) return false;
+        if (frames >= frameBudget || deliveredBytes >= byteBudget
+            || ((frames || readBytes) && timer.elapsed() >= timeBudgetMs)) return true;
+
+        if (complete) {
+            // A legal frame larger than the turn budget must make progress.
+            if (frames && frameBytes > byteBudget - deliveredBytes) return true;
+            const auto frame = m_buffer.mid(4, frameBytes - 4);
+            m_buffer.remove(0, frameBytes);
+            ++frames;
+            deliveredBytes += frameBytes;
+            emit frameReceived(frame);
+            continue; // The handler may close or negotiate a new receive limit.
+        }
+        if (readBytes >= byteBudget) return true;
+        const auto room = m_receiveLimit + 4 - m_buffer.size();
+        const auto chunk = m_socket->read(qMin(room, byteBudget - readBytes));
+        if (chunk.isEmpty()) return false;
+        readBytes += chunk.size();
+        m_buffer += chunk;
     }
-    if (!m_closed && m_buffer.size() >= 4)
-        QTimer::singleShot(0, this, &QtTlsFrameConnection::parseFrames);
+    return false;
 }
 
 QtTlsFrameServer::QtTlsFrameServer(QObject *parent)

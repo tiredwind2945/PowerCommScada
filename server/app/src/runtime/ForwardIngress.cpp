@@ -443,6 +443,12 @@ bool ForwardIngress::setPointEvidenceConsumer(PointEvidenceConsumer consumer)
     m_pointEvidenceConsumer=std::move(consumer);
     return true;
 }
+bool ForwardIngress::setPointAckPressure(std::function<bool(bool)> pressure)
+{
+    if (QThread::currentThread() != thread() || m_server.serverPort() != 0) return false;
+    m_pointAckPressure = std::move(pressure);
+    return true;
+}
 bool ForwardIngress::setRecoveryObservationPersister(RecoveryObservationPersister persist){
     if(!persist)return setValidatedRecoveryObservationPersister({});
     return setValidatedRecoveryObservationPersister([persist=std::move(persist)](const PowerComm::ForwardWire::Recovery::ValidatedBatch &batch){
@@ -804,7 +810,13 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
         if(m_observationPersister){peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationsV1"));peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationTransportV2"));peer.requiredCapabilities.insert(QStringLiteral("recoveryObservationTransportV2"));}
         else peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryObservationsV1"));
         if(m_observationPersister&&m_observationBoundaryPersister&&m_alarmAnchorPersister){peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationBoundariesV1"));peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationsV2"));}
-        else {peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryObservationBoundariesV1"));peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryObservationsV2"));}
+        else {
+            peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryObservationBoundariesV1"));
+            peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryObservationsV2"));
+            peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryPointDisplayV1"));
+            peer.supportedOptionalCapabilities.remove(QStringLiteral("recoveryPointPreviewV1"));
+            peer.supportedOptionalCapabilities.remove(QStringLiteral("pointAckPreviewV1"));
+        }
         if (m_alarmAnchorPersister)
             peer.supportedOptionalCapabilities.insert(QStringLiteral("alarmRecoveryAnchorV1"));
         else peer.supportedOptionalCapabilities.remove(QStringLiteral("alarmRecoveryAnchorV1"));
@@ -1036,6 +1048,10 @@ realtime::PointPartitionView ForwardIngress::displayPointView(QStringView nodeId
     if (QThread::currentThread() != thread()) return {};
     const auto session = m_activeNodes.value(nodeId.toString());
     if (session && session->pointDisplayOnly(projectId)) return session->pointView(projectId);
+    if (session) {
+        const auto preview = session->handoffPreview(projectId);
+        if (preview) return preview;
+    }
     return pointView(nodeId, projectId);
 }
 
@@ -1296,6 +1312,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
             }
             return peer;
         }, epoch, this);
+    if (m_pointAckPressure) session->setPointAckPressure(m_pointAckPressure);
     if(m_pointEvidenceConsumer)
         session->setPointEvidenceConsumer([this,session](const auto &batch,const auto &before)->realtime::EvidenceAdmissionResult{
             const auto *welcome=session->welcome();
@@ -1373,7 +1390,11 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
         connect(session, &integration::forward_::ForwardTlsSession::pointSnapshotInstalled,
             this, [this, session, nodeId](const QString &projectId) {
                 if (m_activeNodes.value(nodeId) == session) {
-                    if (!session->pointDisplayOnly(projectId)) emit alarmBoundaryAccepted(session->pointSnapshot(projectId));
+                    // Invalidate business readiness once at the display boundary.
+                    // A long replay can carry thousands of subsequent display
+                    // batches, none of which is a new business state transition.
+                    if (session->pointDisplayOnly(projectId)) emit pointStateChanged(nodeId, projectId);
+                    else emit alarmBoundaryAccepted(session->pointSnapshot(projectId));
                     emit pointPartitionChanged(nodeId, projectId);
                 }
             });
@@ -1433,7 +1454,12 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 this, [this, session, nodeId](const QString &projectId) {
             if (m_activeNodes.value(nodeId) == session) {
                 const auto snapshot = session->pointView(projectId);
-                if (!session->pointDisplayOnly(projectId) && snapshot && snapshot.availability()
+                if (session->pointDisplayOnly(projectId)) {
+                    if (!snapshot || snapshot.availability() != realtime::PartitionAvailability::Current)
+                        emit pointPartitionChanged(nodeId, projectId);
+                    return;
+                }
+                if (snapshot && snapshot.availability()
                         == realtime::PartitionAvailability::Current
                     && m_checkpointService
                     && !m_checkpointService->submit(snapshot)) {
@@ -1453,6 +1479,10 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 if(!plan){session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);return;}
                 emit pointCoverageChanged(nodeId,batch.identity.projectId,plan->affected);
             });
+        connect(session, &integration::forward_::ForwardTlsSession::pointPreviewApplied,
+                this, [this, session, nodeId](const realtime::PointPartitionBatch &batch) {
+            if (m_activeNodes.value(nodeId) == session) emit pointDisplayValuesChanged(batch);
+        });
         connect(session,
                 &integration::forward_::ForwardTlsSession::pointBatchApplied,
                 this, [this, session, nodeId](
@@ -1501,7 +1531,10 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 if (peer->registration.nodeId != nodeId) continue;
                 for (auto partition = peer->pointPartitions.cbegin();
                      partition != peer->pointPartitions.cend(); ++partition)
-                    if (partition.value() && partition.value()->readView()) {
+                    // Without a restored checkpoint the business partition
+                    // may still be empty when an early display disconnects.
+                    if (session->pointDisplayOnly(partition.key())
+                        || (partition.value() && partition.value()->readView())) {
                         emit pointStateChanged(nodeId, partition.key());
                         emit pointPartitionChanged(nodeId, partition.key());
                     }

@@ -1,3 +1,4 @@
+#include "ParsedFrame_p.h"
 #include <powercomm/forwardwire/DerivedPoint.h>
 #include <powercomm/controlwire/ProtocolRecovery.h>
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
@@ -13,8 +14,10 @@
 #include <QUuid>
 #include <QJsonObject>
 #include <QThread>
+#include <QDateTime>
 #include <QDebug>
 #include <QCryptographicHash>
+#include <utility>
 
 namespace powercommscada::integration::forward_ {
 
@@ -48,6 +51,8 @@ ForwardTlsSession::ForwardTlsSession(
       m_sessionEpoch(sessionEpoch)
 {
     m_nodeTrustTimer.setInterval(100);
+    m_pointAckTimer.setInterval(20);
+    connect(&m_pointAckTimer, &QTimer::timeout, this, &ForwardTlsSession::resumePointAcks);
     connect(&m_nodeTrustTimer,&QTimer::timeout,this,[this] { withNodeTrust([]{}); });
     m_channelProbeTimer.setTimerType(Qt::PreciseTimer);
     m_channelProbeTimer.setInterval(int(PowerComm::ForwardWire::ChannelStateRequestMillis));
@@ -81,6 +86,14 @@ bool ForwardTlsSession::setIsolatedPartitionReceiver(IsolatedPartitionReceiver r
 {
     if (QThread::currentThread()!=thread() || m_stage!=Stage::Hello || !receiver) return false;
     m_isolatedPartitionReceiver=std::move(receiver);return true;
+}
+
+bool ForwardTlsSession::setPointAckPressure(std::function<bool(bool)> pressure)
+{
+    if (QThread::currentThread() != thread() || m_stage != Stage::Hello
+        || !pressure || m_pointAckPressure) return false;
+    m_pointAckPressure = std::move(pressure);
+    return true;
 }
 
 bool ForwardTlsSession::setPointEvidenceConsumer(PointEvidenceConsumer consumer)
@@ -119,6 +132,11 @@ bool ForwardTlsSession::matchingContext(const ForwardConfigContext &context) con
 
 bool ForwardTlsSession::publicationRecoveryPending(QStringView projectId) const
 {
+    // Publication changes the stage of the entire session. Even after the
+    // boundary ACK, Prepare must not hide the preview or interrupt its replay.
+    if (!m_deferredPointAcks.isEmpty()) return true;
+    for (const auto &receiver : m_pointReceivers)
+        if (receiver->previewing()) return true;
     const auto *active = m_guard.welcome();
     return active && active->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")
         && !m_observationBoundaryProjects.contains(projectId.toString());
@@ -126,12 +144,15 @@ bool ForwardTlsSession::publicationRecoveryPending(QStringView projectId) const
 
 bool ForwardTlsSession::canQuiescePublication() const
 {
+    for (const auto &receiver : m_pointReceivers)
+        if (receiver->previewing()) return false;
     const auto *active = welcome();
     return active && active->negotiatedCapabilities.contains(QStringLiteral("publicationQuiesceV1"))
         && m_stage == Stage::Ready && m_quiesceRequest.isEmpty() && m_quiescedProject.isEmpty()
         && m_protocolPending.isEmpty() && m_releasePending.isEmpty() && m_journalQuery.isEmpty()
         && m_contextQuery.isEmpty() && m_controlPending.isEmpty() && m_derivedPending.isEmpty()
-        && !m_stateQuery && m_anchorPending.isEmpty() && m_observationBoundaryPending.isEmpty();
+        && !m_stateQuery && m_anchorPending.isEmpty() && m_observationBoundaryPending.isEmpty()
+        && m_deferredPointAcks.isEmpty();
 }
 
 bool ForwardTlsSession::publicationQuiescedFor(QStringView projectId, QStringView publicationId) const
@@ -178,6 +199,7 @@ void ForwardTlsSession::finishPublicationQuiesce()
 
 bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
 {
+    if (!m_deferredPointAcks.isEmpty()) return false;
     if (!m_protocolPending.isEmpty() || m_stateQuery || !m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty() || m_stage != Stage::Ready || !matchingContext(request.context)
         || m_guard.welcome()->expectedConfigRevisions.value(request.context.projectId)
                != request.expectedActualRevision
@@ -214,7 +236,7 @@ bool ForwardTlsSession::sendPrepareBundle(const PrepareForwardConfig &request,
     using namespace PowerComm::ForwardWire;
     const auto *w = welcome();
     if (!w || m_stage != Stage::Ready || !m_protocolPending.isEmpty() || m_stateQuery
-        || !m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty()
+        || !m_deferredPointAcks.isEmpty() || !m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty()
         || !matchingContext(request.context) || !request.projectModelJson.isEmpty()
         || w->expectedConfigRevisions.value(request.context.projectId) != request.expectedActualRevision
         || m_hello.appliedConfigRevision != request.expectedActualRevision
@@ -502,6 +524,22 @@ bool ForwardTlsSession::pointDisplayOnly(QStringView projectId) const
     return receiver && receiver->displayOnly();
 }
 
+realtime::PointPartitionView ForwardTlsSession::handoffPreview(QStringView projectId) const
+{
+    if (QThread::currentThread() != thread() || m_stage != Stage::Ready || m_quiesceAcknowledged) return {};
+    const auto project = projectId.toString();
+    const auto receiver = m_pointReceivers.value(project);
+    if (!receiver || !receiver->previewing()) return {};
+    const auto view = receiver->previewView();
+    // A socket or read callback may run before an overdue timeout event.
+    // Preserve a stale view so readers cannot fall back to an older current value.
+    const auto *deadline = m_displayTransfers.value(project);
+    const auto held = m_deferredPointAcks.constFind(project);
+    return deadline && deadline->remainingTime() > 0
+        && (held == m_deferredPointAcks.cend() || !held->deadline.hasExpired())
+        ? view : view.asStale();
+}
+
 realtime::PointPartitionView ForwardTlsSession::pointView(QStringView projectId) const
 {
     if (QThread::currentThread() != thread()) return {};
@@ -517,14 +555,14 @@ ForwardTlsSession::pointSnapshot(QStringView projectId) const
     return receiver ? receiver->readSnapshot() : nullptr;
 }
 
-bool ForwardTlsSession::sendReceivedPointAck(QStringView projectId)
+QByteArray ForwardTlsSession::receivedPointAck(const QString &projectId) const
 {
     const auto snapshot = pointView(projectId);
     const ForwardWelcome *active = m_guard.welcome();
     if (!snapshot || !active
         || snapshot.availability() != realtime::PartitionAvailability::Current
         || snapshot.sessionEpoch() != active->sessionEpoch)
-        return false;
+        return {};
     DataAck ack;
     ack.identity = {snapshot.identity().projectId, snapshot.identity().nodeId,
                     snapshot.identity().instanceId,
@@ -535,8 +573,87 @@ bool ForwardTlsSession::sendReceivedPointAck(QStringView projectId)
     ack.nextSequence = snapshot.nextSequence();
     ack.level = DataAckLevel::Received;
     QByteArray encoded;
-    return DataAckCodec::encode(ack, &encoded)
-        && sendTrusted(encoded);
+    if (!m_guard.allowsPointStream(ack.identity) || !DataAckCodec::encode(ack, &encoded)) return {};
+    return encoded;
+}
+
+QTimer *ForwardTlsSession::displayDeadline(const QString &projectId)
+{
+    if (auto *existing = m_displayTransfers.value(projectId)) return existing;
+    auto *timer = new QTimer(this);
+    timer->setObjectName(QStringLiteral("recoveryDisplayTransferDeadline"));
+    timer->setSingleShot(true);
+    timer->setTimerType(Qt::PreciseTimer);
+    connect(timer, &QTimer::timeout, this, [this] {
+        closeWithReason(ForwardSessionCloseReason::SessionTimeout);
+    });
+    m_displayTransfers.insert(projectId, timer);
+    return timer;
+}
+
+bool ForwardTlsSession::sendReceivedPointAck(const QString &projectId, bool mayDefer)
+{
+    const auto encoded = receivedPointAck(projectId);
+    if (encoded.isEmpty()) return false;
+    const auto previous = m_deferredPointAcks.constFind(projectId);
+    if (previous != m_deferredPointAcks.cend()) return previous->encoded == encoded;
+    if (!mayDefer || m_stage != Stage::Ready || publicationQuiesceActive()
+        || !m_pointAckPressure || !m_pointAckPressure(false)) return sendTrusted(encoded);
+
+    // The sender waits for this one received watermark before sending another
+    // point batch. Keep the socket available for raw receipts, events and probes.
+    const auto view = pointView(projectId);
+    if (!view) return false;
+    const auto receiver = m_pointReceivers.value(projectId);
+    const auto *active = m_guard.welcome();
+    const bool request = receiver && active && m_observationBoundaryProjects.contains(projectId)
+        && receiver->allowDeferredPreview(*active);
+    m_deferredPointAcks.insert(projectId, {encoded, view.nextSequence(), QDeadlineTimer(8000), request});
+    if (request) {
+        // TLS orders this notice ahead of the real ACK. No point data or
+        // confirmation is sent here. Reserve one deadline even on cold start.
+        displayDeadline(projectId);
+        const auto &id = view.identity();
+        const QJsonObject notice{{"protocolVersion", "1"}, {"schemaVersion", 1},
+            {"messageType", "PointAckDeferred"}, {"projectId", projectId}, {"nodeId", id.nodeId},
+            {"instanceId", id.instanceId}, {"configRevision", id.configRevision},
+            {"streamId", id.streamId}, {"sessionEpoch", QString::number(view.sessionEpoch())},
+            {"nextSequence", QString::number(view.nextSequence())}};
+        if (!sendTrusted(QJsonDocument(notice).toJson(QJsonDocument::Compact))) return false;
+    }
+    ++m_pointAckDeferrals;
+    if (!m_pointAckTimer.isActive()) m_pointAckTimer.start();
+    return true;
+}
+
+void ForwardTlsSession::resumePointAcks()
+{
+    if (m_stage == Stage::Closed || m_deferredPointAcks.isEmpty()) return;
+    for (const auto &pending : std::as_const(m_deferredPointAcks)) {
+        if (pending.deadline.hasExpired()) {
+            closeWithReason(ForwardSessionCloseReason::SessionTimeout);
+            return;
+        }
+    }
+    if (m_pointAckPressure(true)) return;
+    m_pointAckTimer.stop();
+    const auto pending = std::exchange(m_deferredPointAcks, {});
+    for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+        const auto receiver = m_pointReceivers.value(it.key());
+        const auto *preview = receiver ? receiver->m_preview.get() : nullptr;
+        qInfo() << "POINT_ACK_RELEASE" << "at_ms" << QDateTime::currentMSecsSinceEpoch()
+                << "held_ms" << 8000 - it->deadline.remainingTime()
+                << "requested" << it->previewRequested
+                << "preview_batches" << (preview ? preview->batches : 0)
+                << "preview_updates" << (preview ? preview->updates : 0);
+        // Rebuild from the current, authorized stream. An exact match binds
+        // the revision, node, instance, epoch and sequence to the original ACK.
+        if (m_stage != Stage::Ready || receivedPointAck(it.key()) != it->encoded
+            || !sendTrusted(it->encoded)) {
+            closeWithReason(ForwardSessionCloseReason::CenterProcessingFailed);
+            return;
+        }
+    }
 }
 
 bool ForwardTlsSession::completeEventInput(QString checkpointId, quint64 nextSequence)
@@ -717,6 +834,8 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         m_helloDeadline.stop();
         m_connection->setReceiveLimit(PointUpdateBatchCodec::MaximumPayloadBytes);
         m_stage = Stage::Ready;
+        if (m_guard.welcome()->negotiatedCapabilities.contains(QStringLiteral("pointAckPreviewV1")))
+            qInfo() << "POINT_ACK_PREVIEW_NEGOTIATED";
         if(m_guard.welcome()->negotiatedCapabilities.contains("channelStateV1")){m_channelProbeTimer.start();QTimer::singleShot(0,this,&ForwardTlsSession::probeChannelStates);}
         emit admitted();
         return;
@@ -731,8 +850,8 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
             || !m_isolatedPartitionReceiver(PartitionFrameSessionSnapshot(m_guard),payload)) close();
         return;
     }
-    const QJsonDocument document = QJsonDocument::fromJson(payload);
-    const QJsonObject object = document.object();
+    const wire::ParsedFrame frame(payload);
+    const QJsonObject object = frame.document.object();
     const QString type = object.value(QStringLiteral("messageType")).toString();
     m_lastMessageType = PowerComm::ForwardWire::identifier(type)
         ? type : QStringLiteral("invalid");
@@ -742,7 +861,18 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         }
         auto expected = m_quiesceRequest; expected["messageType"] = "PublicationQuiesceAck";
         if (object != expected) { closeWithReason(ForwardSessionCloseReason::ProtocolRejected); return; }
-        m_quiesceAcknowledged = true; finishPublicationQuiesce(); return;
+        m_quiesceAcknowledged = true;
+        // Forward has stopped all point delivery. Configuration exchange can
+        // continue, but a display-only view can no longer be current.
+        for (auto timer : std::as_const(m_displayTransfers)) timer->stop();
+        for (auto it = m_pointReceivers.cbegin(); it != m_pointReceivers.cend(); ++it) {
+            if (!it.value()->displayOnly()) continue;
+            it.value()->disconnect();
+            emit pointStateChanged(it.key());
+            if (m_stage == Stage::Closed) return;
+        }
+        finishPublicationQuiesce();
+        return;
     }
     // The peer's acknowledgement follows every old-data frame on this TLS
     // stream. Accepting another one would invalidate the handoff fence.
@@ -753,6 +883,29 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         || type == QStringLiteral("EndPointSnapshot") || type == QStringLiteral("PointUpdateBatch")
         || type == QStringLiteral("PointDependencyEvidenceBatch"))) {
         closeWithReason(ForwardSessionCloseReason::ProtocolRejected); return;
+    }
+    if (type == QStringLiteral("PointPreviewBatch")) {
+        const auto project = object["projectId"].toString();
+        const auto receiver = m_pointReceivers.value(project);
+        auto *timeout = m_displayTransfers.value(project);
+        // Either ACK may cross an in-flight preview. After the business
+        // stream catches up, only a fresh deferral may open another window.
+        if (m_stage != Stage::Ready || !m_quiesceRequest.isEmpty() || m_quiesceAcknowledged
+            || !receiver || !timeout || (m_observationBoundaryPending.value("projectId") != QJsonValue(project)
+                && !m_observationBoundaryProjects.contains(project))) {
+            close(); return;
+        }
+        const bool starting = !receiver->previewing();
+        const auto held = m_deferredPointAcks.constFind(project);
+        if ((!starting && timeout->remainingTime() <= 0)
+            || (held != m_deferredPointAcks.cend() && held->deadline.hasExpired())) {
+            closeWithReason(ForwardSessionCloseReason::SessionTimeout); return;
+        }
+        realtime::PointPartitionBatch batch;
+        if (!receiver->applyPreview(frame, m_guard, &batch)) { close(); return; }
+        if (starting) timeout->start(30000);
+        emit pointPreviewApplied(batch);
+        return;
     }
     if (type == QStringLiteral("RuntimeBundleAck")) {
         if (!receiveBundleAck(payload)) close();
@@ -767,6 +920,7 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
     }
     if(type=="RecoveryObservationBoundary"){
         namespace R=PowerComm::ForwardWire::Recovery;const auto w=m_guard.welcome();const auto project=object["projectId"].toString();
+        if (pointDisplayOnly(project)) { close(); return; }
         const auto snapshot=pointSnapshot(project);const auto anchor=m_observationAnchors.constFind(project);
         if(m_stage!=Stage::Ready||!w||!w->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")||!R::boundary(object)||!m_observationBoundaryPending.isEmpty()||m_observationBoundaryProjects.contains(project)
             ||object["sessionEpoch"]!=QJsonValue(QString::number(m_sessionEpoch))||!snapshot||snapshot->nextSequence!=1||snapshot->snapshotId!=object["snapshotId"].toString()
@@ -948,6 +1102,19 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         const bool liveInput = type == QStringLiteral("PointUpdateBatch") || evidenceInput;
         const QString projectId = object.value(QStringLiteral("projectId")).toString();
         const bool displayUpdate = liveInput && !evidenceInput && pointDisplayOnly(projectId);
+        const auto held = m_deferredPointAcks.constFind(projectId);
+        if (held != m_deferredPointAcks.cend()) {
+            // A retry still goes through the normal decoder and sequence gate.
+            // Never apply a second batch or install a new snapshot behind a held ACK.
+            const auto items = object[evidenceInput ? "changes" : "updates"].toArray();
+            bool valid = false;
+            const auto last = items.isEmpty() ? 0
+                : items.last().toObject()["sequence"].toString().toULongLong(&valid);
+            if (!liveInput || !valid || last >= held->nextSequence) {
+                closeWithReason(ForwardSessionCloseReason::CenterProcessingFailed);
+                return;
+            }
+        }
         if ((evidenceInput || (type == QStringLiteral("BeginPointSnapshot")
                 && object["schemaVersion"] == QJsonValue(3))) && !m_pointEvidenceConsumer) {
             closeWithReason(ForwardSessionCloseReason::CenterProcessingFailed); return;
@@ -986,7 +1153,12 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
             consumerAdmitted=decision;
             return decision;
         };
-        const auto outcome = receiver->receive(payload, m_guard, nullptr, &applied,
+        const bool previewing = receiver->previewing();
+        auto *previewDeadline = previewing ? m_displayTransfers.value(projectId) : nullptr;
+        if (previewing && (!previewDeadline || previewDeadline->remainingTime() <= 0)) {
+            closeWithReason(ForwardSessionCloseReason::SessionTimeout); return;
+        }
+        const auto outcome = receiver->receiveFrame(frame, m_guard, nullptr, &applied,
             evidenceInput ? &evidence : nullptr, admission);
         if (outcome == PointStreamReceiver::Outcome::Rejected
             || outcome == PointStreamReceiver::Outcome::ResyncRequired
@@ -996,11 +1168,21 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
             else close();
             return;
         }
+        // Only validated snapshot progress renews the transfer timeout.
+        // Static points need no periodic changes, and raw replay traffic
+        // must never keep a stalled handoff alive.
+        if (outcome == PointStreamReceiver::Outcome::AwaitingSnapshot) {
+            if (type == QStringLiteral("BeginPointSnapshot") && object.contains("recoveryDisplayOnly"))
+                displayDeadline(projectId);
+            if (auto *timer = m_displayTransfers.value(projectId)) timer->start(10000);
+        }
+        if (previewDeadline && !receiver->previewing()) previewDeadline->stop();
         if (outcome == PointStreamReceiver::Outcome::BatchApplied)
             emit pointBatchApplied(applied);
         if(outcome==PointStreamReceiver::Outcome::EvidenceApplied)
             emit pointEvidenceApplied(evidence,evidenceBefore);
         if (outcome == PointStreamReceiver::Outcome::SnapshotInstalled) {
+            if (auto *timer = m_displayTransfers.value(projectId)) timer->stop();
             PointSnapshotEnd end;
             if (!PointSnapshotTransferCodec::decodeEnd(payload,&end)) { close(); return; }
             // Legacy snapshot codec exposes the wire digest as hex text;
@@ -1014,7 +1196,8 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
              || outcome == PointStreamReceiver::Outcome::BatchApplied
              || outcome == PointStreamReceiver::Outcome::EvidenceApplied
              || outcome == PointStreamReceiver::Outcome::Duplicate)
-            && !sendReceivedPointAck(projectId)) {
+            && !sendReceivedPointAck(projectId, liveInput && !displayUpdate
+                && outcome != PointStreamReceiver::Outcome::Duplicate)) {
             closeWithReason(ForwardSessionCloseReason::CenterProcessingFailed);
             return;
         }
@@ -1096,6 +1279,11 @@ void ForwardTlsSession::closeWithReason(ForwardSessionCloseReason reason)
              m_lastMessageType, forwardSessionCloseReasonName(reason));
     m_closeReason = reason;
     m_stage = Stage::Closed;
+    m_pointAckTimer.stop();
+    if (m_pointAckDeferrals)
+        qInfo() << "FORWARD_POINT_ACK_DEFERRALS" << m_pointAckDeferrals
+                << "pending" << m_deferredPointAcks.size();
+    m_deferredPointAcks.clear();
     m_nodeTrustTimer.stop();
     m_channelProbeTimer.stop();m_channelProbes.clear();
     m_helloDeadline.stop();
@@ -1109,6 +1297,7 @@ void ForwardTlsSession::closeWithReason(ForwardSessionCloseReason reason)
     m_journalQuery={};m_releasePending={};m_releaseCheck={};m_recoveryElapsed.invalidate();m_releaseCheckElapsed.invalidate();
     m_protocolContextElapsed.invalidate();m_protocolCheckElapsed.invalidate();
     m_snapshotHashes.clear();
+    for (auto timer : std::as_const(m_displayTransfers)) timer->stop();
     m_anchorProjects.clear();
     for (const auto &receiver : m_pointReceivers)
         receiver->disconnect();

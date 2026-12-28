@@ -124,6 +124,7 @@ private:
     void parseFrames();
     void receive(const QByteArray &payload);
     void startPointStream();
+    bool beginPointJournal(ManagedPointSource *source);
     void stopDataSession(DataPhase phase);
     bool dataSuspendedByActivation() const { return m_dataPhase == DataPhase::SuspendedByActivation; }
     bool pointContextCurrent(quint64 generation) const;
@@ -131,6 +132,10 @@ private:
     void pumpChannelStates(const QJsonObject &request);
     void schedulePointPump();
     void pumpPointStream();
+    void watchPreviewChannels();
+    bool acceptPointDeferral(const QJsonObject &notice);
+    void pumpHandoffPreview();
+    void finishHandoff();
     void pumpPartitionStream();
     void partitionBytesWritten(qint64 bytes);
     void failPointStream(const QString &code);
@@ -200,6 +205,16 @@ private:
     quint64 m_highestQueuedNextSequence = 0;
     quint64 m_receivedAckNextSequence = 0;
     RecoveryFence m_recoveryFence;
+    bool m_recoveryDisplay = false;
+    struct Handoff {
+        QElapsedTimer elapsed;
+        qint64 sentMs = -1, anchorMs = -1, boundaryMs = -1;
+        int batches = 0, updates = 0;
+        bool preview = false;
+        quint64 deferredNext = 0;
+    } m_handoff;
+    QTimer m_previewTimer;
+    QMetaObject::Connection m_recoveryChannelConnection;
     DataPhase m_dataPhase = DataPhase::Inactive;
     QJsonObject m_publicationQuiesce;
     quint64 m_dataGeneration = 0;

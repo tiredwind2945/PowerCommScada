@@ -2,6 +2,7 @@
 
 #include "powercommscada/transport/HttpTypes.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QObject>
 #include <QSet>
@@ -40,6 +41,9 @@ public:
 
 private:
     struct Client;
+    void markDirty(const std::shared_ptr<Client> &client);
+    void schedule(const Client &client);
+    void flush();
     void refresh(const std::shared_ptr<Client> &client);
     void sendResync(const std::shared_ptr<Client> &client, QStringView reason);
     void pointChanged(const QString &nodeId, const QString &projectId);
@@ -49,6 +53,8 @@ private:
     QHash<transport::IWebSocketPeer *, std::shared_ptr<Client>> m_clients;
     QTimer m_recheck;
     QTimer m_flush;
+    QElapsedTimer m_clock;
+    qint64 m_nextSlowLog = 0;
     quint64 m_resyncCount = 0;
 };
 

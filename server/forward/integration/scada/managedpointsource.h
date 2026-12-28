@@ -29,6 +29,7 @@ public:
     bool setDependencyIsolation(bool enabled);
     QVector<PowerComm::ForwardWire::PointCoverageBinding> coverageCatalog() const;
     bool canStream() const noexcept { return m_supported && m_valid; }
+    bool hasCurrentInputGenerations() const;
     bool needsResubscribe() const noexcept { return m_supported && !m_valid; }
     // Valid only during synchronous invalidated delivery. A local Framework
     // channel invalidation cannot be encoded as an original protocol value;

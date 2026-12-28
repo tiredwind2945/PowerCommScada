@@ -23,6 +23,7 @@
 #include <QUuid>
 #include <QCryptographicHash>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -159,13 +160,14 @@ struct PointSnapshotFixture
     QByteArray chunksSha256;
 };
 
-PointSnapshotFixture pointSnapshotFixture()
+PointSnapshotFixture pointSnapshotFixture(bool early = false)
 {
-    const auto envelope = [](const QString &type) {
+    const auto envelope = [early](const QString &type) {
         return QJsonObject{{"protocolVersion", "1"}, {"schemaVersion", 1},
             {"messageType", type}, {"projectId", "project-a"}, {"nodeId", "node-1"},
             {"instanceId", "instance-1"}, {"configRevision", "revision-3"},
-            {"streamId", "point-stream"}, {"snapshotId", "snapshot-1"}};
+            {"streamId", early ? "display-stream" : "point-stream"},
+            {"snapshotId", early ? "display-snapshot" : "snapshot-1"}};
     };
     const QJsonObject point{{"pointId", "point-1"}, {"bindingId", "binding-1"},
         {"channelId", "channel-1"}, {"sourceGeneration", "1"},
@@ -175,6 +177,7 @@ PointSnapshotFixture pointSnapshotFixture()
         {"sourceTime", QJsonValue::Null},
         {"receivedTime", QJsonObject{{"seconds", "123"}, {"nanos", 0}}}};
     auto begin = envelope("BeginPointSnapshot");
+    if (early) begin["recoveryDisplayOnly"] = true;
     begin["pointCount"] = 1; begin["chunkCount"] = 1; begin["nextSequence"] = "1";
     auto chunk = envelope("PointSnapshotChunk");
     chunk["chunkIndex"] = 0; chunk["points"] = QJsonArray{point};
@@ -461,12 +464,17 @@ private slots:
     void nodeTrustFencesTls_data();
     void nodeTrustFencesTls();
     void initTestCase();
+    void tlsFrameReadYields_data();
+    void tlsFrameReadYields();
+    void tlsPartialFrameAndLimit();
     void authenticatesCertificateAndAdmitsHello_data();
     void authenticatesCertificateAndAdmitsHello();
     void derivedPointsRequireNegotiationContextAndMatchingReceipts_data();
     void derivedPointsRequireNegotiationContextAndMatchingReceipts();
     void rejectsDivergentNodeRevisionBeforePrepare();
     void receivesPublishedPointSnapshotAndIncrement_data();
+    void pointAckPressure_data();
+    void pointAckPressure();
     void coverageEvidenceRequiresConsumerBeforeAck_data();
     void coverageEvidenceRequiresConsumerBeforeAck();
     void completedRecoveryTimersDoNotRecreatePendingRequests();
@@ -622,6 +630,121 @@ void TestForwardTlsSession::initTestCase()
     QVERIFY(certificate(m_directory.path(), QStringLiteral("unknown")));
 }
 
+void TestForwardTlsSession::tlsFrameReadYields_data()
+{
+    QTest::addColumn<QString>("mode");
+    for (const auto *mode : {"count", "large", "slow-handler", "stop"})
+        QTest::newRow(mode) << QString::fromLatin1(mode);
+}
+
+void TestForwardTlsSession::tlsFrameReadYields()
+{
+    QFETCH(QString, mode);
+    using Peer = powercommscada::transport::QtTlsFrameConnection;
+    const auto greeting = hello();
+    QVector<QByteArray> expected, received;
+    int atYield = -1, disconnected = 0;
+    if (mode == "large") expected.append(QByteArray(300 * 1024, 'x'));
+    for (int i = 0; i < 50; ++i) expected.append(QByteArray::number(i));
+    QByteArray wire;
+    for (const auto &payload : expected) wire += frame(payload);
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0,
+                          configuration(m_directory.path(), "localhost", {cert(m_directory.path(), "client")})));
+    bool greeted = false;
+    connect(&server, &QtTlsFrameServer::peerConnected, &server, [&](Peer *peer) {
+        connect(peer, &Peer::disconnected, &server, [&] { ++disconnected; });
+        connect(peer, &Peer::frameReceived, &server, [&, peer](const QByteArray &payload) {
+            if (!greeted) {
+                QCOMPARE(payload, greeting);
+                greeted = true;
+                peer->setReceiveLimit(320 * 1024);
+                return;
+            }
+            received.append(payload);
+            if (received.size() != 1) return;
+            // This posted event must run before a continuation handles the
+            // remainder, even if more encrypted data arrives in the meantime.
+            QMetaObject::invokeMethod(&server, [&] {
+                atYield = int(received.size());
+                if (mode == "stop") server.close();
+            }, Qt::QueuedConnection);
+            if (mode == "slow-handler" || mode == "stop") QThread::msleep(5);
+        });
+    });
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(), "client", {cert(m_directory.path(), "localhost")}));
+    const auto input = frame(greeting) + wire;
+    connect(&client, &QSslSocket::encrypted, &client, [&] {
+        QCOMPARE(client.write(input), input.size());
+    });
+    client.connectToHostEncrypted("127.0.0.1", server.serverPort(), "localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(atYield >= 1, 5000);
+    QVERIFY(greeted);
+    if (mode == "count") QVERIFY(atYield <= 16);
+    else QCOMPARE(atYield, 1);
+    if (mode == "stop") {
+        QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(disconnected, 1);
+        QCOMPARE(received.size(), 1);
+        return;
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(received.size(), expected.size(), 5000);
+    QVERIFY(received == expected);
+    QCOMPARE(disconnected, 0);
+}
+
+void TestForwardTlsSession::tlsPartialFrameAndLimit()
+{
+    using Peer = powercommscada::transport::QtTlsFrameConnection;
+    struct PostedReads : QObject {
+        int count = 0;
+        bool eventFilter(QObject *, QEvent *event) override {
+            if (event->type() == QEvent::MetaCall) ++count;
+            return false;
+        }
+    } posted;
+    QPointer<Peer> peer;
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0,
+                          configuration(m_directory.path(), "localhost", {cert(m_directory.path(), "client")})));
+    connect(&server, &QtTlsFrameServer::peerConnected, &server, [&](Peer *connection) {
+        peer = connection;
+        peer->installEventFilter(&posted);
+        peer->setReceiveLimit(64);
+    });
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(), "client", {cert(m_directory.path(), "localhost")}));
+    client.connectToHostEncrypted("127.0.0.1", server.serverPort(), "localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(peer && client.isEncrypted(), 5000);
+    QSignalSpy frames(peer, &Peer::frameReceived), disconnected(peer, &Peer::disconnected);
+    auto *socket = peer->findChild<QSslSocket *>();
+    QVERIFY(socket);
+    QSignalSpy readable(socket, &QSslSocket::readyRead);
+    const auto payload = QByteArray(64, 'a');
+    const auto packet = frame(payload);
+    for (const auto &part : {packet.left(2), packet.mid(2, 35)}) {
+        readable.clear();
+        QCOMPARE(client.write(part), part.size());
+        QTRY_VERIFY(!readable.isEmpty());
+        QTRY_VERIFY(peer && socket->bytesAvailable() == 0);
+        const auto idle = posted.count;
+        QTest::qWait(20);
+        QCOMPARE(posted.count, idle);
+        QCOMPARE(frames.size(), 0);
+    }
+    const auto tail = packet.mid(37) + packet.left(8);
+    QCOMPARE(client.write(tail), tail.size());
+    QTRY_COMPARE(frames.size(), 1);
+    QCOMPARE(frames.first().first().toByteArray(), payload);
+    QTRY_VERIFY(peer && socket->bytesAvailable() == 0);
+    // The second frame's header is already buffered. A smaller limit must
+    // reject it even if the peer never sends the rest of its payload.
+    peer->setReceiveLimit(63);
+    QTRY_COMPARE(disconnected.size(), 1);
+    QCOMPARE(frames.size(), 1);
+}
+
 void TestForwardTlsSession::validatedObservationGroupsKeepExactBudgets()
 {
     namespace R=PowerComm::ForwardWire::Recovery;
@@ -647,6 +770,43 @@ void TestForwardTlsSession::validatedObservationGroupsKeepExactBudgets()
     const auto firstObject=makeBatch(1,1,QString::fromUtf8("值\"\\\n"));
     auto first=R::ValidatedBatch::fromObject(firstObject);QVERIFY(first);
     QCOMPARE(first->encodedSize(),R::encode(firstObject).size());
+    const auto original=firstObject["records"].toArray().first().toObject();
+    QByteArray canonical;
+    QVERIFY(R::recordWithBytes(original,&canonical));
+    QCOMPARE(canonical,R::encode(original));
+    auto versionTwo=original;versionTwo["schemaVersion"]=2;versionTwo["fence"]=QJsonValue::Null;
+    QVERIFY(R::recordWithBytes(versionTwo,&canonical));
+    QCOMPARE(canonical,R::encode(versionTwo));
+    QVERIFY(!R::recordV1(versionTwo));
+    auto secondFrame=firstObject;secondFrame["schemaVersion"]=2;secondFrame["records"]=QJsonArray{versionTwo};
+    qsizetype checkedLength=0;
+    QVERIFY(R::batch(secondFrame,&checkedLength));
+    QCOMPARE(checkedLength,R::encode(secondFrame).size());
+    versionTwo["fence"]=false;
+    QVERIFY(!R::recordWithBytes(versionTwo,&canonical));QVERIFY(canonical.isEmpty());
+
+    // Structurally valid channel and source lists can exceed the independent
+    // per-record ceiling even though the enclosing frame fits in 1 MiB.
+    const QString large="18446744073709551613";
+    QJsonArray channels,sources;
+    for(int i=0;i<128;++i){
+        const auto id=QString::number(i).rightJustified(64,'0');
+        channels.append(QJsonObject{{"channelId",id},{"state","running"},{"generation",large}});
+        sources.append(QJsonObject{{"pointId",id},{"bindingId",id},{"channelId",id},
+            {"sourceGeneration",large},{"lastRawSequence",large},{"lastStoreSequence",large},
+            {"lastMonotonicNanos",large},{"validity","valid"}});
+    }
+    const QJsonObject fence{{"schemaVersion",1},{"observedTime",QJsonObject{{"seconds","123"},{"nanos",0}}},
+        {"previousSequence","0"},{"previousMonotonicNanos","0"},{"nodeState","running"},
+        {"sources",sources},{"channels",channels}};
+    QVERIFY(R::fence(fence));
+    versionTwo["kind"]="clockFence";versionTwo["point"]=QJsonValue::Null;versionTwo["fence"]=fence;
+    versionTwo["sequence"]="18446744073709551614";versionTwo["storeSequence"]=large;versionTwo["monotonicNanos"]=large;
+    QVERIFY(R::encode(versionTwo).size()>R::MaximumRecordBytes);
+    QVERIFY(!R::recordWithBytes(versionTwo,&canonical));QVERIFY(canonical.isEmpty());
+    QVERIFY(!R::record(versionTwo));
+    secondFrame["records"]=QJsonArray{versionTwo};
+    QVERIFY(!R::batch(secondFrame));
     const auto pretty=QJsonDocument(firstObject).toJson(QJsonDocument::Indented);
     const auto decoded=R::ValidatedBatch::fromBytes(pretty);QVERIFY(decoded);
     QCOMPARE(decoded->object(),firstObject);
@@ -1036,25 +1196,45 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel_data()
 {
     QTest::addColumn<int>("publicationStage");
     QTest::addColumn<int>("rejection");
+    QTest::addColumn<bool>("early");
+    QTest::addColumn<QString>("preview");
     const QStringList stages{"preparing", "prepared", "activating"};
     const QStringList outcomes{"original-applied-received", "wrong-wire-revision",
                                "wrong-session", "overlapping-second-batch"};
     for (int stage = 0; stage < stages.size(); ++stage)
         for (int outcome = 0; outcome < outcomes.size(); ++outcome)
             QTest::newRow(qPrintable(stages[stage] + u'-' + outcomes[outcome]))
-                << stage << outcome;
+                << stage << outcome << false << QString{};
+    QTest::newRow("display-during-held-raw-then-full-boundary") << 0 << 0 << true << QString{};
+    for (const char *scenario : {"online-held", "online-crossed", "online-unsolicited", "online-divergent", "online-overdue",
+                                 "online-early-business", "online-no-preview", "online-unnegotiated"})
+        QTest::newRow(scenario) << 0 << 0 << false << QString(scenario);
+    QTest::newRow("online-after-handoff") << 0 << 0 << true << QString("online-held");
+    for (const char *scenario : {"exact", "unnegotiated", "wrong-generation", "early-business",
+                                 "divergent", "timeout", "overdue", "wrong-stream", "gap"})
+        QTest::newRow(qPrintable(QStringLiteral("preview-") + scenario)) << 0 << 0 << true << QString(scenario);
 }
 
 void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
 {
     QFETCH(int, publicationStage);
     QFETCH(int, rejection);
+    QFETCH(bool, early);
+    QFETCH(QString, preview);
+    const bool online = preview.startsWith("online-");
+    bool pressure = online && preview != "online-unsolicited";
     namespace R = PowerComm::ForwardWire::Recovery;
     const auto clientCertificate = cert(m_directory.path(), "client");
     const auto fingerprint = QCryptographicHash::hash(
         clientCertificate.toDer(), QCryptographicHash::Sha256).toHex();
-    const QSet<QString> capabilities{"recoveryObservationTransportV2","recoveryObservationsV1", "recoveryObservationsV2",
+    QSet<QString> capabilities{"recoveryObservationTransportV2","recoveryObservationsV1", "recoveryObservationsV2",
         "recoveryObservationBoundariesV1", "alarmRecoveryAnchorV1", "channelStateV1"};
+    if (online || early) capabilities.insert("recoveryPointDisplayV1");
+    if (online) capabilities.insert("pointAckPreviewV1");
+    if (!preview.isEmpty() && preview != "unnegotiated") {
+        if (preview != "online-unnegotiated") capabilities.insert("recoveryPointPreviewV1");
+        capabilities.insert("publicationQuiesceV1");
+    }
     QtTlsFrameServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost, 0,
         configuration(m_directory.path(), "localhost", {clientCertificate})));
@@ -1062,7 +1242,7 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
     QVector<QJsonObject> batches;
     std::unique_ptr<QSignalSpy> batchSignals;
     QVector<ForwardConfigPhase> results;
-    int anchors = 0, boundaries = 0;
+    int anchors = 0, boundaries = 0, pressureChecks = 0;
     const auto partition = std::make_shared<powercommscada::realtime::PointPartitionStore>();
     QObject::connect(&server, &QtTlsFrameServer::peerConnected, &server,
         [&](auto *connection) {
@@ -1078,6 +1258,10 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
                     peer.pointPartitions.insert("project-a", partition);
                     return peer;
                 }, 7, &server);
+            if (early || online) QVERIFY(session->setPointAckPressure([&](bool) {
+                ++pressureChecks;
+                return online ? pressure : preview.isEmpty();
+            }));
             batchSignals=std::make_unique<QSignalSpy>(session,&ForwardTlsSession::recoveryObservationBatchReceived);
             QObject::connect(session, &ForwardTlsSession::recoveryObservationBatchReceived,
                 &server, [&](const PowerComm::ForwardWire::Recovery::ValidatedBatch &batch,qsizetype wireBytes) {
@@ -1155,14 +1339,53 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
             {"configRevision", "revision-3"}, {"sessionEpoch", "7"},
             {"streamId", stream}, {"records", QJsonArray{record}}};
     };
+    const auto prefix = raw("prefix-stream", "capture-prefix", "revision-3");
+    QVERIFY(R::batch(prefix));
+    if (early) {
+        QVERIFY(session->welcome()->negotiatedCapabilities.contains("recoveryPointDisplayV1"));
+        QVERIFY(send(prefix));
+        QTRY_COMPARE(batches.size(), 1);
+        const auto display = pointSnapshotFixture(true);
+        for (const auto &object : display.frames) QVERIFY(send(object));
+        const auto first = nextFrame();
+        QCOMPARE(first["messageType"], QJsonValue("DataAck"));
+        QCOMPARE(first["level"], QJsonValue("received"));
+        QCOMPARE(first["streamId"], QJsonValue("display-stream"));
+        QCOMPARE(first["nextSequence"], QJsonValue("1"));
+        QVERIFY(session->pointDisplayOnly(u"project-a"));
+        auto batch = display.frames[1];
+        auto update = batch.take("points").toArray().first().toObject();
+        batch.remove("snapshotId");
+        batch.remove("chunkIndex");
+        batch["messageType"] = "PointUpdateBatch";
+        update["sequence"] = "1";
+        batch["updates"] = QJsonArray{update};
+        QVERIFY(send(batch));
+        const auto ack = nextFrame();
+        QCOMPARE(ack["messageType"], QJsonValue("DataAck"));
+        QCOMPARE(ack["level"], QJsonValue("received"));
+        QCOMPARE(ack["streamId"], QJsonValue("display-stream"));
+        QCOMPARE(ack["nextSequence"], QJsonValue("2"));
+        QCOMPARE(pressureChecks, 0);
+        QVERIFY(session->publicationRecoveryPending(u"project-a"));
+        QCOMPARE(session->pointView(u"project-a").nextSequence(), quint64(2));
+        QVERIFY(!session->pointSnapshot(u"project-a"));
+        QVERIFY(!partition->readView());
+        QCOMPARE(anchors, 0);
+        QCOMPARE(boundaries, 0);
+    }
     // Complete the real V2 prerequisite: a current point snapshot and an exact
     // durable raw prefix, followed by its anchor and observation boundary.
     const auto snapshot = pointSnapshotFixture();
     for (const auto &object : snapshot.frames) QVERIFY(send(object));
     QTRY_VERIFY(session->pointSnapshot(u"project-a"));
-    QCOMPARE(nextFrame()["messageType"], QJsonValue("DataAck"));
-    const auto prefix = raw("prefix-stream", "capture-prefix", "revision-3");
-    QVERIFY(R::batch(prefix)); QVERIFY(send(prefix));
+    const auto snapshotAck = nextFrame();
+    QCOMPARE(snapshotAck["messageType"], QJsonValue("DataAck"));
+    QCOMPARE(snapshotAck["streamId"], QJsonValue("point-stream"));
+    QCOMPARE(snapshotAck["nextSequence"], QJsonValue("1"));
+    QVERIFY(!session->pointDisplayOnly(u"project-a"));
+    QVERIFY(session->publicationRecoveryPending(u"project-a"));
+    if (!early) QVERIFY(send(prefix));
     QTRY_COMPARE(batches.size(), 1);
     QVERIFY(session->completeRecoveryObservationInput("prefix-durable", 2));
     QCOMPARE(nextFrame(), R::receipt(prefix, "prefix-durable", 2));
@@ -1192,9 +1415,204 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
         {"cursor", cursor}};
     QVERIFY(R::boundary(boundary)); QVERIFY(send(boundary));
     QTRY_COMPARE(boundaries, 1);
+    int shown = 0, consumed = 0;
+    connect(session, &ForwardTlsSession::pointPreviewApplied, &client, [&](const auto &) { ++shown; });
+    connect(session, &ForwardTlsSession::pointBatchApplied, &client, [&](const auto &) { ++consumed; });
+    const auto increment = [&](int sequence, bool previewFrame, bool value = true) {
+        auto batch = snapshot.frames[1];
+        auto update = batch.take("points").toArray().first().toObject();
+        batch.remove("snapshotId");
+        batch.remove("chunkIndex");
+        batch["messageType"] = previewFrame ? "PointPreviewBatch" : "PointUpdateBatch";
+        if (preview == "wrong-stream") batch["streamId"] = "display-stream";
+        if (preview == "wrong-generation") update["sourceGeneration"] = "2";
+        update["sequence"] = QString::number(sequence);
+        update["value"] = QJsonObject{{"kind", "singlePoint"}, {"value", value}};
+        batch["updates"] = QJsonArray{update};
+        return batch;
+    };
+    if (!online && !preview.isEmpty()) {
+        QVERIFY(send(increment(preview == "gap" ? 2 : 1, preview != "early-business")));
+        if (preview != "exact" && preview != "divergent" && preview != "timeout" && preview != "overdue") {
+            QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(shown, 0);
+            QCOMPARE(consumed, 0);
+            return;
+        }
+        QTRY_COMPARE(shown, 1);
+        QCOMPARE(session->handoffPreview(u"project-a").nextSequence(), quint64(2));
+        QCOMPARE(session->pointView(u"project-a").nextSequence(), quint64(1));
+        QCOMPARE(partition->readView().nextSequence(), quint64(1));
+        QCOMPARE(consumed, 0);
+        QCOMPARE(pressureChecks, 0);
+        auto *deadline = session->findChild<QTimer *>("recoveryDisplayTransferDeadline");
+        QVERIFY(deadline && deadline->isActive());
+        QCOMPARE(deadline->interval(), 30000);
+        if (preview == "timeout" || preview == "overdue") {
+            deadline->start(5);
+            if (preview == "overdue") {
+                QTest::qSleep(20); // Keep the queued timeout from running.
+                QVERIFY(deadline->isActive());
+                const auto stale = session->handoffPreview(u"project-a");
+                QVERIFY(stale);
+                QCOMPARE(stale.availability(), powercommscada::realtime::PartitionAvailability::Stale);
+                QCOMPARE(stale.nextSequence(), quint64(2));
+            }
+            QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(consumed, 0);
+            return;
+        }
+        QVERIFY(send(increment(2, true)));
+        QTRY_COMPARE(shown, 2);
+    }
     QVERIFY(session->completeRecoveryObservationBoundary(u"publication-boundary"));
     QCOMPARE(nextFrame()["messageType"], QJsonValue("RecoveryObservationBoundaryAck"));
-    QVERIFY(!session->publicationRecoveryPending(u"project-a"));
+    PrepareForwardConfig prepare;
+    prepare.context = {"project-a", "node-1", "instance-1", 7,
+        "publication-1", "revision-4",
+        QCryptographicHash::hash(QByteArrayLiteral("{}"), QCryptographicHash::Sha256).toHex()};
+    prepare.initiatedBy = "user-1";
+    prepare.expectedActualRevision = "revision-3";
+    prepare.projectModelJson = QByteArrayLiteral("{}");
+    prepare.requiredCapabilities.insert("configReplace");
+    if (online) {
+        QCOMPARE(session->welcome()->negotiatedCapabilities.contains("pointAckPreviewV1"),
+                 preview != "online-unnegotiated");
+        QVERIFY(!session->publicationRecoveryPending(u"project-a"));
+        QVERIFY(send(increment(1, false)));
+        QTRY_COMPARE(consumed, 1);
+        const auto notice = [&](int next) {
+            return QJsonObject{{"protocolVersion", "1"}, {"schemaVersion", 1},
+                {"messageType", "PointAckDeferred"}, {"projectId", "project-a"},
+                {"nodeId", "node-1"}, {"instanceId", "instance-1"}, {"sessionEpoch", "7"},
+                {"configRevision", "revision-3"}, {"streamId", "point-stream"},
+                {"nextSequence", QString::number(next)}};
+        };
+        if (preview == "online-unsolicited" || preview == "online-unnegotiated") {
+            if (pressure) {
+                QTRY_VERIFY(pressureChecks > 1);
+                pressure = false;
+            }
+            QCOMPARE(nextFrame()["messageType"], QJsonValue("DataAck"));
+            QVERIFY(send(increment(2, true)));
+            QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(shown, 0);
+            return;
+        }
+        QCOMPARE(nextFrame(), notice(2));
+        QVERIFY(!session->sendPrepare(prepare));
+        QVERIFY(!session->canQuiescePublication());
+        if (preview == "online-early-business") {
+            QVERIFY(send(increment(2, false)));
+            QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(consumed, 1);
+            return;
+        }
+        if (preview == "online-crossed" || preview == "online-no-preview") {
+            pressure = false;
+            QCOMPARE(nextFrame()["nextSequence"], QJsonValue("2"));
+        }
+        if (preview == "online-no-preview") {
+            QVERIFY(send(increment(2, false)));
+            QCOMPARE(nextFrame()["nextSequence"], QJsonValue("3"));
+            QVERIFY(send(increment(3, true))); // The unused permission expired.
+            QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(shown, 0);
+            QCOMPARE(consumed, 2);
+            return;
+        }
+        const auto second = increment(2, true, false);
+        QVERIFY(send(second));
+        QTRY_COMPARE(shown, 1);
+        QCOMPARE(session->handoffPreview(u"project-a").nextSequence(), quint64(3));
+        QCOMPARE(partition->readView().nextSequence(), quint64(2));
+        QCOMPARE(consumed, 1);
+        QVERIFY(session->publicationRecoveryPending(u"project-a"));
+        if (preview == "online-overdue") {
+            QTest::qSleep(8100); // Neither timeout callback has run yet.
+            const auto stale = session->handoffPreview(u"project-a");
+            QVERIFY(stale);
+            QCOMPARE(stale.availability(), powercommscada::realtime::PartitionAvailability::Stale);
+            QCOMPARE(stale.nextSequence(), quint64(3));
+            QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(consumed, 1);
+            return;
+        }
+        if (pressure) {
+            QTRY_VERIFY(pressureChecks > 1);
+            pressure = false;
+            const auto ack = nextFrame();
+            QCOMPARE(ack["messageType"], QJsonValue("DataAck"));
+            QCOMPARE(ack["nextSequence"], QJsonValue("2")); // Never acknowledge the preview.
+        }
+        QVERIFY(send(increment(2, false, preview == "online-divergent")));
+        if (preview == "online-divergent") {
+            QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(consumed, 1);
+            return;
+        }
+        QCOMPARE(nextFrame()["nextSequence"], QJsonValue("3"));
+        QVERIFY(!session->handoffPreview(u"project-a"));
+        QCOMPARE(consumed, 2);
+        QVERIFY(!session->publicationRecoveryPending(u"project-a"));
+
+        // A second pressure episode gets its own watermark but shares one
+        // per-project timer. Old grants cannot start a third episode.
+        pressure = true;
+        QVERIFY(send(increment(3, false)));
+        QCOMPARE(nextFrame(), notice(4));
+        QVERIFY(send(increment(4, true)));
+        QTRY_COMPARE(shown, 2);
+        const auto timers = session->findChildren<QTimer *>("recoveryDisplayTransferDeadline");
+        QCOMPARE(timers.size(), 1);
+        QVERIFY(timers.first()->isActive());
+        QCOMPARE(timers.first()->interval(), 30000);
+        QCOMPARE(consumed, 3);
+        pressure = false;
+        QCOMPARE(nextFrame()["nextSequence"], QJsonValue("4"));
+        QVERIFY(send(increment(4, false)));
+        QCOMPARE(nextFrame()["nextSequence"], QJsonValue("5"));
+        QVERIFY(!timers.first()->isActive());
+        QCOMPARE(consumed, 4);
+        QVERIFY(send(increment(5, true)));
+        QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(shown, 2);
+        return;
+    }
+    QCOMPARE(session->publicationRecoveryPending(u"project-a"), !preview.isEmpty());
+    if (!preview.isEmpty()) {
+        QVERIFY(!session->canQuiescePublication());
+        QVERIFY(!session->sendPrepare(prepare));
+        QVERIFY(send(increment(1, false, preview != "divergent")));
+        if (preview == "divergent") {
+            QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(consumed, 0);
+            return;
+        }
+        QCOMPARE(nextFrame()["nextSequence"], QJsonValue("2"));
+        QCOMPARE(consumed, 1);
+        QVERIFY(session->publicationRecoveryPending(u"project-a"));
+        QVERIFY(!session->sendPrepare(prepare));
+        QCOMPARE(session->handoffPreview(u"project-a").nextSequence(), quint64(3));
+        QCOMPARE(session->pointView(u"project-a").nextSequence(), quint64(2));
+        QVERIFY(send(increment(3, true)));
+        QTRY_COMPARE(shown, 3);
+        for (int n : {2, 3}) {
+            QVERIFY(send(increment(n, false)));
+            QCOMPARE(nextFrame()["nextSequence"], QJsonValue(QString::number(n + 1)));
+            QCOMPARE(consumed, n);
+        }
+        QVERIFY(!session->handoffPreview(u"project-a"));
+        QVERIFY(!session->publicationRecoveryPending(u"project-a"));
+        QVERIFY(session->canQuiescePublication());
+        QCOMPARE(session->pointView(u"project-a").nextSequence(), quint64(4));
+        QVERIFY(!session->findChild<QTimer *>("recoveryDisplayTransferDeadline")->isActive());
+        QVERIFY(send(increment(4, true)));
+        QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(shown, 3);
+        QCOMPARE(consumed, 3);
+        return;
+    }
     batches.clear();
     const auto held = raw("held-stream", "capture-current", "revision-3");
     QVERIFY(R::batch(held));
@@ -1205,14 +1623,6 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
     received += client.readAll();
     QVERIFY(received.isEmpty()); // No receipt before the real durable completion.
 
-    PrepareForwardConfig prepare;
-    prepare.context = {"project-a", "node-1", "instance-1", 7,
-        "publication-1", "revision-4",
-        QCryptographicHash::hash(QByteArrayLiteral("{}"), QCryptographicHash::Sha256).toHex()};
-    prepare.initiatedBy = "user-1";
-    prepare.expectedActualRevision = "revision-3";
-    prepare.projectModelJson = QByteArrayLiteral("{}");
-    prepare.requiredCapabilities.insert("configReplace");
     QVERIFY(session->sendPrepare(prepare));
     QCOMPARE(nextFrame()["messageType"], QJsonValue("PrepareConfig"));
     const auto prepared = QJsonDocument::fromJson(fixture("config-result-prepared")).object();
@@ -1739,6 +2149,112 @@ void TestForwardTlsSession::recoveryReleaseChecksFinalScopeGuard(){
     QCOMPARE(checks.load(),2);QCOMPARE(authorizations.load(),2);QVERIFY(!wrongThread);ingress.stop();
 }
 
+void TestForwardTlsSession::pointAckPressure_data()
+{
+    QTest::addColumn<bool>("revoke");
+    QTest::newRow("duplicate-waits-for-release") << false;
+    QTest::newRow("revoke-while-held") << true;
+}
+
+void TestForwardTlsSession::pointAckPressure()
+{
+    QFETCH(bool, revoke);
+    namespace R = PowerComm::ForwardWire::Recovery;
+    const auto clientCert = cert(m_directory.path(), "client");
+    const auto fingerprint = QCryptographicHash::hash(clientCert.toDer(), QCryptographicHash::Sha256).toHex();
+    bool pressured = true;
+    int initialChecks = 0, heldChecks = 0, receivedBatches = 0, applied = 0;
+    auto partition = std::make_shared<powercommscada::realtime::PointPartitionStore>();
+    QPointer<ForwardTlsSession> session;
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0, configuration(m_directory.path(), "localhost", {clientCert})));
+    connect(&server, &QtTlsFrameServer::peerConnected, &server, [&](auto *connection) {
+        session = new ForwardTlsSession(connection, [fingerprint, partition](QByteArrayView actual)
+            -> std::optional<TrustedForwardPeer> {
+            if (actual != fingerprint) return std::nullopt;
+            auto peer = trustedPeer();
+            peer.trustedConfigRevisions["project-a"] = "revision-3";
+            peer.publishedPointBindings["project-a"] = {
+                {"point-1", {"binding-1", "channel-1", "iec104", "singlePoint"}}};
+            peer.pointPartitions["project-a"] = partition;
+            return peer;
+        }, 7, &server);
+        QVERIFY(session->setPointAckPressure([&](bool held) {
+            if (held) ++heldChecks;
+            else ++initialChecks;
+            return pressured;
+        }));
+        QVERIFY(!session->setPointAckPressure([](bool) { return false; }));
+        connect(session, &ForwardTlsSession::pointBatchApplied, &server, [&] { ++applied; });
+        connect(connection, &powercommscada::transport::QtTlsFrameConnection::frameReceived,
+                &server, [&](const QByteArray &payload) {
+            if (payload.contains("PointUpdateBatch")) ++receivedBatches;
+        });
+    });
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(), "client", {cert(m_directory.path(), "localhost")}));
+    client.connectToHostEncrypted("127.0.0.1", server.serverPort(), "localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
+    auto greeting = QJsonDocument::fromJson(hello()).object();
+    greeting["supportedValueKinds"] = QJsonArray{"singlePoint"};
+    const auto send = [&](const QJsonObject &object) { return client.write(frame(R::encode(object))) > 0; };
+    QByteArray buffered;
+    const auto nextFrame = [&] { return QJsonDocument::fromJson(takeFrame(&client, &buffered)).object(); };
+    QVERIFY(send(greeting));
+    QCOMPARE(nextFrame()["messageType"], QJsonValue("ForwardWelcome"));
+    const auto snapshot = pointSnapshotFixture();
+    for (const auto &object : snapshot.frames) QVERIFY(send(object));
+    const auto snapshotAck = nextFrame();
+    QCOMPARE(snapshotAck["level"], QJsonValue("received"));
+    QCOMPARE(snapshotAck["nextSequence"], QJsonValue("1"));
+    QCOMPARE(initialChecks, 0);
+    QCOMPARE(heldChecks, 0);
+
+    auto batch = snapshot.frames[1];
+    auto update = batch.take("points").toArray().first().toObject();
+    batch.remove("snapshotId");
+    batch.remove("chunkIndex");
+    batch["messageType"] = "PointUpdateBatch";
+    update["sequence"] = "1";
+    batch["updates"] = QJsonArray{update};
+    QVERIFY(send(batch));
+    QTRY_VERIFY_WITH_TIMEOUT(heldChecks > 0, 1000);
+    QCOMPARE(initialChecks, 1);
+    QCOMPARE(applied, 1);
+    QCOMPARE(partition->readView().nextSequence(), quint64(2));
+    QVERIFY(send(batch));
+    QTRY_COMPARE(receivedBatches, 2);
+    // Wait through a poll after the duplicate reached the receiver.
+    const int previousChecks = heldChecks;
+    QTRY_VERIFY_WITH_TIMEOUT(heldChecks > previousChecks, 1000);
+    QCOMPARE(applied, 1);
+    QCOMPARE(initialChecks, 1);
+    buffered += client.readAll();
+    QVERIFY(buffered.isEmpty());
+    QVERIFY(session && session->welcome());
+    if (revoke) {
+        session->revoke();
+        pressured = false;
+        QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+        QVERIFY(client.readAll().isEmpty());
+        return;
+    }
+    pressured = false;
+    QTRY_VERIFY_WITH_TIMEOUT(client.bytesAvailable() > 0, 1000);
+    const auto ack = nextFrame();
+    QCOMPARE(ack["messageType"], QJsonValue("DataAck"));
+    QCOMPARE(ack["level"], QJsonValue("received"));
+    QCOMPARE(ack["streamId"], QJsonValue("point-stream"));
+    QCOMPARE(ack["nextSequence"], QJsonValue("2"));
+    // A second ACK for the duplicate would precede this fresh cursor.
+    update["sequence"] = "2";
+    batch["updates"] = QJsonArray{update};
+    QVERIFY(send(batch));
+    QCOMPARE(nextFrame()["nextSequence"], QJsonValue("3"));
+    QCOMPARE(initialChecks, 2);
+    QCOMPARE(applied, 2);
+}
+
 void TestForwardTlsSession::coverageEvidenceRequiresConsumerBeforeAck_data()
 {
     QTest::addColumn<int>("mode");
@@ -1750,6 +2266,7 @@ void TestForwardTlsSession::coverageEvidenceRequiresConsumerBeforeAck_data()
     QTest::newRow("old-revision") << 5;
     QTest::newRow("revoked-during-consumer") << 6;
     QTest::newRow("configuration-proof-with-missing-input-and-anchor") << 7;
+    QTest::newRow("ack-pressure") << 8;
 }
 
 void TestForwardTlsSession::coverageEvidenceRequiresConsumerBeforeAck()
@@ -1764,6 +2281,8 @@ void TestForwardTlsSession::coverageEvidenceRequiresConsumerBeforeAck()
     QPointer<ForwardTlsSession> session;
     QVector<RT::PointEvidenceBatch> admitted;
     bool consumerSawOnlyPrecedingView=true;
+    bool pressured = true;
+    int heldChecks = 0;
     int legacyBatches = 0;
     connect(&server, &QtTlsFrameServer::peerConnected, &server, [&](auto *connection) {
         session = new ForwardTlsSession(connection, [fingerprint, partition, mode](QByteArrayView actual)
@@ -1781,6 +2300,10 @@ void TestForwardTlsSession::coverageEvidenceRequiresConsumerBeforeAck()
             peer.pointPartitions["project-a"] = partition;
             return peer;
         }, 7, &server);
+        if (mode == 8) QVERIFY(session->setPointAckPressure([&](bool held) {
+            if (held) ++heldChecks;
+            return pressured;
+        }));
         if (mode != 1) QVERIFY(session->setPointEvidenceConsumer([&](const RT::PointEvidenceBatch &batch,const RT::PointPartitionView &before) {
             consumerSawOnlyPrecedingView=consumerSawOnlyPrecedingView
                 &&before.nextSequence()==batch.changes.first().sequence
@@ -1953,6 +2476,14 @@ void TestForwardTlsSession::coverageEvidenceRequiresConsumerBeforeAck()
         buffered+=client.readAll(); QVERIFY(!buffered.contains("DataAck"));
         QCOMPARE(legacyBatches,0);return;
     }
+    if (mode == 8) {
+        QTRY_VERIFY_WITH_TIMEOUT(heldChecks > 0, 1000);
+        QCOMPARE(admitted.size(), 1);
+        QCOMPARE(partition->readView().nextSequence(), quint64(2));
+        buffered += client.readAll();
+        QVERIFY(buffered.isEmpty());
+        pressured = false;
+    }
     ack=nextFrame();
     QCOMPARE(ack["nextSequence"],QJsonValue("2")); QCOMPARE(admitted.size(),1);
     QCOMPARE(admitted[0].sessionEpoch,quint64(7)); QVERIFY(partition->readView().evidence(u"point-1")->available());
@@ -2038,6 +2569,7 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
                     partition);
                 return peer;
             }, 7, &server);
+        if (contextMode == 31) QVERIFY(session->setPointAckPressure([](bool) { return true; }));
         QObject::connect(session, &ForwardTlsSession::pointStateChanged,
                          &server, [&](const QString &) { ++changes; });
         QObject::connect(session, &ForwardTlsSession::pointBatchApplied,
@@ -2058,6 +2590,7 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
     QVERIFY(!takeFrame(&client, &received).isEmpty());
     QTRY_VERIFY_WITH_TIMEOUT(session && session->welcome(), 5000);
 
+    if (contextMode == 0) QVERIFY(!session->setPointAckPressure([](bool) { return true; }));
     auto envelope = [](QString type) {
         return QJsonObject{{QStringLiteral("protocolVersion"), QStringLiteral("1")},
             {QStringLiteral("schemaVersion"), 1},

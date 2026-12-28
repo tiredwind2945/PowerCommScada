@@ -54,6 +54,7 @@ public:
         QString projectId,QString nodeId,QString revisionId,QString operationId,QString installationId,
         std::function<bool()> stillAuthorized,QString actorId=QStringLiteral("system"),identity::audit::AuditContext audit={});
     bool live(realtime::PointPartitionBatch batch);
+    bool pointAckPressure(bool held) const;
     bool evidence(realtime::PointEvidenceBatch batch,QSet<QString> affectedPoints,std::shared_ptr<realtime::EvidenceCommit> commit = {});
     QFuture<bool> partitionBoundary(realtime::PointPartitionSnapshot);
     QFuture<bool> partitionLive(realtime::PointPartitionBatch);

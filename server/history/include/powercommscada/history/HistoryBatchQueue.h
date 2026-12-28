@@ -39,6 +39,7 @@ public:
                 QHash<QString, HistoryRecordPolicy> policies,std::shared_ptr<realtime::EvidenceCommit> commit = {});
     bool submitEvidence(std::shared_ptr<const realtime::PointEvidencePlan>,QHash<QString,HistoryRecordPolicy>,std::shared_ptr<realtime::EvidenceCommit>);
     void stop();
+    bool pointAckPressure(bool held) const;
     qsizetype pendingBatches() const;
     qsizetype pendingUpdates() const;
     quint64 committedBatches() const;

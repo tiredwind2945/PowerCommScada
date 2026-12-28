@@ -187,6 +187,8 @@ private slots:
     void expiringGrantCannotEnqueueOldResponse();
     void invalidationAbortsQueueAndDiscardsLateCallback();
     void subscriptionFinalGuardAbortsWithoutSending();
+    void currentViewRequiresSameStreamAndNonRegressingCursorAtEnqueue();
+    void subscriptionReauthorizesReplacementWithoutSendingRetiredView();
     void rejectsMalformedAndOversizedReferencesBeforeAuthentication();
     void summarizesGroupsWithoutValuesAndRechecksScope();
     void authorizesEntireSetBeforeReadingAndUsesOneSessionRead();
@@ -198,6 +200,7 @@ private slots:
     void responseTimeoutDiscardsLateAuthorization();
     void subscriptionChecksOriginCookieAndUnknownMessages();
     void subscriptionRechecksIdleAuthorizationAndCoalescesChanges();
+    void subscriptionDispatchesIdleBurstsAndRetainsChangesDuringRead();
     void subscriptionRefreshesOnlyChangedPointSetsAndWholePartitionTransitions();
     void subscriptionBoundsQueueAndReportsResync();
     void subscriptionCapacityAndAuthenticationFailureAreBounded();
@@ -360,12 +363,93 @@ void TestRealtimePointSetApi::subscriptionFinalGuardAbortsWithoutSending()
         resolver->revoke(); // authz changes after authorization, before actual sendText
         return snapshot();
     });
+    int rechecks = 0;
+    api.setOutboundViewReader([&](QStringView, QStringView) {
+        ++rechecks;
+        return realtime::PointPartitionView{};
+    });
     api.setScopeReadAccess(resolver->access());
     app::RealtimePointSetWebSocketApi subscriptions(api, nullptr, {"https://scada.example.com"});
     Peer peer; peer.backlog = 1024;
     subscriptions.accept(request(identity), &peer);
     QTRY_VERIFY_WITH_TIMEOUT(peer.aborted, 2000);
+    QCOMPARE(rechecks, 0);
     QVERIFY(peer.sent.isEmpty()); QCOMPARE(peer.backlog, 0); QCOMPARE(subscriptions.activeSubscriptions(), 0);
+    QVERIFY(worker.stop());
+}
+void TestRealtimePointSetApi::currentViewRequiresSameStreamAndNonRegressingCursorAtEnqueue()
+{
+    auto identity = state(); identity->authorization.bindings = {grant("point-1")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) { return std::make_unique<Backend>(identity); });
+    QVERIFY(worker.start());
+    auto data = snapshot();
+    data->snapshotId = "display-snapshot";
+    std::weak_ptr<realtime::PointPartitionSnapshot> original = data;
+    int reads = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) { ++reads; return data; });
+    api.setOutboundViewReader([&](QStringView node, QStringView project) -> realtime::PointPartitionView {
+        return node == u"node-1" && project == u"project-1" ? data : nullptr;
+    });
+    const auto response = await(api.latestPoints(request(identity)));
+    QCOMPARE(response.status, 200);
+    QVERIFY(response.outboundGuard);
+    const auto expected = *data;
+    data = std::make_shared<realtime::PointPartitionSnapshot>(expected);
+    QVERIFY(original.expired());
+    int sent = 0;
+    const auto enqueue = [&] { ++sent; };
+    ++data->nextSequence;
+    QVERIFY(response.outboundGuard(enqueue));
+    const auto reject = [&](auto change) {
+        *data = expected;
+        change(*data);
+        return !response.outboundGuard(enqueue);
+    };
+    QVERIFY(reject([](auto &v) { --v.nextSequence; }));
+    QVERIFY(reject([](auto &v) { ++v.sessionEpoch; }));
+    QVERIFY(reject([](auto &v) { v.snapshotId = "replacement"; }));
+    QVERIFY(reject([](auto &v) { v.identity.streamId = "business-stream"; }));
+    QVERIFY(reject([](auto &v) { v.identity.instanceId = "instance-2"; }));
+    QVERIFY(reject([](auto &v) { v.identity.nodeId = "node-2"; }));
+    QVERIFY(reject([](auto &v) { v.identity.projectId = "project-2"; }));
+    QVERIFY(reject([](auto &v) { v.identity.configRevision = "revision-2"; }));
+    QVERIFY(reject([](auto &v) { v.availability = realtime::PartitionAvailability::Stale; }));
+    data.reset();
+    QVERIFY(!response.outboundGuard(enqueue));
+    QCOMPARE(sent, 1);
+    QCOMPARE(reads, 1);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::subscriptionReauthorizesReplacementWithoutSendingRetiredView()
+{
+    auto identity = state(); identity->authorization.bindings = {grant("point-1")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) { return std::make_unique<Backend>(identity); });
+    QVERIFY(worker.start());
+    auto data = snapshot();
+    int reads = 0, rechecks = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) { ++reads; return data; });
+    auto resolver = std::make_shared<scope_read_test::Resolver>();
+    api.setScopeReadAccess(resolver->access());
+    api.setOutboundViewReader([&](QStringView, QStringView) {
+        if (++rechecks == 1) {
+            data->identity.streamId = "business-stream";
+            data->snapshotId = "business-snapshot";
+            data->nextSequence = 1;
+        }
+        return data;
+    });
+    app::RealtimePointSetWebSocketApi subscriptions(api, nullptr, {"https://scada.example.com"});
+    Peer peer;
+    subscriptions.accept(request(identity), &peer);
+    QTRY_COMPARE_WITH_TIMEOUT(peer.sent.size(), 1, 2000);
+    const auto points = QJsonDocument::fromJson(peer.sent.first()).object()["states"].toObject()["points"].toArray();
+    QCOMPARE(points.size(), 1);
+    QCOMPARE(points.first().toObject()["state"].toObject()["streamId"].toString(), "business-stream");
+    QCOMPARE(reads, 2);
+    QCOMPARE(rechecks, 2);
+    QCOMPARE(identity->reads.load(), 2);
+    QVERIFY(!peer.closed);
     QVERIFY(worker.stop());
 }
 void TestRealtimePointSetApi::rejectsMalformedAndOversizedReferencesBeforeAuthentication()
@@ -514,13 +598,19 @@ void TestRealtimePointSetApi::coverageReadsOnlyAuthorizedPointsWithoutInventingS
     for(const auto &binding:bindings)image->coverage->entries.insert(binding.pointId,{binding,binding.pointId=="missing"?realtime::PointAvailability::MissingFirstValue:realtime::PointAvailability::Current,1});
     realtime::PointPartitionStore store;QVERIFY(store.installSnapshot(*image));
     app::RealtimePointSetHttpApi api(worker,[&](QStringView,QStringView){return store.readView();});
+    api.setOutboundViewReader([&](QStringView, QStringView) { return store.readView(); });
     const auto query=request(identity,{QJsonObject{{"nodeId","node-1"},{"pointId","point-1"}},QJsonObject{{"nodeId","node-1"},{"pointId","missing"}}});
     auto response=await(api.latestPoints(query));QCOMPARE(response.status,200);
     auto body=QJsonDocument::fromJson(response.body).object();QCOMPARE(body["schemaVersion"],QJsonValue(2));
     auto points=body["points"].toArray();QCOMPARE(points[0].toObject()["availability"],QJsonValue("current"));
     QCOMPARE(points[0].toObject()["state"].toObject()["point"].toObject()["quality"].toObject()["validity"],QJsonValue("bad"));
     QVERIFY(points[1].toObject()["state"].isNull());QCOMPARE(points[1].toObject()["coverage"].toObject()["pointAvailability"],QJsonValue("missingFirstValue"));
+    QVERIFY(response.outboundGuard);
+    int sent = 0;
+    QVERIFY(response.outboundGuard([&] { ++sent; }));
     QVERIFY(store.applyEvidence({image->identity,7,image->coverage->catalogDigest,{{image->nextSequence,realtime::PointEvidenceKind::ChannelUnavailable,"channel-1",realtime::PointAvailability::ChannelDisconnected,{}}}}));
+    QVERIFY(!response.outboundGuard([&] { ++sent; }));
+    QCOMPARE(sent, 1);
     response=await(api.latestPoints(query));QCOMPARE(response.status,200);points=QJsonDocument::fromJson(response.body).object()["points"].toArray();
     QCOMPARE(points[0].toObject()["availability"],QJsonValue("stale"));QVERIFY(points[1].toObject()["state"].isNull());
     QCOMPARE(points[0].toObject()["state"].toObject()["point"].toObject()["sourceGeneration"],QString::number(image->points["point-1"].sourceGeneration));
@@ -763,6 +853,66 @@ void TestRealtimePointSetApi::subscriptionRechecksIdleAuthorizationAndCoalescesC
     QTRY_VERIFY_WITH_TIMEOUT(peer.closed, 3000);
     QCOMPARE(peer.sent.size(), 2);
     QCOMPARE(subscriptions.activeSubscriptions(), 0);
+    QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::subscriptionDispatchesIdleBurstsAndRetainsChangesDuringRead()
+{
+    auto identity = state();
+    identity->authorization.bindings = {grant("point-1")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) { return std::make_unique<Backend>(identity); });
+    QVERIFY(worker.start());
+    const auto unblock = qScopeGuard([identity] {
+        identity->hold = false;
+        identity->release.release();
+    });
+    auto data = snapshot();
+    app::ForwardIngress ingress;
+    int snapshots = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) {
+        ++snapshots;
+        return data;
+    });
+    app::RealtimePointSetWebSocketApi subscriptions(api, ingress, {"https://scada.example.com"});
+    auto *flush = subscriptions.findChild<QTimer *>("realtimePointSetFlush");
+    QVERIFY(flush && flush->isSingleShot() && !flush->isActive());
+    Peer peer;
+    auto req = request(identity);
+    subscriptions.accept(req, &peer);
+    QTRY_COMPARE(peer.sent.size(), 1);
+    const auto initial = QJsonDocument::fromJson(peer.sent.first()).object();
+    QCOMPARE(initial["messageType"], QJsonValue("PointStates"));
+    QCOMPARE(initial["schemaVersion"], QJsonValue(1));
+    QCOMPARE(initial["states"].toObject(), QJsonDocument::fromJson(await(api.latestPoints(req)).body).object());
+    QTest::qWait(110);
+    const auto notify = [&] {
+        emit ingress.pointPartitionChanged("node-1", "project-1");
+    };
+    const auto reads = identity->reads.load();
+    const int before = snapshots;
+    identity->hold = true;
+    for (int i = 0; i < 100; ++i) notify();
+    // An idle subscription wakes on the next event turn, not on a poll.
+    QVERIFY(flush->isActive());
+    QCOMPARE(flush->interval(), 0);
+    QTRY_COMPARE(identity->reads.load(), reads + 1);
+    QVERIFY(!flush->isActive());
+    for (int i = 0; i < 100; ++i) notify();
+    QTest::qWait(120);
+    QCOMPARE(identity->reads.load(), reads + 1);
+    QVERIFY(!flush->isActive());
+    identity->hold = false;
+    identity->release.release();
+    // First read returns the same value. A single follow-up still rechecks
+    // current access for changes that arrived while it was outstanding.
+    QTRY_COMPARE(snapshots, before + 2);
+    QCOMPARE(identity->reads.load(), reads + 2);
+    QCOMPARE(peer.sent.size(), 1);
+    QVERIFY(!flush->isActive());
+    ++data->nextSequence;
+    notify();
+    QTRY_COMPARE(peer.sent.size(), 2);
+    QCOMPARE(identity->reads.load(), reads + 3);
     QVERIFY(worker.stop());
 }
 

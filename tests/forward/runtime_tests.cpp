@@ -18,6 +18,7 @@
 #include "pointstreamjournal.h"
 #include "soeeventcollector.h"
 #include "managedconfigservice.h"
+#include "managedobservationsender.h"
 #include "managedscadatlsclient.h"
 #include <powercomm/controlwire/ProtocolContext.h>
 #include <powercomm/controlwire/ProtocolRecovery.h>
@@ -434,6 +435,7 @@ private slots:
     void maximumPointSnapshotFitsAdvertisedBudget();
     void managedPointStreamRecoversAfterSmallPeerBudget();
     void journalsContiguousUpdatesAfterFrozenSnapshot();
+    void handoffPreviewRetainsJournalAndHonorsCapacity();
     void journalOverflowAndStoreGapRequireNewStream();
     void journalRejectsGenerationRegressionAndSoe();
     void managedPointSourceKeepsPreSessionProvenance();
@@ -446,6 +448,8 @@ private slots:
     void managedProtocolControl();
     void managedTlsPointSnapshotAndIncrementRespectAckBoundary_data();
     void managedTlsPointSnapshotAndIncrementRespectAckBoundary();
+    void recoveryDisplayDuringRawReplay_data();
+    void recoveryDisplayDuringRawReplay();
     void managedTlsCompactSnapshotSingleSource5000();
     void managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt_data();
     void managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt();
@@ -1472,6 +1476,400 @@ void RuntimeTests::managedTlsCompactSnapshotSingleSource5000()
     client.disconnectFromScada();QVERIFY(service.runtime().stop());
 }
 
+void RuntimeTests::recoveryDisplayDuringRawReplay_data()
+{
+    QTest::addColumn<bool>("compact");
+    QTest::addColumn<QString>("scenario");
+    QTest::newRow("full-display-and-acknowledged-handoff") << false << QString("stale-ack");
+    QTest::newRow("compact-display-and-acknowledged-handoff") << true << QString("stale-ack");
+    QTest::newRow("input-loss-closes-display") << true << QString("display-loss");
+    QTest::newRow("preview-ack-anchor-first") << false << QString("anchor-first");
+    QTest::newRow("preview-ack-boundary-first") << true << QString("boundary-first");
+    QTest::newRow("preview-not-negotiated") << true << QString("fallback");
+    QTest::newRow("preview-cannot-be-acknowledged") << false << QString("premature-ack");
+    QTest::newRow("preview-wrong-boundary") << true << QString("wrong-boundary");
+    QTest::newRow("input-loss-closes-preview") << true << QString("preview-loss");
+    for (const auto name : {"defer-direct", "defer-duplicate", "defer-wrong", "defer-loss",
+                            "defer-snapshot", "defer-fallback", "defer-timeout"})
+        QTest::newRow(name) << true << QString::fromLatin1(name);
+}
+
+void RuntimeTests::recoveryDisplayDuringRawReplay()
+{
+    namespace R = PowerComm::ForwardWire::Recovery;
+    QFETCH(bool, compact);
+    QFETCH(QString, scenario);
+    if (!QSslSocket::supportsSsl() || QStandardPaths::findExecutable("openssl").isEmpty())
+        QSKIP("TLS backend or OpenSSL CLI unavailable");
+    QTemporaryDir directory;
+    QVERIFY(makeTestCertificate(directory.path(), "localhost"));
+    QVERIFY(makeTestCertificate(directory.path(), "client"));
+    PowerCommForwarder::DurableEventQueue events;
+    PowerCommForwarder::DurableObservationQueue observations;
+    QVERIFY(events.open(directory.filePath("events.db")));
+    observations.open(directory.filePath("observations.db"));
+    QTRY_VERIFY(events.status()["ready"].toBool() && observations.status()["ready"].toBool());
+    const auto model = projectWithDerivedOutput();
+    const auto binding = model.bindings.first();
+    const auto encoded = ProjectModelJsonCodec::encode(model);
+    QVERIFY(encoded);
+    Scada::PrepareConfig prepared;
+    QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(encoded.value()), &prepared));
+    const auto path = directory.filePath("applied.json");
+    QVERIFY(Scada::ManagedConfigSnapshotStore(path).save(prepared));
+    Scada::ManagedConfigService service(5000, path);
+    service.setEventQueue(&events);
+    service.setObservationQueue(&observations);
+    const auto factory = std::make_shared<SimulatedFactory>();
+    QSignalSpy restored(&service, &Scada::ManagedConfigService::restored);
+    QVERIFY(service.restore(u"node-1", factory));
+    QTRY_COMPARE(restored.size(), 1);
+    QVERIFY(restored.first().first().toBool());
+    const auto generation = service.runtime().channelManager()->statistics(binding.channelId).value().generation;
+    auto observe = [&](bool value) {
+        auto *store = service.runtime().pointStore();
+        const auto event = streamEvent(binding, store->sequence() + 1, generation, value);
+        return bool(store->update(event.current, event.propagation));
+    };
+    const bool direct = scenario == "defer-direct";
+    if (!direct) {
+        QVERIFY(observe(false));
+        QTRY_VERIFY(service.pointSource()->hasCurrentInputGenerations());
+        QTRY_COMPARE(observations.status()["nextSequence"], QJsonValue("3"));
+    }
+
+    QSslServer server;
+    server.setSslConfiguration(testTlsConfiguration(directory.path(), "localhost", "client"));
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    QPointer<QSslSocket> socket;
+    connect(&server, &QTcpServer::pendingConnectionAvailable, &server, [&] {
+        socket = qobject_cast<QSslSocket *>(server.nextPendingConnection());
+    });
+    auto hello = handshakeHello();
+    hello.appliedConfigRevision = "revision-4";
+    hello.maxBatchBytes = 64 * 1024;
+    hello.supportedValueKinds.insert("singlePoint");
+    QJsonArray caps{"alarmRecoveryAnchorV1", "capabilityNegotiationV1", "recoveryObservationBoundariesV1",
+                    "recoveryObservationTransportV2", "recoveryObservationsV1", "recoveryPointDisplayV1"};
+    if (compact) caps.insert(2, "pointSnapshotCompactV2");
+    const bool preview = scenario != "fallback" && scenario != "stale-ack" && scenario != "display-loss";
+    if (preview) caps.append("recoveryPointPreviewV1");
+    const bool online = scenario.startsWith("defer-") || scenario == "anchor-first";
+    if (online && scenario != "defer-fallback") caps.insert(2, "pointAckPreviewV1");
+    if (scenario == "defer-fallback") hello.capabilities.insert("pointAckPreviewV1");
+    if (scenario == "fallback") hello.capabilities.insert("recoveryPointPreviewV1");
+    for (const auto &cap : caps) hello.capabilities.insert(cap.toString());
+    auto welcome = QJsonDocument::fromJson(encodedWelcome()).object();
+    welcome["negotiatedCapabilities"] = caps;
+    welcome["maxBatchBytes"] = hello.maxBatchBytes;
+    auto project = welcome["projects"].toArray().first().toObject();
+    project["expectedConfigRevision"] = hello.appliedConfigRevision;
+    welcome["projects"] = QJsonArray{project};
+    Scada::ManagedScadaTlsClient client(nullptr, scenario == "defer-timeout" ? 2000 : 10000);
+    QVERIFY(client.connectToScada("127.0.0.1", server.serverPort(), "localhost",
+        testTlsConfiguration(directory.path(), "client", "localhost"), hello, &service));
+    QTRY_VERIFY(socket);
+    QByteArray buffer;
+    auto read = [&] { return QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object(); };
+    auto write = [&](const QJsonObject &frame) { socket->write(tlsFrame(R::encode(frame))); };
+    QCOMPARE(read()["messageType"], QJsonValue("ForwardHello"));
+    write(welcome);
+
+    // Withhold all durable ACKs, including for the active capture. The
+    // complete display and an actual input change still have to arrive.
+    QList<QJsonObject> raw;
+    auto readDisplay = [&] {
+        auto message = read();
+        while (message["messageType"] == QJsonValue("RecoveryObservationBatch")) {
+            raw.append(message);
+            message = read();
+        }
+        return message;
+    };
+    QJsonObject pointAck{{"protocolVersion", "1"}, {"schemaVersion", 1}, {"messageType", "DataAck"},
+        {"projectId", "project-a"}, {"nodeId", "node-1"}, {"instanceId", hello.instanceId},
+        {"configRevision", hello.appliedConfigRevision}, {"streamId", ""},
+        {"streamKind", "point"}, {"sessionEpoch", "7"}, {"nextSequence", "1"},
+        {"level", "received"}, {"checkpointId", QJsonValue::Null}, {"committedConsumers", QJsonArray{}}};
+    const auto deferred = [&](int next) {
+        auto notice = pointAck;
+        for (const auto key : {"level", "streamKind", "checkpointId", "committedConsumers"})
+            notice.remove(key);
+        notice["messageType"] = "PointAckDeferred";
+        notice["nextSequence"] = QString::number(next);
+        return notice;
+    };
+    QJsonObject display;
+    if (direct) {
+        // Drain the capture marker before the very first physical input.
+        // This session reaches business delivery without any display handoff.
+        const auto marker = read();
+        QVERIFY(R::batch(marker));
+        QCOMPARE(marker["records"].toArray().size(), 1);
+        // A gap marker never contributes to retainedCount. Wait for its
+        // actual TLS receipt and keep the next raw read from racing the
+        // first snapshot. Sending the snapshot resumes raw transport.
+        auto *sender = client.findChild<Scada::ManagedObservationSender *>();
+        QVERIFY(sender);
+        sender->pauseTransport(true);
+        write(R::receipt(marker, QStringLiteral("receipt-2"), 2));
+        QTRY_COMPARE(sender->stats()["acknowledgedFrames"], QJsonValue("1"));
+        QVERIFY(observe(true));
+        QTRY_VERIFY(service.pointSource()->hasCurrentInputGenerations());
+    } else {
+        display = readDisplay();
+        QCOMPARE(display["messageType"], QJsonValue("BeginPointSnapshot"));
+        QCOMPARE(display["schemaVersion"], QJsonValue(compact ? 2 : 1));
+        QCOMPARE(display["recoveryDisplayOnly"], QJsonValue(true));
+        QCOMPARE(display["pointCount"], QJsonValue(1));
+        for (const auto type : {"PointSnapshotChunk", "PointSnapshotCursor", "EndPointSnapshot"}) {
+            const auto frame = readDisplay();
+            QCOMPARE(frame["messageType"], QJsonValue(type));
+            QCOMPARE(frame["streamId"], display["streamId"]);
+            QVERIFY(!frame.contains("recoveryDisplayOnly"));
+        }
+        pointAck["streamId"] = display["streamId"];
+        write(pointAck);
+        QVERIFY(observe(true));
+        const auto update = readDisplay();
+        QCOMPARE(update["messageType"], QJsonValue("PointUpdateBatch"));
+        QCOMPARE(update["streamId"], display["streamId"]);
+        const auto value = update["updates"].toArray().first().toObject();
+        QCOMPARE(value["sequence"], QJsonValue("1"));
+        QCOMPARE(value["value"].toObject()["value"], QJsonValue(true));
+        if (scenario == "display-loss") {
+            factory->endpoints.value("input")->setChannelState(ChannelState::Disconnected);
+            QTRY_VERIFY(!client.isReady());
+            QVERIFY(service.runtime().stop());
+            return;
+        }
+
+        // Drain raw while withholding the display increment ACK. The new
+        // business snapshot cannot be interleaved with outstanding display data.
+        quint64 next = 1;
+        while (next < 4) {
+            const auto frame = raw.isEmpty() ? read() : raw.takeFirst();
+            QVERIFY(R::batch(frame));
+            const auto records = frame["records"].toArray();
+            QCOMPARE(records.first().toObject()["sequence"], QJsonValue(QString::number(next)));
+            next = records.last().toObject()["sequence"].toString().toULongLong() + 1;
+            write(R::receipt(frame, QStringLiteral("receipt-%1").arg(next), next));
+        }
+        QTRY_COMPARE(observations.status()["retainedCount"].toInteger(), 0);
+        QTest::qWait(50);
+        QVERIFY(buffer.isEmpty() && socket->bytesAvailable() == 0);
+        pointAck["nextSequence"] = "2";
+        write(pointAck);
+    }
+    const auto fresh = readDisplay();
+    QCOMPARE(fresh["messageType"], QJsonValue("BeginPointSnapshot"));
+    QVERIFY(!fresh.contains("recoveryDisplayOnly"));
+    QVERIFY(fresh["streamId"] != display["streamId"] && fresh["snapshotId"] != display["snapshotId"]);
+    const auto chunk = readDisplay();
+    QCOMPARE(chunk["points"].toArray().first().toObject()["value"].toObject()["value"], QJsonValue(true));
+    QCOMPARE(read()["messageType"], QJsonValue("PointSnapshotCursor"));
+    const auto end = read();
+    QCOMPARE(end["messageType"], QJsonValue("EndPointSnapshot"));
+    const auto anchor = read();
+    const auto boundary = read();
+    QCOMPARE(anchor["messageType"], QJsonValue("AlarmRecoveryAnchor"));
+    QCOMPARE(boundary["messageType"], QJsonValue("RecoveryObservationBoundary"));
+    for (const auto &message : {anchor, boundary}) {
+        QCOMPARE(message["pointStreamId"], fresh["streamId"]);
+        QCOMPARE(message["snapshotId"], fresh["snapshotId"]);
+        QCOMPARE(message["snapshotChunksSha256"], end["chunksSha256"]);
+    }
+    QCOMPARE(boundary["anchorId"], anchor["anchorId"]);
+    QCOMPARE(boundary["cursor"].toObject()["context"].toObject()["captureId"], QJsonValue(service.captureId()));
+    if (scenario == "stale-ack") {
+        // The old display ACK must never release the new business stream.
+        write(pointAck);
+        QTRY_VERIFY(!client.isReady());
+        QVERIFY(service.runtime().stop());
+        return;
+    }
+
+    pointAck["streamId"] = fresh["streamId"];
+    pointAck["nextSequence"] = "1";
+    if (scenario == "defer-snapshot") {
+        write(deferred(1));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.isReady(), 1500);
+        QVERIFY(service.runtime().stop());
+        return;
+    }
+
+    QJsonObject anchorAck{{"protocolVersion", "1"}, {"schemaVersion", 1},
+        {"messageType", "AlarmRecoveryAnchorAck"}, {"anchorId", anchor["anchorId"]},
+        {"projectId", "project-a"}, {"nodeId", "node-1"}, {"instanceId", hello.instanceId},
+        {"configRevision", hello.appliedConfigRevision}, {"sessionEpoch", "7"}, {"status", "locallyPersisted"}};
+    auto boundaryAck = boundary;
+    for (const auto key : {"pointStreamId", "snapshotId", "snapshotChunksSha256", "cursor"})
+        boundaryAck.remove(key);
+    boundaryAck["messageType"] = "RecoveryObservationBoundaryAck";
+    boundaryAck["status"] = "locallyPersisted";
+    QCOMPARE(boundaryAck.size(), 11);
+
+    const auto exerciseDeferred = [&](int next) {
+        write(deferred(scenario == "defer-wrong" ? next + 1 : next));
+        if (scenario == "defer-duplicate") write(deferred(next));
+        if (scenario == "defer-wrong" || scenario == "defer-duplicate" || scenario == "defer-fallback") {
+            QTRY_VERIFY_WITH_TIMEOUT(!client.isReady(), 1500);
+            return;
+        }
+        auto expectPreview = [&](int sequence, bool value, QJsonObject *formal) {
+            *formal = readDisplay();
+            QCOMPARE(formal->value("messageType"), QJsonValue("PointPreviewBatch"));
+            QCOMPARE(formal->value("streamId"), fresh["streamId"]);
+            const auto updates = formal->value("updates").toArray();
+            QCOMPARE(updates.size(), 1);
+            const auto update = updates.first().toObject();
+            QCOMPARE(update["sequence"], QJsonValue(QString::number(sequence)));
+            QCOMPARE(update["value"].toObject()["value"], QJsonValue(value));
+            (*formal)["messageType"] = "PointUpdateBatch";
+        };
+        QJsonObject first, second;
+        QVERIFY(observe(true));
+        expectPreview(next, true, &first);
+        if (scenario == "defer-loss" || scenario == "defer-timeout") {
+            if (scenario == "defer-loss")
+                factory->endpoints.value("input")->setChannelState(ChannelState::Disconnected);
+            // A notice must not acknowledge the outstanding business batch.
+            QTRY_VERIFY_WITH_TIMEOUT(!client.isReady(), 3500);
+            buffer += socket->readAll();
+            QVERIFY(!buffer.contains("PointUpdateBatch"));
+            return;
+        }
+        QVERIFY(observe(false));
+        expectPreview(next + 1, false, &second);
+        // The real ACK advances one batch at a time, preserving exact preview boundaries.
+        pointAck["nextSequence"] = QString::number(next);
+        write(pointAck);
+        QCOMPARE(readDisplay(), first);
+        pointAck["nextSequence"] = QString::number(next + 1);
+        write(pointAck);
+        QCOMPARE(readDisplay(), second);
+        // A later outstanding business batch can open a new preview window.
+        write(deferred(next + 2));
+        QVERIFY(observe(true));
+        QJsonObject third;
+        expectPreview(next + 2, true, &third);
+        pointAck["nextSequence"] = QString::number(next + 2);
+        write(pointAck);
+        QCOMPARE(readDisplay(), third);
+        QVERIFY(client.isReady());
+    };
+    if (direct) {
+        write(pointAck);
+        write(anchorAck);
+        write(boundaryAck);
+        QVERIFY(observe(false));
+        const auto live = readDisplay();
+        QCOMPARE(live["messageType"], QJsonValue("PointUpdateBatch"));
+        QCOMPARE(live["updates"].toArray().first().toObject()["sequence"], QJsonValue("1"));
+        exerciseDeferred(2);
+        client.disconnectFromScada();
+        QVERIFY(service.runtime().stop());
+        return;
+    }
+
+    // The point ACK opens the preview window, but the two durable fences
+    // still guard business delivery. New raw observations continue in parallel.
+    QVERIFY(observe(false));
+    const auto firstRaw = read();
+    QVERIFY(R::batch(firstRaw));
+    QCOMPARE(firstRaw["records"].toArray().first().toObject()["sequence"], QJsonValue("4"));
+    QTest::qWait(150);
+    QVERIFY(buffer.isEmpty() && socket->bytesAvailable() == 0);
+    write(pointAck);
+    QList<QJsonObject> expected;
+    if (preview) {
+        auto firstPreview = read();
+        QCOMPARE(firstPreview["messageType"], QJsonValue("PointPreviewBatch"));
+        QCOMPARE(firstPreview["streamId"], fresh["streamId"]);
+        const auto updates = firstPreview["updates"].toArray();
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(updates.first().toObject()["sequence"], QJsonValue("1"));
+        QCOMPARE(updates.first().toObject()["value"].toObject()["value"], QJsonValue(false));
+        firstPreview["messageType"] = "PointUpdateBatch";
+        expected.append(firstPreview);
+    } else {
+        QTest::qWait(180);
+        QVERIFY(buffer.isEmpty() && socket->bytesAvailable() == 0);
+    }
+    QTRY_COMPARE(observations.status()["retainedCount"].toInteger(), 1);
+    if (scenario == "premature-ack") {
+        pointAck["nextSequence"] = "2";
+        write(pointAck);
+        QTRY_VERIFY_WITH_TIMEOUT(!client.isReady(), 1500);
+        QVERIFY(service.runtime().stop());
+        return;
+    }
+    const bool boundaryFirst = scenario == "boundary-first";
+    write(boundaryFirst ? boundaryAck : anchorAck);
+    QVERIFY(observe(true));
+    if (preview) {
+        auto secondPreview = readDisplay();
+        QCOMPARE(secondPreview["messageType"], QJsonValue("PointPreviewBatch"));
+        QCOMPARE(secondPreview["streamId"], fresh["streamId"]);
+        const auto updates = secondPreview["updates"].toArray();
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(updates.first().toObject()["sequence"], QJsonValue("2"));
+        QCOMPARE(updates.first().toObject()["value"].toObject()["value"], QJsonValue(true));
+        secondPreview["messageType"] = "PointUpdateBatch";
+        expected.append(secondPreview);
+    }
+    const auto secondRaw = raw.isEmpty() ? read() : raw.takeFirst();
+    QVERIFY(R::batch(secondRaw));
+    QCOMPARE(secondRaw["records"].toArray().first().toObject()["sequence"], QJsonValue("5"));
+    QTest::qWait(150);
+    QVERIFY(client.isReady());
+    QVERIFY(buffer.isEmpty() && socket->bytesAvailable() == 0);
+    if (scenario == "preview-loss" || scenario == "wrong-boundary") {
+        if (scenario == "preview-loss")
+            factory->endpoints.value("input")->setChannelState(ChannelState::Disconnected);
+        else {
+            boundaryAck["boundaryId"] = "another-boundary";
+            write(boundaryAck);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!client.isReady(), 1500);
+        buffer += socket->readAll();
+        QVERIFY(!buffer.contains("PointUpdateBatch"));
+        QVERIFY(service.runtime().stop());
+        return;
+    }
+    write(boundaryFirst ? anchorAck : boundaryAck);
+    if (preview) {
+        // Both updates fit one frame, but their preview grouping is binding.
+        QCOMPARE(read(), expected.first());
+        QTest::qWait(100);
+        QVERIFY(buffer.isEmpty() && socket->bytesAvailable() == 0);
+        pointAck["nextSequence"] = "2";
+        write(pointAck);
+        QCOMPARE(read(), expected.last());
+    } else {
+        const auto batch = read();
+        QCOMPARE(batch["messageType"], QJsonValue("PointUpdateBatch"));
+        QCOMPARE(batch["streamId"], fresh["streamId"]);
+        const auto updates = batch["updates"].toArray();
+        QCOMPARE(updates.size(), 2);
+        QCOMPARE(updates.first().toObject()["sequence"], QJsonValue("1"));
+        QCOMPARE(updates.last().toObject()["sequence"], QJsonValue("2"));
+    }
+    pointAck["nextSequence"] = "3";
+    write(pointAck);
+    QCOMPARE(observations.status()["retainedCount"].toInteger(), 2);
+    write(R::receipt(secondRaw, QStringLiteral("receipt-6"), 6));
+    QTRY_COMPARE(observations.status()["retainedCount"].toInteger(), 0);
+    QVERIFY(observe(false));
+    const auto live = readDisplay();
+    QCOMPARE(live["messageType"], QJsonValue("PointUpdateBatch"));
+    QCOMPARE(live["updates"].toArray().first().toObject()["sequence"], QJsonValue("3"));
+    QVERIFY(client.isReady());
+    if (online) exerciseDeferred(4);
+    client.disconnectFromScada();
+    QVERIFY(service.runtime().stop());
+}
+
 void RuntimeTests::managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt_data()
 {
     QTest::addColumn<bool>("compact");
@@ -2121,7 +2519,9 @@ void RuntimeTests::journalRejectsGenerationRegressionAndSoe()
     QVERIFY(journal.freezeSnapshot(4096, &snapshot, &error));
     QVERIFY(journal.observe(streamEvent(binding, 6, 5, false), &error));
     QByteArray payload;
-    QVERIFY(!journal.previewBatch(1, &payload, &error));
+    quint64 lastSequence = 99;
+    QVERIFY(!journal.previewBatch(1, &payload, &error, &lastSequence));
+    QCOMPARE(lastSequence, quint64(0));
     QCOMPARE(error, QStringLiteral("POINT_UPDATE_TOO_LARGE"));
     QCOMPARE(journal.state(), Scada::PointStreamJournal::State::ResyncRequired);
 }
@@ -2151,7 +2551,9 @@ void RuntimeTests::journalsContiguousUpdatesAfterFrozenSnapshot()
     QVERIFY(journal.observe(streamEvent(second, 4, 8, true), &error));
     QCOMPARE(journal.pendingCount(), 2);
     QByteArray full;
-    QVERIFY(journal.previewBatch(4096, &full, &error));
+    quint64 lastSequence = 0;
+    QVERIFY(journal.previewBatch(4096, &full, &error, &lastSequence));
+    QCOMPARE(lastSequence, quint64(2));
     const QJsonArray updates = QJsonDocument::fromJson(full).object().value(
         QStringLiteral("updates")).toArray();
     QCOMPARE(updates.size(), 2);
@@ -2163,27 +2565,93 @@ void RuntimeTests::journalsContiguousUpdatesAfterFrozenSnapshot()
     one.insert(QStringLiteral("updates"), QJsonArray{updates.first()});
     const int oneBytes = QJsonDocument(one).toJson(QJsonDocument::Compact).size();
     QByteArray firstBatch;
-    QVERIFY(journal.previewBatch(oneBytes, &firstBatch, &error));
+    QVERIFY(journal.previewBatch(oneBytes, &firstBatch, &error, &lastSequence));
+    QCOMPARE(lastSequence, quint64(1));
     QCOMPARE(QJsonDocument::fromJson(firstBatch).object().value(
         QStringLiteral("updates")).toArray().size(), 1);
     QVERIFY(journal.confirmBatch(&error));
     QCOMPARE(journal.pendingCount(), 1);
     QByteArray secondBatch;
-    QVERIFY(journal.previewBatch(4096, &secondBatch, &error));
+    QVERIFY(journal.previewBatch(4096, &secondBatch, &error, &lastSequence));
+    QCOMPARE(lastSequence, quint64(2));
     QCOMPARE(QJsonDocument::fromJson(secondBatch).object().value(
         QStringLiteral("updates")).toArray().first().toObject().value(
         QStringLiteral("sequence")).toString(), QStringLiteral("2"));
     QVERIFY(journal.confirmBatch(&error));
     QCOMPARE(journal.pendingCount(), 0);
+    QVERIFY(!journal.previewBatch(4096, &secondBatch, &error, &lastSequence));
+    QCOMPARE(lastSequence, quint64(0));
 
     PointStoreEvent unrelated = streamEvent(first, 5, 5, false);
     unrelated.current.pointId = {QStringLiteral("mapped-output")};
     QVERIFY(journal.observe(unrelated, &error));
     QVERIFY(journal.observe(streamEvent(first, 6, 5, true), &error));
-    QVERIFY(journal.previewBatch(4096, &secondBatch, &error));
+    QVERIFY(journal.previewBatch(4096, &secondBatch, &error, &lastSequence));
+    QCOMPARE(lastSequence, quint64(3));
     QCOMPARE(QJsonDocument::fromJson(secondBatch).object().value(
         QStringLiteral("updates")).toArray().first().toObject().value(
         QStringLiteral("sequence")).toString(), QStringLiteral("3"));
+}
+
+void RuntimeTests::handoffPreviewRetainsJournalAndHonorsCapacity()
+{
+    using Journal = Scada::PointStreamJournal;
+    constexpr int groups = Journal::MaximumHandoffBatches;
+    const auto binding = streamBinding(1);
+    const QHash<QString, PointBinding> bindings{{binding.pointId.value, binding}};
+    const Scada::PointSnapshotIdentity identity{"project-a", "node-1", "instance-1",
+        "revision-4", "stream-1", "snapshot-1"};
+    Journal journal(groups + 1, 2 * 1024 * 1024);
+    QString error;
+    QByteArray payload;
+    QVERIFY(journal.begin(identity, bindings, 0, &error));
+    QVERIFY(journal.observe(streamEvent(binding, 1, 5, false), &error));
+    QVERIFY(!journal.prepareHandoffPreview(4096, &payload, &error));
+    Scada::EncodedPointSnapshot snapshot;
+    QVERIFY(journal.freezeSnapshot(4096, &snapshot, &error));
+    for (int i = 1; i <= groups; ++i) {
+        QVERIFY(journal.observe(streamEvent(binding, i + 1, 5, i % 2), &error));
+        const auto bytes = journal.pendingBytes();
+        QVERIFY(bytes > 0);
+        if (i == 1) {
+            QVERIFY(!journal.prepareHandoffPreview(1, &payload, &error));
+            QCOMPARE(error, QString("HANDOFF_PREVIEW_TOO_LARGE"));
+            QCOMPARE(journal.previewedUpdates(), 0);
+        }
+        QVERIFY2(journal.prepareHandoffPreview(4096, &payload, &error), qPrintable(error));
+        QVERIFY(payload.size() <= 4096);
+        const auto preview = QJsonDocument::fromJson(payload).object();
+        QCOMPARE(preview["messageType"], QJsonValue("PointPreviewBatch"));
+        const auto updates = preview["updates"].toArray();
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(updates.first().toObject()["sequence"], QJsonValue(QString::number(i)));
+        QVERIFY(!journal.confirmBatch(&error));
+        QCOMPARE(journal.pendingBytes(), bytes);
+        QCOMPARE(journal.pendingCount(), i);
+        QCOMPARE(journal.previewedUpdates(), i);
+        QCOMPARE(journal.nextStreamSequence(), quint64(i + 1));
+    }
+    // Reaching the preview cap leaves the last ordinary update deliverable.
+    QVERIFY(journal.observe(streamEvent(binding, groups + 2, 5, true), &error));
+    QVERIFY(!journal.prepareHandoffPreview(4096, &payload, &error));
+    QCOMPARE(journal.state(), Journal::State::SnapshotReady);
+    QCOMPARE(journal.pendingCount(), groups + 1);
+    QCOMPARE(journal.previewedUpdates(), groups);
+    for (int i = 1; i <= groups + 1; ++i) {
+        quint64 last = 0;
+        const auto bytes = journal.pendingBytes();
+        QVERIFY(journal.previewBatch(4096, &payload, &error, &last));
+        QCOMPARE(last, quint64(i));
+        const auto business = QJsonDocument::fromJson(payload).object();
+        QCOMPARE(business["messageType"], QJsonValue("PointUpdateBatch"));
+        QCOMPARE(business["updates"].toArray().size(), 1);
+        QCOMPARE(journal.pendingBytes(), bytes);
+        QVERIFY(journal.confirmBatch(&error));
+        QVERIFY(journal.pendingBytes() < bytes);
+        QCOMPARE(journal.previewedUpdates(), qMax(0, groups - i));
+    }
+    QCOMPARE(journal.pendingCount(), 0);
+    QCOMPARE(journal.pendingBytes(), 0);
 }
 
 void RuntimeTests::journalOverflowAndStoreGapRequireNewStream()
@@ -2201,11 +2669,15 @@ void RuntimeTests::journalOverflowAndStoreGapRequireNewStream()
     Scada::EncodedPointSnapshot snapshot;
     QVERIFY(journal.freezeSnapshot(4096, &snapshot, &error));
     QVERIFY(journal.observe(streamEvent(binding, 2, 5, false), &error));
+    QByteArray payload;
+    QVERIFY(journal.prepareHandoffPreview(4096, &payload, &error));
+    QCOMPARE(journal.previewedUpdates(), 1);
     QVERIFY(!journal.observe(streamEvent(binding, 3, 5, true), &error));
     QCOMPARE(error, QStringLiteral("STREAM_QUEUE_OVERFLOW"));
     QCOMPARE(journal.state(), Scada::PointStreamJournal::State::ResyncRequired);
     QCOMPARE(journal.pendingCount(), 0);
-    QByteArray payload;
+    QCOMPARE(journal.previewedUpdates(), 0);
+    QVERIFY(!journal.prepareHandoffPreview(4096, &payload, &error));
     QVERIFY(!journal.previewBatch(4096, &payload, &error));
     QVERIFY(!journal.begin(identity, bindings, 3, &error));
     QCOMPARE(error, QStringLiteral("STREAM_CONTEXT_INVALID"));
@@ -2405,13 +2877,16 @@ void RuntimeTests::dependencyCoverageFirstValueAndRecoveryEndToEnd()
     QVERIFY(!receiver.readView().evidence(missing.pointId.value)->observation);
     QVERIFY(journal.observe(streamEvent(missing,3,3,true)));
     QByteArray frame; RT::PointEvidenceBatch evidence;
-    QVERIFY(journal.previewBatch(4096,&frame));
+    quint64 lastSequence = 0;
+    QVERIFY(journal.previewBatch(4096,&frame,&error,&lastSequence));
+    QCOMPARE(lastSequence, quint64(1));
     QCOMPARE(receiver.receive(frame,session,&error,nullptr,&evidence),R::PointStreamReceiver::Outcome::EvidenceApplied);
     QCOMPARE(evidence.changes.size(),1); QCOMPARE(evidence.changes[0].kind,RT::PointEvidenceKind::Baseline);
     QVERIFY(journal.confirmBatch());
     QVERIFY(receiver.readView().evidence(missing.pointId.value)->available());
     QVERIFY(journal.invalidateScope(first.channelId.value,true));
-    QVERIFY(journal.previewBatch(4096,&frame));
+    QVERIFY(journal.previewBatch(4096,&frame,&error,&lastSequence));
+    QCOMPARE(lastSequence, quint64(2));
     QCOMPARE(receiver.receive(frame,session,&error,nullptr,&evidence),R::PointStreamReceiver::Outcome::EvidenceApplied);
     QVERIFY(journal.confirmBatch());
     QVERIFY(!receiver.readView().evidence(first.pointId.value)->available());
@@ -2420,7 +2895,8 @@ void RuntimeTests::dependencyCoverageFirstValueAndRecoveryEndToEnd()
     const auto healthyBaseline=receiver.readView().evidence(other.pointId.value)->baselineSequence;
     QVERIFY(journal.observe(streamEvent(first,4,4,false)));
     QVERIFY(journal.observe(streamEvent(other,5,3,false)));
-    QVERIFY(journal.previewBatch(4096,&frame));
+    QVERIFY(journal.previewBatch(4096,&frame,&error,&lastSequence));
+    QCOMPARE(lastSequence, quint64(4));
     QCOMPARE(receiver.receive(frame,session,&error,nullptr,&evidence),R::PointStreamReceiver::Outcome::EvidenceApplied);
     QCOMPARE(evidence.changes[0].kind,RT::PointEvidenceKind::Baseline);
     QCOMPARE(evidence.changes[1].kind,RT::PointEvidenceKind::Observation);

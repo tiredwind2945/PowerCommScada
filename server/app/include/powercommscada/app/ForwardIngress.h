@@ -73,6 +73,7 @@ public:
     // The composition root must install all business FIFO/fence admission in
     // this callback. Frozen while listening; not an automatic capability grant.
     bool setPointEvidenceConsumer(PointEvidenceConsumer);
+    bool setPointAckPressure(std::function<bool(bool)>);
     // Configuration is frozen while listening. Anchor support is additionally
     // derived from the actual persister, never just this advertised set.
     bool setSupportedOptionalCapabilities(QSet<QString> capabilities);
@@ -239,6 +240,7 @@ private:
     qsizetype m_pendingObservationBoundaries=0;
     AlarmAnchorPersister m_alarmAnchorPersister;
     PointEvidenceConsumer m_pointEvidenceConsumer;
+    std::function<bool(bool)> m_pointAckPressure;
     QSet<QString> m_supportedOptionalCapabilities;
     std::shared_ptr<integration::forward_::SharedPartitionFrameWorkerGroup> m_isolatedPartitionWorkers;
     PartitionAuthorityGuardFactory m_isolatedPartitionAuthority;

@@ -44,13 +44,24 @@ private slots:
    {QMutexLocker lock(&mutex);delivered.append(value);}return persistence::DbResult<void>::success();
   });
   const auto first=sample("1"),next=sample("2");QVERIFY(writer.submit(first));QVERIFY(writer.submit(next));
-  QTRY_VERIFY(attempted.load()>=1);QTest::qWait(20);QCOMPARE(second.load(),0);ready=true;
+  QTRY_VERIFY(attempted.load()>=1);QTest::qWait(20);QCOMPARE(second.load(),0);
+  // Unknown durability must retain the entire charged prefix, including
+  // the sample that was attempted, until its retry is confirmed.
+  const auto blocked=writer.statistics();
+  QCOMPARE(blocked["ramPending"].toString(),QString("2"));
+  QCOMPARE(blocked["ramBytes"].toString(),QString::number(QJsonDocument(first).toJson(QJsonDocument::Compact).size()
+      +QJsonDocument(next).toJson(QJsonDocument::Compact).size()));
+  QCOMPARE(blocked["durablyAccepted"].toString(),QString("0"));
+  QCOMPARE(blocked["retired"].toString(),QString("0"));
+  ready=true;
   QTRY_COMPARE_WITH_TIMEOUT(second.load(),1,3000);
   {QMutexLocker lock(&mutex);QCOMPARE(delivered.size(),2);QCOMPARE(delivered[0],first);QCOMPARE(delivered[1],next);}
   QCOMPARE(writer.rejectedCount(),quint64(0));
   // Delivery recovers, but evidence of an unknown/failed commit remains visible.
   QVERIFY(!writer.healthy());QVERIFY(writer.statistics()["failedCycles"].toString().toULongLong()>0);
-  QCOMPARE(writer.statistics()["retired"].toString(),QString("2"));writer.stop();
+  QTRY_COMPARE(writer.statistics()["retired"].toString(),QString("2"));
+  QCOMPARE(writer.statistics()["durablyAccepted"].toString(),QString("2"));
+  QCOMPARE(writer.statistics()["ramBytes"].toString(),QString("0"));writer.stop();
  }
  void oneOwnerTurnUsesBoundedFifoBatchesAndKeepsEveryIntermediateValue(){
   QMutex mutex;QVector<QJsonObject> delivered;QVector<QJsonObject> offered;
@@ -84,13 +95,18 @@ private slots:
  void originalRamCapacityRejectsExplicitlyAndPreservesAcceptedPrefix(){
   std::atomic_int written=0;
   app::CalculationHistoryWriter writer({}, {},nullptr,[&](const QJsonObject &){++written;return persistence::DbResult<void>::success();});
-  for(int i=1;i<=app::CalculationHistoryWriter::MaximumRecords;++i)QVERIFY(writer.submit(sample(QString::number(i))));
+  for(int i=1;i<=app::CalculationHistoryWriter::MaximumRecords;++i){
+   QVERIFY(writer.submit(sample(QString::number(i))));
+   QCOMPARE(writer.pointAckPressure(false),i>=128);
+   QCOMPARE(writer.pointAckPressure(true),i>64);
+  }
   QVERIFY(!writer.submit(sample("257")));
   QCOMPARE(writer.statistics()["ramPending"].toString(),QString("256"));
   QCOMPARE(writer.statistics()["accepted"].toString(),QString("256"));
   QCOMPARE(writer.rejectedCount(),quint64(1));QVERIFY(!writer.healthy());
   QTRY_COMPARE(written.load(),256);
   QTRY_COMPARE(writer.statistics()["retired"].toString(),QString("256"));
+  QVERIFY(!writer.pointAckPressure(true));
   QCOMPARE(writer.lastFailureCode(),QString("CALCULATED_HISTORY_RAM_CAPACITY"));writer.stop();
  }
 };

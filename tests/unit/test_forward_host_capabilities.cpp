@@ -315,6 +315,8 @@ private slots:
     void tlsSessionUsesExplicitHostCapabilities();
     void ingressOnlyNegotiatesAnchorsWithAnInstalledPersister_data();
     void ingressOnlyNegotiatesAnchorsWithAnInstalledPersister();
+    void recoveryDisplayUpdatesNeverEnterBusinessConsumers_data();
+    void recoveryDisplayUpdatesNeverEnterBusinessConsumers();
     void ingressCoverageConsumerOwnsPrecommitAdmission_data();
     void ingressCoverageConsumerOwnsPrecommitAdmission();
     void ingressRejectsUnnegotiatedAnchorBeforeCallingPersister();
@@ -1011,6 +1013,119 @@ void TestForwardHostCapabilities::ingressOnlyNegotiatesAnchorsWithAnInstalledPer
         QTRY_COMPARE_WITH_TIMEOUT(client.state(), QAbstractSocket::UnconnectedState, 5000);
         QCOMPARE(writes.load(), 0);
     }
+    ingress.stop();
+}
+
+void TestForwardHostCapabilities::recoveryDisplayUpdatesNeverEnterBusinessConsumers_data()
+{
+    QTest::addColumn<QString>("ending");
+    QTest::newRow("disconnect-without-checkpoint") << QStringLiteral("disconnect");
+    QTest::newRow("publication-stops-display") << QStringLiteral("quiesce");
+    QTest::newRow("incomplete-business-snapshot") << QStringLiteral("stall");
+}
+
+void TestForwardHostCapabilities::recoveryDisplayUpdatesNeverEnterBusinessConsumers()
+{
+    QFETCH(QString, ending);
+    std::atomic_int writes{0};
+    app::ForwardIngress ingress;
+    QVERIFY(ingress.setSupportedOptionalCapabilities({"recoveryPointDisplayV1"}));
+    QVERIFY(ingress.setAlarmAnchorPersister([&](const auto &, const auto &) { ++writes; return false; }));
+    QVERIFY(ingress.setRecoveryObservationPersister([&](const auto &) {
+        ++writes;
+        return app::RecoveryObservationInputResult{};
+    }));
+    QVERIFY(ingress.setObservationBoundaryPersister([&](const auto &) {
+        ++writes;
+        return persistence::DbResult<bool>::success(false);
+    }));
+    QString error;
+    QVERIFY2(ingress.start(settings(m_directory.path()), {{"project-a", "revision-3"}},
+                           &error, bindingsLoader()), qPrintable(error));
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(), "client", {cert(m_directory.path(), "localhost")}));
+    client.connectToHostEncrypted("127.0.0.1", ingress.listeningPort(), "localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
+    auto offer = QJsonDocument::fromJson(hello()).object();
+    auto caps = offer["capabilities"].toArray();
+    for (const auto *name : {"publicationQuiesceV1", "recoveryObservationsV1", "recoveryObservationTransportV2",
+                             "recoveryObservationBoundariesV1", "recoveryPointDisplayV1"})
+        caps.append(name);
+    offer["capabilities"] = caps;
+    client.write(frame(bytes(offer)));
+    QByteArray received;
+    QVERIFY(!takeFrame(&client, &received).isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1"), 5000);
+    QVERIFY(ingress.activeSession(u"node-1")->welcome()->negotiatedCapabilities.contains("recoveryPointDisplayV1"));
+
+    int business = 0, deltas = 0, stateChanges = 0;
+    const auto countBusiness = [&] { ++business; };
+    connect(&ingress, &app::ForwardIngress::alarmBoundaryAccepted, this, countBusiness);
+    connect(&ingress, &app::ForwardIngress::alarmBatchAccepted, this, countBusiness);
+    connect(&ingress, &app::ForwardIngress::pointValuesChanged, this, countBusiness);
+    connect(&ingress, &app::ForwardIngress::pointBatchAccepted, this, countBusiness);
+    connect(&ingress, &app::ForwardIngress::pointDisplayValuesChanged, this, [&] { ++deltas; });
+    connect(&ingress, &app::ForwardIngress::pointStateChanged, this, [&] { ++stateChanges; });
+    QSignalSpy partitions(&ingress, &app::ForwardIngress::pointPartitionChanged);
+    auto snapshot = snapshotFrames();
+    auto begin = QJsonDocument::fromJson(snapshot.payloads.first()).object();
+    begin["recoveryDisplayOnly"] = true;
+    snapshot.payloads.first() = bytes(begin);
+    for (const auto &payload : snapshot.payloads) client.write(frame(payload));
+    const auto ack = QJsonDocument::fromJson(takeFrame(&client, &received)).object();
+    QCOMPARE(ack["level"].toString(), QStringLiteral("received"));
+    QCOMPARE(ack["nextSequence"].toString(), QStringLiteral("5"));
+    QCOMPARE(stateChanges, 1);
+    auto batch = QJsonDocument::fromJson(snapshot.payloads.at(1)).object();
+    auto value = batch.take("points").toArray().first().toObject();
+    batch.remove("chunkIndex");
+    batch.remove("snapshotId");
+    batch["messageType"] = "PointUpdateBatch";
+    value["sequence"] = "5";
+    value["receivedTime"] = QJsonObject{{"seconds", "102"}, {"nanos", 0}};
+    batch["updates"] = QJsonArray{value};
+    client.write(frame(bytes(batch)));
+    QCOMPARE(QJsonDocument::fromJson(takeFrame(&client, &received)).object()["nextSequence"].toString(),
+             QStringLiteral("6"));
+    const auto display = ingress.displayPointView(u"node-1", u"project-a");
+    QVERIFY(display && display.availability() == realtime::PartitionAvailability::Current);
+    QCOMPARE(display.nextSequence(), quint64(6));
+    const auto primary = ingress.pointView(u"node-1", u"project-a");
+    QVERIFY(!primary || primary.availability() != realtime::PartitionAvailability::Current);
+    QCOMPARE(deltas, 1);
+    QCOMPARE(stateChanges, 1);
+    QCOMPARE(business, 0);
+    QCOMPARE(writes.load(), 0);
+    QCOMPARE(partitions.size(), 1);
+    const auto session = ingress.activeSession(u"node-1");
+    const QPointer<QTimer> deadline = session->findChild<QTimer *>(QStringLiteral("recoveryDisplayTransferDeadline"));
+    QVERIFY(deadline && !deadline->isActive());
+    QCOMPARE(deadline->interval(), 10000);
+    if (ending == u"quiesce") {
+        QVERIFY(session->requestPublicationQuiesce(u"project-a", u"publication-1"));
+        auto request = QJsonDocument::fromJson(takeFrame(&client, &received)).object();
+        QCOMPARE(request["messageType"].toString(), QStringLiteral("PublicationQuiesce"));
+        request["messageType"] = "PublicationQuiesceAck";
+        client.write(frame(bytes(request)));
+        QTRY_VERIFY(ingress.activeSession(u"node-1")
+                    && session->publicationQuiescedFor(u"project-a", u"publication-1"));
+        QCOMPARE(client.state(), QAbstractSocket::ConnectedState);
+    } else {
+        if (ending == u"stall") {
+            begin.remove("recoveryDisplayOnly");
+            begin["streamId"] = "business-stream";
+            begin["snapshotId"] = "business-snapshot";
+            client.write(frame(bytes(begin)));
+            QTRY_VERIFY(deadline && deadline->isActive());
+            QCOMPARE(ingress.displayPointView(u"node-1", u"project-a").nextSequence(), quint64(6));
+            deadline->start(1);
+        } else client.disconnectFromHost();
+        QTRY_VERIFY(!ingress.activeSession(u"node-1"));
+    }
+    QCOMPARE(partitions.size(), 2);
+    QCOMPARE(business, 0);
+    const auto disconnected = ingress.displayPointView(u"node-1", u"project-a");
+    QVERIFY(!disconnected || disconnected.availability() != realtime::PartitionAvailability::Current);
     ingress.stop();
 }
 

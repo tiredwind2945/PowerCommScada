@@ -37,7 +37,7 @@ class PointSnapshotStaging final
 public:
     bool begin(QByteArrayView payload, const ForwardWelcome &currentWelcome,
                const QHash<QString, TrustedSnapshotBinding> &trustedBindings,
-               QString *error = nullptr, bool allowSubset = false);
+               QString *error = nullptr, PointSnapshotScope scope = PointSnapshotScope::Complete);
     bool acceptChunk(QByteArrayView payload, const ForwardWelcome &currentWelcome,
                      QString *error = nullptr);
     bool finish(QByteArrayView payload, const PointSnapshotCursor &cursor,

@@ -49,7 +49,7 @@ bool PointSnapshotStaging::sameSession(const ForwardWelcome &welcome) const
 bool PointSnapshotStaging::begin(
     QByteArrayView payload, const ForwardWelcome &currentWelcome,
     const QHash<QString, TrustedSnapshotBinding> &trustedBindings,
-    QString *error, bool allowSubset)
+    QString *error, PointSnapshotScope scope)
 {
     clear();
     if (trustedBindings.size() > PointSnapshotTransferCodec::MaximumPoints)
@@ -67,13 +67,13 @@ bool PointSnapshotStaging::begin(
         channelsByBinding.insert(binding.bindingId, binding.channelId);
         pointIds.insert(it.key());
     }
-    if (!m_verifier.begin(payload, currentWelcome, pointIds, error, allowSubset)) {
+    if (!m_verifier.begin(payload, currentWelcome, pointIds, error, scope)) {
         m_verifier.clear();
         return false;
     }
     PointSnapshotBoundary boundary;
     // verifier 已确认可解码；单独读取边界以固定暂存映像标识。
-    if (!PointSnapshotTransferCodec::decodeBegin(payload, &boundary, error))
+    if (!PointSnapshotTransferCodec::decodeBegin(payload, &boundary, error, scope))
         return reject(u"快照边界无法读取", error);
     if (boundary.schemaVersion == 3) {
         QVector<PowerComm::ForwardWire::PointCoverageBinding> catalog;

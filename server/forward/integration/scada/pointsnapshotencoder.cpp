@@ -68,7 +68,8 @@ bool PointSnapshotEncoder::encode(
     const QVector<PowerComm::App::PointStoreEvent> &observations,
     quint64 nextSequence, int maxBatchBytes,
     EncodedPointSnapshot *result, QString *error, bool compactCursor,
-    const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog)
+    const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog,
+    bool recoveryDisplayOnly)
 {
     if (!result || !nextSequence || maxBatchBytes <= 0
         || maxBatchBytes > MaximumMessageBytes
@@ -77,6 +78,8 @@ bool PointSnapshotEncoder::encode(
         || !validId(identity.streamId) || !validId(identity.snapshotId))
         return fail(error, QStringLiteral("SNAPSHOT_CONTEXT_INVALID"));
     const bool coverage = coverageCatalog != nullptr;
+    if (recoveryDisplayOnly && (coverage || bindings.isEmpty()))
+        return fail(error, QStringLiteral("RECOVERY_DISPLAY_CONTEXT_INVALID"));
     if (coverage) compactCursor = true;
     QByteArray catalogDigest;
     if (coverage) {
@@ -178,6 +181,7 @@ bool PointSnapshotEncoder::encode(
     begin.insert(QStringLiteral("pointCount"), projected.size());
     begin.insert(QStringLiteral("chunkCount"), encoded.chunks.size());
     begin.insert(QStringLiteral("nextSequence"), sequence);
+    if (recoveryDisplayOnly) begin.insert(QStringLiteral("recoveryDisplayOnly"), true);
     if (coverage) begin.insert(QStringLiteral("catalogSha256"), QString::fromLatin1(catalogDigest.toHex()));
     encoded.begin = bytes(begin);
 

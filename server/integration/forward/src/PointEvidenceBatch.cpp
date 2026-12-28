@@ -1,9 +1,9 @@
+#include "ParsedFrame_p.h"
 #include "powercommscada/integration/forward/PointEvidenceBatch.h"
 #include "ForwardWireFields_p.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonParseError>
 
 namespace powercommscada::integration::forward_ {
 namespace {
@@ -35,9 +35,13 @@ bool PointEvidenceBatchCodec::decode(QByteArrayView payload, realtime::PointEvid
     using namespace realtime;
     if (!output || payload.isEmpty() || payload.size() > MaximumPayloadBytes)
         return wire::fail(u"点覆盖批次长度无效", error);
-    QJsonParseError parse;
-    const auto document = QJsonDocument::fromJson(payload.toByteArray(), &parse);
-    if (parse.error != QJsonParseError::NoError || !document.isObject())
+    return wire::ParsedFrame(payload).decodeEvidence(output, error);
+}
+
+bool wire::ParsedFrame::decodeEvidence(realtime::PointEvidenceBatch *output, QString *error) const
+{
+    using namespace realtime;
+    if (payload.size() > PointEvidenceBatchCodec::MaximumPayloadBytes || !document.isObject())
         return wire::fail(u"点覆盖批次 JSON 无效", error);
     const auto object = document.object();
     PointEvidenceBatch result;

@@ -538,6 +538,12 @@ int main(int argc, char *argv[])
                 if(managedService->canRecoveryAnchor()&&managedService->observationMonoSupported())hello.capabilities.insert(QStringLiteral("recoveryObservationsV2"));
                 if(managedService->canRecoveryAnchor()&&managedService->observationQueue()&&managedService->observationQueue()->status()["captureActive"].toBool())
                     hello.capabilities.insert(QStringLiteral("recoveryObservationBoundariesV1"));
+                if (!managedService->realtimeOnly()
+                    && hello.capabilities.contains("recoveryObservationBoundariesV1")
+                    && hello.capabilities.contains("recoveryObservationsV1"))
+                    hello.capabilities.unite({QStringLiteral("recoveryPointDisplayV1"),
+                                              QStringLiteral("recoveryPointPreviewV1"),
+                                              QStringLiteral("pointAckPreviewV1")});
                 hello.supportedValueKinds = {
                     QStringLiteral("singlePoint"), QStringLiteral("doublePoint"),
                     QStringLiteral("int64"), QStringLiteral("float64")};

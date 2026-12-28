@@ -3,6 +3,7 @@
 #include "powercommscada/app/InstanceRequestFence.h"
 #include "powercommscada/app/SystemInfoService.h"
 #include "powercommscada/app/SystemInfoHttpApi.h"
+#include <QDateTime>
 #include <QFileInfo>
 #include "powercommscada/app/CalculatedAlarmPipeline.h"
 #include "powercommscada/app/PublicationBatchService.h"
@@ -679,8 +680,12 @@ bool Application::start(QString *error)
         QSet<QString> supportedOptionalCapabilities{QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("networkDiagnosticsV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("pointSnapshotCompactV2")};
         if (m_businessProfile.business == u"forward")
             supportedOptionalCapabilities.insert(QStringLiteral("pointSnapshotSubsetV1"));
-        if (m_businessProfile.business == u"auxiliary")
+        if (m_businessProfile.business == u"auxiliary") {
             supportedOptionalCapabilities.insert(QStringLiteral("pointDisplaySubsetV1"));
+            supportedOptionalCapabilities.insert(QStringLiteral("recoveryPointDisplayV1"));
+            supportedOptionalCapabilities.insert(QStringLiteral("recoveryPointPreviewV1"));
+            supportedOptionalCapabilities.insert(QStringLiteral("pointAckPreviewV1"));
+        }
         if (m_config.identity.enabled
             && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
             supportedOptionalCapabilities.unite({QStringLiteral("iec61850ResourcesV1"),
@@ -713,6 +718,15 @@ bool Application::start(QString *error)
         if(m_businessProfile.fullScada() && m_config.automaticProtocolControlEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlAutomaticProtocolV1");
         if(m_businessProfile.fullScada() && m_config.protocolControlReleaseEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlProtocolReleaseV1");
         if (!connectionObserverInstalled
+            || !m_forwardIngress->setPointAckPressure([this](bool held) {
+                const bool alarm = m_alarmPipeline && m_alarmPipeline->pointAckPressure(held);
+                const bool physical = m_historyBatchQueue && m_historyBatchQueue->pointAckPressure(held);
+                const bool calculated = m_calculationHistoryWriter && m_calculationHistoryWriter->pointAckPressure(held);
+                if (!held && (alarm || physical || calculated))
+                    qCInfo(lcApp) << "POINT_ACK_PRESSURE" << "at_ms" << QDateTime::currentMSecsSinceEpoch()
+                                  << "alarm" << alarm << "physical" << physical << "calculated" << calculated;
+                return alarm || physical || calculated;
+            })
             || !m_forwardIngress->setAlarmAnchorPersister(std::move(anchorPersister))
             || !m_forwardIngress->setSupportedOptionalCapabilities(std::move(supportedOptionalCapabilities))) {
             if (error) *error = QStringLiteral("Forward 宿主能力必须在停服时配置");

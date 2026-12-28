@@ -1,3 +1,4 @@
+#include "ParsedFrame_p.h"
 #include "powercommscada/integration/forward/PointUpdateBatch.h"
 
 #include "ForwardWireFields_p.h"
@@ -5,7 +6,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 
 #include <utility>
 
@@ -56,10 +56,12 @@ bool PointUpdateBatchCodec::decode(QByteArrayView payload,
     if (!batch) return fail(u"点值批次输出不能为空", error);
     if (payload.isEmpty() || payload.size() > MaximumPayloadBytes)
         return fail(u"点值批次大小超限", error);
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(payload.toByteArray(),
-                                                            &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject())
+    return wire::ParsedFrame(payload).decodeUpdates(batch, error);
+}
+
+bool wire::ParsedFrame::decodeUpdates(PointUpdateBatch *batch, QString *error) const
+{
+    if (!document.isObject())
         return fail(u"点值批次不是有效 JSON 对象", error);
     const QJsonObject object = document.object();
     if (!exactFields(object, {QStringLiteral("protocolVersion"),
@@ -87,7 +89,7 @@ bool PointUpdateBatchCodec::decode(QByteArrayView payload,
     }
     const QJsonValue updates = object.value(QStringLiteral("updates"));
     if (!updates.isArray() || updates.toArray().isEmpty()
-        || updates.toArray().size() > MaximumUpdates) {
+        || updates.toArray().size() > PointUpdateBatchCodec::MaximumUpdates) {
         return fail(u"点值批次更新数量无效", error);
     }
     result.updates.reserve(updates.toArray().size());

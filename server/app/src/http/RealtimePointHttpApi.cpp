@@ -96,6 +96,12 @@ RealtimePointHttpApi::RealtimePointHttpApi(
 QFuture<transport::HttpResponse> RealtimePointHttpApi::latestPoint(
     const transport::HttpRequest &request)
 {
+    return readPoint(request, {});
+}
+
+QFuture<transport::HttpResponse> RealtimePointHttpApi::readPoint(
+    const transport::HttpRequest &request, std::shared_ptr<bool> viewChanged)
+{
     const auto query = parseQuery(request);
     if (!query)
         return QtFuture::makeReadyValueFuture(error(request, 400,
@@ -112,7 +118,7 @@ QFuture<transport::HttpResponse> RealtimePointHttpApi::latestPoint(
     const auto context = transport::HttpRequest{request.method, request.path, {}, {}, {},
                                                  request.requestId, {}};
     return current.result.then(this,
-        [this, context, query = *query](identity::CurrentSessionResult result) {
+        [this, context, query = *query, viewChanged = std::move(viewChanged)](identity::CurrentSessionResult result) {
             Q_ASSERT(QThread::currentThread() == thread());
             if (result.outcome == identity::CurrentSessionOutcome::InvalidSession)
                 return error(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
@@ -201,13 +207,17 @@ QFuture<transport::HttpResponse> RealtimePointHttpApi::latestPoint(
                 || (!point&&!snapshot.evidence(query.pointId)))
                 return guarded(error(context, 404, QStringLiteral("POINT_NOT_FOUND"),
                              QStringLiteral("点值不存在")));
-            QJsonObject body=pointReadingJson(snapshot,query.pointId);
+            CurrentPointViews views;
+            QJsonObject body = pointReadingJson(snapshot, query.pointId,
+                !guardedRoute && m_outboundViewReader ? &views : nullptr);
             if (cursor) body.insert(QStringLiteral("partition"), QJsonObject{
                 {QStringLiteral("partitionId"), cursor->partitionId},
                 {QStringLiteral("planSha256"), QString::fromLatin1(cursor->planSha256)},
                 {QStringLiteral("sessionEpoch"), QString::number(cursor->sessionEpoch)},
                 {QStringLiteral("incarnation"), QString::number(cursor->incarnation)}});
-            return guarded(response(body));
+            auto output = guarded(response(body));
+            views.protect(output, m_outboundViewReader, viewChanged);
+            return output;
         });
 }
 

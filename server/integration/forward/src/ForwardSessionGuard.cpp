@@ -49,6 +49,7 @@ const QSet<QString> &knownOptionalForwardCapabilities()
 {
     static const QSet<QString> names{QStringLiteral("pointDependencyIsolationV1"),QStringLiteral("largeSingleModelV1"),QStringLiteral("pointSnapshotSubsetV1"),QStringLiteral("pointDisplaySubsetV1"),QStringLiteral("publicationQuiesceV1"),QStringLiteral("pointSnapshotCompactV2"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("iec104ControlInventoryV1"),QStringLiteral("recoveryObservationTransportV2"),QStringLiteral("recoveryObservationsV2"),QStringLiteral("derivedPointInputV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("recoveryObservationBoundariesV1"),QStringLiteral("recoveryObservationsV1"),QStringLiteral("iec61850ResourcesV1"),
         QStringLiteral("iec61850BundleV1"),QStringLiteral("iec61850EngineeringV1"),QStringLiteral("iec61850DataV1"), QStringLiteral("alarmRecoveryAnchorV1"),QStringLiteral("networkDiagnosticsV1"),QStringLiteral("protocolEventsV1"),
+        QStringLiteral("recoveryPointDisplayV1"), QStringLiteral("recoveryPointPreviewV1"), QStringLiteral("pointAckPreviewV1"),
         QStringLiteral("controlSimulationV1"), QStringLiteral("controlAutomaticSimulationV1"), QStringLiteral("controlContextV1"),QStringLiteral("controlProtocolV1"), QStringLiteral("controlTypedDeviceV2"), QStringLiteral("controlManagedDirectV1"), QStringLiteral("controlProtocolFeedbackV1"),QStringLiteral("controlProtocolSceneV1"),QStringLiteral("controlAutomaticProtocolV1"),QStringLiteral("controlProtocolJournalQueryV1"),QStringLiteral("controlProtocolReleaseV1"), QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("configEmptyStateV1")};
     return names;
 }
@@ -128,6 +129,13 @@ bool ForwardSessionGuard::open(
     if(candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationBoundariesV1"))
         &&(!candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationsV1"))||!candidate.negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))))
         candidate.negotiatedCapabilities.remove(QStringLiteral("recoveryObservationBoundariesV1"));
+    // The boundary capability already requires both the raw and anchor paths.
+    if (!candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationBoundariesV1")))
+        candidate.negotiatedCapabilities.remove(QStringLiteral("recoveryPointDisplayV1"));
+    if (!candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryPointDisplayV1")))
+        candidate.negotiatedCapabilities.remove(QStringLiteral("recoveryPointPreviewV1"));
+    if (!candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryPointPreviewV1")))
+        candidate.negotiatedCapabilities.remove(QStringLiteral("pointAckPreviewV1"));
     if(candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationsV2"))&&(!candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationsV1"))||!candidate.negotiatedCapabilities.contains(QStringLiteral("recoveryObservationBoundariesV1"))||!candidate.negotiatedCapabilities.contains(QStringLiteral("channelStateV1"))))candidate.negotiatedCapabilities.remove(QStringLiteral("recoveryObservationsV2"));
     if(!candidate.negotiatedCapabilities.contains("channelStateV1")||!candidate.negotiatedCapabilities.contains("forwardingStateV1"))candidate.negotiatedCapabilities.remove("networkDiagnosticsV1");
     if(!candidate.negotiatedCapabilities.contains("controlContextV1")

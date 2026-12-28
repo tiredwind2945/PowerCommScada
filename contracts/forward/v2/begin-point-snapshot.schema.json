@@ -5,6 +5,8 @@
   "description": "紧凑快照起始：最多100000点，分块数量不超过点数；需协商 pointSnapshotCompactV2。",
   "type": "object",
   "additionalProperties": false,
+  "if": {"required": ["recoveryDisplayOnly"]},
+  "then": {"properties": {"pointCount": {"minimum": 1}, "chunkCount": {"minimum": 1}}},
   "required": [
     "protocolVersion",
     "schemaVersion",
@@ -46,6 +48,10 @@
     },
     "snapshotId": {
       "$ref": "#/$defs/id"
+    },
+    "recoveryDisplayOnly": {
+      "const": true,
+      "description": "需协商 recoveryPointDisplayV1，仅限非空完整显示快照。业务快照省略。"
     },
     "pointCount": {
       "type": "integer",
