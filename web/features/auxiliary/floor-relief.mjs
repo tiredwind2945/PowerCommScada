@@ -2,6 +2,7 @@ import {sha256} from '@noble/hashes/sha256';
 import {bytesToHex} from '@noble/hashes/utils';
 import {floorArt} from './floor-art-regions.mjs';
 import {cadToScene} from '../screens/cad-background.mjs';
+import {insideRoom} from './floor-polygon.mjs';
 import {locationRooms} from './overview-room-markers.mjs';
 import {describeRoom,roomWalls} from './module-location-rooms.mjs';
 
@@ -134,14 +135,17 @@ export function reliefDirectory(zones,groups){
     for(const member of group.members){
       const {x,y,placementStatus,label}=member.marker;
       let matches=known;
-      if((drawing==='1F'||drawing==='2F')&&known.length!==1){
+      const contains=({box:[l,t,r,b],points})=>x>l&&x<r&&y>t&&y<b&&(!points||insideRoom([x,y],points));
+      if(group.room&&known[0]?.points&&placementStatus!=='provisional'&&!contains(known[0])){
+        matches=available.filter(contains);
+      }else if((drawing==='1F'||drawing==='2F')&&known.length!==1){
         // Room names may repeat. A provisional point cannot disambiguate
         // the two AC rooms. Do not assign equipment to a double-height void.
         const named=available.filter(zone=>normalize(zone.name)===normalize(group.areaId?group.name:label||''));
         const candidates=group.areaId||named.length?named:available;
-        matches=placementStatus==='provisional'?named:candidates.filter(({box:[l,t,r,b]})=>x>l&&x<r&&y>t&&y<b);
+        matches=placementStatus==='provisional'?named:candidates.filter(contains);
       }else if(!group.areaId&&!group.room){
-        matches=placementStatus!=='provisional'?available.filter(({box:[l,t,r,b]})=>x>l&&x<r&&y>t&&y<b)
+        matches=placementStatus!=='provisional'?available.filter(contains)
           :available.filter(zone=>label&&normalize(label)===normalize(zone.name));
       }
       let target=matches.length===1?matches[0]:other;

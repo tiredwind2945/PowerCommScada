@@ -4,6 +4,7 @@
 @import './connected.css';
 @import './floor-relief.css';
 @import '../spatial/spatial.css';
+@import '../spatial/floors.css';
 @import '../device-cards/card-styles.css';
 @import '../device-cards/device-visuals.css';
 @import './monitor-layout.css';

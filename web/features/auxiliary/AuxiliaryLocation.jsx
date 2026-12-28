@@ -10,6 +10,9 @@ import {linkDetail,loadFloorCatalog,sf6Room} from './sf6-reference.mjs';
 import {floorArtwork} from './floor-artwork.mjs';
 import {floorRelief,reliefDirectory} from './floor-relief.mjs';
 import {FloorRelief,FloorViewBar} from './FloorRelief.jsx';
+import {SpatialFloor} from './spatial/SpatialFloor.jsx';
+import {buildFloorGeometry,floorDeviceMarkers} from './spatial/floor-geometry.mjs';
+import {floorStackEntries} from './spatial/floor-stack.mjs';
 import {locationDrawingFloor,locationFloorTitle} from './location-floor-title.mjs';
 import {auxiliaryAsset} from './native-assets.mjs';
 import {locationDevicePresentation,locationMarkers} from './location-presentation.mjs';
@@ -27,7 +30,7 @@ const roomStatuses=[['','全部'],['normal','正常'],['alarm','告警'],['warni
 const hasStatus=(device,status)=>!status||(status==='alarm'?locationAlarm(device):
   status==='offline'?device.status==='offline':!locationAlarm(device)&&device.status===status);
 
-export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,areas=[],models=[],readings,context,overviewGroup,directoryControls,alarms,alarmHost,unlocatedHost,onOpenPlacement,onSelectDevice,onClearDevice,onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability,preview=false}){
+export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,areas=[],models=[],readings,context,overviewGroup,overviewEntries,onOverviewFloor,directoryControls,alarms,alarmHost,unlocatedHost,onOpenPlacement,onSelectDevice,onClearDevice,onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability,preview=false}){
   const [catalog,setCatalog]=useState([]),[selected,setSelected]=useState(''),[loadedMap,setMap]=useState(null),[message,setMessage]=useState('正在读取工程位置图目录…');
   const scene=loadedMap?.scene;
   const canvas=useRef(null),[size,setSize]=useState({width:320,height:240}),[fit,setFit]=useState(0);
@@ -81,7 +84,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
       }).catch(error=>{if(!stopped){setMap(null);callbacks.current.onPoints?.([]);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
       return()=>{stopped=true;controller.abort();callbacks.current.onPoints?.([]);};
     }
-    void loadFloorCatalog(client,revisionId,controller.signal,{published:!preview,devices,models}).then(entries=>{
+    void loadFloorCatalog(client,revisionId,controller.signal,{published:!preview,retainScenes:!preview,devices,models}).then(entries=>{
       if(stopped)return;setCatalog(entries);setCatalogState('loaded');setMessage(entries.length?'当前筛选没有可用的设备位置图。':'尚未配置工程位置图，可在工程配置中生成或导入平面图并定位设备。');
     }).catch(error=>{if(!stopped){controller.abort();setCatalogState('error');setCatalog([]);setMap(null);callbacks.current.onPoints?.([]);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
     return()=>{stopped=true;controller.abort();callbacks.current.onPoints?.([]);};
@@ -154,10 +157,18 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const markers=useMemo(()=>scene?locationMarkers(scene,devices).filter(marker=>visibleModels.has(marker.equipmentId)):[],[scene,devices,visibleModels]);
   const roomMarkers=useMemo(()=>scene?overviewRoomMarkers(scene,markers,visibleModels):[],[scene,markers,visibleModels]);
   const art=useMemo(()=>scene?floorArtwork(locationEntry(scene,'')):null,[scene]);
-  const plan=useMemo(()=>floorRelief(scene,art),[scene,art]);
+  const reliefPlan=useMemo(()=>floorRelief(scene,art),[scene,art]);
+  const geometry=useMemo(()=>!preview&&scene?.cadBackground?.stationId===context?.stationId
+    ?buildFloorGeometry(scene,reliefPlan):null,[scene,reliefPlan,preview,context?.stationId]);
   const localDisplay=useState({relief:null});
   const [display,setDisplay]=floorDisplay||localDisplay;
-  const relief=!!plan&&(display.relief??!!overviewGroup);
+  const [spatialError,setSpatialError]=useState('');
+  const spatial=!!geometry&&!!display.spatial;
+  const floorMarkers=useMemo(()=>spatial?floorDeviceMarkers(scene,roomMarkers):[],[scene,spatial,roomMarkers]);
+  const relief=spatial||!!reliefPlan&&(display.relief??!!overviewGroup);
+  const plan=reliefPlan?.image?reliefPlan:spatial?geometry:reliefPlan||geometry;
+  const stackEntries=useMemo(()=>spatial?floorStackEntries({scene,entries:overviewEntries||choices,areas,stationId:context.stationId}):[],
+    [spatial,scene,overviewEntries,choices,areas,context?.stationId]);
   const sourceRooms=useMemo(()=>scene?moduleLocationRooms(scene,roomMarkers,devices,areas):[],[scene,roomMarkers,devices,areas]);
   const assignedRooms=useMemo(()=>plan?reliefDirectory(plan.zones,sourceRooms):[],[plan,sourceRooms]);
   // Calibrated rooms carry the actual drawing bounds in both views. The
@@ -200,11 +211,11 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
     if(!scene)return;
     const entry=overviewGroup?.entries.find(item=>item.equipmentIds.includes(context?.selectedEquipmentId))||overviewGroup?.entries[0];
     callbacks.current.onLocationChange?.({projectId,revisionId,stationId:context?.stationId,overviewScope:overviewGroup?.id,
-      illustrated:relief&&!!plan.image,mappedFloor:relief&&!!plan.image?.rooms,screenId:entry?.screenId||scene.screenId,screenName:entry?.name||screenName,roomGroups:JSON.parse(directoryKey),roomKey,
+      illustrated:spatial||relief&&!!plan.image,mappedFloor:relief&&!!plan.image?.rooms,screenId:entry?.screenId||scene.screenId,screenName:entry?.name||screenName,roomGroups:JSON.parse(directoryKey),roomKey,
       directoryIds:JSON.parse(listKey),unplacedAlarmIds:JSON.parse(unplacedKey),roomEntryFocus:roomFilter.entryFocus});
-  },[scene?.screenId,screenName,relief,directoryKey,roomKey,listKey,unplacedKey,roomFilter.entryFocus,overviewGroup,projectId,revisionId,context?.stationId,context?.selectedEquipmentId]);
+  },[scene?.screenId,screenName,relief,spatial,directoryKey,roomKey,listKey,unplacedKey,roomFilter.entryFocus,overviewGroup,projectId,revisionId,context?.stationId,context?.selectedEquipmentId]);
   useEffect(()=>{
-    setReferenceVisible(false);setActiveGroup('');setRoomKey('');setRoomFilter(emptyRoomFilter);
+    setSpatialError('');setReferenceVisible(false);setActiveGroup('');setRoomKey('');setRoomFilter(emptyRoomFilter);
     groupTrigger.current=null;
     if(relief&&!context?.selectedEquipmentId){
       openRoom(floor.key,'',false,[floor]);
@@ -222,7 +233,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const projectReference=scene&&locationEntry(scene,'')?.projectReference===true;
   const summary=scene&&!projectReference?moduleLocationSummary(scene,linkedRoom?activeRoom||floor:overviewGroup?activeRoom:undefined,markers,devices,areas,visibleModels):null;
   const height=scene?sceneCanvasHeight(scene,true):560;
-  const illustration=relief&&!referenceVisible?plan.image:null;
+  const illustration=relief&&!spatial&&!referenceVisible?plan.image:null;
   const fitted=useMemo(()=>{
     if(!illustration)return scene?moduleDrawingViewport(scene,size,height,!!mapFullscreen):{frame:null,zoom:1};
     const {width,height:artHeight}=illustration;
@@ -233,17 +244,17 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const pending=markers.filter(marker=>marker.placementStatus==='provisional').length;
   const cadOutlineOnly=isPdfOutlineBackground(scene?.cadBackground);
   const reference=cadOutlineOnly?scene.resources.find(resource=>['image/jpeg','image/png'].includes(resource.mediaType)):null;
-  const navigation=useLocationMapNavigation(canvas,fitted,size,{enabled:!!scene&&(!overviewGroup||relief)&&!referenceVisible,scope:JSON.stringify([projectId,revisionId,preview,scene?.screenId,relief])});
+  const navigation=useLocationMapNavigation(canvas,fitted,size,{enabled:!!scene&&!spatial&&(!overviewGroup||relief)&&!referenceVisible,scope:JSON.stringify([projectId,revisionId,preview,scene?.screenId,relief])});
   const {frame,zoom}=navigation;
-  const planNote=!scene?message:pending?`${pending} 台设备的位置待复核`
-    :projectReference?'工程参考图 · 设备位置尚未匹配':'';
+  const planNote=spatialError||(!scene?message:pending?`${pending} 台设备的位置待复核`
+    :projectReference?'工程参考图 · 设备位置尚未匹配':'');
   const planSource=scene&&!projectReference&&(onThisMap||!context?.selectedEquipmentId)
     ?art?'示意布局':preview?'草稿位置图':'已发布位置图'
     :scene&&context?.selectedEquipmentId?'所选设备未在本图定位':'';
   const referenceButton=reference&&<button type="button" className="link-button aux-location-source" aria-pressed={referenceVisible}
-    onClick={()=>setReferenceVisible(value=>!value)}>{referenceVisible?(relief?'返回 2.5D':'返回轮廓平面'):'原图对照'}</button>;
+    onClick={()=>setReferenceVisible(value=>!value)}>{referenceVisible?(spatial?'返回三维':relief?'返回 2.5D':'返回轮廓平面'):'原图对照'}</button>;
   const topSource=reference?'':planSource;
-  const showPlanNote=(!overviewGroup||!scene||projectReference||pending>0)&&(planNote||topSource);
+  const showPlanNote=(spatialError||!overviewGroup||!scene||projectReference||pending>0)&&(planNote||topSource);
   function closeGroup(){
     setActiveGroup('');
     (groupTrigger.current||selectedFloorTab.current)?.focus({preventScroll:true});
@@ -262,20 +273,25 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   }
   const selectDevice=id=>{const device=devices.find(item=>item.equipmentId===id);if(device)onSelectDevice(device);};
   const selectedDeviceId=activeRoom&&roomFilter.entryFocus===context?.focus?'':context?.selectedEquipmentId;
+  const indirectRoom=spatial&&selectedDeviceId&&!floorMarkers.some(marker=>marker.equipmentId===selectedDeviceId)
+    ?illustratedRooms.find(room=>room.equipmentIds.includes(selectedDeviceId)):null;
   const pickAlarmDevice=id=>{
     if(id===selectedDeviceId)onClearDevice?.();
     else selectDevice(id);
   };
-  function switchView(next){
-    if(next===relief)return;
+  function switchView(mode){
+    const next=mode!==false;
+    if(next===relief&&(mode==='spatial')===spatial)return;
+    setSpatialError('');
     navigation.reset();
-    const directory=next?illustratedRooms:flatRooms;
+    const target=mode==='spatial'&&!reliefPlan?.image?geometry:reliefPlan;
+    const directory=!next?flatRooms:target===plan?illustratedRooms:reliefDirectory(target.zones,sourceRooms);
     const id=selectedDeviceId||activeRoom?.equipmentIds[0];
     const sameRoom=plan?.image?.rooms&&directory.find(item=>item.key===activeRoom?.key);
     const room=sameRoom||id&&directory.find(item=>item.equipmentIds.includes(id)&&(selectedDeviceId||activeRoom.equipmentIds.every(value=>item.equipmentIds.includes(value))));
     if(next&&!room&&!selectedDeviceId)openRoom(floor.key,'',false,[floor]);
     else openRoom(room?.key||'','',!!selectedDeviceId,directory);
-    setDisplay(current=>({...current,relief:next}));
+    setDisplay(current=>({...current,spatial:mode==='spatial',relief:mode==='spatial'?current.relief:next}));
   }
   function showFloor(){
     onClearDevice?.();
@@ -325,7 +341,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   }
   const floorImage=plan?.image;
   const level=overviewGroup&&floorImage&&({cables:'B1',detail:'1F · SF₆'}[floorImage.file]||floorImage.file);
-  const showViewSwitch=!!plan&&!referenceVisible;
+  const showViewSwitch=(!!reliefPlan||!!geometry)&&!referenceVisible;
   return <section ref={mapPanel} className="aux-location" tabIndex={overviewGroup?-1:undefined} data-map-fullscreen={mapFullscreen||undefined}
     onKeyDown={handleLocationKey} data-location-state={scene?'ready':catalogState==='loaded'&&!choices.length?'empty':catalogState} aria-label={preview?'草稿设备位置视图':projectReference?'已发布工程参考图':'已发布设备位置视图'}>
     {(!overviewGroup||showViewSwitch)&&<header className="panel-head aux-floor-toolbar">
@@ -348,9 +364,9 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
       </div>}
       <div className="map-controls">
         {!overviewGroup&&activeRoom&&!relief&&<button type="button" className="button" onClick={leaveRoom}>返回设备目录</button>}
-        {overviewGroup&&relief&&navigation.zoomed&&<button type="button" className="link-button" onClick={navigation.reset}>适应画面</button>}
-        {showViewSwitch&&<FloorViewBar relief={relief} onMode={switchView}/>}
-        {!overviewGroup&&scene&&<button type="button" className="button" onClick={()=>{navigation.reset();setFit(value=>value+1);}}><img className="icon" src={auxiliaryAsset('expand.svg')} alt=""/>适应画面</button>}
+        {overviewGroup&&relief&&!spatial&&navigation.zoomed&&<button type="button" className="link-button" onClick={navigation.reset}>适应画面</button>}
+        {showViewSwitch&&<FloorViewBar relief={relief} hasRelief={!!reliefPlan} spatial={spatial} hasSpatial={!!geometry} onMode={switchView}/>}
+        {!overviewGroup&&scene&&!spatial&&<button type="button" className="button" onClick={()=>{navigation.reset();setFit(value=>value+1);}}><img className="icon" src={auxiliaryAsset('expand.svg')} alt=""/>适应画面</button>}
         {!overviewGroup&&(scene||mapFullscreen)&&<button type="button" className="button" aria-pressed={!!mapFullscreen} onClick={toggleMapFullscreen}>
           <FullscreenIcon className="icon" aria-hidden="true"/>{mapFullscreen?'退出全屏':'全屏'}
         </button>}
@@ -363,12 +379,26 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
       </div>}
       <div ref={canvas} className="aux-location-canvas" data-map-zoomed={navigation.zoomed||undefined}
         data-map-panning={navigation.panning||undefined}>
-        {scene&&(navigation.zoomed||selectedDeviceId&&onClearDevice||activeRoom||group)&&<button type="button" tabIndex={-1}
+        {scene&&!spatial&&(navigation.zoomed||selectedDeviceId&&onClearDevice||activeRoom||group)&&<button type="button" tabIndex={-1}
           className="aux-location-background-action" aria-label="清除图上选中"
           onPointerDown={navigation.startPan} onPointerMove={navigation.movePan} onPointerUp={navigation.finishPan}
           onPointerCancel={navigation.stopPan} onLostPointerCapture={navigation.stopPan}
           onClick={()=>{if(!navigation.consumePanClick())clearMapBackground();}}/>}
-        {!overviewGroup&&catalogState==='loaded'&&!choices.length&&<div className="aux-location-empty"><strong>当前设备尚未配置位置图</strong><p>可先通过设备列表查看全部信号和量测。</p><button type="button" className="button" data-mode="cards">查看设备列表</button></div>}{scene&&referenceVisible&&reference?<img className="aux-plan-reference" src={`data:${reference.mediaType};base64,${reference.dataBase64}`} alt={screenName+'原图对照'}/>:relief?
+        {!overviewGroup&&catalogState==='loaded'&&!choices.length&&<div className="aux-location-empty"><strong>当前设备尚未配置位置图</strong><p>可先通过设备列表查看全部信号和量测。</p><button type="button" className="button" data-mode="cards">查看设备列表</button></div>}{scene&&referenceVisible&&reference?<img className="aux-plan-reference" src={`data:${reference.mediaType};base64,${reference.dataBase64}`} alt={screenName+'原图对照'}/>:spatial?
+        <SpatialFloor key={JSON.stringify([projectId,revisionId,context.stationId,scene.screenId,context.reload])}
+          {...{geometry,projectId,revisionId,areas,stackEntries,rooms,onSessionExpired}}
+          markers={floorMarkers} roomKey={indirectRoom?.key||roomKey}
+          hint={indirectRoom?(linkedRoom?.equipmentIds.includes(selectedDeviceId)?'引用 1F 设备，本图无定位':'本图无可靠设备坐标')
+            :plan.image?.file==='cables'?'层高与集水坑分组示意':'层高示意'}
+          stationId={context.stationId} screenId={scene.screenId} selectedId={selectedDeviceId} models={visibleModels}
+          fit={context.fit} onReset={showFloor} onSelectFloor={overviewGroup?onOverviewFloor:selectLocation}
+          onDevice={id=>{if(id===selectedDeviceId)showFloor();else selectDevice(id);}}
+          onRoom={room=>{if(activeRoom===room&&!selectedDeviceId)showFloor();else openRoom(room.key,'',false,[room]);}}
+          onInvalid={()=>{
+            setMap(null);setMessage('无法核对当前楼层的读取权限或版本，请刷新。');
+            callbacks.current.onPoints?.([]);callbacks.current.onLocationChange?.(null);
+          }}
+          onFailure={text=>{switchView(!!reliefPlan&&(display.relief??!!overviewGroup));setSpatialError(text);}}/>:relief?
         <div className="aux-location-window aux-cutaway-window" role="group" aria-label={screenName+' 2.5D'} style={{width:frame.width*zoom,height:frame.height*zoom}}>
           <FloorRelief plan={plan} rooms={rooms} active={roomKey}
             zoom={zoom} frame={frame} onRoom={chooseZone} navigation={navigation}/>

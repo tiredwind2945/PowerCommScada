@@ -1,4 +1,5 @@
 import React from 'react';
+import {Cube} from '@phosphor-icons/react';
 import {auxiliaryAsset} from './native-assets.mjs';
 import ground from './assets/floors/1F.png';
 import upper from './assets/floors/2F.png';
@@ -8,10 +9,11 @@ import detail from './assets/floors/detail.png';
 const floors={'1F':ground,'2F':upper,cables,detail};
 const interiors=import.meta.glob('./assets/interiors/*.webp',{eager:true,query:'?url',import:'default'});
 
-export function FloorViewBar({relief,onMode}){
+export function FloorViewBar({relief,onMode,hasRelief=true,hasSpatial,spatial}){
   return <div className="aux-floor-viewbar" role="group" aria-label="楼层视图">
     <button type="button" aria-pressed={!relief} onClick={()=>onMode(false)}><img className="icon" alt="" src={auxiliaryAsset('grid.svg')}/>平面图</button>
-    <button type="button" aria-pressed={relief} onClick={()=>onMode(true)}><img className="icon" alt="" src={auxiliaryAsset('layers.svg')}/>2.5D</button>
+    {hasRelief&&<button type="button" aria-pressed={relief&&!spatial} onClick={()=>onMode(true)}><img className="icon" alt="" src={auxiliaryAsset('layers.svg')}/>2.5D</button>}
+    {hasSpatial&&<button type="button" aria-pressed={spatial} onClick={()=>onMode('spatial')}><Cube size={16}/>三维</button>}
   </div>;
 }
 

@@ -1815,6 +1815,9 @@ return {update:next=>applySnapshot(next,true),openDevice,isOnHome,leaveSpatial,
 canShowNewAlarm(){return !disposed&&!snapshot.preview&&!document.hidden&&state.view==='overview'&&
  !state.homeDiagram&&state.overviewScope==='station'&&!stationWorkspace.regionKey&&!homeControlStatus.busy&&
  !$('#overlay').childElementCount&&!document.querySelector('dialog[open]')&&!root.querySelector('details[open], input:focus, select:focus, textarea:focus');},
+chooseOverviewFloor(id){
+ if(!snapshot.preview&&state.view==='overview'&&overviewLocations.some(entry=>entry.id===id&&!entry.disabled))selectOverviewScope(id);
+},
 openSpatialDevice(id){
  const device=DEVICES.find(item=>item.id===id&&item.spatialInstanceId);
  if(!device||snapshot.preview||!SITES[device.stationId]?.modules.includes(device.module))return;
