@@ -269,7 +269,7 @@ if __name__ == "__main__":
                         default=["stock", "redo", "io", "buffer", "managed"], help="In order, repeats allowed")
     parser.add_argument("--mode", choices=("smoke", "qualified"), default="smoke")
     parser.add_argument("--diagnostics", action="store_true", help="Enable detailed timings, outside acceptance")
-    parser.add_argument("--pressure-probe", action="store_true", help="Hold the disposable retention guard and alarm rules briefly during managed smoke diagnostics")
+    parser.add_argument("--pressure-probe", action="store_true", help="Briefly block session renewal, the retention guard and alarm rules during disposable managed smoke diagnostics")
     try:
         sys.exit(benchmark(parser.parse_args()))
     except (OSError, RuntimeError) as error:

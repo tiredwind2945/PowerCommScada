@@ -33,15 +33,17 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
   const guardProbe = "START TRANSACTION; SELECT JSON_OBJECT('locked',1) FROM history_retention_heads "
     + "WHERE project_id='instance-retention-guard' AND point_id='retention-guard' AND kind='guard' FOR UPDATE; "
     + "SELECT JSON_OBJECT('interrupted',SLEEP(2.3)); ROLLBACK";
-  const alarmProbe = "START TRANSACTION; SELECT JSON_OBJECT('locked',1) FROM project_alarm_rules FOR UPDATE; "
+  const alarmProbe = "START TRANSACTION; SELECT JSON_OBJECT('locked',1) FROM project_alarm_rules FOR UPDATE NOWAIT; "
     + "SELECT JSON_OBJECT('interrupted',SLEEP(3.2)); ROLLBACK";
+  const renewalProbe = "START TRANSACTION; SELECT JSON_OBJECT('locked',1) FROM iam_sessions FOR UPDATE; "
+    + "SELECT JSON_OBJECT('interrupted',SLEEP(2.5)); ROLLBACK";
   const sql = async (query, timeout = 15000) => {
     const database = process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE;
     const socket = process.env.POWERCOMMSCADA_TEST_ADMIN_MYSQL_SOCKET;
     assert.match(database || "", /^powercommscada_loop_[A-Za-z0-9_]+$/);
     assert.ok(socket && path.isAbsolute(socket) && path.basename(socket) === "mysql.sock");
     assert.equal(process.env.POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION, "1");
-    if (query === guardProbe || query === alarmProbe) {
+    if (query === guardProbe || query === alarmProbe || query === renewalProbe) {
       assert.equal(process.env.POWERCOMMSCADA_LOOP_AUX_PRESSURE_PROBE, "1");
       assert.equal(mode, "smoke");
       assert.equal(evidence.mysqlProfile, "managed");
@@ -63,31 +65,46 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
   const health = () => get("/api/v1/health");
   const mysqlCounters = async () => {
     const fields = [
-      "Innodb_data_written", "Innodb_os_log_written", "Innodb_log_waits",
+      "Innodb_data_written", "Innodb_os_log_written", "Innodb_log_waits", "Innodb_deadlocks",
       "Innodb_row_lock_time", "Innodb_row_lock_waits", "Innodb_row_lock_time_max",
       "Innodb_redo_log_checkpoint_lsn", "Innodb_redo_log_current_lsn", "Innodb_redo_log_flushed_to_disk_lsn",
       "Innodb_redo_log_capacity_resized", "Innodb_redo_log_logical_size", "Innodb_redo_log_physical_size",
       "Innodb_buffer_pool_wait_free", "Innodb_buffer_pool_pages_dirty", "Innodb_buffer_pool_pages_flushed",
       "Innodb_buffer_pool_pages_total", "Innodb_buffer_pool_pages_free",
       "Innodb_buffer_pool_reads", "Innodb_buffer_pool_read_requests", "Innodb_data_pending_writes",
-      "Innodb_data_pending_fsyncs", "Innodb_data_fsyncs"
+      "Innodb_data_pending_fsyncs", "Innodb_data_fsyncs", "Com_commit", "Innodb_log_writes"
     ];
-    // One read-only statement per sample. WRITE timers exclude SYNC/FLUSH;
-    // keep cumulative integers exact and leave averages to nonempty intervals.
-    const [{status, files}] = await sql(`SELECT JSON_OBJECT(
+    // Keep WRITE and MISC distinct. MISC can include flushes as well as
+    // other file operations, so it is not a direct measure of fsync time.
+    // Keep cumulative integers exact until we compute interval differences.
+    const [{status, files, deadlocks, commits}] = await sql(`SELECT JSON_OBJECT(
+      'deadlocks', (SELECT CAST(COUNT AS CHAR) FROM information_schema.innodb_metrics
+        WHERE NAME='lock_deadlocks' AND STATUS='enabled'),
+      'commits', (SELECT CAST(s.COUNT_STAR AS CHAR)
+        FROM performance_schema.events_statements_summary_global_by_event_name AS s
+        JOIN performance_schema.setup_instruments AS si ON si.NAME=s.EVENT_NAME AND si.ENABLED='YES'
+        WHERE s.EVENT_NAME='statement/sql/commit'),
       'status', (SELECT JSON_OBJECTAGG(variable_name, variable_value)
         FROM performance_schema.global_status WHERE variable_name IN ('${fields.join("','")}')),
       'files', JSON_OBJECTAGG(f.EVENT_NAME, JSON_OBJECT(
         'count', CAST(f.COUNT_WRITE AS CHAR),
+        'miscCount', CAST(f.COUNT_MISC AS CHAR),
+        'miscPicoseconds', IF(i.TIMED='YES', CAST(f.SUM_TIMER_MISC AS CHAR), NULL),
         'picoseconds', IF(i.TIMED='YES', CAST(f.SUM_TIMER_WRITE AS CHAR), NULL))))
       FROM performance_schema.file_summary_by_event_name AS f
       JOIN performance_schema.setup_instruments AS i ON i.NAME=f.EVENT_NAME AND i.ENABLED='YES'
       WHERE f.EVENT_NAME IN ('wait/io/file/innodb/innodb_data_file','wait/io/file/innodb/innodb_log_file')`);
     const counters = Object.fromEntries(fields.map(name => [name, status?.[name] ?? null]));
+    counters.Innodb_deadlocks ??= deadlocks ?? null;
+    // global_status can omit Com_* counters. The fallback counts completed
+    // explicit COMMIT statements across this disposable server only.
+    counters.Com_commit ??= commits ?? null;
     for (const [kind, event] of [["data", "innodb_data_file"], ["redo", "innodb_log_file"]]) {
       const file = files?.[`wait/io/file/innodb/${event}`];
       counters[`Innodb_${kind}_file_write_count`] = file?.count ?? null;
       counters[`Innodb_${kind}_file_write_picoseconds`] = file?.picoseconds ?? null;
+      counters[`Innodb_${kind}_file_misc_count`] = file?.miscCount ?? null;
+      counters[`Innodb_${kind}_file_misc_picoseconds`] = file?.miscPicoseconds ?? null;
     }
     return counters;
   };
@@ -247,11 +264,35 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
           // Wait in a separate statement inside the same disposable transaction.
           const probes = evidence.pressureProbe ??= {};
           for (const [key, after, holdMilliseconds, query] of [
+            ["renewal", 5000, 2500, renewalProbe],
             ["retention", 15000, 2300, guardProbe], ["alarm", 30000, 3200, alarmProbe]]) {
             if (probes[key] || Date.now() - start < after) continue;
             const probe = probes[key] = {startedAt: Date.now(), holdMilliseconds};
-            const rows = await sql(query, 8000);
+            // Requesting several rule locks while a real alarm is committing
+            // can deadlock the probe itself. Never wait with a partial set.
+            // A busy NOWAIT read exits mysql before SLEEP and rolls back.
+            const acquire = async () => {
+              for (let attempt = 1; ; ++attempt) {
+                probe.attempts = attempt;
+                try { return await sql(query, 8000); }
+                catch (error) {
+                  if (query !== alarmProbe || attempt >= 20 || !/ERROR 3572\b/.test(error.stderr || "")) throw error;
+                  await delay(40);
+                }
+              }
+            };
+            const [rows] = await Promise.all([acquire(), (async () => {
+              if (key !== "renewal") return;
+              // Deliberately block one real activity write. Point reads must
+              // still verify current roles without extending these sessions.
+              await delay(200);
+              probe.renewalStartedAt = Date.now();
+              await get("/api/v1/auth/me");
+              probe.renewalFinishedAt = Date.now();
+            })()]);
             probe.finishedAt = Date.now();
+            if (key === "renewal")
+              assert.ok(probe.renewalFinishedAt - probe.renewalStartedAt >= 1500, "session renewal actually delayed");
             assert.deepEqual(rows.pop(), {interrupted: 0});
             assert.ok(rows.length > 0 && rows.every(row => row.locked === 1));
             save();
@@ -742,7 +783,8 @@ exports.run = async function run({page, context, browser, origin, login, loginPa
     assert.ok(total <= 3600); await control("capacity-start", {seconds: total});
     evidence.online = await waitPhase("online mixed steady load", profile.onlineSeconds, true);
     if (process.env.POWERCOMMSCADA_LOOP_AUX_PRESSURE_PROBE === "1")
-      assert.ok(evidence.pressureProbe?.retention?.finishedAt && evidence.pressureProbe?.alarm?.finishedAt);
+      assert.ok(evidence.pressureProbe?.renewal?.finishedAt && evidence.pressureProbe?.retention?.finishedAt
+        && evidence.pressureProbe?.alarm?.finishedAt);
     for (const reader of readers) await finishRender(reader, "online", profile.onlineSeconds);
     evidence.beforeOutage = await sample("before outage", true);
     assertBusinessHealth(evidence.beforeOutage.health);
@@ -1096,7 +1138,7 @@ function installRenderObservation({pointNames, wanted, projectId, revisionId, re
   const totals = {schemaVersion: 1, pointStateFrames: 0, framesWithoutNewSamples: 0,
     frameSamples: 0, repeatedFrameReads: 0, olderFrameReads: 0, unavailableFrameTimes: 0,
     matchedSamples: 0, unmatchedDomSamples: 0, supersededBeforeDom: 0, lateFrameSamples: 0,
-    evictedFrameSamples: 0, slowFrames: [], omittedSlowFrames: 0};
+    evictedFrameSamples: 0, slowFrames: [], omittedSlowFrames: 0, freshGaps: [], omittedFreshGaps: 0};
   const data = {startMilliseconds: Date.now(), samples: [], latest: {}, negative: 0,
     overflow: false, expectedRows: 32, duplicateOrOlder: 0, pageAlerts: [], deliveryErrors: 0};
   // IDs name candidate streams here. Only the offline summary can compare
@@ -1151,6 +1193,7 @@ function installRenderObservation({pointNames, wanted, projectId, revisionId, re
     const before = totals.frameSamples;
     const stage = handoff?.stageFor(currentStream, arrivedAt);
     let slowSamples = 0, maximumMilliseconds = 0;
+    let gapSamples = 0, arrivalGapMs = 0, receivedGapMs = 0;
     for (const point of points) {
       const track = tracks.get(point.pointId);
       const {seconds, nanos} = point.state?.point?.receivedTime || {};
@@ -1164,6 +1207,19 @@ function installRenderObservation({pointNames, wanted, projectId, revisionId, re
       const instant = BigInt(seconds) * 1000000000n + BigInt(nanos);
       if (track.latest === instant) {++totals.repeatedFrameReads; continue;}
       if (track.latest !== null && instant < track.latest) {++totals.olderFrameReads; continue;}
+      // At 1 Hz a newer sample can be fast but follow a long silence.
+      // Compare successive fresh samples of the same subscribed point,
+      // including across a validated stream switch. Never retain point IDs.
+      if (track.latest !== null) {
+        const arrival = arrivedAt - track.arrivedAt;
+        const interval = Number(instant - track.latest) / 1e6;
+        if (arrival >= 1500 || interval >= 1500) {
+          ++gapSamples;
+          arrivalGapMs = Math.max(arrivalGapMs, arrival);
+          receivedGapMs = Math.max(receivedGapMs, Math.ceil(interval));
+        }
+      }
+      track.arrivedAt = arrivedAt;
       track.latest = instant;
       ++track.samples;
       ++totals.frameSamples;
@@ -1186,6 +1242,11 @@ function installRenderObservation({pointNames, wanted, projectId, revisionId, re
       if (totals.slowFrames.length < 128)
         totals.slowFrames.push({arrivedAt, maximumMilliseconds, slowSamples});
       else ++totals.omittedSlowFrames;
+    }
+    if (gapSamples) {
+      if (totals.freshGaps.length < 128)
+        totals.freshGaps.push({arrivedAt, arrivalGapMs, receivedGapMs, gapSamples});
+      else ++totals.omittedFreshGaps;
     }
     if (totals.frameSamples === before) ++totals.framesWithoutNewSamples;
     else if (stage) {

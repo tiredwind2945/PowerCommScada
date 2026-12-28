@@ -345,6 +345,51 @@ class InstalledRuntimeTests(unittest.TestCase):
             self.assertEqual(row["redoAgeBytes"], 1000)
             self.assertEqual(row["pagesFlushedPerSecond"], 240)
 
+    def test_slow_samples_include_time_before_point_set_read(self):
+        frame = dict(schemaVersion=1, at_ms=4000, waitMillis=1, sessionMicros=1900,
+                     scopeMicros=30, snapshotMicros=50, enqueueMicros=20, totalMicros=2000,
+                     pendingUpdates=0, pendingPoints=0, pendingSpanMillis=0,
+                     newSamples=32, maxSampleAgeMillis=512, recheck=0)
+        fast = dict(frame, maxSampleAgeMillis=0, newSamples=0, recheck=1)
+        for key in ("at_ms", "pendingUpdates", "pendingPoints", "pendingSpanMillis"):
+            del fast[key]
+        bad = [dict(frame, newSamples=33), dict(frame, newSamples=0), dict(frame, recheck=2),
+               dict(frame, maxSampleAgeMillis=60001), dict(fast, newSamples=1, maxSampleAgeMillis=500),
+               dict(frame, maxSampleAgeMillis=499)]
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            (logs / "scada.log").write_text("".join(
+                "POINT_SET_TIMING " + json.dumps(item) + "\n" for item in [frame, fast] + bad))
+            result = recovery.parse_logs(logs, {"online": (3500, 4100)})
+        self.assertEqual(result["unparsedRecords"], {"POINT_SET_TIMING": len(bad)})
+        self.assertEqual(result["stalls"]["POINT_SET_TIMING"]["count"], 1)
+        slow = {"arrivedAt": 3900, "maximumMilliseconds": 344}
+        recovery.annotate_slow_frames([{"delivery": {"slowFrames": [slow]}}], result["stalls"])
+        self.assertEqual(slow["sampledOverlap"], ["sampleToEnqueue"])
+
+    def test_slow_point_set_frames_keep_bounded_notification_counts(self):
+        frame = dict(schemaVersion=1, at_ms=3000, waitMillis=1, sessionMicros=2100000,
+                     scopeMicros=30, snapshotMicros=50, enqueueMicros=20, totalMicros=2100100,
+                     sessionQueueMicros=2098000, sessionBackendMicros=1800, sessionDispatchMicros=200,
+                     pendingUpdates=64, pendingPoints=32, pendingSpanMillis=1000, secret="never-copy")
+        bad = [dict(frame, pendingPoints=33), dict(frame, pendingSpanMillis=2101),
+               dict(frame, pendingUpdates=1), dict(frame, at_ms=True), dict(frame, pendingPoints=0)]
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            (path / "scada.log").write_text("".join(
+                "POINT_SET_TIMING " + json.dumps(row) + "\n" for row in [frame] * 257 + bad))
+            (path / "forward.log").write_text("POINT_SET_TIMING " + json.dumps(frame) + "\n")
+            result = recovery.parse_logs(path, {"recovery": (1000, 4500)})
+        self.assertEqual(result["unparsedRecords"]["POINT_SET_TIMING"], len(bad))
+        group = result["stalls"]["POINT_SET_TIMING"]
+        self.assertEqual((group["count"], group["omitted"], len(group["events"])), (257, 1, 256))
+        self.assertEqual(group["events"][0], dict(phase="recovery", **{
+            k: v for k, v in frame.items() if k not in ("schemaVersion", "secret")}))
+        self.assertNotIn("never-copy", json.dumps(result))
+        stats = result["phases"]["recovery"]["distributions"]
+        self.assertEqual(stats["POINT_SET_TIMING.pendingUpdates"]["count"], 257)
+        self.assertNotIn("POINT_SET_TIMING.at_ms", stats)
+
     def test_browser_measurement_distinguishes_missing_and_slow_samples(self):
         row = {"phase": "recovery", "client": 0, "expectedSamples": 5, "observedSamples": 4,
                "missingSamples": 1, "p95Milliseconds": None, "maximumMilliseconds": 1800,
@@ -386,6 +431,17 @@ class InstalledRuntimeTests(unittest.TestCase):
         history = result["failureHealth"][check["name"]]["maximum"]
         self.assertEqual((history["failedCycles"], history["ramPending"]), (1, 0))
         self.assertNotIn("private", str(result))
+
+    def test_delivery_journals_report_failures_and_recovered_retries(self):
+        names = ("runtime-audit", "network-log", "performance-log", "forward-connection-journal")
+        counters = ("mode=memory; memoryPending=2; durablePending=0; committed=7; failed=0; "
+                    "rejected=0; retries=1; conflicts=0; oldestPendingMs=201; storageError=0")
+        result = recovery.pipeline_pressure({"finalHealth": {
+            "checks": [dict(name=name, status="ok", detail=counters) for name in names]}})
+        for name in names:
+            row = result["finalHealth"][name]
+            self.assertEqual((row["unparsed"], row["nonOk"]), (0, 0))
+            self.assertEqual((row["maximum"]["committed"], row["maximum"]["retries"]), (7, 1))
 
     def test_interrupted_browser_retains_only_partial_delivery_diagnostics(self):
         dom = {"elapsedMilliseconds": 16065, "samples": [123], "private": "sensitive",
@@ -478,6 +534,29 @@ class InstalledRuntimeTests(unittest.TestCase):
         self.assertEqual(stats["matchedForwardToFrame"]["negative"], 1)
         self.assertEqual(stats["frameToDom"]["p50Milliseconds"], 8)
         self.assertIsNone(stats["frameToDom"]["p95Milliseconds"])
+
+    def test_fresh_gap_can_overlap_renewal_and_insert_with_a_fast_new_sample(self):
+        inbox = ("at_ms 4000 success 1 records 1024 before_guard_us 1000 guard_wait_us 1000 "
+                 "write_us 1900000 commit_us 10000 total_us 1912000 decode_us 100 bootstrap_us 10 "
+                 "begin_us 10 baseline_us 1 stream_wait_us 2 load_us 3 stage_us 4 prepare_bind_us 5 "
+                 "execute_us 1800000 insert_statements 2 insert_prepares 0 max_execute_us 1400000 "
+                 "max_execute_index 1 max_execute_rows 512 max_execute_at_ms 3550 head_us 1000")
+        session = "at_ms 3600 parallel 0 activity 1 queue_us 500 backend_us 2100000"
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            (logs / "scada.log").write_text(f"RECOVERY_INBOX_STALL {inbox}\nSESSION_READ_STALL {session}\n")
+            stalls = recovery.parse_logs(logs, {"online": (1000, 5000)})["stalls"]
+        gap = dict(arrivedAt=3800, arrivalGapMs=2150, receivedGapMs=2010, gapSamples=32, token="private")
+        delivery = recovery.browser_delivery(dict(schemaVersion=1, freshGaps=[gap] * 129, slowFrames=[]))
+        recovery.annotate_slow_frames([{"delivery": delivery}], stalls)
+        self.assertEqual(len(delivery["freshGaps"]), 128)
+        self.assertEqual(delivery["omittedFreshGaps"], 1)
+        self.assertEqual(delivery["freshGaps"][0]["sampledOverlap"], ["inboxTransaction", "longestInsert", "renewal"])
+        self.assertNotIn("private", str(delivery))
+        with self.assertRaises(ValueError):
+            recovery.stall_record("RECOVERY_INBOX_STALL", inbox.replace("max_execute_index 1", "max_execute_index 3"))
+        with self.assertRaises(ValueError):
+            recovery.stall_record("SESSION_READ_STALL", session.replace("parallel 0", "parallel 2"))
 
     def test_inbox_and_ack_stalls_correlate_only_retained_slow_frames(self):
         pressure = "POINT_ACK_PRESSURE at_ms 1800 alarm true physical false calculated false\n"
@@ -606,6 +685,37 @@ class InstalledRuntimeTests(unittest.TestCase):
         self.assertEqual(switched["opening"]["forwardToDom"]["overOneSecond"], 1)
         self.assertEqual(switched["opening"]["frameToDom"]["p99Milliseconds"], 3)
         self.assertEqual(switched["later"]["forwardToDom"]["maximumMilliseconds"], 504)
+
+    def test_replay_pacing_counts_only_forward_transitions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            prefix = "OBSERVATION_REPLAY_PACING active "
+            on = prefix + "1 unsent 200000 receipt_ms 230 delayed_reads 0 private-tag 77\n"
+            off = prefix + "0 unsent 16000 receipt_ms 92 delayed_reads 100\n"
+            (logs / "scada.log").write_text(on)
+            (logs / "forward.log").write_text("SCADA managed session disconnected\n"
+                                              + on + off + on.replace("active 1", "active 2"))
+            result = recovery.parse_logs(logs, {})
+        self.assertNotIn("private-tag", json.dumps(result))
+        self.assertEqual(result["unparsedRecords"], {"OBSERVATION_REPLAY_PACING": 1})
+        metrics = result["phases"]["afterStopUntimed"]["distributions"]
+        self.assertEqual(metrics["OBSERVATION_REPLAY_PACING.active"]["count"], 2)
+        self.assertEqual(metrics["OBSERVATION_REPLAY_PACING.delayed_reads"]["maximum"], 100)
+
+    def test_pacing_progress_includes_unconfirmed_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            on = ("OBSERVATION_REPLAY_PACING active 1 unsent 150000 receipt_ms 214 "
+                  "delayed_reads 90 interval_ms 235 unconfirmed 152048\n")
+            off = ("OBSERVATION_REPLAY_PACING active 0 unsent 15500 receipt_ms 170 "
+                   "delayed_reads 901 interval_ms 0 unconfirmed 15500\n")
+            (logs / "forward.log").write_text(on + off + on.replace("152048", "1")
+                                              + off.replace("interval_ms 0", "interval_ms 220"))
+            result = recovery.parse_logs(logs, {})
+        self.assertEqual(result["unparsedRecords"], {"OBSERVATION_REPLAY_PACING": 2})
+        d = result["phases"]["beforeStopUntimed"]["distributions"]
+        self.assertEqual(d["OBSERVATION_REPLAY_PACING.unconfirmed"]["maximum"], 152048)
+        self.assertEqual(d["OBSERVATION_REPLAY_PACING.interval_ms"]["count"], 2)
 
     def test_forward_queue_rejections_include_untimed_limits_and_preserve_writer_context(self):
         event = {"schemaVersion": 1, "limit": "writes", "pendingWrites": 16100,
@@ -749,6 +859,9 @@ class InstalledRuntimeTests(unittest.TestCase):
                 "Innodb_buffer_pool_pages_dirty": "100", "Innodb_buffer_pool_pages_total": "500",
                 "Innodb_row_lock_time": str(second * 3), "Innodb_row_lock_waits": str(second),
                 "Innodb_data_file_write_count": str(writes),
+                "Com_commit": str(2**60 + second * 17), "Innodb_log_writes": str(second * 19),
+                "Innodb_redo_file_misc_count": str(writes),
+                "Innodb_redo_file_misc_picoseconds": str(2**60 + ps * 2),
                 "Innodb_data_file_write_picoseconds": str(2**60 + ps),
                 "Innodb_redo_file_write_count": "1", "Innodb_redo_file_write_picoseconds": None})}
 
@@ -759,6 +872,11 @@ class InstalledRuntimeTests(unittest.TestCase):
         waiting, live = result["waitingForCurrent"], result["afterBothCurrent"]
         self.assertEqual(waiting["centerNextPerSecond"], 6000)
         self.assertEqual(waiting["dataFileMeanWriteUs"], 3)
+        self.assertEqual(waiting["redoFileMeanMiscUs"], 6)
+        self.assertEqual(waiting["explicitCommitsPerSecond"], 17)
+        self.assertEqual(waiting["logWritesPerSecond"], 19)
+        self.assertIsNone(waiting["dataFileMeanMiscUs"])
+        self.assertIsNone(live["redoFileMeanMiscUs"])
         self.assertEqual(waiting["rowLockWaitsDelta"], 5)
         self.assertEqual(waiting["rowLockMillisecondsDelta"], 15)
         self.assertIsNone(waiting["redoFileMeanWriteUs"])

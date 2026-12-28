@@ -277,5 +277,22 @@ Forward 诊断中的 `backlogCommits` 统计超过常规行数或批数的本地
 - `diagnostics.stalls` 按事件保留总数、溢出数和前 256 次明细。服务器用 UTC 毫秒标记受压和释放时刻，按队列记录 `POINT_ACK_PRESSURE`，按等待时长、请求预览与否和释放时的预览量记录 `POINT_ACK_RELEASE`。确认释放后到达的在途预览不计入该值。Forward 的 `POINT_ACK_PREVIEW_TIMING` 另记到发完预览对应业务批次时的累计数量。
 - 原始入箱到提交返回达到 250 毫秒，或提交结果未知时，`RECOVERY_INBOX_STALL` 记录保护锁之前、等待保护锁、写入和提交的分段耗时。保护锁获取失败单列 `RECOVERY_GUARD_FAILURE`。该组只含慢事务与异常样本，不能用于推算总体百分位或写入吞吐量。
 - 每个桌面端对实际 WebSocket 帧新带来的样本统计从 Forward 收值到浏览器收帧的延迟。单帧至少一个样本达到 500 毫秒时，`slowFrames` 记录到达时间、最长耗时和慢样本数，限前 128 帧，另记 `omittedSlowFrames`。这些帧与 DOM 更新延迟分别统计，500 毫秒是明细采样起点，不改变验收阈值。汇总中的 `sampledOverlap` 表示该帧最慢样本与已记录的确认等待、入箱、提交或失败锁等待区间在同机墙钟上重叠。记录截断、时钟调整和网络延迟均影响判断，重叠不证明因果。
+- `freshGaps` 根据同一个订阅点连续两次**新样本**的收帧间隔或 Forward 收值时间差标记长间隔。任一达到 1,500 毫秒时按帧记录时间、样本数及两种间隔各自的最大值。每端每阶段最多 128 条，超出部分累计到 `omittedFreshGaps`。该诊断能发现最新样本很快、前一帧却相隔很久的情况。1 Hz 的间隔异常不等同于原始观测丢失，不改变原来的 DOM 计数和百分位。
+- `SESSION_READ_STALL` 记录累计达到 250 毫秒的会话检查，区分队列、后端、是否续期和并行读者。成功发出且等待加处理达到 500 毫秒的 `POINT_SET_TIMING` 增加 UTC 时间和读取期间的匹配通知数、不同点数及首末通知间距。常规日志每订阅 5 秒最多一条，整个服务每 5 秒最多四条。详细诊断仍可记录所有成功变化帧。通知可能含业务重放，不能直接折算为缺失数。
+- `RECOVERY_INBOX_STALL` 另记流头等待、编码、准备和绑定、执行及回写流头时间。其中 `insert_prepares` 为仓储主动准备 INSERT 的次数，`max_execute_*` 标明该组最慢 INSERT 的序号、行数、耗时和返回时刻。仅最长一次执行参与明细重叠分析。四类日志队列的提交、拒绝、重试、失败、冲突按重启前后分别聚合。MySQL 另采集 `Innodb_deadlocks` 累计值。
 
-单独复现实例保留锁竞争时，在 `benchmark_mysql_recovery.py` 的构建、浏览器和全新输出目录参数之后使用 `--profiles managed --mode smoke --diagnostics --pressure-probe`。仅限一次性混合库。在线约第 15 秒锁定实例保护行 2.3 秒，约第 30 秒另行锁定测试告警规则 3.2 秒。两次均在一次性库内，在同一事务内等待后回滚，不写记录。`auxiliary.json` 的 `pressureProbe` 记录请求起止时刻，实际等待以同轮保护锁及确认日志为准。该实验的日志、观测查询和锁等待会改变负载，禁止计入连续轮次、长测或对照组。
+在 `benchmark_mysql_recovery.py` 的构建、浏览器和全新输出目录参数之后使用 `--profiles managed --mode smoke --diagnostics --pressure-probe` 复现等待。只在一次性混合库中运行。在线约第 5 秒锁定会话行 2.5 秒并发起一次真实续期，实测等待不足 1.5 秒则该实验无效。约第 15 秒锁定实例保护行 2.3 秒，约第 30 秒锁定测试告警规则 3.2 秒。三次都在显式事务内等待后回滚，锁定读不更改行。正常 API 续期仍按产品规则更新测试会话。`auxiliary.json` 的 `pressureProbe` 保留时间。禁止把实验计入正式轮次。
+
+为避免探针持有部分规则锁后继续等待，告警探针使用 `FOR UPDATE NOWAIT`。仅收到 MySQL 3572 时断开并回滚该次尝试，间隔 40 毫秒后重试，共最多 20 次。成功取得全部规则行后才开始计时，其他错误直接结束本轮。若全局状态未提供 `Innodb_deadlocks`，采集器读取已启用的 `information_schema.innodb_metrics.lock_deadlocks` 计数。二者均不可用时保留空值。
+
+本轮证据见[辅控恢复缺样与日志可靠性验收](../../docs/verification/辅控恢复缺样与日志可靠性验收.md)。
+
+### 在线提交和深积压补传
+
+用同一版本的采集脚本对前后两套 Release 程序各运行一次 `--profiles managed --diagnostics`，不注入锁等待。比较在线时段的 `CALCULATION_HISTORY_TIMING.inputRecords`、`HISTORY_PRODUCER_ENQUEUE_TIMING`、`HISTORY_PRODUCER_IDLE_TIMING`、`RECOVERY_INBOX_TIMING` 和 MySQL 显式提交次数。逐批日志只用于分项对照。无逐批日志的正式轮次依旧按相同的双端显示、补传、持久核对及业务健康门槛判定。
+
+- 窗口 `explicitCommitsPerSecond`、`logWritesPerSecond` 分别取自 `Com_commit` 和 `Innodb_log_writes` 的累计增量。若全局状态省略 `Com_commit`，使用同一隔离实例已启用的 `statement/sql/commit` 计数。前者统计显式提交命令，后者统计日志写操作。两者均不能直接代替磁盘刷盘次数。数据文件和 redo 文件分开统计 WRITE、MISC 次数和平均耗时。MISC 包括同步以外的文件操作。缺少计时、计数回退或区间没有操作时，保留未知值。
+- 点集时序新增 `newSamples`、`maxSampleAgeMillis` 和 `recheck`。诊断按当前订阅槽的时标推进识别新样本，不计首次、倒退或偏离当前时钟超过 60 秒的样本。除原等待耗时外，入队时样本年龄达到 500 毫秒也可触发慢日志。`sampleToEnqueue` 表示慢帧区间与某次 Forward 到中心入队的采样区间重叠，不推断同一个点或客户端。计时依赖同机墙钟。
+- Forward 的 `OBSERVATION_REPLAY_PACING` 只记录启停和变速。按 `interval_ms` 区分 250、235、220 毫秒窗口和退出时的 0。`unconfirmed` 包括已经发送且中心尚未确认的在途量。`unsent` 不含在途量。切换日志的次数分布无法给出各档位的持续时间。
+
+分项和正式轮次见[辅控在线提交与长断线追平验收](../../docs/verification/辅控在线提交与长断线追平验收.md)。

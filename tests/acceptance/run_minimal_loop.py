@@ -773,7 +773,7 @@ def create_parser():
     parser.add_argument("--auxiliary-mixed", choices=("smoke", "qualified", "overflow"),
                         help="Isolated 4096 logical-point mixed workload: alarm/history/calculation/SOE, two formal browser clients and center outage")
     parser.add_argument("--auxiliary-mixed-evidence", default=".build/auxiliary-mixed-evidence.json")
-    parser.add_argument("--auxiliary-pressure-probe", action="store_true", help="Diagnostic retention and alarm lock holds for the disposable managed smoke workload")
+    parser.add_argument("--auxiliary-pressure-probe", action="store_true", help="Diagnostic session, retention and alarm lock holds for the disposable managed smoke workload")
     mysql_profiles = parser.add_mutually_exclusive_group()
     mysql_profiles.add_argument("--mysql-recovery-profile", choices=tuple(MYSQL_RECOVERY_PROFILES),
                                 help="Select a fixed InnoDB comparison on an isolated mixed workload only")
