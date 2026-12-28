@@ -54,15 +54,19 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
         const auto mono=quint64(m_observationClock.nsecsElapsed());
         const auto point=observation.update(event.sequence);
         if(point.isEmpty()){invalidateCapture("POINT_PROJECTION_FAILED");return;}
-        const auto bytes=QJsonDocument(point).toJson(QJsonDocument::Compact).size()+1024; // bounded record/context overhead
+        DurableObservationQueue::Observation input(point,event.sequence,mono);
+        const auto bytes=input.pointBytes()+1024; // bounded record/context overhead
         if(m_pendingObservationBytes+bytes>DurableObservationQueue::MaximumBatchBytes&&!flushObservations()){
             invalidateCapture("OBSERVATION_ENQUEUE_FAILED");return;}
-        m_pendingObservations.append({point,event.sequence,mono});m_pendingObservationBytes+=bytes;
+        m_pendingObservations.append(std::move(input));m_pendingObservationBytes+=bytes;
         m_lastObservedInputStoreSequence=event.sequence;
         if(m_pendingObservations.size()>=DurableObservationQueue::MaximumBatchObservations){
             if(!flushObservations()){invalidateCapture("OBSERVATION_ENQUEUE_FAILED");return;}
         }else if(!m_observationFlushTimer.isActive())m_observationFlushTimer.start(250);
-        m_observationSourceTimes[point["pointId"].toString()]={{"lastRawSequence","0"},{"lastStoreSequence",QString::number(event.sequence)},{"lastMonotonicNanos",QString::number(mono)},{"sourceGeneration",point["sourceGeneration"]}};
+        // observationFence() has a hard 128-source limit. A change of
+        // bindings starts another capture with a fresh source-time map.
+        if(m_pointSource.bindings().size()<=128)
+            m_observationSourceTimes[point["pointId"].toString()]={{"lastRawSequence","0"},{"lastStoreSequence",QString::number(event.sequence)},{"lastMonotonicNanos",QString::number(mono)},{"sourceGeneration",point["sourceGeneration"]}};
     },Qt::DirectConnection);
     connect(&m_pointSource, &ManagedPointSource::invalidated,
             this, [this] {

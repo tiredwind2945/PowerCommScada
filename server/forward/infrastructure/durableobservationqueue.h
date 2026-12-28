@@ -11,11 +11,23 @@ namespace PowerCommForwarder {
 class DurableObservationQueue final:public QObject {
     Q_OBJECT
 public:
-    struct Observation { QJsonObject point; quint64 storeSequence=0, monotonicNanos=0; };
+    // Keep the measured point immutable so admission can reuse its exact
+    // encoded size without trusting a caller-supplied charge.
+    struct Observation {
+        Observation(QJsonObject point, quint64 sequence, quint64 nanos);
+        const QJsonObject &point() const { return m_point; }
+        qsizetype pointBytes() const { return m_pointBytes; }
+        quint64 storeSequence, monotonicNanos;
+    private:
+        QJsonObject m_point;
+        qsizetype m_pointBytes;
+    };
     static constexpr int MaximumBatchObservations=1024;
     static constexpr qint64 MaximumBatchBytes=1024*1024;
-    static constexpr qint64 MaximumPendingBytes=32*1024*1024;
-    static constexpr int MaximumPendingObservations=16384;
+    // Independent of offline retention. At 4,096/s the count covers at
+    // most eight seconds of stalled writes, subject to the byte budget.
+    static constexpr qint64 MaximumPendingBytes=64*1024*1024;
+    static constexpr int MaximumPendingObservations=32768;
     static constexpr int MaximumPendingReceipts=64;
     static constexpr int ReceiptFlushMilliseconds=250;
     static constexpr int MaximumRetainedObservations=2097152;
@@ -24,7 +36,12 @@ public:
     // Defaults retain at most sixteen seconds at 4096 updates/s; deployments
     // can explicitly enlarge disk retention without changing pending writes
     // or the four-frame transport window. Encoded bytes are not file bytes.
-    struct Limits { int maximumObservations=65536; qint64 maximumBytes=64*1024*1024; int maximumPendingWrites=MaximumPendingObservations; };
+    struct Limits {
+        int maximumObservations=65536;
+        qint64 maximumBytes=64*1024*1024;
+        int maximumPendingWrites=MaximumPendingObservations;
+        qint64 maximumPendingBytes=MaximumPendingBytes;
+    };
     static bool validLimits(const Limits &limits);
     explicit DurableObservationQueue(QObject *parent=nullptr);
     explicit DurableObservationQueue(Limits,QObject *parent=nullptr);

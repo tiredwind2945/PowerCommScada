@@ -87,9 +87,10 @@ void ManagedObservationSender::page(const QString &id,const QJsonObject &p){
     if(count==rows.size())selected=rows;
     else for(qsizetype i=0;i<count;++i)selected.append(rows.at(i));
     b["records"]=selected;
-    const auto bytes=R::encode(b);
-    if(bytes.size()!=length||!R::batch(b)||m_inFlight.size()>=R::MaximumInFlightFrames
-        ||m_inFlightBytes+bytes.size()>R::MaximumInFlightBytes){fail();return;}
+    qsizetype checkedLength=0;
+    QByteArray bytes;
+    if(!R::batch(b,&checkedLength,&bytes)||checkedLength!=length||m_inFlight.size()>=R::MaximumInFlightFrames
+        ||m_inFlightBytes+checkedLength>R::MaximumInFlightBytes){fail();return;}
     m_after=selected.last().toObject()["sequence"].toString().toULongLong();
     m_inFlight.append({b,bytes.size(),QDeadlineTimer(10000)});m_inFlightBytes+=bytes.size();++m_sentFrames;m_peakFrames=qMax(m_peakFrames,m_inFlight.size());m_peakBytes=qMax(m_peakBytes,m_inFlightBytes);armDeadline();
     if(!m_send(bytes)){fail();return;}
@@ -120,7 +121,14 @@ bool ManagedObservationSender::acknowledge(const QJsonObject &a){
     for(qsizetype i=0;i<=through;++i)m_inFlightBytes-=m_inFlight.takeFirst().bytes;
     if(observationTiming().isDebugEnabled()){
         auto counters=stats();counters["oldestAckMillis"]=oldestAckMillis;const auto queue=m_queue->status();
-        for(const auto k:{"pendingWrites","pendingBytes","pendingReceipts","receiptCommits","combinedReceiptCommits","retainedCount","retainedBytes","committedBatches","lastWriteMicros","maximumWriteMicros","maximumPendingWrites","maximumPendingBytes","maximumRetainedObservations","maximumRetainedBytes"})counters[k]=queue[k];
+        for(const auto k:{"pendingWrites","pendingBytes","pendingReceipts","receiptCommits","combinedReceiptCommits",
+                          "retainedCount","retainedBytes","committedBatches","lastWriteMicros","maximumWriteMicros",
+                          "maximumPendingWrites","maximumPendingBytes","maximumRetainedObservations","maximumRetainedBytes",
+                          "peakPendingWrites","peakPendingBytes","lastQueueWaitMicros","maximumQueueWaitMicros",
+                          "lastCommitMicros","maximumCommitMicros","lastInsertMicros","lastReceiptMicros",
+                          "lastReadMicros","groupedCommits","backlogCommits","peakCommitRows",
+                          "walCheckpointRuns","walCheckpointIncomplete",
+                          "walCheckpointFailures","maximumWalCheckpointMicros"})counters[k]=queue[k];
         qCDebug(observationTiming).noquote()<<"OBSERVATION_TRANSPORT_TIMING"<<R::encode(counters);
     }
     armDeadline();QTimer::singleShot(0,this,&ManagedObservationSender::pump);return true;

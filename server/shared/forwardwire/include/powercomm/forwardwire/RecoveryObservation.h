@@ -76,17 +76,18 @@ inline bool context(const QJsonObject &o) {
         if(!identifier(o[k].toString()))return false;
     return true;
 }
-inline bool recordV1(const QJsonObject &o) {
+namespace detail {
+inline bool recordV1Fields(const QJsonObject &o) {
     if(!keys(o,{"schemaVersion","streamId","sequence","context","kind","storeSequence","monotonicNanos","point","reason"})
         ||o["schemaVersion"]!=QJsonValue(1)||!identifier(o["streamId"].toString())
         ||!uint64(o["sequence"])||!o["context"].isObject()||!context(o["context"].toObject())
-        ||!uint64(o["storeSequence"],false)||!uint64(o["monotonicNanos"],false)
-        ||QJsonDocument(o).toJson(QJsonDocument::Compact).size()>MaximumRecordBytes)return false;
+        ||!uint64(o["storeSequence"],false)||!uint64(o["monotonicNanos"],false))return false;
     if(o["kind"]==QJsonValue("observation"))return point(o["point"])&&o["reason"]==QJsonValue("");
     if(o["kind"]!=QJsonValue("gap")||!o["point"].isNull()
         ||!QSet<QString>{"captureStarted","processInterrupted","capacityExceeded","storageFailure","sourceDiscontinuity","captureStopped"}.contains(o["reason"].toString()))return false;
     return o["reason"]!=QJsonValue("captureStarted")||(o["sequence"]==QJsonValue("1")&&o["storeSequence"]==QJsonValue("0")&&o["monotonicNanos"]==QJsonValue("0"));
 }
+} // namespace detail
 inline bool fence(const QJsonObject &o) {
     if(!keys(o,{"schemaVersion","observedTime","previousSequence","previousMonotonicNanos","nodeState","sources","channels"})
         ||o["schemaVersion"]!=QJsonValue(1)||!instant(o["observedTime"])||!uint64(o["previousSequence"],false)||!uint64(o["previousMonotonicNanos"],false)
@@ -114,30 +115,82 @@ inline bool sourcePositions(const QJsonObject &positions,quint64 next,quint64 st
         if(!uint64(o["lastMonotonicNanos"],false)||o["lastRawSequence"].toString().toULongLong()>=next||o["lastStoreSequence"].toString().toULongLong()>store||o["lastMonotonicNanos"].toString().toULongLong()>mono)return false;bindings.insert(o["bindingId"].toString());
     }return true;
 }
-inline bool record(const QJsonObject &o) {
-    if(o["schemaVersion"]==QJsonValue(1))return recordV1(o);
-    if(o["schemaVersion"]!=QJsonValue(2)||!o.contains("fence"))return false;
-    auto original=o;original.remove("fence");original["schemaVersion"]=1;
-    if(o["kind"]==QJsonValue("observation")||o["kind"]==QJsonValue("gap"))return o["fence"].isNull()&&recordV1(original);
+namespace detail {
+inline bool recordFields(const QJsonObject &o) {
+    if(o["schemaVersion"]==QJsonValue(1))return recordV1Fields(o);
+    if(o["schemaVersion"]!=QJsonValue(2)||o.size()!=10||!o.contains("fence"))return false;
+    if(o["kind"]==QJsonValue("observation")||o["kind"]==QJsonValue("gap")){
+        if(!o["fence"].isNull())return false;
+        auto original=o;original.remove("fence");original["schemaVersion"]=1;
+        return recordV1Fields(original);
+    }
     if(!keys(o,{"schemaVersion","streamId","sequence","context","kind","storeSequence","monotonicNanos","point","reason","fence"})
         ||(o["kind"]!=QJsonValue("clockFence")&&o["kind"]!=QJsonValue("sourceValidity"))||!identifier(o["streamId"].toString())||!uint64(o["sequence"])
         ||!context(o["context"].toObject())||!uint64(o["storeSequence"],false)||!uint64(o["monotonicNanos"],false)||!o["point"].isNull()||o["reason"]!=QJsonValue("")
-        ||!o["fence"].isObject()||!fence(o["fence"].toObject())||QJsonDocument(o).toJson(QJsonDocument::Compact).size()>MaximumRecordBytes)return false;
+        ||!o["fence"].isObject()||!fence(o["fence"].toObject()))return false;
     const auto f=o["fence"].toObject();if(f["previousSequence"].toString().toULongLong()>=o["sequence"].toString().toULongLong()||f["previousMonotonicNanos"].toString().toULongLong()>o["monotonicNanos"].toString().toULongLong())return false;
     for(const auto &v:f["sources"].toArray()){const auto s=v.toObject();if(s["lastRawSequence"].toString().toULongLong()>=o["sequence"].toString().toULongLong()||s["lastStoreSequence"].toString().toULongLong()>o["storeSequence"].toString().toULongLong()||s["lastMonotonicNanos"].toString().toULongLong()>o["monotonicNanos"].toString().toULongLong())return false;}
     return true;
 }
+} // namespace detail
 inline QByteArray encode(const QJsonObject &o){return QJsonDocument(o).toJson(QJsonDocument::Compact);}
+// Validate the bounded fields first. Size, storage and hashing all use the
+// original record, including schema 2's fence field even when it is null.
+inline bool recordWithBytes(const QJsonObject &o,QByteArray *canonical){
+    if(canonical)canonical->clear();
+    if(!detail::recordFields(o))return false;
+    auto bytes=encode(o);
+    if(bytes.isEmpty()||bytes.size()>MaximumRecordBytes)return false;
+    if(canonical)*canonical=std::move(bytes);
+    return true;
+}
+inline bool record(const QJsonObject &o){return recordWithBytes(o,nullptr);}
+inline bool recordV1(const QJsonObject &o){return o["schemaVersion"]==QJsonValue(1)&&record(o);}
 inline QByteArray digest(const QJsonObject &o){return QCryptographicHash::hash(encode(o),QCryptographicHash::Sha256).toHex();}
-inline bool batch(const QJsonObject &o,qsizetype *canonicalBytes=nullptr){
+inline bool batch(const QJsonObject &o,qsizetype *canonicalBytes=nullptr,QByteArray *encodedBatch=nullptr){
+    if(encodedBatch)encodedBatch->clear();
     if(!keys(o,{"protocolVersion","schemaVersion","messageType","projectId","nodeId","instanceId","configRevision","sessionEpoch","streamId","records"})
         ||o["protocolVersion"]!=QJsonValue("1")||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))||o["messageType"]!=QJsonValue("RecoveryObservationBatch")||!uint64(o["sessionEpoch"])||!o["records"].isArray())return false;
     for(const auto k:{"projectId","nodeId","instanceId","configRevision","streamId"})if(!identifier(o[k].toString()))return false;
     const auto rows=o["records"].toArray();if(rows.isEmpty()||rows.size()>MaximumBatchRecords)return false;
-    const auto bytes=encode(o).size();if(bytes>MaximumBatchBytes)return false;quint64 next=0;
+    // Compact JSON adds exactly the record bytes and N-1 commas to the
+    // empty envelope. Never allocate a whole frame just to measure it.
+    auto envelope=o;envelope["records"]=QJsonArray{};
+    const auto empty=encode(envelope);
+    auto bytes=empty.size()+rows.size()-1;
+    if(bytes>MaximumBatchBytes)return false;
+    QByteArray frame;
+    qsizetype suffix=0;
+    if(encodedBatch){
+        // The only array in the validated envelope is records. Reuse the
+        // exact compact bytes checked below, including escaped UTF-8.
+        const auto marker=QByteArrayLiteral("\"records\":[]");
+        const auto index=empty.indexOf(marker);
+        if(index<0)return false;
+        suffix=index+marker.size()-1;
+        frame.reserve(qMin(MaximumBatchBytes,bytes+rows.size()*768));
+        frame.append(empty.constData(),suffix);
+    }
+    quint64 next=0;
     const auto expectedContext=rows.first().toObject()["context"].toObject();
-    for(const auto &v:rows){if(!v.isObject()||!record(v.toObject()))return false;const auto r=v.toObject(),c=r["context"].toObject();const auto n=r["sequence"].toString().toULongLong();
-        if(c!=expectedContext||r["schemaVersion"]!=o["schemaVersion"]||r["streamId"]!=o["streamId"]||c["projectId"]!=o["projectId"]||c["nodeId"]!=o["nodeId"]||n==std::numeric_limits<quint64>::max()||(next&&n!=next))return false;next=n+1;}
+    for(const auto &v:rows){
+        const auto r=v.toObject();
+        QByteArray canonical;
+        if(!v.isObject()||!recordWithBytes(r,&canonical)||canonical.size()>MaximumBatchBytes-bytes)return false;
+        bytes+=canonical.size();
+        const auto c=r["context"].toObject();const auto n=r["sequence"].toString().toULongLong();
+        if(c!=expectedContext||r["schemaVersion"]!=o["schemaVersion"]||r["streamId"]!=o["streamId"]||c["projectId"]!=o["projectId"]||c["nodeId"]!=o["nodeId"]||n==std::numeric_limits<quint64>::max()||(next&&n!=next))return false;
+        if(encodedBatch){
+            if(next)frame.append(',');
+            frame.append(canonical);
+        }
+        next=n+1;
+    }
+    if(encodedBatch){
+        frame.append(empty.constData()+suffix,empty.size()-suffix);
+        if(frame.size()!=bytes)return false;
+        *encodedBatch=std::move(frame);
+    }
     if(canonicalBytes)*canonicalBytes=bytes;
     return true;
 }

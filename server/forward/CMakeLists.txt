@@ -44,6 +44,7 @@ powercomm_forward_library(powercommforwarder_storage
     infrastructure/durableeventqueue.h
     infrastructure/durableobservationqueue.cpp
     infrastructure/durableobservationqueue.h
+    infrastructure/observationwalcheckpoint_p.h
     infrastructure/durableforwardqueue.cpp
     infrastructure/durableforwardqueue.h
     infrastructure/storagepolicy.cpp

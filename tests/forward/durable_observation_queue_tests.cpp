@@ -58,10 +58,17 @@ private slots:
         QCOMPARE(retry.nextDelay(true,500),4000);
     }
     void maintenanceClosesCaptureAndRetainsSequence();
+    void passiveCheckpointDoesNotWaitForReaders();
     void finishPreservesAlreadyAcceptedRowsWithoutReceipt();
     void durableIdentityTypesAndReceipt();
     void batchesCommitBeforeReceiptsAndFenceExactPrefixes();
+    void queuedAppendsPreserveBatchPrefixes_data();
+    void queuedAppendsPreserveBatchPrefixes();
+    void pressureGroupsStayBounded_data();
+    void pressureGroupsStayBounded();
+    void deepBacklogCoalescesOnlyBeforeCursor();
     void invalidBatchHasNoPartialDurableObservations();
+    void storageFailureRollsBackWholeBatchBeforeGap_data();
     void storageFailureRollsBackWholeBatchBeforeGap();
     void receiptAndAppendShareAtomicCommit_data();
     void receiptAndAppendShareAtomicCommit();
@@ -79,6 +86,9 @@ private slots:
     void suspendedSenderDrainsOnlyItsOldWindow_data();
     void suspendedSenderDrainsOnlyItsOldWindow();
     void pendingByteBudgetRejectsAndReleasesCredits();
+    void pendingOverflowPreservesAcceptedPrefix();
+    void sealedPrefixBoundaries_data();
+    void sealedPrefixBoundaries();
     void capacityAccountingSurvivesReceiptsAndRestart();
     void explicitRetentionBudgetKeepsMemoryBoundsAndAccountsPhysicalPages();
     void smallerRetentionBudgetKeepsExistingDatabasePageHeadroom();
@@ -97,6 +107,69 @@ private slots:
     void newTransportArchivesV2BacklogWithoutEnablingLiveMono();
     void schema1DatabaseMigratesWithoutRelabeling();
 };
+void DurableObservationTests::passiveCheckpointDoesNotWaitForReaders()
+{
+    QTemporaryDir dir;
+    const auto path=dir.filePath("pinned.db");
+    DurableObservationQueue queue;
+    QVERIFY(open(queue,path));
+    const auto stream=begin(queue);
+    QVERIFY(!stream.isEmpty());
+    QVERIFY(queue.status()["walCheckpointActive"].toBool());
+    const auto connection=QUuid::createUuid().toString();
+    {
+        // Pin the initial page in another connection. The checkpointer
+        // must return partial progress and let the writer keep committing.
+        auto reader=QSqlDatabase::addDatabase("QSQLITE",connection);
+        reader.setDatabaseName(path);
+        QVERIFY(reader.open());
+        QVERIFY(reader.transaction());
+        QSqlQuery query(reader);
+        QVERIFY(query.exec("SELECT COUNT(*) FROM recovery_observations"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(),1);
+        query.finish();
+        const auto value=point();
+        quint64 sequence=0;
+        for(int group=0;group<6;++group){
+            QVector<DurableObservationQueue::Observation> batch;
+            for(int i=0;i<640;++i){
+                ++sequence;
+                batch.append({value,sequence,sequence*100});
+            }
+            QVERIFY(queue.observeBatch(std::move(batch)));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(queue.status()["retainedCount"].toInteger(),3840,20000);
+        QTRY_VERIFY_WITH_TIMEOUT(queue.status()["walCheckpointIncomplete"].toString().toInt()>0,10000);
+        QCOMPARE(queue.status()["walCheckpointFailures"].toString(),QStringLiteral("0"));
+        QVERIFY(query.exec("SELECT COUNT(*) FROM recovery_observations"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(),1);
+        query.finish();
+        QVERIFY(reader.rollback());
+        reader.close();
+    }
+    QSqlDatabase::removeDatabase(connection);
+    QSignalSpy pruned(&queue,&DurableObservationQueue::acknowledged);
+    queue.acknowledge(stream,3802,"checkpoint-1");
+    QTRY_COMPARE_WITH_TIMEOUT(pruned.size(),1,10000);
+    QCOMPARE(queue.status()["retainedCount"].toInteger(),40);
+    const auto retainedBytes=queue.status()["retainedBytes"].toString().toLongLong();
+    QVERIFY(retainedBytes>0);
+    QVERIFY(queue.closeForMaintenance());
+    QVERIFY(!queue.status()["walCheckpointActive"].toBool());
+    QVERIFY(!queue.status()["walCheckpointBusy"].toBool());
+    QVERIFY(!queue.status()["ready"].toBool());
+    DurableObservationQueue restored;
+    QVERIFY(open(restored,path));
+    QCOMPARE(restored.status()["retainedCount"].toInteger(),40);
+    QCOMPARE(restored.status()["retainedBytes"].toString().toLongLong(),retainedBytes);
+    const auto rows=page(restored,stream);
+    QCOMPARE(rows.size(),41);
+    QCOMPARE(rows.first().toObject()["sequence"].toString(),QStringLiteral("3802"));
+    QCOMPARE(rows.last().toObject()["reason"].toString(),QStringLiteral("captureStopped"));
+}
+
 void DurableObservationTests::maintenanceClosesCaptureAndRetainsSequence()
 {
     QTemporaryDir directory;const auto path=directory.filePath("observations.db");QString stream;
@@ -162,6 +235,162 @@ void DurableObservationTests::batchesCommitBeforeReceiptsAndFenceExactPrefixes()
     QCOMPARE(q.status()["committedBatches"].toString(),QString("2"));
     QVERIFY(!q.observeBatch(QVector<DurableObservationQueue::Observation>(DurableObservationQueue::MaximumBatchObservations+1,{point(),67,6700})));
 }
+void DurableObservationTests::queuedAppendsPreserveBatchPrefixes_data(){
+    QTest::addColumn<QString>("failure");
+    QTest::newRow("four-batches-and-cursor")<<QString{};
+    QTest::newRow("later-bad-sequence")<<QStringLiteral("sourceDiscontinuity");
+    QTest::newRow("later-retention-limit")<<QStringLiteral("capacityExceeded");
+    QTest::newRow("later-insert-rolls-back-receipt")<<QStringLiteral("storageFailure");
+}
+void DurableObservationTests::queuedAppendsPreserveBatchPrefixes(){
+    QFETCH(QString,failure);
+    QTemporaryDir dir;
+    const auto path=dir.filePath("queued-appends.db");
+    QSemaphore entered,release;
+    std::atomic_int firstGroupNext{0},commits{0},stored{0};
+    DurableObservationQueue::Limits limits;
+    if(failure=="capacityExceeded")limits.maximumObservations=1024;
+    DurableObservationQueue q(limits);
+    QVERIFY(open(q,path));const auto stream=begin(q);QVERIFY(!stream.isEmpty());
+    if(failure=="storageFailure"){
+        const auto name=QUuid::createUuid().toString();
+        {auto db=QSqlDatabase::addDatabase("QSQLITE",name);db.setDatabaseName(path);QVERIFY(db.open());
+            QSqlQuery sql(db);
+            QVERIFY(sql.exec("CREATE TRIGGER reject_second_batch BEFORE INSERT ON recovery_observations "
+                "WHEN json_extract(NEW.record_bytes,'$.kind')='observation' AND json_extract(NEW.record_bytes,'$.storeSequence')='1026' "
+                "BEGIN SELECT RAISE(ABORT,'reject second batch'); END"));}
+        QSqlDatabase::removeDatabase(name);
+    }
+    QSignalSpy cursors(&q,&DurableObservationQueue::cursorReady),acks(&q,&DurableObservationQueue::acknowledged);
+    QObject::connect(&q,&DurableObservationQueue::recordsCommitted,&q,[&]{++commits;},Qt::DirectConnection);
+    QObject::connect(&q,&DurableObservationQueue::stored,&q,[&](const QString &,quint64 sequence){
+        ++stored;
+        if(sequence==2){entered.release();release.acquire();}
+        if(sequence==3)firstGroupNext=q.status()["nextSequence"].toString().toInt();
+    },Qt::DirectConnection);
+    QVector<DurableObservationQueue::Observation> batch;
+    for(quint64 i=2;i<=1025;++i)batch.append({point(),i,i*100});
+    QVERIFY(q.observe(point(),1,100));
+    const bool blocked=entered.tryAcquire(1,3000);
+    // Keep the writer inside the first durable notification until every
+    // operation is enqueued. Never leave it blocked on an assertion failure.
+    q.acknowledge(stream,3,"confirmed-prefix");
+    bool queued=q.observeBatch(std::move(batch))&&q.observe(point(),failure=="sourceDiscontinuity"?1025:1026,102600);
+    if(failure.isEmpty()){
+        for(quint64 i=1027;i<=1029;++i)queued=queued&&q.observe(point(),i,i*100);
+        queued=queued&&q.requestCursor("group-cursor",1029,102900)&&q.observe(point(),1030,103000);
+    }
+    release.release();
+    QVERIFY(blocked);QVERIFY(queued);
+    QTRY_COMPARE(q.status()["pendingWrites"].toInt(),0);
+    QCOMPARE(q.status()["pendingBytes"].toString(),QStringLiteral("0"));
+    QCOMPARE(acks.size(),1);
+    if(failure.isEmpty()){
+        QCOMPARE(firstGroupNext.load(),1030); // 1024 + 3, fifth batch still outside
+        QCOMPARE(cursors.size(),1);
+        QCOMPARE(cursors[0][1].toJsonObject()["nextSequence"].toString(),QStringLiteral("1031"));
+        QCOMPARE(q.status()["nextSequence"].toString(),QStringLiteral("1032"));
+        QCOMPARE(q.status()["retainedCount"].toInt(),1029);
+        QCOMPARE(q.status()["committedBatches"].toString(),QStringLiteral("7"));
+        QCOMPARE(commits.load(),7);QCOMPARE(stored.load(),1030);
+    }else{
+        QCOMPARE(firstGroupNext.load(),1027);
+        QCOMPARE(q.status()["retainedCount"].toInt(),1024);
+        QCOMPARE(q.status()["committedBatches"].toString(),QStringLiteral("2"));
+        QCOMPARE(commits.load(),3);QCOMPARE(stored.load(),1026); // includes closing gap
+        QSignalSpy pageReady(&q,&DurableObservationQueue::pageReady);
+        q.requestPage("tail",stream,1026);
+        QTRY_COMPARE(pageReady.size(),1);
+        const auto tail=pageReady[0][1].toJsonObject()["records"].toArray();
+        QCOMPARE(tail.size(),1);QCOMPARE(tail.first().toObject()["reason"].toString(),failure);
+    }
+}
+void DurableObservationTests::deepBacklogCoalescesOnlyBeforeCursor(){
+    QTemporaryDir dir;
+    QSemaphore entered,release;
+    DurableObservationQueue q;
+    QVERIFY(open(q,dir.filePath("deep.db")));
+    QSignalSpy cursor(&q,&DurableObservationQueue::cursorReady);
+    QSignalSpy failure(&q,&DurableObservationQueue::failed);
+    QObject::connect(&q,&DurableObservationQueue::stored,&q,[&](const QString &,quint64 seq){
+        if(seq==1){entered.release();release.acquire();}
+    },Qt::DirectConnection);
+    QVERIFY(q.beginCapture(context()));
+    const bool held=entered.tryAcquire(1,5000);
+    const auto value=point();
+    quint64 index=0;
+    const auto submit=[&]{
+        QVector<DurableObservationQueue::Observation> batch;
+        for(int i=0;i<1024;++i){
+            ++index;
+            batch.append({value,index,100*index});
+        }
+        return q.observeBatch(std::move(batch));
+    };
+    bool ok=held;
+    // Three normal groups, one full 8192-row group, then a partial
+    // backlog group that cannot consume anything after the cursor.
+    for(int i=0;i<22;++i)ok=ok&&submit();
+    ok=ok&&q.requestCursor("deep-cursor",index,100*index);
+    const auto frontier=index+2;
+    for(int i=0;i<4;++i)ok=ok&&submit();
+    const auto charged=q.status();
+    release.release();
+    QVERIFY(ok);
+    QCOMPARE(charged["pendingWrites"].toInt(),26*1024);
+    QVERIFY(charged["pendingBytes"].toString().toLongLong()<=DurableObservationQueue::MaximumPendingBytes);
+    QTRY_COMPARE_WITH_TIMEOUT(cursor.size(),1,30000);
+    QCOMPARE(cursor[0][1].toJsonObject()["nextSequence"].toString(),QString::number(frontier));
+    QTRY_COMPARE_WITH_TIMEOUT(q.status()["pendingWrites"].toInt(),0,30000);
+    const auto done=q.status();
+    QCOMPARE(done["peakCommitRows"].toInt(),8192);
+    QCOMPARE(done["backlogCommits"].toString(),QStringLiteral("1"));
+    QCOMPARE(done["committedBatches"].toString(),QStringLiteral("26"));
+    QCOMPARE(done["nextSequence"].toString(),QString::number(index+2));
+    QCOMPARE(done["retainedCount"].toInt(),26*1024);
+    QCOMPARE(done["pendingBytes"].toString(),QStringLiteral("0"));
+    QVERIFY(failure.isEmpty());
+}
+
+void DurableObservationTests::pressureGroupsStayBounded_data(){
+    QTest::addColumn<int>("batchSize");
+    QTest::addColumn<int>("textSize");
+    QTest::addColumn<int>("firstGroup");
+    QTest::newRow("row-budget")<<747<<0<<5;
+    QTest::newRow("batch-budget")<<640<<0<<6;
+    QTest::newRow("encoded-byte-budget")<<640<<650<<1;
+}
+void DurableObservationTests::pressureGroupsStayBounded(){
+    QFETCH(int,batchSize);QFETCH(int,textSize);QFETCH(int,firstGroup);
+    QTemporaryDir dir;
+    QSemaphore entered,release;
+    std::atomic_int firstNext{0};
+    DurableObservationQueue q;QVERIFY(open(q,dir.filePath("pressure.db")));
+    QVERIFY(!begin(q).isEmpty());
+    auto p=point();
+    if(textSize)p["value"]=QJsonObject{{"kind","text"},{"value",QString(textSize,'a')}};
+    QObject::connect(&q,&DurableObservationQueue::stored,&q,[&](const QString &,quint64 sequence){
+        if(sequence==2){entered.release();release.acquire();}
+        if(sequence==1026)firstNext=q.status()["nextSequence"].toString().toInt();
+    },Qt::DirectConnection);
+    quint64 next=1;
+    auto submit=[&](int count,const QJsonObject &value){
+        QVector<DurableObservationQueue::Observation> batch;
+        for(int i=0;i<count;++i,++next)batch.append({value,next,100*next});
+        return q.observeBatch(std::move(batch));
+    };
+    QVERIFY(submit(1024,point()));
+    const bool blocked=entered.tryAcquire(1,3000);
+    bool admitted=true;
+    for(int n=0;n<7;++n)admitted=admitted&&submit(batchSize,p);
+    release.release();
+    QVERIFY(blocked&&admitted);
+    QTRY_COMPARE(q.status()["pendingWrites"].toInt(),0);
+    QCOMPARE(firstNext.load(),1026+firstGroup*batchSize);
+    QCOMPARE(q.status()["committedBatches"],QJsonValue("8"));
+    QCOMPARE(q.status()["retainedCount"].toInt(),1024+7*batchSize);
+    QCOMPARE(q.status()["pendingBytes"],QJsonValue("0"));
+}
 void DurableObservationTests::receiptGroupCommitsOnlyAfterAllPrefixesValidate(){
     QTemporaryDir dir;DurableObservationQueue q;QVERIFY(open(q,dir.filePath("receipt-group.db")));
     const auto stream=begin(q);QVERIFY(!stream.isEmpty());QVector<DurableObservationQueue::Observation> observations;
@@ -194,8 +423,92 @@ void DurableObservationTests::pendingByteBudgetRejectsAndReleasesCredits(){
     QVERIFY(rejected);QVERIFY(budget["pendingWrites"].toInt()<countLimit);
     QVERIFY(budget["pendingBytes"].toString().toLongLong()<=DurableObservationQueue::MaximumPendingBytes);
     QCOMPARE(budget["pendingRejections"].toString(),QString("1"));
+    QCOMPARE(budget["firstPendingRejection"].toObject()["limit"],QJsonValue("bytes"));
     QTRY_COMPARE(q.status()["pendingWrites"].toInt(),0);QCOMPARE(q.status()["pendingBytes"].toString(),QString("0"));
     QTRY_VERIFY(!q.status()["captureActive"].toBool());
+}
+void DurableObservationTests::sealedPrefixBoundaries_data(){
+    QTest::addColumn<QString>("boundary");
+    QTest::newRow("new-capture-before-drain")<<QStringLiteral("capacityExceeded");
+    QTest::newRow("receipt-flush-error")<<QStringLiteral("storageFailure");
+    QTest::newRow("regressing-fence")<<QStringLiteral("sourceDiscontinuity");
+}
+void DurableObservationTests::sealedPrefixBoundaries(){
+    QFETCH(QString,boundary);
+    const bool restart=boundary=="capacityExceeded",badReceipt=boundary=="storageFailure";
+    QTemporaryDir dir;
+    QSemaphore entered,release;
+    DurableObservationQueue q({badReceipt?2:128,1024*1024,4});
+    QVERIFY(open(q,dir.filePath("pending-boundaries.db")));
+    const auto stream=begin(q,badReceipt||restart?1:2);QVERIFY(!stream.isEmpty());
+    QSignalSpy started(&q,&DurableObservationQueue::captureStarted),pruned(&q,&DurableObservationQueue::acknowledged);
+    QObject::connect(&q,&DurableObservationQueue::stored,&q,[&,stream](const QString &id,quint64 sequence){
+        if(id==stream&&sequence==2){entered.release();release.acquire();}
+    },Qt::DirectConnection);
+    QVERIFY(q.observe(point(),1,100));
+    const bool blocked=entered.tryAcquire(1,3000);
+    if(badReceipt)q.acknowledge(stream,100,"invalid-receipt");
+    const bool queued=(badReceipt?q.observeBatch({{point(),2,200},{point(),3,300}}):
+                       restart?q.observe(point(),2,200):q.fence(proof(),0,200))&&q.observe(point(),4,400);
+    const bool overflow=!q.observeBatch({{point(),5,500},{point(),6,600}});
+    q.invalidate();
+    auto ctx=context();ctx["captureId"]="capture-2";
+    const bool resumed=!restart||(q.beginCapture(ctx)&&q.observe(point(),7,700));
+    release.release();
+    QVERIFY(blocked&&queued&&overflow&&resumed);
+    const auto rows=page(q,stream);
+    QCOMPARE(rows.size(),restart?5:3);
+    QCOMPARE(rows.last().toObject()["reason"].toString(),boundary);
+    QCOMPARE(rows.last().toObject()["storeSequence"].toString(),restart?QString("4"):QString("1"));
+    QCOMPARE(pruned.size(),0);
+    if(restart){
+        QTRY_COMPARE(started.size(),1);
+        const auto fresh=page(q,started.at(0).first().toString());
+        QCOMPARE(fresh.size(),2);
+        QCOMPARE(fresh.last().toObject()["storeSequence"],QJsonValue("7"));
+        QVERIFY(q.status()["captureActive"].toBool());
+    }else QVERIFY(!q.status()["captureActive"].toBool());
+}
+void DurableObservationTests::pendingOverflowPreservesAcceptedPrefix(){
+    QTemporaryDir dir;
+    QSemaphore entered,release;
+    DurableObservationQueue q({128,1024*1024,3});
+    QVERIFY(open(q,dir.filePath("pending-prefix.db")));
+    const auto stream=begin(q);QVERIFY(!stream.isEmpty());
+    QSignalSpy pruned(&q,&DurableObservationQueue::acknowledged),failed(&q,&DurableObservationQueue::failed);
+    QObject::connect(&q,&DurableObservationQueue::stored,&q,[&,stream](const QString &id,quint64 sequence){
+        if(id==stream&&sequence==2){entered.release();release.acquire();}
+    },Qt::DirectConnection);
+    // The service invalidates capture synchronously on an admission failure.
+    QObject::connect(&q,&DurableObservationQueue::failed,&q,[&]{q.invalidate();},Qt::DirectConnection);
+    QVERIFY(q.observe(point(),1,100));
+    const bool blocked=entered.tryAcquire(1,3000);
+    const bool admitted=q.observeBatch({{point(),2,200},{point(),3,300}});
+    const bool refused=!q.observeBatch({{point(),4,400},{point(),5,500}});
+    const bool sealed=!q.observe(point(),6,600);
+    const auto atLimit=q.status();
+    release.release();
+    QVERIFY(blocked&&admitted&&refused&&sealed);
+    QCOMPARE(failed.size(),1);
+    QCOMPARE(failed.at(0).first().toString(),QStringLiteral("OBSERVATION_PENDING_LIMIT"));
+    QVERIFY(!atLimit["captureActive"].toBool());
+    const auto first=atLimit["firstPendingRejection"].toObject();
+    QCOMPARE(first["limit"],QJsonValue("writes"));
+    QCOMPARE(first["writerPhase"],QJsonValue("notify"));
+    QCOMPARE(first["pendingWrites"].toInt(),3);
+    QCOMPARE(first["maximumPendingWrites"].toInt(),3);
+    QCOMPARE(first["pendingBytes"],atLimit["pendingBytes"]);
+    QCOMPARE(first["incomingWrites"].toInt(),2);
+    QCOMPARE(first["incomingBytes"].toString().toLongLong(),2*(R::encode(point()).size()+1024));
+    const auto rows=page(q,stream);QCOMPARE(rows.size(),5);
+    for(int i=1;i<=3;++i)QCOMPARE(rows.at(i).toObject()["storeSequence"].toString(),QString::number(i));
+    QCOMPARE(rows.last().toObject()["reason"],QJsonValue("capacityExceeded"));
+    QCOMPARE(rows.last().toObject()["storeSequence"],QJsonValue("3"));
+    QCOMPARE(q.status()["pendingWrites"].toInt(),0);
+    QCOMPARE(q.status()["pendingBytes"],QJsonValue("0"));
+    QCOMPARE(pruned.size(),0);
+    QVERIFY(!begin(q).isEmpty());QVERIFY(q.observe(point(),7,700));
+    QTRY_COMPARE(q.status()["retainedCount"].toInt(),4);
 }
 void DurableObservationTests::senderPassesConfirmedRowsBeforeLocalPruneAndReconnects(){
     QTemporaryDir dir;DurableObservationQueue q;QVERIFY(open(q,dir.filePath("sender-pruning.db")));
@@ -433,22 +746,30 @@ void DurableObservationTests::invalidBatchHasNoPartialDurableObservations(){
     QCOMPARE(rows[1].toObject()["kind"],QJsonValue("gap"));
     QCOMPARE(q.status()["retainedCount"].toInt(),0);
 }
+void DurableObservationTests::storageFailureRollsBackWholeBatchBeforeGap_data(){
+    QTest::addColumn<bool>("ignore");
+    QTest::newRow("abort-first-statement")<<false;
+    QTest::newRow("skip-row-in-second-statement")<<true;
+}
 void DurableObservationTests::storageFailureRollsBackWholeBatchBeforeGap(){
+    QFETCH(bool,ignore);
     QTemporaryDir dir;const auto path=dir.filePath("rollback-batch.db");DurableObservationQueue q;
     QVERIFY(open(q,path));const auto stream=begin(q);QVERIFY(!stream.isEmpty());
     const auto name=QUuid::createUuid().toString();
     {
         auto db=QSqlDatabase::addDatabase("QSQLITE",name);db.setDatabaseName(path);QVERIFY(db.open());
         QSqlQuery fault(db);
-        QVERIFY(fault.exec("CREATE TRIGGER reject_second_observation BEFORE INSERT ON recovery_observations "
+        QVERIFY(fault.exec(QStringLiteral("CREATE TRIGGER reject_observation BEFORE INSERT ON recovery_observations "
             "WHEN json_extract(NEW.record_bytes,'$.kind')='observation' "
-            "AND json_extract(NEW.record_bytes,'$.storeSequence')='2' "
-            "BEGIN SELECT RAISE(ABORT,'test batch failure'); END"));
+            "AND json_extract(NEW.record_bytes,'$.storeSequence')='%1' "
+            "BEGIN SELECT RAISE(%2); END").arg(ignore?65:2).arg(ignore?"IGNORE":"ABORT,'test batch failure'")));
         fault.finish();db.close();
     }
     QSqlDatabase::removeDatabase(name);
     QSignalSpy stored(&q,&DurableObservationQueue::stored);
-    QVERIFY(q.observeBatch({{point(),1,100},{point(),2,200},{point(),3,300}}));
+    QVector<DurableObservationQueue::Observation> batch;
+    for(quint64 i=1;i<=66;++i)batch.append({point(),i,i*100});
+    QVERIFY(q.observeBatch(std::move(batch)));
     QTRY_VERIFY(!q.status()["captureActive"].toBool());
     const auto rows=page(q,stream);QCOMPARE(rows.size(),2);
     QCOMPARE(rows[1].toObject()["kind"],QJsonValue("gap"));
@@ -533,6 +854,9 @@ void DurableObservationTests::explicitRetentionBudgetKeepsMemoryBoundsAndAccount
     auto invalid=limits;++invalid.maximumObservations;QVERIFY(!DurableObservationQueue::validLimits(invalid));
     invalid=limits;++invalid.maximumBytes;QVERIFY(!DurableObservationQueue::validLimits(invalid));
     invalid=limits;invalid.maximumBytes=65535;QVERIFY(!DurableObservationQueue::validLimits(invalid));
+    invalid=limits;++invalid.maximumPendingWrites;QVERIFY(!DurableObservationQueue::validLimits(invalid));
+    invalid=limits;++invalid.maximumPendingBytes;QVERIFY(!DurableObservationQueue::validLimits(invalid));
+    invalid=limits;invalid.maximumPendingBytes=0;QVERIFY(!DurableObservationQueue::validLimits(invalid));
     DurableObservationQueue q(limits);QVERIFY(open(q,path));const auto status=q.status();
     QCOMPARE(status["maximumRetainedObservations"].toInt(),2097152);
     QCOMPARE(status["maximumRetainedBytes"].toString(),QString("2147483648"));
@@ -653,7 +977,9 @@ void DurableObservationTests::senderDeletesOnlyOnExactDurableReceipt(){
 void DurableObservationTests::senderUsesLargestPrefixWithinByteBudget(){
     QTemporaryDir dir;DurableObservationQueue q;QVERIFY(open(q,dir.filePath("prefix.db")));
     const auto stream=begin(q);QVERIFY(!stream.isEmpty());QVector<DurableObservationQueue::Observation> batch;
-    for(quint64 i=1;i<=64;++i)batch.append({point(),i,i*100});
+    auto text=point();
+    text["value"]=QJsonObject{{"kind","text"},{"value",QStringLiteral("温度 \"records\":[]\\\n")}};
+    for(quint64 i=1;i<=64;++i)batch.append({text,i,i*100});
     QSignalSpy stored(&q,&DurableObservationQueue::stored);QVERIFY(q.observeBatch(batch));QTRY_COMPARE(stored.size(),64);
     const auto rows=page(q,stream);QCOMPARE(rows.size(),65);
     PowerCommForwarder::Scada::ForwardWelcome welcome;welcome.nodeId="node-1";welcome.instanceId="instance-1";
@@ -662,6 +988,13 @@ void DurableObservationTests::senderUsesLargestPrefixWithinByteBudget(){
     PowerCommForwarder::Scada::ManagedObservationSender sender(&q,welcome,"project-1",[&](QByteArrayView bytes){
         sent.append(QJsonDocument::fromJson(bytes.toByteArray()).object());return true;});
     QTRY_VERIFY(!sent.isEmpty());auto wire=sent[0];QVERIFY(R::batch(wire));QVERIFY(R::encode(wire).size()<=8192);
+    QByteArray encoded;
+    QVERIFY(R::batch(wire,nullptr,&encoded));
+    QCOMPARE(encoded,R::encode(wire));
+    auto invalid=wire;
+    invalid["records"]=QJsonArray{rows.at(0),rows.at(2)};
+    QVERIFY(!R::batch(invalid,nullptr,&encoded));
+    QVERIFY(encoded.isEmpty());
     auto prefix=wire["records"].toArray();QVERIFY(prefix.size()>1&&prefix.size()<rows.size());
     prefix.append(rows[prefix.size()]);wire["records"]=prefix;QVERIFY(R::encode(wire).size()>8192);
 }
