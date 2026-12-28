@@ -815,7 +815,7 @@ class InstalledRuntimeTests(unittest.TestCase):
         self.assertEqual(settings("io"), {**durable, "innodb_io_capacity": "2000", "innodb_io_capacity_max": "4000"})
         self.assertEqual(settings("buffer"), {**durable, "innodb_buffer_pool_size": "536870912"})
         self.assertEqual(settings("buffer-redo"), {**settings("buffer"), **settings("redo")})
-        managed = {**durable, "innodb_buffer_pool_size": "67108864", "log_bin": "OFF", "max_allowed_packet": "67108864"}
+        managed = {**durable, "innodb_buffer_pool_size": "67108864", "log_bin": "OFF", "max_allowed_packet": "268435456"}
         self.assertEqual(settings("managed"), managed)
         self.assertEqual(settings("managed-redo-io"), {**managed, **settings("redo"), **settings("io")})
         self.assertEqual(settings("direct"), {**settings("odirect"), **settings("fdatasync")})

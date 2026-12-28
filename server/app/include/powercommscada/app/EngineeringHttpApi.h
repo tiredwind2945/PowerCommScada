@@ -29,6 +29,11 @@ public:
     QFuture<transport::HttpResponse> publicationImpact(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> publishedPage(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> initialize(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> siteDraft(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> sitePublished(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> siteSave(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> siteUpload(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> siteOperation(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> save(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> stateDefaultsPage(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> plan(const transport::HttpRequest &);
@@ -61,7 +66,7 @@ public:
     QFuture<transport::HttpResponse> stagingOwners(const transport::HttpRequest &);
     void resume();void stop();qsizetype inFlight()const;quint64 rejectedCount()const;
 private:
-    enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,PublishedPage,PublicationImpact,Initialize,Save,Plan,StateDefaultsPage,CheckPointFile,Generate,Operation,File,ConvertCad,UploadPdf,UploadScl,InspectScl,ForwardBackup,ForwardBackupPreview,ForwardBackupImport};
+    enum class Mode {SiteUpload,SiteDraft,SitePublished,SiteSave,SiteOperation,Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,PublishedPage,PublicationImpact,Initialize,Save,Plan,StateDefaultsPage,CheckPointFile,Generate,Operation,File,ConvertCad,UploadPdf,UploadScl,InspectScl,ForwardBackup,ForwardBackupPreview,ForwardBackupImport};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode,bool auxiliaryBackup=false);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
     identity::audit::AuditEventRecorder m_auditRecorder;
@@ -70,6 +75,7 @@ private:
     integration::cad::PdfReader m_pdfReader;
     QString m_fixedBusiness;
     integration::cad::PdfUploadStore m_pdfUploads;
+    integration::cad::PdfUploadStore m_siteUploads{integration::cad::PdfUploadStore::Format::Glb};
     integration::cad::PdfUploadStore m_sclUploads{integration::cad::PdfUploadStore::Format::Scl};
     QThreadPool m_pool;
     mutable QMutex m_mutex;

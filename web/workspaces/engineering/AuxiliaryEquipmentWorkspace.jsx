@@ -1,7 +1,8 @@
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
-import {Check,Devices,MapPin,Plus,MagnifyingGlass,ArrowRight,ArrowsClockwise,ArrowCounterClockwise,FilePdf,CaretDown} from '@phosphor-icons/react';
+import {Check,Cube,Devices,MapPin,Plus,MagnifyingGlass,ArrowRight,ArrowsClockwise,ArrowCounterClockwise,FilePdf,CaretDown} from '@phosphor-icons/react';
 import {EquipmentWorkspace} from './EquipmentWorkspace.jsx';
 import {AuxiliarySpatialBinding} from './AuxiliarySpatialBinding.jsx';
+import {SiteModelDialog} from '../../features/auxiliary/spatial/SiteModelDialog.jsx';
 import {CadEngineeringPanel} from '../../features/screens/engineering/CadEngineeringPanel.jsx';
 import {cardDefinitions,cardDefinitionForCategory} from '../../features/auxiliary/device-cards/definitions.mjs';
 import {auxiliaryAsset} from '../../features/auxiliary/native-assets.mjs';
@@ -30,9 +31,9 @@ export function AuxiliaryEquipmentWorkspace({context}){
  const [entry]=useState(context.placementStart);
  if(entry&&context.placementStart===entry)context={...context,initialTab:'location',openReference:{...context.openReference,...entry},onReturn:context.openReference?context.onReturn:null};
  const coordination=useRef({saving:false,changed:false,equipment:false,location:false}),latest=useRef(context);latest.current=context;
- const pending=(kind,value)=>{coordination.current[kind]=value;latest.current.onPendingChange?.(coordination.current.equipment||coordination.current.location||coordination.current.pdf);};
+ const pending=(kind,value)=>{coordination.current[kind]=value;latest.current.onPendingChange?.(coordination.current.equipment||coordination.current.location||coordination.current.pdf||coordination.current.site);};
  const modelContext={...context,openReference:context.initialTab==='location'?null:context.openReference,hideEquipmentCode:true,onPendingChange:value=>pending('equipment',value),onChanged:revision=>{if(coordination.current.saving)coordination.current.changed=true;else latest.current.onChanged?.(revision);}};
- return <EquipmentWorkspace context={modelContext} renderWorkspace={(model,advanced)=><EquipmentEditor context={context} model={model} advanced={advanced} coordination={coordination} onLocationPending={value=>pending('location',value)} onPdfPending={value=>pending('pdf',value)}/>}/>;
+ return <EquipmentWorkspace context={modelContext} renderWorkspace={(model,advanced)=><EquipmentEditor context={context} model={model} advanced={advanced} coordination={coordination} onLocationPending={value=>pending('location',value)} onPdfPending={value=>pending('pdf',value)} onSitePending={value=>pending('site',value)}/>}/>;
 }
 const deviceIcons={air:'air-conditioner',fan:'fan',sensor:'environment',water:'drop',smoke:'fire',manual:'fire',door:'door',infrared:'security',light:'lighting',pump:'drop',level:'drop',levelMm:'drop',sf6:'chart',pd:'chart',oil:'environment',ups:'power'};
 const allDevices=['all','全部','当前搜索和子模块下的全部设备'];
@@ -42,7 +43,7 @@ const roomFilters=[['all','房间不限'],['assigned','已分配房间'],['unass
 const bindingLegend=[['ready','必需测点已绑齐'],['pending','未绑或部分绑点']];
 
 function DeviceIcon({device,size=23}){const name=deviceIcons[cardDefinitionForCategory(device.category)?.id];return name?<img className="ae-device-icon" src={auxiliaryAsset(name+'.svg')} width={size} height={size} alt=""/>:<Devices size={size}/>;}
-function EquipmentEditor({context,model:m,advanced,coordination,onLocationPending,onPdfPending}){
+function EquipmentEditor({context,model:m,advanced,coordination,onLocationPending,onPdfPending,onSitePending}){
  const defaultFilter=tab=>tab==='location'?'all':'unbound';
  const defaultRoomFilter=tab=>tab==='location'&&context.buildPath&&!context.readOnly?'unassigned':'all';
  const [roomFilter,setRoomFilter]=useState(()=>defaultRoomFilter(context.initialTab));
@@ -52,6 +53,7 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  const [location,setLocation]=useState({loaded:false,dirty:false,busy:false,blocked:false}),[saving,setSaving]=useState(false),[feedback,setFeedback]=useState(''),[advancedOpen,setAdvancedOpen]=useState(false);
  const [roomChoice,setRoomChoice]=useState(null);
  const [pdfOpen,setPdfOpen]=useState(false),[pdfLocation,setPdfLocation]=useState({key:0,screenId:''});
+ const [siteScope,setSiteScope]=useState(null);
  const [matchReview,setMatchReview]=useState(null),[publishIntent,setPublishIntent]=useState(null);
  const [buildReview,setBuildReview]=useState(false);
  const [deferredMatch,setDeferredMatch]=useState(null);
@@ -136,7 +138,9 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  const completePoints=!!pointReview&&!pointReview.cursor;
  const morePoints=!!pointReview?.cursor;
  const matching=useMemo(()=>matchAuxiliaryEquipment(directory,pointReview?.boundPoints||[],{complete:completePoints}),[directory,pointReview,completePoints]);
- const directoryEditBlocked=pdfOpen||saving||m.busy||m.conflict||!!m.unknown||location.blocked||m.policyDirty||!!m.policyReference||m.scopeDirty;
+ const siteOpen=siteScope===scope&&context.visible&&!!directory;
+ useEffect(()=>{if(!siteOpen)setSiteScope(null);},[siteOpen]);
+ const directoryEditBlocked=siteOpen||pdfOpen||saving||m.busy||m.conflict||!!m.unknown||location.blocked||m.policyDirty||!!m.policyReference||m.scopeDirty;
  const operationBlocked=directoryEditBlocked||location.busy;
  const blocked=operationBlocked||!!matchReview||!!publishIntent;
  const editable=m.editable&&!blocked,dirty=m.dirty||location.dirty;
@@ -180,6 +184,18 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  }
  const pdfReason=context.readOnly?'开始编辑后可从 PDF 生成':dirty?'请先保存设备配置与位置修改':blocked?'请先处理当前操作或重新读取位置':!m.editable?'当前不可编辑':'';
  function openPdf(){if(pdfReason)return;setFeedback('');setPdfOpen(true);}
+ function openSite(){
+  if(dirty){setFeedback('请先保存设备配置和位置修改，再打开现场模型。');return;}
+  if(!directory?.stations.length){setFeedback('请先建立站点，再配置现场模型。');return;}
+  setFeedback('');setSiteScope(scope);
+ }
+ async function siteSaved(){
+  if(!alive.current||latestScope.current!==scope)return;
+  setSiteScope(null);
+  setFeedback('现场模型已保存到工程草稿，发布后生效。');
+  await Promise.all([m.load(),locationRef.current?.load()]);
+  if(alive.current&&latestScope.current===scope)context.onChanged?.(context.revisionId);
+ }
  async function pdfChanged(analysis){
   await m.load();
   if(!alive.current||latestScope.current!==scope)return;
@@ -357,7 +373,9 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
    </div>:<div className="ae-metrics" aria-label="设备绑定统计">{filters.map(([id,label])=><span key={id}>
     {id==='all'?'设备':label} <b className={id==='unbound'?'ae-amber':undefined}>{directory?counts[id]:'—'}</b>
    </span>)}</div>}
-   {buildPath&&<div className="ae-save"><span className={dirty?'ae-amber':''} role="status">{status}</span></div>}
+   <div className="ae-save">{buildPath&&<span className={dirty?'ae-amber':''} role="status">{status}</span>}
+    <button type="button" aria-haspopup="dialog" disabled={blocked||!directory||context.locked} onClick={openSite}><Cube size={17}/>现场模型</button>
+   </div>
   </div>
   <div className="ae-module-content pc-module-body">
   {buildPath&&buildStep===3&&directory&&!completePoints&&<div className="ae-matching">
@@ -433,6 +451,9 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
    {context.placementDrafts.more&&<button type="button" disabled={!context.canStartEditing} onClick={context.placementDrafts.loadMore}>更多草稿</button>}
   </Dialog>}
   {pdfOpen&&<PdfLocationDialog context={context} stationId={device?.stationId||directory?.stations[0]?.stationId} onClose={()=>setPdfOpen(false)} onChanged={pdfChanged} onPendingChange={onPdfPending}/>}
+  {siteOpen&&<SiteModelDialog context={{...context,revisionId:context.revisionId||m.page?.revisionId}} directory={directory} revisionRowVersion={m.page?.revisionRowVersion}
+   editable={m.editable&&!context.locked&&!dirty} initialDevice={device} onPendingChange={onSitePending}
+   onClose={()=>setSiteScope(null)} onSaved={siteSaved}/>}
   {matchReview&&<EquipmentMatchDialog review={matchReview.report} continueAfterApply
    disabled={!matchCurrent||!m.editable||operationBlocked} onClose={()=>setMatchReview(null)} onApply={applyMatches}/>}
  </section>;

@@ -35,7 +35,7 @@ function positionLabels(host,points){
   }
 }
 
-export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFailure,preview=false,selectedId,onPick}){
+export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFailure,preview=false,selectedId,onPick,onSite}){
   const {manifest,url}=scenes[kind];
   const container=useRef(null),labels=useRef(null),viewer=useRef(null),callbacks=useRef(null);
   const [ready,setReady]=useState(false),[loose,setLoose]=useState('');
@@ -101,6 +101,7 @@ export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFa
   return <section className={'aux-spatial'+(preview?' is-preview':'')} aria-label={manifest.label+'三维示意'}>
     <header>
       <span className="spatial-kind">{title}示意{!preview&&!overview&&' · '+count}</span>
+      {onSite&&<button type="button" className="button site-link" onClick={onSite}>现场模型</button>}
       {stale>0&&<span className="spatial-stale">{stale} 台关联待复核</span>}
       <div className="spatial-tools">
         {tools.map(([Icon,label,action,disabled])=><button key={label} type="button" className="button" title={label}

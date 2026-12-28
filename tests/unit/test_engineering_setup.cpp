@@ -26,11 +26,32 @@
 #include <QImage>
 #include <QTest>
 #include <QSet>
+#include <QtEndian>
 using powercommscada::business::auxiliary::planAuxiliaryStructure;
 using namespace powercommscada;
 using namespace powercommscada::project;
 namespace {
 QByteArray encoded(const QJsonObject &o){return QJsonDocument(o).toJson(QJsonDocument::Compact);}
+QByteArray siteTriangleGlb() {
+    QByteArray json=R"({
+        "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,0,1]}]
+    })";
+    while(json.size()%4)json.append(' ');
+    QByteArray glb("glTF");
+    const auto append=[&](quint32 value){
+        const auto word=qToLittleEndian(value);
+        glb.append(reinterpret_cast<const char *>(&word),sizeof(word));
+    };
+    append(2);append(28+json.size()+36);append(json.size());
+    glb.append("JSON");glb.append(json);
+    append(36);glb.append("BIN\0",4);
+    // Three little-endian FLOAT VEC3 positions on the XZ plane.
+    for(int i=0;i<9;++i)append(i==3||i==8?0x3f800000u:0u);
+    return glb;
+}
 QJsonObject upload(QByteArray csv,QString id="file-1") {
     return {{"fileId",id},{"name","vendor.csv"},{"format","csv"},{"contentBase64",QString::fromLatin1(csv.toBase64())},
         {"sha256",QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex())},
@@ -138,6 +159,90 @@ private slots:
         EngineeringSetupRecord restored;QString error;
         QVERIFY2(EngineeringSetupPackageCodec::decode(payload,ProjectPackageImportMode::BackupRestore,{},&restored,&error),qPrintable(error));
         QCOMPARE(restored.setupJson,record.setupJson);
+    }
+    void auxiliarySiteDraftAndPackageRoundTrip() {
+        const auto glb=siteTriangleGlb();
+        const QJsonObject anchor{{"equipmentId","meter"},{"point",QJsonArray{.25,0,.5}}};
+        const QJsonObject model{
+            {"schemaVersion",1},{"stationId","station"},{"name",QStringLiteral("控制室")},
+            {"glbBase64",QString::fromLatin1(glb.toBase64())},
+            {"sha256",QString::fromLatin1(QCryptographicHash::hash(glb,QCryptographicHash::Sha256).toHex())},
+            {"calibration",QJsonObject{{"origin",QJsonArray{0,0,0}},{"axis",QJsonArray{1,0,0}},
+                {"east",12},{"north",34},{"height",-1},{"distance",4.8},{"bearing",90}}},
+            {"anchors",QJsonArray{anchor}}};
+        const QJsonObject sites{{"schemaVersion",1},{"models",QJsonArray{model}}};
+        auto record=snapshot().setup;
+        const auto base=emptyEngineeringSetup(record.projectId,u"auxiliary");
+        record.setupJson=encoded(base);
+        const auto summary=engineeringSetupSummary(record);
+        QVERIFY(!summary.isEmpty());
+        auto input=base;
+        input["auxiliarySites"]=sites;
+        record.setupJson=encoded(input);
+        QString error;
+        QJsonObject decoded;
+        QVERIFY2(validateEngineeringSetupRecord(record,&error),qPrintable(error));
+        QVERIFY2(decodeEngineeringSetup(record.setupJson,&decoded,&error),qPrintable(error));
+        QCOMPARE(decoded.value("auxiliarySites").toObject(),sites);
+        QCOMPARE(engineeringSetupSummary(record),summary);
+        const auto projection=engineeringSetupReadProjection(record);
+        QVERIFY(projection);
+        QCOMPARE(projection->summary,summary);
+        QVERIFY(!engineeringEditableSetup(decoded).contains("auxiliarySites"));
+        QCOMPARE(engineeringDigest(engineeringEditableSetup(decoded)),engineeringDigest(engineeringEditableSetup(base)));
+        QCOMPARE(engineeringStructureDigest(decoded),engineeringStructureDigest(base));
+        QVERIFY(engineeringDigest(decoded)!=engineeringDigest(base));
+        for(const auto scheme:{"forward","central"}){
+            auto invalid=input;
+            invalid["scheme"]=scheme;
+            QVERIFY(!decodeEngineeringSetup(encoded(invalid),&decoded));
+        }
+
+        equipment::EquipmentDirectory directory;
+        directory.projectId=record.projectId;
+        directory.stations.append({"station","Station","S1",{}});
+        directory.equipment.append({"meter","station",{},"Temperature","environment","T1",{}});
+        QVERIFY(auxiliarySiteReferences(sites,directory));
+        auto wrong=directory;
+        wrong.equipment.first().stationId="other";
+        QVERIFY(!auxiliarySiteReferences(sites,wrong));
+        const auto directoryJson=equipment::encodeEquipmentDirectory(directory);
+        const equipment::EquipmentDirectoryRecord directoryRecord{record.projectId,record.revisionId,1,
+            directoryJson,QCryptographicHash::hash(directoryJson,QCryptographicHash::Sha256)};
+        const auto package=EngineeringSetupPackageCodec::encode(record,PackageCoverage::FullProject);
+        QVERIFY(validateProductionPackagePayload(u"project.engineeringSetups",package));
+        const auto backup=EngineeringSetupPackageCodec::encode(record,PackageCoverage::FullBackup);
+        EngineeringSetupRecord restored;
+        QVERIFY2(EngineeringSetupPackageCodec::decode(backup,ProjectPackageImportMode::BackupRestore,{},&restored,&error),qPrintable(error));
+        QCOMPARE(restored.setupJson,record.setupJson);
+        QVERIFY(EngineeringSetupPackageCodec::encode(record,PackageCoverage::SanitizedTemplate).isEmpty());
+
+        ReferenceRewriteMap rewrites;
+        QVERIFY(rewrites.add(u"project",record.projectId,u"new-project"));
+        QVERIFY(rewrites.add(u"projectRevision",record.revisionId,u"new-revision"));
+        QVERIFY(!EngineeringSetupPackageCodec::decode(package,ProjectPackageImportMode::Clone,rewrites,&restored));
+        QVERIFY(rewrites.add(u"station",u"station",u"new-station"));
+        QVERIFY(!EngineeringSetupPackageCodec::decode(package,ProjectPackageImportMode::Clone,rewrites,&restored));
+        QVERIFY(rewrites.add(u"equipment",u"meter",u"new-meter"));
+        QVERIFY2(EngineeringSetupPackageCodec::decode(package,ProjectPackageImportMode::Clone,rewrites,&restored,&error),qPrintable(error));
+        QCOMPARE(restored.projectId,QString("new-project"));
+        QCOMPARE(restored.revisionId,QString("new-revision"));
+        QVERIFY(decodeEngineeringSetup(restored.setupJson,&decoded));
+        const auto clonedSites=decoded.value("auxiliarySites").toObject();
+        auto expectedModel=model,expectedAnchor=anchor;
+        expectedModel["stationId"]="new-station";
+        expectedAnchor["equipmentId"]="new-meter";
+        expectedModel["anchors"]=QJsonArray{expectedAnchor};
+        QCOMPARE(clonedSites.value("models").toArray(),QJsonArray{expectedModel});
+        const auto clonedModel=clonedSites.value("models").toArray().first().toObject();
+        QCOMPARE(QByteArray::fromBase64(clonedModel.value("glbBase64").toString().toLatin1()),glb);
+        equipment::EquipmentDirectoryRecord clonedRecord;
+        QVERIFY2(EquipmentDirectoryPackageCodec::decode(EquipmentDirectoryPackageCodec::encode(directoryRecord),
+            ProjectPackageImportMode::Clone,rewrites,&clonedRecord,&error),qPrintable(error));
+        equipment::EquipmentDirectory clonedDirectory;
+        QVERIFY(equipment::decodeEquipmentDirectory(clonedRecord.directoryJson,&clonedDirectory));
+        QVERIFY(auxiliarySiteReferences(clonedSites,clonedDirectory));
+        QVERIFY(!auxiliarySiteReferences(sites,clonedDirectory));
     }
     void realStationPdfEvidenceWhenProvided() {
         const auto evidence=qEnvironmentVariable("POWERCOMM_TEST_PDF_EVIDENCE"),originals=qEnvironmentVariable("POWERCOMM_TEST_PDF_ORIGINALS");

@@ -106,6 +106,8 @@ transport::HttpResponse denied(const transport::HttpRequest &context) {
 }
 transport::HttpResponse storageError(const transport::HttpRequest &context, const persistence::DbError &error) {
     using persistence::DbErrorCode;
+    if(error.diagnosticCode=="AUXILIARY_SITE_REFERENCE_INVALID")
+        return publicError(context,400,"AUXILIARY_SITE_REFERENCE_INVALID",QStringLiteral("请先在现场模型中解除对应设备锚点或移除站点模型"));
     switch (error.code) {
     case DbErrorCode::NotFound: return publicError(context, 404, "EQUIPMENT_NOT_FOUND", QStringLiteral("设备目录或操作不存在"));
     case DbErrorCode::Conflict: return publicError(context, 409, "EQUIPMENT_VERSION_CONFLICT", QStringLiteral("目录、草稿或操作内容已变化，请重新核对"));

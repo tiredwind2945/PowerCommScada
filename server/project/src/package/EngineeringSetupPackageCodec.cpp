@@ -20,6 +20,22 @@ bool transform(EngineeringSetupRecord &record,ProjectPackageImportMode mode,cons
     const auto sourceProject=record.projectId,sourceRevision=record.revisionId;
     const bool clone=mode==ProjectPackageImportMode::Clone;
     if(clone){record.projectId=r.rewrite(u"project",record.projectId);record.revisionId=r.rewrite(u"projectRevision",record.revisionId);if(record.projectId.isEmpty()||record.revisionId.isEmpty())return false;setup["projectId"]=record.projectId;}
+    if(clone&&setup.contains("auxiliarySites")){
+        auto sites=setup.value("auxiliarySites").toObject();
+        auto models=sites.value("models").toArray();
+        for(qsizetype i=0;i<models.size();++i){
+            auto model=models[i].toObject();
+            if(!rewriteValue(model,"stationId",u"station",r))return false;
+            auto anchors=model.value("anchors").toArray();
+            for(qsizetype j=0;j<anchors.size();++j){
+                auto anchor=anchors[j].toObject();
+                if(!rewriteValue(anchor,"equipmentId",u"equipment",r))return false;
+                anchors[j]=anchor;
+            }
+            model["anchors"]=anchors;models[i]=model;
+        }
+        sites["models"]=models;setup["auxiliarySites"]=sites;
+    }
     auto sources=setup.value("sources").toArray();QJsonObject reviews;
     for(qsizetype i=0;i<sources.size();++i){auto s=sources[i].toObject();if(clone&&!rewriteValue(s,"channelId",u"channel",r))return false;
         s["nodeId"]="";s["remoteAddress"]="";s["port"]=0;s["commonAddress"]=0;

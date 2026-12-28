@@ -1,4 +1,5 @@
 #include "PointMaintenanceOrderPrivate.h"
+#include "SiteModelTransferPrivate.h"
 #include "powercommscada/project/SclAcquisition.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
@@ -195,13 +196,18 @@ EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &au
 }
 EngineeringHttpApi::~EngineeringHttpApi(){stop();wipe(m_planKey);}
 void EngineeringHttpApi::resume(){QMutexLocker lock(&m_mutex);m_stopping=false;}
-void EngineeringHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_pool.waitForDone();m_pdfUploads.clear();m_sclUploads.clear();}
+void EngineeringHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_pool.waitForDone();m_siteUploads.clear();m_pdfUploads.clear();m_sclUploads.clear();}
 qsizetype EngineeringHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return m_generalInFlight+m_publishedPageInFlight;}
 quint64 EngineeringHttpApi::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
 QFuture<transport::HttpResponse> EngineeringHttpApi::setup(const transport::HttpRequest &r){return handle(r,Mode::Setup);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::publicationImpact(const transport::HttpRequest &r){return handle(r,Mode::PublicationImpact);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::publishedPage(const transport::HttpRequest &r){return handle(r,Mode::PublishedPage);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::initialize(const transport::HttpRequest &r){return handle(r,Mode::Initialize);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::siteDraft(const transport::HttpRequest &r){return handle(r,Mode::SiteDraft);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::sitePublished(const transport::HttpRequest &r){return handle(r,Mode::SitePublished);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::siteUpload(const transport::HttpRequest &r){return handle(r,Mode::SiteUpload);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::siteSave(const transport::HttpRequest &r){return handle(r,Mode::SiteSave);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::siteOperation(const transport::HttpRequest &r){return handle(r,Mode::SiteOperation);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::save(const transport::HttpRequest &r){return handle(r,Mode::Save);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::stateDefaultsPage(const transport::HttpRequest &r){return handle(r,Mode::StateDefaultsPage);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::plan(const transport::HttpRequest &r){return handle(r,Mode::Plan);}
@@ -237,7 +243,13 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::cancelInspection(const tran
 QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::HttpRequest &request,Mode mode,bool auxiliaryBackup) {
     const bool stagingMode=mode==Mode::Staging||mode==Mode::StagingStart||mode==Mode::StagingStep||mode==Mode::StagingCancel||mode==Mode::StagingPurge||mode==Mode::StagingPage||mode==Mode::StagingDecision||mode==Mode::StagingReview||mode==Mode::StagingOwners||mode==Mode::StagingPrepare||mode==Mode::StagingVerify||mode==Mode::StagingCommit;
     const bool inspecting=stagingMode||mode==Mode::Inspection||mode==Mode::InspectionStart||mode==Mode::InspectionStep||mode==Mode::InspectionCancel;
-    const bool write=(inspecting&&mode!=Mode::Inspection&&mode!=Mode::Staging&&mode!=Mode::StagingPage&&mode!=Mode::StagingOwners)||mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::StateDefaultsPage||mode==Mode::CheckPointFile||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadScl||mode==Mode::InspectScl||mode==Mode::UploadPdf||mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport;
+    const bool site=mode==Mode::SiteUpload||mode==Mode::SiteDraft||mode==Mode::SitePublished||mode==Mode::SiteSave||mode==Mode::SiteOperation;
+    if(site&&m_fixedBusiness!="auxiliary")return ready(denied(responseContext(request)));
+    if(mode==Mode::SiteUpload&&request.body.size()>2*1024*1024)
+        return ready(publicError(responseContext(request),413,"SITE_CHUNK_TOO_LARGE",QStringLiteral("每个模型分块最多 1 MiB")));
+    if(site&&request.body.size()>17*1024*1024)
+        return ready(publicError(responseContext(request),413,"SITE_TOO_LARGE",QStringLiteral("现场模型请求超过 17 MiB")));
+    const bool write=mode==Mode::SiteUpload||mode==Mode::SiteSave||(inspecting&&mode!=Mode::Inspection&&mode!=Mode::Staging&&mode!=Mode::StagingPage&&mode!=Mode::StagingOwners)||mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::StateDefaultsPage||mode==Mode::CheckPointFile||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadScl||mode==Mode::InspectScl||mode==Mode::UploadPdf||mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport;
     QElapsedTimer requestElapsed;requestElapsed.start();
     const auto context=responseContext(request);
     if(write&&!originAllowed(request,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
@@ -247,8 +259,9 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
         if(!valid){wipe(raw.value);return ready(publicError(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败")));}}
     QMap<QString,QString> query;const bool paged=mode==Mode::PublishedPage||mode==Mode::StagingPage||mode==Mode::StagingOwners;
     bool validQuery=request.query.size()<=(paged?2048:512);
-    const QSet<QString> requiredQuery=write?QSet<QString>{"projectId"}:(mode==Mode::Inspection||stagingMode)?QSet<QString>{"projectId","taskId"}:mode==Mode::Operation?QSet<QString>{"projectId","operationId"}:mode==Mode::File?QSet<QString>{"projectId","revisionId","fileId"}:QSet<QString>{"projectId","revisionId"};
+    const QSet<QString> requiredQuery=mode==Mode::SiteUpload?QSet<QString>{"projectId","revisionId","stationId"}:write?QSet<QString>{"projectId"}:(mode==Mode::Inspection||stagingMode)?QSet<QString>{"projectId","taskId"}:(mode==Mode::Operation||mode==Mode::SiteOperation)?QSet<QString>{"projectId","operationId"}:site?QSet<QString>{"projectId","revisionId","stationId"}:mode==Mode::File?QSet<QString>{"projectId","revisionId","fileId"}:QSet<QString>{"projectId","revisionId"};
     auto allowedQuery=requiredQuery;
+    if(mode==Mode::SiteDraft||mode==Mode::SitePublished)allowedQuery.unite({"view","sha256","setupRowVersion"});
     if(mode==Mode::StagingPage)allowedQuery.unite({"limit","afterRow","status","text","expectedTaskRowVersion"});
     else if(mode==Mode::StagingOwners)allowedQuery.insert("expectedTaskRowVersion");
     else if(paged)allowedQuery.unite({"limit","afterPointId","channelId","equipmentId","text","expectedRevisionRowVersion","page","kind"});
@@ -268,6 +281,12 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
         query.insert(item.first,item.second);
     }
     for(const auto &key:requiredQuery)validQuery&=query.contains(key);
+    if(mode==Mode::SiteDraft||mode==Mode::SitePublished){
+        quint64 setupVersion=0;
+        if(query.contains("sha256")||query.contains("setupRowVersion"))
+            validQuery&=!query.contains("view")&&hash(query.value("sha256"))&&version(query.value("setupRowVersion"),&setupVersion);
+        else if(query.contains("view"))validQuery&=query.value("view")=="manifest";
+    }
     if((mode==Mode::StagingPage||mode==Mode::StagingOwners)&&!query.contains("expectedTaskRowVersion"))validQuery=false;
     if(paged&&query.contains("afterPointId")&&!query.contains("expectedRevisionRowVersion"))validQuery=false;
     if(mode==Mode::PublishedPage&&((query.contains("page")&&query.contains("afterPointId"))||(query.contains("kind")&&!query.contains("page"))))validQuery=false;
@@ -299,7 +318,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
     const auto sourceId=QStringLiteral("http.peer:")+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
     ++inFlightFor(mode);
-    m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,write,inspecting,stagingMode,auxiliaryBackup,token=std::move(token),deadline=QDeadlineTimer(240000)]()mutable{
+    m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,site,write,inspecting,stagingMode,auxiliaryBackup,token=std::move(token),deadline=QDeadlineTimer(240000)]()mutable{
         struct End{EngineeringHttpApi *self;QString &token;Mode mode;bool active=true;
             void release(){if(active){QMutexLocker lock(&self->m_mutex);--self->inFlightFor(mode);active=false;}}
             ~End(){wipe(token);release();}}end{this,token,mode};
@@ -309,6 +328,21 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             return submitted.result.isFinished()?submitted.result.result():identity::CurrentSessionResult{};};
         const auto fixedBusiness = m_fixedBusiness;
         const auto allowed=[&](const identity::CurrentSessionResult &session,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false) {
+            if(site){
+                if(!validSession(session))return false;
+                QStringList permissions{"equipment.read"};
+                if(mode==Mode::SitePublished)permissions.append("point.read");
+                else permissions.append({"project.edit","point.edit"});
+                if(mode==Mode::SiteUpload||mode==Mode::SiteSave||mode==Mode::SiteOperation)permissions.append({"equipment.edit","project.structure.edit"});
+                identity::ResourceContext resource;resource.projectId=projectId;
+                for(const auto &binding:session.success->authorization.bindings){
+                    bool match=true;
+                    for(const auto &permission:permissions)
+                        match&=identity::AuthorizationEvaluator{}.allows(session.success->user.userId,{binding},permission,resource,session.evaluatedAtUtc);
+                    if(match)return true;
+                }
+                return false;
+            }
             return allowedEngineering(session,projectId,change,download,published,forwardRead,forwardWrite,fixedBusiness.isEmpty()||fixedBusiness=="central",fixedBusiness=="auxiliary");
         };
         auto execute=[&]()->transport::HttpResponse{
@@ -438,6 +472,22 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 return transport::HttpResponse::json(receipt(r,result.value().replayed));
             }
             const auto uploadOwner=QString::fromLatin1(QCryptographicHash::hash((projectId+":"+authorization.success->session.sessionId+":"+authorization.success->user.userId+":"+QString::number(authorization.success->user.authzVersion)).toUtf8(),QCryptographicHash::Sha256).toHex());
+            const auto siteOwner=[&](const QString &revision,const QString &station){
+                // Identifiers can contain colons. Separate those components unambiguously.
+                return uploadOwner+"/"+revision+"/"+station;
+            };
+            if(mode==Mode::SiteUpload){
+                const auto part=QJsonDocument::fromJson(bodyBytes).object();
+                if(part.value("projectId")!=projectId||part.value("fileId")!=part.value("sha256"))return invalid();
+                const auto result=m_siteUploads.append(siteOwner(query.value("revisionId"),query.value("stationId")),part);
+                if(result.status!=200){
+                    auto code=result.code;
+                    code.replace("PDF_UPLOAD","SITE_UPLOAD").replace("GLB_UPLOAD","SITE_UPLOAD");
+                    return publicError(context,result.status,code,result.status==429
+                        ?QStringLiteral("模型临时上传空间已满，请稍后重试"):QStringLiteral("模型分块或上传会话无效，请重新上传"));
+                }
+                return transport::HttpResponse::json(result.body);
+            }
             if(mode==Mode::UploadScl || mode==Mode::InspectScl) {
                 const auto body=QJsonDocument::fromJson(bodyBytes).object();
                 if(body["projectId"]!=projectId || body["schemaVersion"]!="1")return invalid();
@@ -591,6 +641,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 QSet<QString> required{"schemaVersion","projectId","revisionId"};
                 if(mode==Mode::Initialize)required.unite({"operationId","expectedProjectRowVersion","name","scheme"});
                 if(mode==Mode::Initialize&&body.contains("stationInfo")){required.insert("stationInfo");if(!body.value("stationInfo").isObject()||!validateStationInfo(body.value("stationInfo").toObject())||body.value("stationInfo").toObject().value("name")!=body.value("name"))return invalid();}
+                if(mode==Mode::SiteSave)required.unite({"operationId","expectedRevisionRowVersion","expectedSetupRowVersion","stationId","model"});
                 if(mode==Mode::Save)required.unite({"operationId","expectedRevisionRowVersion","expectedSetupRowVersion","setup"});
                 if(mode==Mode::StateDefaultsPage)required.unite({"expectedRevisionRowVersion","expectedSetupRowVersion","page","limit","channelId","category","text","expectedPreviewSha256"});
                 if(mode==Mode::Plan){required.unite({"expectedRevisionRowVersion","expectedSetupRowVersion"});if(body.contains("detail")){required.insert("detail");if(body.value("detail")!="automatic")return invalid();}}
@@ -636,8 +687,9 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     ||latest.success->user.userId!=authorization.success->user.userId)return denied(context);
                 return final(transport::HttpResponse::json(report.value()));
             }
-            if(mode==Mode::Operation){auto found=backend->operation(projectId,query.value("operationId"));if(!found)return storage(context,found.error());if(!found.value())return publicError(context,404,"ENGINEERING_OPERATION_NOT_FOUND",QStringLiteral("操作尚无已提交凭证"));
+            if(mode==Mode::Operation||mode==Mode::SiteOperation){auto found=backend->operation(projectId,query.value("operationId"));if(!found)return storage(context,found.error());if(!found.value())return publicError(context,404,"ENGINEERING_OPERATION_NOT_FOUND",QStringLiteral("操作尚无已提交凭证"));
                 if(!validateEngineeringOperationRecord(*found.value())||found.value()->projectId!=projectId||found.value()->operationId!=query.value("operationId"))return unavailableResponse(context,false);
+                if(mode==Mode::SiteOperation&&found.value()->action!="save")return denied(context);
                 if((found.value()->action=="forwardImport" || (fixedBusiness=="auxiliary" && found.value()->action=="initialize" && found.value()->revisionId==found.value()->operationId))&&!allowed(authorization,projectId,true,false,false,false,true))return denied(context);
                 if(found.value()->actorUserId!=authorization.success->user.userId)return denied(context);return final(transport::HttpResponse::json(receipt(*found.value(),true)));}
             EngineeringWriteContext writeContext;writeContext.operationId=operationId;writeContext.actorUserId=authorization.success->user.userId;writeContext.requestSha256=engineeringDigest(body);
@@ -651,7 +703,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 return final(transport::HttpResponse::json(receipt(r,result.value().replayed)));
             };
             if(write&&mode!=Mode::Plan&&mode!=Mode::StateDefaultsPage){auto previous=backend->operation(projectId,operationId);if(!previous)return storage(context,previous.error());if(previous.value()){
-                    const auto &r=*previous.value();const auto action=mode==Mode::Initialize?"initialize":mode==Mode::Save?"save":"generate";
+                    const auto &r=*previous.value();const auto action=mode==Mode::Initialize?"initialize":(mode==Mode::Save||mode==Mode::SiteSave)?"save":"generate";
                     if(!validateEngineeringOperationRecord(r)||r.projectId!=projectId||r.operationId!=operationId)return unavailableResponse(context,false);
                     if(r.actorUserId!=writeContext.actorUserId||r.requestSha256!=writeContext.requestSha256||r.revisionId!=revisionId||r.action!=action)return publicError(context,409,"ENGINEERING_OPERATION_CONFLICT",QStringLiteral("操作 ID 已用于其他内容"));
                     return final(transport::HttpResponse::json(receipt(r,true)));}}
@@ -696,6 +748,10 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     previous=point.pointId;
                     if(!pageQuery.channelId.isEmpty()&&std::none_of(point.iec104Inputs.cbegin(),point.iec104Inputs.cend(),[&](const auto &input){return input.channelId==pageQuery.channelId;}))return unavailableResponse(context,false);
                 }
+            }else if(site){
+                auto loaded=backend->siteSnapshot(projectId,revisionId);
+                if(!loaded)return storage(context,loaded.error());
+                snapshot=loaded.takeValue();
             }else if(mode==Mode::Setup||mode==Mode::Save||mode==Mode::File){
                 auto loaded=backend->inputState(projectId,revisionId);if(!loaded)return storage(context,loaded.error());
                 static_cast<EngineeringInputState &>(snapshot)=loaded.takeValue();
@@ -763,6 +819,85 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 {"canGenerate",allowed(authorization,projectId,true,false)},{"cadConversionEnabled",fixedBusiness!="central"&&bool(m_dwgConverter)},{"auxiliaryStructureEnabled",true},{"pdfImportEnabled",bool(m_pdfReader)},{"supportedPointFormats",QJsonArray{"csv","tsv","txt","xlsx","xls"}},{"supportedAutomaticProtocols",QJsonArray{"iec104"}}}));
             }
             QJsonObject data;if(snapshot.setup.rowVersion&&!decodeEngineeringSetup(snapshot.setup.setupJson,&data))return unavailableResponse(context,false);
+            if(site){
+                if(data.isEmpty())data=emptyEngineeringSetup(projectId,u"auxiliary");
+                if(data.value("scheme")!="auxiliary"||data.value("projectId")!=projectId)return businessConflict();
+                const bool active=mode==Mode::SitePublished;
+                if(active?(snapshot.project.status!=ProjectStatus::Active||snapshot.project.activeRevisionId!=revisionId||snapshot.revision.status!=ProjectRevisionStatus::Published)
+                    :(snapshot.revision.status!=ProjectRevisionStatus::Draft||snapshot.revision.basedOnRevisionId!=snapshot.project.activeRevisionId))
+                    return publicError(context,409,"SITE_REVISION_CHANGED",QStringLiteral("工程修订已变化，请重新读取"));
+                const auto stationId=write?body.value("stationId").toString():query.value("stationId");
+                if(!equipment::isEquipmentIdentifier(stationId))return invalid();
+                equipment::EquipmentDirectory directory;
+                const auto &record=snapshot.directory;
+                if(!record.rowVersion||record.projectId!=projectId||record.revisionId!=revisionId
+                    ||!equipment::validateEquipmentDirectoryRecord(record)
+                    ||!equipment::decodeEquipmentDirectory(record.directoryJson,&directory)||directory.projectId!=projectId
+                    ||std::none_of(directory.stations.cbegin(),directory.stations.cend(),[&](const auto &s){return s.stationId==stationId;}))
+                    return publicError(context,409,"SITE_STATION_MISSING",QStringLiteral("请先保存当前站点及设备目录"));
+                auto models=data.value("auxiliarySites").toObject().value("models").toArray();
+                QJsonValue selected=QJsonValue::Null;
+                for(qsizetype i=0;i<models.size();++i){
+                    if(models.at(i).toObject().value("stationId")!=stationId)continue;
+                    selected=models.takeAt(i);break;
+                }
+                if(!write){
+                    if(active&&!auxiliarySiteReferences(data.value("auxiliarySites").toObject(),directory))
+                        return publicError(context,409,"SITE_REFERENCES_INVALID",QStringLiteral("现场模型关联已变化，请核对工程版本"));
+                    transport::HttpResponse response;
+                    const auto model=selected.toObject();
+                    if(query.contains("sha256")){
+                        if(query.value("setupRowVersion")!=QString::number(snapshot.setup.rowVersion))
+                            return publicError(context,409,"SITE_VERSION_CONFLICT",QStringLiteral("模型版本已变化，请重新读取"));
+                        const auto asset=site_transfer::find(model,query.value("sha256"));
+                        if(asset.isEmpty())return publicError(context,404,"SITE_FILE_MISSING",QStringLiteral("本站未关联该模型文件"));
+                        if(!decodeAuxiliarySiteGlb(asset,&response.body))return unavailableResponse(context,false);
+                        response.contentType="model/gltf-binary";
+                        response.headers.append(qMakePair(QByteArrayLiteral("X-Content-Type-Options"),QByteArrayLiteral("nosniff")));
+                    }else{
+                        if(!selected.isNull()){
+                            if(query.value("view")=="manifest")selected=site_transfer::manifest(model);
+                            else if(!site_transfer::legacy(model))return publicError(context,409,"SITE_MANIFEST_REQUIRED",QStringLiteral("请使用清单方式读取现场模型"));
+                        }
+                        response=transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"revisionId",revisionId},
+                            {"stationId",stationId},{"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},
+                            {"setupRowVersion",QString::number(snapshot.setup.rowVersion)},{"model",selected}});
+                    }
+                    if(active){
+                        const auto latest=backend->inputState(projectId,{});
+                        if(!latest||latest.value().project.status!=ProjectStatus::Active||latest.value().project.activeRevisionId!=revisionId)
+                            return publicError(context,409,"SITE_REVISION_CHANGED",QStringLiteral("发布版本已变化，请重新读取"));
+                    }
+                    return final(std::move(response));
+                }
+                if(snapshot.revision.rowVersion!=expectedRevision||snapshot.setup.rowVersion!=expectedSetup)
+                    return publicError(context,409,"SITE_VERSION_CONFLICT",QStringLiteral("工程或模型已变化，请重新读取"));
+                const auto owner=siteOwner(revisionId,stationId);
+                QSet<QString> used;
+                if(!body.value("model").isNull()){
+                    auto model=body.value("model").toObject();
+                    if(model.value("stationId")!=stationId)return invalid();
+                    if(model.contains("bytes")){
+                        if(!site_transfer::materialize(model,selected.toObject(),m_siteUploads,owner,used))
+                            return invalid(QStringLiteral("模型资源超限、缺失或上传已失效，请核对模型后重新上传"));
+                    }else if(!site_transfer::legacy(model)||!site_transfer::legacy(selected.toObject())){
+                        return invalid(QStringLiteral("请使用清单方式保存现场模型"));
+                    }
+                    models.append(model);
+                }
+                if(models.isEmpty())data.remove("auxiliarySites");
+                else data["auxiliarySites"]=QJsonObject{{"schemaVersion",1},{"models",models}};
+                const auto serialized=QJsonDocument(data).toJson(QJsonDocument::Compact);
+                if(serialized.size()>MaximumEngineeringSetupBytes)
+                    return publicError(context,413,"SITE_SETUP_TOO_LARGE",QStringLiteral("模型与其他工程资料编码后合计超过工程容量，请精简模型或已有附件"));
+                QJsonObject checked;QString error;
+                if(!decodeEngineeringSetup(serialized,&checked,&error))return invalid(error);
+                if(!auxiliarySiteReferences(checked.value("auxiliarySites").toObject(),directory))
+                    return invalid(QStringLiteral("设备锚点必须关联当前站点已保存的设备"));
+                auto result=backend->save(snapshot,expectedSetup,serialized,writeContext);
+                if(result)for(const auto &id:used)m_siteUploads.discard(owner,id);
+                return savedResponse(result,"save");
+            }
             if(mode==Mode::File){const auto selected=findFile(data,query.value("fileId"));if(selected.isEmpty())return publicError(context,404,"ENGINEERING_FILE_NOT_FOUND",QStringLiteral("附件不存在"));
                 transport::HttpResponse response;response.contentType="application/octet-stream";response.body=QByteArray::fromBase64(selected.value("contentBase64").toString().toLatin1());
                 response.headers.append({"Content-Disposition","attachment; filename=\"engineering-file."+selected.value("format").toString().toLatin1()+"\"; filename*=UTF-8''"+QUrl::toPercentEncoding(selected.value("name").toString())});
@@ -771,6 +906,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 return publicError(context,409,"ENGINEERING_VERSION_CONFLICT",QStringLiteral("工程或草稿已变化，请重新读取"));
             if(!fixedBusiness.isEmpty()&&snapshot.setup.rowVersion&&data.value("scheme").toString()!=fixedBusiness)return businessConflict();
             if(mode==Mode::Save){QElapsedTimer timer;timer.start();auto input=body.value("setup").toObject();if(!materialize(&input,data,[&](const QJsonObject &file){return m_pdfUploads.resolve(uploadOwner,file.value("uploadId").toString(),file.value("fileId").toString(),file.value("sha256").toString()).bytes;},[&](const QJsonObject &f){return m_sclUploads.resolve(uploadOwner,f["uploadId"].toString(),f["fileId"].toString(),f["sha256"].toString()).bytes;})||input.value("projectId")!=projectId)return invalid(QStringLiteral("输入资料或原文件引用无效"));
+                // Site bytes can only be changed by the auxiliary site editor.
+                if(data.contains("auxiliarySites"))input["auxiliarySites"]=data.value("auxiliarySites");
                 qCDebug(engineeringLog)<<"materialized input ms="<<timer.elapsed();
                 const auto serialized=QJsonDocument(input).toJson(QJsonDocument::Compact);QJsonObject checked;QString error;if(!decodeEngineeringSetup(serialized,&checked,&error))return invalid(error);
                 if(!fixedBusiness.isEmpty()&&checked.value("scheme").toString()!=fixedBusiness)return businessConflict();

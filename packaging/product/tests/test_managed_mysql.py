@@ -58,5 +58,6 @@ class ManagedMysqlTests(unittest.TestCase):
     def test_bootstrap_has_no_tcp_listener_and_private_files_reject_symlinks(self):
         self.assertNotIn('LD_LIBRARY_PATH',managed_mysql.server_environment(self.directory))
         self.assertIn('--skip-networking',managed_mysql.server_arguments(self.directory,0,networking=False))
+        self.assertIn('--max-allowed-packet=268435456',managed_mysql.server_arguments(self.directory,3306))
         alias=self.root/'alias';alias.symlink_to(self.credentials)
         with self.assertRaises(managed_mysql.ManagedDatabaseError):managed_mysql.private(alias)

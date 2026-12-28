@@ -14,6 +14,7 @@
 #include <QElapsedTimer>
 #include <QThread>
 #include <QSemaphore>
+#include <QtEndian>
 #include <atomic>
 #include <algorithm>
 using powercommscada::business::auxiliary::planAuxiliaryStructure;
@@ -32,6 +33,7 @@ struct State {
     QMap<QString,EngineeringInspectionTask> inspections;
     QMap<QString,EngineeringStagingTask> stagingTasks;
     EngineeringSnapshot snapshot;QMap<QString,EngineeringOperationRecord> operations;
+    QString activeRevisionOnRecheck;
     std::optional<ForwardBackupInventory> backup;
     std::atomic<int> factories{0},writes{0},snapshotReads{0},inputReads{0},pageReads{0},authReads{0};bool revokeOnRead=false,revokeBeforeCommit=false,revokeOnSecondAuthorization=false,wrongThread=false,generationBlocked=false;
     QThread *mainThread=QThread::currentThread();
@@ -71,9 +73,10 @@ public:
     explicit Backend(std::shared_ptr<State> state):s(std::move(state)),thread(QThread::currentThread()){++s->factories;if(thread==s->mainThread)s->wrongThread=true;}
     ~Backend()override{if(thread!=QThread::currentThread())s->wrongThread=true;}
     persistence::DbResult<EngineeringSnapshot> snapshot(QStringView,QStringView)override{QMutexLocker lock(&s->mutex);++s->snapshotReads;auto result=s->snapshot;if(s->revokeOnRead)s->authorization.bindings.clear();return okay(result);}
-    persistence::DbResult<EngineeringInputState> inputState(QStringView,QStringView)override{
+    persistence::DbResult<EngineeringInputState> inputState(QStringView,QStringView revision)override{
         QMutexLocker lock(&s->mutex);++s->inputReads;
         EngineeringInputState result=s->snapshot;
+        if(revision.isEmpty()&&!s->activeRevisionOnRecheck.isEmpty())result.project.activeRevisionId=s->activeRevisionOnRecheck;
         result.channelCount=s->snapshot.channels.size();result.pointCount=s->snapshot.points.size();result.screenCount=s->snapshot.screens.size();
         if(s->revokeOnRead)s->authorization.bindings.clear();return okay(result);
     }
@@ -163,10 +166,267 @@ struct Harness {
 };
 transport::HttpResponse wait(QFuture<transport::HttpResponse> f){f.waitForFinished();return f.result();}
 QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJson(r.body).object();}
+
+// One embedded, unindexed triangle. No external model, image or equipment source.
+QJsonObject siteModel(const QString &station="north",const QString &device="north-meter")
+{
+    QByteArray header=R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":36}],
+        "bufferViews":[{"buffer":0,"byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]})";
+    while(header.size()%4)header.append(' ');
+    QByteArray bytes("glTF");
+    const auto append=[&](quint32 value){
+        value=qToLittleEndian(value);
+        bytes.append(reinterpret_cast<const char *>(&value),sizeof(value));
+    };
+    append(2);append(28+header.size()+36);append(header.size());bytes+="JSON";bytes+=header;
+    append(36);bytes.append("BIN\0",4);
+    for(int i=0;i<9;++i)append(i==3||i==7?0x3f800000:0);
+    return {{"schemaVersion",1},{"stationId",station},{"name","站内模型"},
+        {"glbBase64",QString::fromLatin1(bytes.toBase64())},
+        {"sha256",QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())},
+        {"calibration",QJsonObject{{"origin",QJsonArray{0,0,0}},{"axis",QJsonArray{1,0,0}},
+            {"east",0},{"north",0},{"height",0},{"distance",5},{"bearing",90}}},
+        {"anchors",QJsonArray{QJsonObject{{"equipmentId",device},{"point",QJsonArray{0,1,0}}}}}};
+}
+
+struct SiteHarness : Harness {
+    explicit SiteHarness(QString business="auxiliary"):Harness({}, {}, std::move(business)){
+        equipment::EquipmentDirectory directory;
+        directory.projectId="project-1";
+        for(const QString &id:QStringList{"north","south"}){
+            directory.stations.append({id,id,{},{}});
+            equipment::Equipment meter;
+            meter.stationId=id;meter.equipmentId=id+"-meter";meter.name=id;meter.category="general";
+            directory.equipment.append(meter);
+        }
+        const auto data=equipment::encodeEquipmentDirectory(directory);
+        s->snapshot.directory={"project-1","draft-1",1,data,QCryptographicHash::hash(data,QCryptographicHash::Sha256)};
+    }
+    transport::HttpRequest read(const QString &station="north",const QString &kind="draft"){
+        auto r=request();
+        r.path="/api/v1/auxiliary/site-models/"+kind;
+        r.query+="&stationId="+station;
+        return r;
+    }
+    transport::HttpRequest put(const QJsonValue &model,const QString &operation="save-site",
+                               const QString &station="north"){
+        auto r=request("setup",true);
+        r.method="PUT";r.path="/api/v1/auxiliary/site-models/draft";
+        auto body=base();
+        body["operationId"]=operation;body["stationId"]=station;body["model"]=model;
+        body["expectedRevisionRowVersion"]=QString::number(s->snapshot.revision.rowVersion);
+        body["expectedSetupRowVersion"]=QString::number(s->snapshot.setup.rowVersion);
+        r.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        return r;
+    }
+    void publish(){
+        s->snapshot.project.status=ProjectStatus::Active;
+        s->snapshot.project.activeRevisionId=s->snapshot.revision.revisionId;
+        s->snapshot.revision.status=ProjectRevisionStatus::Published;
+    }
+};
 }
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void auxiliarySiteRequiresOneProjectBindingAndCurrentAuthorization(){
+        SiteHarness h;
+        const QStringList read{"equipment.read","project.edit","point.edit"};
+        const QStringList edit{"equipment.edit","project.structure.edit"};
+        const auto put=h.put(siteModel());
+        auto local=binding(read+edit,identity::ScopeType::Station);local.scopeId="north";
+        h.s->authorization.bindings={local};
+        QCOMPARE(wait(h.api.siteDraft(h.read())).status,403);
+        QCOMPARE(wait(h.api.siteSave(put)).status,403);
+        h.s->authorization.bindings={binding(read),binding(edit)};
+        QCOMPARE(wait(h.api.siteDraft(h.read())).status,200);
+        QCOMPARE(wait(h.api.siteSave(put)).status,403);
+        h.s->authorization.bindings={binding(read+edit)};
+        auto unsafe=put;unsafe.headers.remove("x-csrf-token");
+        QCOMPARE(wait(h.api.siteSave(unsafe)).status,403);
+        unsafe=put;unsafe.headers["origin"]="https://elsewhere.example";
+        QCOMPARE(wait(h.api.siteSave(unsafe)).status,403);
+        h.s->revokeBeforeCommit=true;
+        QCOMPARE(wait(h.api.siteSave(put)).status,403);
+        QCOMPARE(h.s->writes.load(),0);
+        h.s->revokeBeforeCommit=false;
+        h.s->authorization.bindings={binding(read+edit)};
+        QCOMPARE(wait(h.api.siteSave(put)).status,200);
+        h.s->revokeOnRead=true;
+        const auto revoked=wait(h.api.siteDraft(h.read()));
+        QCOMPARE(revoked.status,403);
+        QVERIFY(!revoked.body.contains("glbBase64"));
+        SiteHarness central("central");
+        QCOMPARE(wait(central.api.siteDraft(central.read())).status,403);
+        QCOMPARE(wait(central.api.siteSave(central.put(siteModel()))).status,403);
+        QCOMPARE(central.s->factories.load(),0);
+    }
+    void auxiliarySiteChunkedTransferAndScopedReads(){
+        SiteHarness h;
+        auto site=siteModel();
+        QByteArray raw=QByteArray::fromBase64(site.take("glbBase64").toString().toLatin1());
+        const auto path=qEnvironmentVariable("POWERCOMMSCADA_TEST_SITE_GLB");
+        if(!path.isEmpty()){
+            QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));
+            raw=file.readAll();QCOMPARE(raw.size(),100*1024*1024);
+        }
+        const auto sha=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+        auto upload=h.read("north","upload");upload.method="POST";
+        QJsonObject part{{"schemaVersion","1"},{"projectId","project-1"},{"uploadId","site-upload"},
+            {"fileId",sha},{"sha256",sha},{"totalBytes",raw.size()}};
+        for(qsizetype offset=0;offset<raw.size();offset+=1024*1024){
+            const auto piece=raw.mid(offset,1024*1024);
+            part["offset"]=offset;part["contentBase64"]=QString::fromLatin1(piece.toBase64());
+            upload.body=QJsonDocument(part).toJson(QJsonDocument::Compact);
+            if(!offset){
+                auto unsafe=upload;unsafe.headers.remove("x-csrf-token");
+                QCOMPARE(wait(h.api.siteUpload(unsafe)).status,403);
+                const auto permissions=h.s->authorization.bindings;
+                h.s->authorization.bindings={binding({"equipment.read","project.edit","point.edit"})};
+                QCOMPARE(wait(h.api.siteUpload(upload)).status,403);
+                h.s->authorization.bindings=permissions;
+                QCOMPARE(wait(h.api.siteUpload(upload)).status,200);
+                auto elsewhere=upload;elsewhere.query.replace("north","south");
+                QCOMPARE(wait(h.api.siteUpload(elsewhere)).status,403);
+            }
+            const auto reply=wait(h.api.siteUpload(upload));
+            QCOMPARE(reply.status,200);
+            QCOMPARE(json(reply)["nextOffset"].toInteger(),offset+piece.size());
+            QCOMPARE(json(reply)["complete"].toBool(),offset+piece.size()==raw.size());
+        }
+        site["bytes"]=raw.size();site["sha256"]=sha;site["uploadId"]="site-upload";
+        auto wrong=site;wrong["bytes"]=raw.size()+1;
+        QCOMPARE(wait(h.api.siteSave(h.put(wrong,"wrong"))).status,400);
+        const auto save=h.put(site);
+        QCOMPARE(wait(h.api.siteSave(save)).status,200);
+        QVERIFY(json(wait(h.api.siteSave(save)))["replayed"].toBool());
+        QVERIFY(!h.s->snapshot.setup.setupJson.contains("uploadId"));
+        auto read=h.read();read.query+="&view=manifest";
+        const auto response=wait(h.api.siteDraft(read));
+        QCOMPARE(response.status,200);QVERIFY(response.body.size()<4096);
+        site.remove("uploadId");QCOMPARE(json(response)["model"].toObject(),site);
+        auto get=h.read();get.query+="&sha256="+sha;
+        QCOMPARE(wait(h.api.siteDraft(get)).status,400);
+        auto stale=get;stale.query+="&setupRowVersion=1";
+        QCOMPARE(wait(h.api.siteDraft(stale)).status,409);
+        get.query+="&setupRowVersion=2";
+        auto different=get;different.query.replace("north","south");
+        QCOMPARE(wait(h.api.siteDraft(different)).status,404);
+        auto other=siteModel("south","south-meter");other.remove("glbBase64");other["sha256"]=sha;other["bytes"]=raw.size();
+        QCOMPARE(wait(h.api.siteSave(h.put(other,"other","south"))).status,400);
+        if(path.isEmpty()){
+            site["zones"]=QJsonArray{QJsonObject{{"name","分区"},{"id","zone"},{"bytes",raw.size()},{"sha256",sha},
+                {"far",QJsonObject{{"bytes",raw.size()},{"sha256",sha}}}}};
+            QCOMPARE(wait(h.api.siteSave(h.put(site,"reuse"))).status,200);
+            QCOMPARE(wait(h.api.siteDraft(get)).status,409);
+            get.query.replace("setupRowVersion=2","setupRowVersion=3");
+            QCOMPARE(json(wait(h.api.siteDraft(read)))["model"].toObject(),site);
+        }
+        QCOMPARE(wait(h.api.siteDraft(h.read())).status,409);
+        h.publish();get.path="/api/v1/auxiliary/site-models/published";
+        h.s->authorization.bindings={binding({"equipment.read","point.read"})};
+        const auto binary=wait(h.api.sitePublished(get));
+        QCOMPARE(binary.status,200);QCOMPARE(binary.contentType,"model/gltf-binary");
+        QCOMPARE(binary.body,raw);
+        h.s->revokeOnRead=true;
+        const auto revoked=wait(h.api.sitePublished(get));
+        QCOMPARE(revoked.status,403);QVERIFY(!revoked.body.startsWith("glTF"));
+    }
+    void auxiliarySiteRejectsCrossStationAndStaleDraft(){
+        SiteHarness h;
+        const auto before=h.s->snapshot.setup.setupJson;
+        QCOMPARE(wait(h.api.siteDraft(h.read("missing"))).status,409);
+        QCOMPARE(wait(h.api.siteSave(h.put(siteModel("south","south-meter")))).status,400);
+        QCOMPARE(wait(h.api.siteSave(h.put(siteModel("north","south-meter")))).status,400);
+        QCOMPARE(wait(h.api.siteSave(h.put(siteModel("north","unknown")))).status,400);
+        auto bad=siteModel();bad["sha256"]=QString(64,u'0');
+        QCOMPARE(wait(h.api.siteSave(h.put(bad))).status,400);
+        for(const auto *key:{"expectedRevisionRowVersion","expectedSetupRowVersion"}){
+            auto request=h.put(siteModel());
+            auto body=QJsonDocument::fromJson(request.body).object();
+            body[key]="2";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+            QCOMPARE(wait(h.api.siteSave(request)).status,409);
+        }
+        h.s->snapshot.project.activeRevisionId="another-revision";
+        QCOMPARE(wait(h.api.siteDraft(h.read())).status,409);
+        QCOMPARE(wait(h.api.siteSave(h.put(siteModel()))).status,409);
+        h.publish();
+        QCOMPARE(wait(h.api.siteDraft(h.read())).status,409);
+        QCOMPARE(wait(h.api.siteSave(h.put(siteModel()))).status,409);
+        QCOMPARE(h.s->writes.load(),0);
+        QCOMPARE(h.s->snapshot.setup.setupJson,before);
+    }
+    void auxiliarySitePublishedRequiresActiveRevisionAtReadAndReturn(){
+        SiteHarness h;
+        const auto site=siteModel();
+        QCOMPARE(wait(h.api.siteSave(h.put(site))).status,200);
+        const auto request=h.read("north","published");
+        h.s->authorization.bindings={binding({"equipment.read"}),binding({"point.read"})};
+        QCOMPARE(wait(h.api.sitePublished(request)).status,403);
+        h.s->authorization.bindings={binding({"equipment.read","point.read"})};
+        QCOMPARE(wait(h.api.sitePublished(request)).status,409);
+        h.publish();
+        h.s->snapshot.project.status=ProjectStatus::Disabled;
+        QCOMPARE(wait(h.api.sitePublished(request)).status,409);
+        h.publish();
+        h.s->snapshot.project.activeRevisionId="new-revision";
+        QCOMPARE(wait(h.api.sitePublished(request)).status,409);
+        h.publish();
+        const auto active=wait(h.api.sitePublished(request));
+        QCOMPARE(active.status,200);
+        QCOMPARE(json(active)["model"].toObject(),site);
+        h.s->activeRevisionOnRecheck="new-revision";
+        const auto stale=wait(h.api.sitePublished(request));
+        QCOMPARE(stale.status,409);QVERIFY(!stale.body.contains("glbBase64"));
+        h.s->activeRevisionOnRecheck.clear();
+        h.s->revokeOnRead=true;
+        const auto revoked=wait(h.api.sitePublished(request));
+        QCOMPARE(revoked.status,403);QVERIFY(!revoked.body.contains("glbBase64"));
+    }
+    void auxiliarySiteRoundTripPreservesOtherStationsAndOrdinarySetupIsolation(){
+        SiteHarness h;
+        const auto north=siteModel(),south=siteModel("south","south-meter");
+        const auto before=engineeringEditableSetup(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object());
+        QVERIFY(json(wait(h.api.siteDraft(h.read())))["model"].isNull());
+        const auto save=h.put(north);
+        const auto saved=wait(h.api.siteSave(save));
+        QCOMPARE(saved.status,200);QVERIFY(!saved.body.contains("glbBase64"));
+        QCOMPARE(json(saved)["action"].toString(),QString("save"));
+        QCOMPARE(json(saved)["revisionRowVersion"].toString(),QString("2"));
+        QCOMPARE(json(saved)["setupRowVersion"].toString(),QString("2"));
+        QVERIFY(json(wait(h.api.siteSave(save)))["replayed"].toBool());
+        QCOMPARE(wait(h.api.siteSave(h.put(QJsonValue::Null))).status,409);
+        QCOMPARE(h.s->writes.load(),1);
+        auto operation=h.request();
+        operation.path="/api/v1/auxiliary/site-models/operation";
+        operation.query="projectId=project-1&operationId=save-site";
+        QCOMPARE(wait(h.api.siteOperation(operation)).status,200);
+        h.s->operations["save-site"].actorUserId="other";
+        QCOMPARE(wait(h.api.siteOperation(operation)).status,403);
+        QCOMPARE(wait(h.api.siteSave(h.put(south,"save-south","south"))).status,200);
+        const auto general=wait(h.api.setup(h.request()));
+        QCOMPARE(general.status,200);
+        QVERIFY(!general.body.contains("auxiliarySites")&&!general.body.contains("glbBase64"));
+        QCOMPARE(engineeringEditableSetup(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()),before);
+        auto saveSetup=h.request("setup",true);
+        auto body=h.base(),editable=before;
+        body["operationId"]="ordinary-save";body["expectedRevisionRowVersion"]="3";body["expectedSetupRowVersion"]="3";
+        editable["auxiliarySites"]=QJsonObject{{"schemaVersion",1},{"models",QJsonArray{}}};
+        body["setup"]=editable;saveSetup.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.save(saveSetup)).status,400);
+        editable.remove("auxiliarySites");editable["historyRetentionDays"]=100;
+        body["setup"]=editable;saveSetup.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.save(saveSetup)).status,200);
+        QCOMPARE(json(wait(h.api.siteDraft(h.read())))["model"].toObject(),north);
+        QCOMPARE(json(wait(h.api.siteDraft(h.read("south"))))["model"].toObject(),south);
+        QCOMPARE(wait(h.api.siteSave(h.put(QJsonValue::Null,"remove-north"))).status,200);
+        QVERIFY(json(wait(h.api.siteDraft(h.read())))["model"].isNull());
+        QCOMPARE(json(wait(h.api.siteDraft(h.read("south"))))["model"].toObject(),south);
+        QCOMPARE(wait(h.api.siteSave(h.put(QJsonValue::Null,"remove-south","south"))).status,200);
+        QVERIFY(!h.s->snapshot.setup.setupJson.contains("auxiliarySites"));
+    }
     void historyRetentionPeriodUsesEngineeringSaveAndAuthorization() {
         Harness h;auto setup=engineeringEditableSetup(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object());
         auto request=h.request("setup",true);auto body=h.base();body["operationId"]="history-period";

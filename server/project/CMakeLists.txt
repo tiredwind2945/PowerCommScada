@@ -30,6 +30,8 @@ target_sources(powercommscada_project PRIVATE src/engineering/PointNameRecogniti
     include/powercommscada/project/PointNameRecognition.h)
 
 target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/AuxiliarySite.h
+    src/engineering/AuxiliarySite.cpp
     include/powercommscada/project/EngineeringSetup.h
     include/powercommscada/project/EngineeringGenerationOperation.h
     src/engineering/EngineeringGenerationOperation.cpp

@@ -2,13 +2,46 @@
 
 #include "PumpStatisticsPublicationPrivate.h"
 #include "powercommscada/persistence/DbContracts.h"
+#include <QSet>
 #include "powercommscada/project/LogicalPoint.h"
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QSqlError>
 #include <QHash>
 #include <QDeadlineTimer>
 
 namespace powercommscada::persistence::mysql {
+// The revision lock serializes this check with saves of the engineering input.
+// Only return stable identities to the repository, never the GLB payload.
+inline DbResult<void> validateSiteOwners(QSqlDatabase &database,QStringView revisionId,
+                                        const equipment::EquipmentDirectory &directory)
+{
+    QSqlQuery read(database);
+    read.prepare(QStringLiteral(
+        "SELECT a.station_id,a.equipment_id FROM project_engineering_setups e "
+        "JOIN JSON_TABLE(CONVERT(e.setup_json USING utf8mb4),'$.auxiliarySites.models[*]' "
+        "COLUMNS (station_id VARCHAR(64) PATH '$.stationId' ERROR ON ERROR, "
+        "NESTED PATH '$.anchors[*]' COLUMNS (equipment_id VARCHAR(64) PATH '$.equipmentId' ERROR ON ERROR))) a "
+        "WHERE e.revision_id=? LIMIT 4097"));
+    read.addBindValue(revisionId.toString());
+    if(!read.exec())return DbResult<void>::failure({DbErrorCode::Unavailable,
+        QStringLiteral("无法核对现场模型"),QStringLiteral("MYSQL_AUXILIARY_SITE_READ_FAILED"),true});
+    QSet<QString> stations;
+    QHash<QString,QString> devices;
+    for(const auto &station:directory.stations)stations.insert(station.stationId);
+    for(const auto &item:directory.equipment)devices.insert(item.equipmentId,item.stationId);
+    int count=0;
+    while(read.next()){
+        const auto station=read.value(0).toString();
+        if(++count>4096||!stations.contains(station)||(!read.value(1).isNull()&&devices.value(read.value(1).toString())!=station))
+            return DbResult<void>::failure({DbErrorCode::InvalidData,
+                QStringLiteral("请先解除现场模型与站点或设备的关联"),QStringLiteral("AUXILIARY_SITE_REFERENCE_INVALID"),false});
+    }
+    if(read.lastError().isValid())return DbResult<void>::failure({DbErrorCode::Unavailable,
+        QStringLiteral("现场模型引用读取中断"),QStringLiteral("MYSQL_AUXILIARY_SITE_READ_FAILED"),true});
+    return DbResult<void>::success();
+}
+
 /// Adapter-only validation, on the caller's thread/transaction with the revision
 /// lock held. A prospective point update must preserve all equipment references.
 inline DbResult<void> validateEquipmentReferences(QSqlDatabase &database,
@@ -25,10 +58,15 @@ inline DbResult<void> validateEquipmentReferences(QSqlDatabase &database,
     directory.addBindValue(revisionId.toString());
     if (!directory.exec()) return DbResult<void>::failure({DbErrorCode::Unavailable,
         QStringLiteral("无法核对设备目录"),QStringLiteral("MYSQL_EQUIPMENT_REFERENCE_READ_FAILED"),true});
-    if (!directory.next()) return DbResult<void>::success();
+    const bool hasDirectory=directory.next();
     equipment::EquipmentDirectory decoded;
-    if (!equipment::decodeEquipmentDirectory(directory.value(0).toByteArray(),&decoded)
-        || decoded.projectId!=projectId) return invalid(QStringLiteral("EQUIPMENT_DIRECTORY_INVALID"));
+    if(hasDirectory&&(!equipment::decodeEquipmentDirectory(directory.value(0).toByteArray(),&decoded)
+        || decoded.projectId!=projectId))return invalid(QStringLiteral("EQUIPMENT_DIRECTORY_INVALID"));
+    if(!replacement){
+        const auto sites=validateSiteOwners(database,revisionId,decoded);
+        if(!sites)return sites;
+    }
+    if(!hasDirectory)return DbResult<void>::success();
     directory.finish();
     if (!replacement) {
         const auto statistics = validatePumpPublication(database, decoded, revisionId, pump);

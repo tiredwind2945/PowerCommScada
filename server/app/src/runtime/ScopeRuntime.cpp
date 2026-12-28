@@ -276,7 +276,7 @@ bool requiresOpen(const QString &path){
     if(path.contains("/scope-")||path.contains("/point-assignments")||path.endsWith("/operations"))return false;
     return path.contains("/realtime/")||path.contains("/history/")||path.contains("/runtime/catalog/")
         ||path.contains("/control/")||(path=="/api/v1/screens/published"||path=="/api/v1/screens/subscribe")
-        ||path=="/api/v1/auxiliary/locations/published"||path=="/api/v1/equipment/published";
+        ||path=="/api/v1/auxiliary/site-models/published"||path=="/api/v1/auxiliary/locations/published"||path=="/api/v1/equipment/published";
 }
 class GuardedTransport final:public transport::IHttpTransport {
 public:

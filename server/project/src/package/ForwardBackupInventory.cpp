@@ -94,6 +94,8 @@ bool validateForwardBackupInventory(const ForwardBackupInventory &inventory, QSt
         for (const auto &reference : equipment::equipmentPointReferences(directory))
             if (!points.contains(reference.pointId)) return fail(error, "FORWARD_BACKUP_DIRECTORY_POINT_MISSING");
     }
+    if (!auxiliarySiteReferences(setupObject.value("auxiliarySites").toObject(),directory))
+        return fail(error, "AUXILIARY_SITE_BINDING_INVALID");
     if (inventory.assignments) {
         const auto &record = *inventory.assignments;
         if (!inventory.directory || record.projectId != project.projectId || record.revisionId != revision.revisionId

@@ -151,6 +151,10 @@ std::size_t scadaBodyLimit(QStringView method, QStringView path)
 {
     if (method == u"POST" && path == kDraftArtifactPath)
         return project::MaximumForwardRuntimeModelRecordBytes;
+    if (method == u"POST" && path == u"/api/v1/auxiliary/site-models/upload")
+        return 2 * 1024 * 1024;
+    if (method == u"PUT" && path == u"/api/v1/auxiliary/site-models/draft")
+        return 17 * 1024 * 1024;
     if (method == u"POST" && path.startsWith(u"/api/v1/engineering/"))
         return EngineeringHttpApi::MaximumBodyBytes;
     if ((method == u"PUT" && path == u"/api/v1/forwarding/draft")
@@ -1586,6 +1590,16 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/points"),
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->pointOptions(request); });
         } else {
+            m_transport->addAsyncRoute("GET", "/api/v1/auxiliary/site-models/draft",
+                [this](const auto &r){return m_engineeringHttpApi->siteDraft(r);});
+            m_transport->addAsyncRoute("POST", "/api/v1/auxiliary/site-models/upload",
+                [this](const auto &r){return m_engineeringHttpApi->siteUpload(r);});
+            m_transport->addAsyncRoute("PUT", "/api/v1/auxiliary/site-models/draft",
+                [this](const auto &r){return m_engineeringHttpApi->siteSave(r);});
+            m_transport->addAsyncRoute("GET", "/api/v1/auxiliary/site-models/published",
+                [this](const auto &r){return m_engineeringHttpApi->sitePublished(r);});
+            m_transport->addAsyncRoute("GET", "/api/v1/auxiliary/site-models/operation",
+                [this](const auto &r){return m_engineeringHttpApi->siteOperation(r);});
             m_transport->addAsyncRoute("GET", "/api/v1/auxiliary/locations/draft",
                 [this](const auto &request) { return m_screenHttpApi->locationDraft(request); });
             m_transport->addAsyncRoute("PUT", "/api/v1/auxiliary/locations/draft",

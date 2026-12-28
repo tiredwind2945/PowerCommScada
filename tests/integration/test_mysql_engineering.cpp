@@ -4,6 +4,7 @@
 #include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
 #include "../support/central_engineering_input.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
+#include "powercommscada/project/AuxiliarySite.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
@@ -1240,6 +1241,94 @@ private slots:
             repo.reset();q.finish();db.close();
         }
         QSqlDatabase::removeDatabase(connectionName);
+    }
+
+    void auxiliarySiteLargeModelRoundTrip() {
+        const auto path=qEnvironmentVariable("POWERCOMMSCADA_TEST_SITE_GLB");
+        if(path.isEmpty())QSKIP("Set POWERCOMMSCADA_TEST_SITE_GLB to a static site GLB");
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)
+            QSKIP("Disposable engineering MySQL required");
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto size=file.size();QVERIFY(size>0&&size<=100*1024*1024);
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+        config.databaseName=database;config.username="root";
+        config.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);
+        MySqlMigrationOptions options;options.connection=config;options.actor="site-model-test";options.backupConfirmed=true;
+        auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());
+        QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
+
+        Project p;p.projectId="large-site-project";p.name="Large site fixture";
+        const QString revision="large-site-draft";
+        QByteArray fileDigest,setupDigest;
+        quint64 setupVersion=0,revisionVersion=0;
+        {
+            auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);QVERIFY(projects.value()->create(p));
+            auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);auto repo=connection.takeValue();
+            QVERIFY(repo->initialize(p.projectId,revision,1,p.name,u"auxiliary",context("site-init")));
+            auto initial=repo->inputState(p.projectId,revision);QVERIFY(initial);
+            auto seed=QJsonDocument::fromJson(inputs(p.projectId)).object();seed["drawings"]=QJsonArray{};
+            QVERIFY(repo->save(initial.value(),initial.value().setup.rowVersion,QJsonDocument(seed).toJson(QJsonDocument::Compact),context("site-seed")));
+            auto source=repo->snapshot(p.projectId,revision);QVERIFY(source);
+            auto plan=planEngineeringSetup(source.value(),{"node-1"});QVERIFY(plan.ready);
+            QVERIFY(repo->generate(source.value(),plan,context("site-generate")));
+            auto draft=repo->siteSnapshot(p.projectId,revision);QVERIFY(draft);
+            equipment::EquipmentDirectory directory;QVERIFY(equipment::decodeEquipmentDirectory(draft.value().directory.directoryJson,&directory));
+            QVERIFY(!directory.equipment.isEmpty());
+            const auto &device=directory.equipment.first();
+            QByteArray serialized;
+            {
+                const auto raw=file.readAll();QCOMPARE(raw.size(),size);file.close();
+                fileDigest=QCryptographicHash::hash(raw,QCryptographicHash::Sha256);
+                const QJsonObject calibration{{"origin",QJsonArray{0,0,0}},{"axis",QJsonArray{1,0,0}},
+                    {"east",2},{"north",3},{"height",4},{"distance",5},{"bearing",90}};
+                const QJsonObject anchor{{"equipmentId",device.equipmentId},{"point",QJsonArray{1,2,3}}};
+                const QJsonObject model{{"schemaVersion",1},{"stationId",device.stationId},{"name","Large GLB"},
+                    {"sha256",QString::fromLatin1(fileDigest.toHex())},{"glbBase64",QLatin1StringView(raw.toBase64())},
+                    {"calibration",calibration},{"anchors",QJsonArray{anchor}}};
+                const QJsonObject sites{{"schemaVersion",1},{"models",QJsonArray{model}}};
+                QVERIFY(auxiliarySiteReferences(sites,directory));
+                auto data=QJsonDocument::fromJson(draft.value().setup.setupJson).object();
+                data["auxiliarySites"]=sites;
+                serialized=QJsonDocument(data).toJson(QJsonDocument::Compact);
+            }
+            auto saved=repo->save(draft.value(),draft.value().setup.rowVersion,serialized,context("site-save"));
+            QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
+            setupVersion=saved.value().operation.setupRowVersion;revisionVersion=saved.value().operation.revisionRowVersion;
+            QCOMPARE(setupVersion,draft.value().setup.rowVersion+1);
+            QCOMPARE(revisionVersion,draft.value().revision.rowVersion+1);
+        }
+        {
+            auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);
+            auto read=connection.value()->siteSnapshot(p.projectId,revision);
+            QVERIFY2(read,read?"":qPrintable(read.error().diagnosticCode));
+            const auto &snapshot=read.value();QCOMPARE(snapshot.setup.rowVersion,setupVersion);
+            QCOMPARE(snapshot.revision.rowVersion,revisionVersion);QVERIFY(snapshot.project.activeRevisionId.isEmpty());
+            setupDigest=QCryptographicHash::hash(snapshot.setup.setupJson,QCryptographicHash::Sha256);
+            const auto sites=QJsonDocument::fromJson(snapshot.setup.setupJson).object().value("auxiliarySites").toObject();
+            equipment::EquipmentDirectory directory;QVERIFY(equipment::decodeEquipmentDirectory(snapshot.directory.directoryJson,&directory));
+            QVERIFY(auxiliarySiteReferences(sites,directory));
+            const auto models=sites["models"].toArray();QCOMPARE(models.size(),1);
+            const auto model=models.first().toObject();QCOMPARE(model["anchors"].toArray().size(),1);
+            QCOMPARE(model["calibration"].toObject().value("bearing").toInt(),90);
+            QByteArray glb;QString error;
+            QVERIFY2(decodeAuxiliarySiteGlb(model,&glb,&error),qPrintable(error));
+            QCOMPARE(glb.size(),size);QCOMPARE(QCryptographicHash::hash(glb,QCryptographicHash::Sha256),fileDigest);
+        }
+        // Capture through the production MySQL participant and decode its
+        // backup record without keeping the previous large snapshot alive.
+        auto package=MySqlPackageSnapshotRepository::connect(config,{});QVERIFY(package);
+        int restored=0;
+        auto captured=package.value()->captureInstance([&](QStringView participant,QByteArrayView bytes,QString *error){
+            if(participant!=u"project.engineeringSetups")return true;
+            EngineeringSetupRecord record;
+            if(!EngineeringSetupPackageCodec::decode(bytes,ProjectPackageImportMode::BackupRestore,{},&record,error))return false;
+            if(record.projectId!=p.projectId||record.revisionId!=revision)return true;
+            ++restored;
+            return record.rowVersion==setupVersion&&QCryptographicHash::hash(record.setupJson,QCryptographicHash::Sha256)==setupDigest;
+        });
+        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(restored,1);
     }
 };
 QTEST_GUILESS_MAIN(MySqlEngineeringTest)

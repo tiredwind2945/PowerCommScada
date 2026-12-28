@@ -1,4 +1,5 @@
 #include "powercommscada/project/SclAcquisition.h"
+#include "powercommscada/project/AuxiliarySite.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -100,6 +101,22 @@ bool validateStationInfo(const QJsonObject &info, QString *error) {
     return true;
 }
 
+bool auxiliarySiteReferences(const QJsonObject &sites,const equipment::EquipmentDirectory &directory)
+{
+    if(sites.isEmpty())return true;
+    QSet<QString> stations;
+    QHash<QString,QString> assigned;
+    for(const auto &station:directory.stations)stations.insert(station.stationId);
+    for(const auto &device:directory.equipment)assigned.insert(device.equipmentId,device.stationId);
+    for(const auto &entry:sites.value("models").toArray()){
+        const auto model=entry.toObject();
+        const auto station=model.value("stationId").toString();
+        if(!stations.contains(station))return false;
+        for(const auto &pin:model.value("anchors").toArray())
+            if(assigned.value(pin.toObject().value("equipmentId").toString())!=station)return false;
+    }
+    return true;
+}
 QJsonObject emptyEngineeringSetup(QStringView projectId,QStringView scheme) {
     return {{"schemaVersion",1},{"projectId",projectId.toString()},{"scheme",scheme.toString()},
         {"sources",QJsonArray{}},{"drawings",QJsonArray{}},{"resolutions",QJsonObject{}},{"generated",QJsonObject{}}};
@@ -107,14 +124,14 @@ QJsonObject emptyEngineeringSetup(QStringView projectId,QStringView scheme) {
 QByteArray engineeringDigest(const QJsonObject &value) {
     return QCryptographicHash::hash(QJsonDocument(value).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
 }
-QJsonObject engineeringEditableSetup(const QJsonObject &value) {auto result=value;result.remove("generated");return result;}
+QJsonObject engineeringEditableSetup(const QJsonObject &value) {auto result=value;result.remove("generated");result.remove("auxiliarySites");return result;}
 
 bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) {
     if (!out||raw.isEmpty()||raw.size()>MaximumEngineeringSetupBytes) return fail(QStringLiteral("工程输入为空或超出预算"),error);
     QJsonParseError parse;const auto doc=QJsonDocument::fromJson(raw.toByteArray(),&parse);
     if (parse.error!=QJsonParseError::NoError||!doc.isObject()) return fail(QStringLiteral("工程输入不是有效 JSON"),error);
     const auto o=doc.object();
-    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled","stationInfo","historyRetentionDays","historyAutoCleanupEnabled","sclOriginals"})
+    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled","stationInfo","historyRetentionDays","historyAutoCleanupEnabled","sclOriginals","auxiliarySites"})
         ||o.value("schemaVersion")!=QJsonValue(1)||!identifier(o.value("projectId"))
         ||!QSet<QString>{"forward","auxiliary","central"}.contains(o.value("scheme").toString())
         ||!o.value("sources").isArray()||o.value("sources").toArray().size()>engineeringSourceLimit(o.value("scheme").toString())
@@ -122,6 +139,11 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
         ||!o.value("resolutions").isObject()||o.value("resolutions").toObject().size()>2000
         ||!o.value("generated").isObject()
         ||(o.contains("historyRecordingEnabled")&&!o.value("historyRecordingEnabled").isBool())) return fail(QStringLiteral("工程输入字段、用途或数量无效"),error);
+    if(o.contains("auxiliarySites")){
+        if(o["scheme"]!="auxiliary"||!o["auxiliarySites"].isObject())
+            return fail(QStringLiteral("仅辅控工程支持现场模型"),error);
+        if(!validateAuxiliarySites(o["auxiliarySites"].toObject(),error))return false;
+    }
     if(o.contains("stationInfo")&&(!o.value("stationInfo").isObject()||!validateStationInfo(o.value("stationInfo").toObject(),error)))return false;
     const auto automaticCleanup = o.value("historyAutoCleanupEnabled");
     if (!automaticCleanup.isUndefined() && (!automaticCleanup.isBool()
@@ -282,6 +304,7 @@ bool validateEngineeringOperationRecord(const EngineeringOperationRecord &r,QStr
 }
 namespace {
 QJsonObject setupSummary(QJsonObject data) {
+    data.remove("auxiliarySites");
     auto sources=data.value("sources").toArray(),drawings=data.value("drawings").toArray();
     auto summarize=[](QJsonObject f){f.insert("size",QByteArray::fromBase64(f.value("contentBase64").toString().toLatin1()).size());f.remove("contentBase64");return f;};
     for(int index=0;index<sources.size();++index){auto source=sources[index].toObject();auto files=source.value("files").toArray();

@@ -34,7 +34,7 @@ export function hostConfig(host, outDir) {
       }
     }],
     css: {postcss: {plugins: [scopeAuxiliaryStyles()]}},
-    worker: {format: 'es', rollupOptions: {output: {entryFileNames: 'assets/cad-layout-worker.js', inlineDynamicImports: true}}},
+    worker: {format: 'es', rollupOptions: {output: {entryFileNames: 'assets/[name].js', inlineDynamicImports: true}}},
     build: {emptyOutDir: true, outDir, manifest: true, sourcemap: false}
   });
 }

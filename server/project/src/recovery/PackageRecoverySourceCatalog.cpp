@@ -360,6 +360,12 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         const auto k=scoped(QStringLiteral("engineering_setup"),p,r,QStringLiteral("setup"));
         if(!entity(k,participant,o,Class::Configuration,error)||!parent(k,p,r,error))return false;
         const auto setup=o["setup"].toObject();
+        for(const auto &value:setup["auxiliarySites"].toObject()["models"].toArray()){
+            const auto model=value.toObject();
+            if(!ref(k,scoped(QStringLiteral("station"),p,r,text(model,"stationId")),Ref::Required,error))return false;
+            for(const auto &pin:model["anchors"].toArray())
+                if(!ref(k,scoped(QStringLiteral("equipment"),p,r,text(pin.toObject(),"equipmentId")),Ref::Required,error))return false;
+        }
         for(const auto &v:setup["sources"].toArray()){
             const auto source=v.toObject();if(!node(k,text(source,"nodeId"),error))return false;
         }

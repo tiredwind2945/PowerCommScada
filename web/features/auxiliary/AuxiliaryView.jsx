@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom';
 import {mountAuxiliarySurface} from './v2/runtime.mjs';
 import {projectAuxiliarySnapshot} from './projection.mjs';
 import {auxiliaryAsset} from './native-assets.mjs';
-import {SpatialView} from './spatial/SpatialView.jsx';
+import {SpatialHost} from './spatial/SiteRuntime.jsx';
 import {AuxiliaryLocation} from './AuxiliaryLocation.jsx';
 import {AuxiliaryOverviewLocation} from './AuxiliaryOverviewLocation.jsx';
 import {AuxiliaryAlarmLocation} from './AuxiliaryAlarmLocation.jsx';
@@ -80,6 +80,7 @@ export function AuxiliaryView(props){
   },[props.directory.projectId,props.revisionId,props.preview,props.controlContext?.canEditPlacement]);
   useEffect(()=>{page.current?.update(snapshot);},[snapshot]);
   options.current.onLocateAlarm=record=>{const reference=alarmLocationReference(record);if(reference)setAlarmTarget(reference);};
+  const onSiteDevices=useRef((station,ids)=>page.current?.setSiteDevices(station,ids));
   const onLocationPoints=useRef(ids=>page.current?.setLocationPoints(ids));
   const onLocationSelection=useRef(selection=>page.current?.setModuleLocationSelection(selection));
   const onLinkedPoints=useRef(reference=>page.current?.setLinkedPoints(reference));
@@ -88,7 +89,10 @@ export function AuxiliaryView(props){
   const eventDevice=props.directory.equipment.find(device=>device.equipmentId===targets.context?.drawerEquipmentId);
   return <><section ref={root} className="aux-prototype-host" data-preview={String(props.preview===true)} data-shell-embedded={String(props.embeddedShell===true)} data-map-preview={String(!!targets.location||!!targets.overview)} aria-label={props.preview?'辅控业务页面草稿预览':'辅控运行监控'}><p role="status">{startupStatus}</p></section>
     {targets.spatial&&!props.preview&&props.controlContext?.visible!==false&&createPortal(
-      <SpatialView kind={targets.spatial.dataset.auxSpatialRoot} snapshot={snapshot} context={targets.context}
+      <SpatialHost key={JSON.stringify([props.directory.projectId,props.revisionId,targets.context.stationId,targets.spatial.dataset.auxSpatialRoot,targets.context.reload])}
+        projectId={props.directory.projectId} revisionId={props.revisionId} onSessionExpired={props.onSessionExpired}
+        onSiteDevices={onSiteDevices.current} onOpenDevice={id=>page.current?.openSiteDevice(id)}
+        kind={targets.spatial.dataset.auxSpatialRoot} snapshot={snapshot} context={targets.context}
         alarmHost={targets.alarmHost} onSelectDevice={id=>page.current?.selectLocationDevice(id)}
         onFailure={message=>page.current?.leaveSpatial(message)}/>,targets.spatial)}
     {<AuxiliaryOverviewLocation onChooseFloor={id=>page.current?.chooseOverviewFloor(id)} floorDisplay={floorDisplay} preview={props.preview} host={targets.overview} directoryControls={targets.directoryControls} projectId={props.directory.projectId} revisionId={props.revisionId} devices={props.directory.equipment} areas={props.directory.areas} models={snapshot.devices} readings={props.readings} context={targets.context} onChoices={onOverviewChoices.current} onCatalog={onLocationCatalog.current} onPoints={onLocationPoints.current} onSelectDevice={device=>page.current?.selectLocationDevice(device.equipmentId)} onClearDevice={()=>page.current?.selectLocationDevice(null)} onSessionExpired={props.onSessionExpired} onLocationChange={reference=>page.current?.setLocationReference(reference)}/>}

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/auxiliary/spatial/v1/model.schema.json",
+  "title": "Auxiliary site model v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "stationId", "name", "sha256", "glbBase64", "calibration", "anchors"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "stationId": {"$ref": "#/$defs/id"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 96},
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "glbBase64": {"type": "string", "contentEncoding": "base64", "maxLength": 139810136, "contentMediaType": "model/gltf-binary"},
+    "far": {"$ref": "#/$defs/asset"},
+    "zones": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/zone"}},
+    "calibration": {
+      "type": "object", "additionalProperties": false,
+      "required": ["origin", "axis", "east", "north", "height", "distance", "bearing"],
+      "properties": {
+        "origin": {"$ref": "#/$defs/point"}, "axis": {"$ref": "#/$defs/point"},
+        "east": {"$ref": "#/$defs/metres"}, "north": {"$ref": "#/$defs/metres"}, "height": {"$ref": "#/$defs/metres"},
+        "distance": {"type": "number", "minimum": 0.001, "maximum": 1000000},
+        "bearing": {"type": "number", "minimum": 0, "exclusiveMaximum": 360}
+      }
+    },
+    "anchors": {
+      "type": "array", "maxItems": 512,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["equipmentId", "point"],
+        "properties": {"equipmentId": {"$ref": "#/$defs/id"}, "point": {"$ref": "#/$defs/point"}}
+      }
+    }
+  },
+  "$defs": {
+    "asset": {
+      "type": "object", "additionalProperties": false, "required": ["sha256", "glbBase64"],
+      "properties": {"sha256": {"$ref": "#/properties/sha256"}, "glbBase64": {"$ref": "#/properties/glbBase64"}}
+    },
+    "zone": {
+      "type": "object", "additionalProperties": false, "required": ["id", "name", "sha256", "glbBase64"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "name": {"$ref": "#/properties/name"},
+        "sha256": {"$ref": "#/properties/sha256"}, "glbBase64": {"$ref": "#/properties/glbBase64"},
+        "far": {"$ref": "#/$defs/asset"}
+      }
+    },
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "metres": {"type": "number", "minimum": -100000000, "maximum": 100000000},
+    "point": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": -1000000, "maximum": 1000000}}
+  }
+}

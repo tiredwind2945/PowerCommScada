@@ -647,6 +647,25 @@ DbResult<QJsonObject> MySqlEngineeringSetupRepository::publicationImpact(QString
     }catch(const Failure &e){return Result::failure(e.error);}
 }
 
+DbResult<EngineeringSnapshot> MySqlEngineeringSetupRepository::siteSnapshot(QStringView projectId,QStringView revisionId)
+{
+    using Result=DbResult<EngineeringSnapshot>;
+    try {
+        m_impl->thread();
+        if(!equipment::isEquipmentIdentifier(projectId)||!equipment::isEquipmentIdentifier(revisionId))
+            reject(DbErrorCode::InvalidData,QStringLiteral("工程或修订 ID 无效"),QStringLiteral("ENGINEERING_QUERY_INVALID"));
+        m_impl->query(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
+        Transaction transaction(m_impl->db);
+        EngineeringSnapshot s;
+        s.project=m_impl->projectRecord(projectId);
+        s.revision=m_impl->revisionRecord(projectId,revisionId);
+        s.setup=m_impl->setupRecord(projectId,revisionId);
+        s.directory=m_impl->directory(projectId,revisionId);
+        transaction.commit();
+        return Result::success(std::move(s));
+    }catch(const Failure &e){return Result::failure(e.error);}
+}
+
 DbResult<EngineeringSnapshot> MySqlEngineeringSetupRepository::snapshot(QStringView projectId,QStringView revisionId) {
     using Result=DbResult<EngineeringSnapshot>;
     try {
@@ -1000,6 +1019,8 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::generate(const
         QJsonObject input;if(!decodeEngineeringSetup(snapshot.setup.setupJson,&input))reject(DbErrorCode::InvalidData,QStringLiteral("生成输入无效"),QStringLiteral("ENGINEERING_INPUT_INVALID"));
         input.insert("generated",plan.projection.generated);const auto data=QJsonDocument(input).toJson(QJsonDocument::Compact);QJsonObject checked;
         if(!decodeEngineeringSetup(data,&checked))reject(DbErrorCode::InvalidData,QStringLiteral("生成来源超过预算"),QStringLiteral("ENGINEERING_GENERATED_INVALID"));
+        if(!auxiliarySiteReferences(checked.value("auxiliarySites").toObject(),plan.projection.directory))
+            reject(DbErrorCode::InvalidData,QStringLiteral("生成结果与现场模型引用冲突"),QStringLiteral("AUXILIARY_SITE_REFERENCE_INVALID"));
         QMap<QString,LogicalPoint> points;for(const auto &p:plan.projection.points){if(!validateLogicalPoint(p)||p.projectId!=snapshot.project.projectId||p.revisionId!=snapshot.revision.revisionId||points.contains(p.pointId))reject(DbErrorCode::InvalidData,QStringLiteral("生成点位无法核验"),QStringLiteral("ENGINEERING_PROJECTION_INVALID"));points.insert(p.pointId,p);}
         QMap<QString,Channel> channels;for(const auto &c:plan.projection.channels){if(!validateChannel(c)||c.projectId!=snapshot.project.projectId||c.revisionId!=snapshot.revision.revisionId||channels.contains(c.channelId))reject(DbErrorCode::InvalidData,QStringLiteral("生成通道无法核验"),QStringLiteral("ENGINEERING_PROJECTION_INVALID"));channels.insert(c.channelId,c);}
         for(const auto &p:points)for(const auto &b:p.iec104Inputs)if(!channels.contains(b.channelId))reject(DbErrorCode::InvalidData,QStringLiteral("生成点引用缺少通道"),QStringLiteral("ENGINEERING_REFERENCE_INVALID"));

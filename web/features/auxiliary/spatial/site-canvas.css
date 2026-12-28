@@ -1,0 +1,40 @@
+.aux-site-canvas,.aux-site-canvas .site-webgl,.aux-site-canvas .site-labels {position:absolute;inset:0;overflow:hidden}
+.aux-site-canvas {background:radial-gradient(ellipse at 50% 45%,#244864,#0b2339);isolation:isolate;color:#e3f2fb;display:grid;place-items:center}
+.aux-site-canvas .site-camera {display:flex;gap:4px;position:absolute;top:12px;right:12px}
+.aux-site-canvas .site-camera button,.aux-site-canvas .site-labels button {
+  border:1px solid #587996;border-radius:5px;color:#eff7ff;background:#112f4bec;
+  cursor:pointer;min-height:0;line-height:1.45;box-shadow:0 1px 4px #05152352
+}
+.aux-site-canvas .site-camera button {height:30px;width:30px;display:grid;place-items:center;padding:0}
+.aux-site-canvas .site-camera button:disabled {opacity:.5;cursor:default}
+.aux-site-canvas .site-camera button:is(:enabled:hover,[aria-pressed=true]),
+.aux-site-canvas .site-labels button:is(:hover,[aria-pressed=true]) {border-color:#61e6ff;background:#005979}
+.aux-site-canvas .site-labels {pointer-events:none}
+.aux-site-canvas .site-labels button {position:absolute;top:0;left:0;height:auto;max-width:230px;border-left:3px solid #20c397;
+  padding:4px 8px;pointer-events:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
+.aux-site-canvas .site-labels button[hidden] {display:none}
+.aux-site-canvas .site-labels button[data-tone=danger] {border-left-color:#ff617c;background:#86182d}
+.aux-site-canvas .site-labels button[data-tone=unknown] {border-left-color:#a3b6c8}
+.aux-site-canvas .site-labels button:is([data-tone=warning],[data-tone=reference]) {border-left-color:#ffd250}
+.aux-site-canvas .site-labels small {display:block;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:400}
+.aux-site-runtime .site-state {text-align:center;max-width:80%;color:var(--muted)}
+.aux-site-runtime header .button,.aux-spatial header .site-link {min-height:30px;height:30px;font-size:13px;padding:0 10px}
+.aux-site-runtime .site-select {max-width:250px}
+.aux-site-runtime .site-info {font-size:12px;line-height:1.5;flex:1;min-width:180px}
+.aux-site-runtime .site-info span {display:block;color:var(--muted)}
+.aux-site-runtime .site-zone {max-width:210px;height:30px;min-height:30px}
+.aux-site-canvas .site-levels,.aux-site-canvas .site-notice {
+  display:flex;align-items:center;position:absolute;gap:3px;padding:3px;
+  border:1px solid #53718b;border-radius:7px;background:#0b273fee;box-shadow:0 2px 8px #02142038
+}
+.aux-site-canvas .site-levels {left:12px;top:12px}
+.aux-site-canvas .site-levels button,.aux-site-canvas .site-notice button {
+  height:24px;min-height:24px;padding:0 10px;border:0;border-radius:4px;background:transparent;
+  color:#d7eaf8;font-size:12px;cursor:pointer;white-space:nowrap
+}
+.aux-site-canvas .site-levels button:is(:hover,[aria-pressed=true]),.aux-site-canvas .site-notice button {
+  background:#05658a;color:#fff
+}
+.aux-site-canvas .site-levels span {border-left:1px solid #517089;margin-inline:4px 6px;padding-left:10px;color:#73e5ff;font-size:12px}
+.aux-site-canvas .site-notice {max-width:80%;gap:12px;padding:8px 14px;line-height:1.5;font-size:13px}
+.aux-site-canvas .site-notice[data-overlay] {bottom:16px}

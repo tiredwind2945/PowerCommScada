@@ -1392,6 +1392,18 @@
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
         },
+        "auxiliarySites": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schemaVersion", "models"],
+          "properties": {
+            "schemaVersion": {"const": 1},
+            "models": {
+              "type": "array", "maxItems": 8,
+              "items": {"$ref": "../../../auxiliary/spatial/v1/model.schema.json"}
+            }
+          }
+        },
         "sclOriginals": {
           "type": "object",
           "propertyNames": {
@@ -1437,6 +1449,10 @@
         }
       },
       "allOf": [
+        {
+          "if": {"required": ["auxiliarySites"]},
+          "then": {"properties": {"scheme": {"const": "auxiliary"}}}
+        },
         {
           "if": {
             "required": [

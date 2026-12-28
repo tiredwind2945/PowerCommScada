@@ -79,7 +79,7 @@ def tools():
 def server_arguments(directory, port, *, networking=True):
     return ['--no-defaults',f'--datadir={directory}',f'--socket={directory}/mysql.sock',f'--pid-file={directory}/mysql.pid',
         f'--log-error={directory}/mysql.log','--mysqlx=0','--bind-address=127.0.0.1',f'--port={port}',
-        '--innodb-buffer-pool-size=67108864','--skip-log-bin','--max-allowed-packet=67108864',
+        '--innodb-buffer-pool-size=67108864','--skip-log-bin','--max-allowed-packet=268435456',
         *([] if networking else ['--skip-networking'])]
 
 

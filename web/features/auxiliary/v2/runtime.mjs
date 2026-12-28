@@ -91,7 +91,7 @@ let controlPicker=null;
 const equipmentControl={type:'air',selected:{},feedback:{},shortcuts:{}};
 let homePanels=['light','air'];
 let homeRealtimeView={};
-let spatialView='';
+let spatialView='',siteDevices=null;
 let homeControlStatus={};
 const localOperations=createLocalOperationJournal();
 const lightingTrials=new Map();
@@ -1666,7 +1666,8 @@ function openRuntimeTools(){
 }
 function handleProductionAction(action){if(action==='alarm-records'){openSharedAlarms();return true;}if(action==='home-menu'){openHomeMenu();return true;}if(action==='toggle-professional'){state.professionalOpen=!state.professionalOpen;render();return true;}if(action==='clear-professional'){changeProfessional(emptyProfessionalFilters());return true;}if(action==='toggle-topology'){state.topologyOpen=!state.topologyOpen;render();return true;}if(action==='clear-topology'){changeTopology(emptyTopologyFilters());return true;}if(action==='configure-device'){options.onOpenEngineering?.({...navigationReference(),target:'equipment'});return true;}if(action==='fit'){locationFit++;render();return true;}if(action==='refresh'){if($('#overlay').childElementCount)closeOverlay();locationReload++;render();options.onRefresh?.();return true;}if(action==='project-picker'){modal('工程与画面',`${Object.keys(SITES).length>1?`<label class="field">站点<select data-change="site" aria-label="辅控站点">${Object.entries(SITES).map(([id,site])=>`<option value="${esc(id)}" ${id===state.site?'selected':''}>${esc(site.name)}</option>`).join('')}</select></label>`:''}${options.hasProjectPicker?'<div data-aux-project-picker></div>':''}`);options.onRendered?.(root,production?locationContext():undefined);return true;}if(action==='account'){modal('当前账户',`<div class="config-rows"><button class="config-row" data-action="workspaces">${icon('home')}工作区</button><button class="config-row" data-action="password">${icon('gear')}修改密码</button><button class="config-row" data-action="logout">${icon('arrow')}退出登录</button></div>`);return true;}const callbacks={diagnostics:options.onOpenDiagnostics,workspaces:options.onOpenWorkspaces,password:options.onOpenPassword,logout:options.onLogout};if(Object.hasOwn(callbacks,action)){closeOverlay();callbacks[action]?.();return true;}return false;}
 function spatialPointIds(devices){
- const linked=devices.filter(device=>device.spatialInstanceId&&state.modules[state.site].includes(device.module));
+ const anchors=spatialView==='overview'&&siteDevices?.station===state.site?siteDevices.ids:null;
+ const linked=devices.filter(device=>(anchors?anchors.has(device.id):device.spatialInstanceId)&&state.modules[state.site].includes(device.module));
  // Keep the active roles of every visible instance ahead of optional detail slots.
  const roles=linked.flatMap(device=>device.card.type.roles.map(role=>role.pointId).filter(Boolean));
  return [...new Set([...roles,...auxiliaryPointIds(linked)])];
@@ -1817,6 +1818,16 @@ canShowNewAlarm(){return !disposed&&!snapshot.preview&&!document.hidden&&state.v
  !$('#overlay').childElementCount&&!document.querySelector('dialog[open]')&&!root.querySelector('details[open], input:focus, select:focus, textarea:focus');},
 chooseOverviewFloor(id){
  if(!snapshot.preview&&state.view==='overview'&&overviewLocations.some(entry=>entry.id===id&&!entry.disabled))selectOverviewScope(id);
+},
+setSiteDevices(station,ids){
+ if(disposed||state.site!==station&&ids)return;
+ if(!ids&&siteDevices?.station!==station)return;
+ siteDevices=ids?{station,ids:new Set(ids)}:null;
+ reportVisiblePoints();
+},
+openSiteDevice(id){
+ if(snapshot.preview||spatialView!=='overview'||state.site!==siteDevices?.station||!siteDevices.ids.has(id))return;
+ if(overviewLocationDevices().some(d=>d.id===id&&state.modules[state.site].includes(d.module)))openProductionDevice(id);
 },
 openSpatialDevice(id){
  const device=DEVICES.find(item=>item.id===id&&item.spatialInstanceId);

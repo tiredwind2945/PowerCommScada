@@ -1,3 +1,4 @@
+#include "../infrastructure/EquipmentPersistencePrivate.h"
 #include "EquipmentDraftWritePrivate.h"
 #include "powercommscada/equipment/EquipmentScope.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
@@ -425,6 +426,8 @@ DbResult<equipment::EquipmentSaveResult> writeEquipmentDraft(
     }
     QSet<QString> equipmentIds;
     for (const auto &item : directory.equipment) equipmentIds.insert(item.equipmentId);
+    const auto siteCheck=validateSiteOwners(db,candidate.revisionId,directory);
+    if(!siteCheck)return fail(siteCheck.error());
     // Revisioned primary ownership is separate from UI slot bindings. Removing
     // its target must first be an explicit ownership change, under the same
     // project lock, rather than leaving an invalid draft that cannot be repaired

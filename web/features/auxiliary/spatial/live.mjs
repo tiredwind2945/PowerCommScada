@@ -100,3 +100,27 @@ export function stationDisplay({items,records}){
   }
   return {tones,badges};
 }
+
+export function siteProjection(snapshot,context,model){
+  if(!model||!context||!snapshot||snapshot.preview||model.stationId!==context.stationId)return [];
+  const enabled=new Set(snapshot.sites[model.stationId]?.modules);
+  const visible=new Set(context.equipmentIds);
+  const station=snapshot.devices.filter(d=>d.stationId===model.stationId&&enabled.has(d.module));
+  const devices=new Map(station.filter(d=>visible.has(d.id)).map(d=>[d.id,d]));
+  const byDevice=new Map();
+  if(snapshot.alarmReady){
+    for(const section of new Set(station.map(sectionForDevice))){
+      for(const alarm of moduleAlarms(snapshot.alarms,station,section)){
+        if(!devices.has(alarm.device))continue;
+        if(!byDevice.has(alarm.device))byDevice.set(alarm.device,[]);
+        byDevice.get(alarm.device).push(alarm);
+      }
+    }
+  }
+  return model.anchors.flatMap(({equipmentId:id,point})=>{
+    const device=devices.get(id);
+    if(!device)return [];
+    const {tone,status}=describe(device,byDevice.get(id)||[],snapshot);
+    return [{id,point,tone,status,label:device.name}];
+  });
+}

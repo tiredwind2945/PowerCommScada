@@ -77,6 +77,7 @@ struct EngineeringPlan {
 EngineeringPlan planEngineeringPointFile(const QJsonObject &file, QStringView channelId, QString *error = nullptr);
 QJsonObject engineeringPointFileCheck(const EngineeringPlan &, const QJsonObject &file, QStringView channelId);
 
+bool auxiliarySiteReferences(const QJsonObject &sites,const equipment::EquipmentDirectory &directory);
 bool validateStationInfo(const QJsonObject &, QString *error = nullptr);
 QJsonObject emptyEngineeringSetup(QStringView projectId, QStringView scheme);
 bool decodeEngineeringSetup(QByteArrayView, QJsonObject *, QString *error = nullptr);

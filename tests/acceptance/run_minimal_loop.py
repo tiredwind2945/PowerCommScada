@@ -381,7 +381,7 @@ _FDATASYNC = ("--innodb-use-fdatasync=ON",)
 _DIRECT = _ODIRECT + _FDATASYNC
 _DURABLE = ("--innodb-flush-log-at-trx-commit=1", "--sync-binlog=1")
 _CAPACITY = _BUFFER + _REDO + _IO + _FLUSH + _DIRECT
-_MANAGED_COMMON = ("--skip-log-bin", "--max-allowed-packet=67108864")
+_MANAGED_COMMON = ("--skip-log-bin", "--max-allowed-packet=268435456")
 _MANAGED = ("--innodb-buffer-pool-size=67108864",) + _MANAGED_COMMON
 MYSQL_RECOVERY_PROFILES = {
     "stock": (), "redo": _REDO, "io": _IO, "buffer": _BUFFER, "flush": _FLUSH,

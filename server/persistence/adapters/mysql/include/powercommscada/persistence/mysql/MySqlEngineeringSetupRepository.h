@@ -10,6 +10,7 @@ public:
     ~MySqlEngineeringSetupRepository() override;
     DbResult<QJsonObject> publicationImpact(QStringView,QStringView) override;
     DbResult<project::EngineeringSnapshot> snapshot(QStringView,QStringView) override;
+    DbResult<project::EngineeringSnapshot> siteSnapshot(QStringView,QStringView) override;
     // Internal candidate only; does not establish full configuration coverage.
     DbResult<project::ForwardBackupInventory> forwardBackupInventory(QStringView,QStringView,
         const project::ForwardConfigurationCaptureControl &) override;

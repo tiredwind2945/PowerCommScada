@@ -264,7 +264,7 @@ int runInstanceMain(QCoreApplication &app){
                 const auto executable=marker.value("mysqld").toString();
                 const QStringList databaseArgs{"--no-defaults","--datadir="+directory+"/mysql","--socket="+directory+"/mysql/mysql.sock",
                     "--pid-file="+directory+"/mysql/mysql.pid","--log-error="+directory+"/mysql/mysql.log","--mysqlx=0","--bind-address=127.0.0.1",
-                    "--port="+QString::number(marker.value("port").toInt()),"--innodb-buffer-pool-size=67108864","--skip-log-bin","--max-allowed-packet=67108864"};
+                    "--port="+QString::number(marker.value("port").toInt()),"--innodb-buffer-pool-size=67108864","--skip-log-bin","--max-allowed-packet=268435456"};
                 if(!QFileInfo(executable).isExecutable()){fail("MYSQL_SERVER_PROGRAM_REQUIRED");return;}
                 if(database.state()==QProcess::NotRunning){
                     QProcessEnvironment databaseEnvironment;databaseEnvironment.insert("PATH","/usr/sbin:/usr/bin:/sbin:/bin");
