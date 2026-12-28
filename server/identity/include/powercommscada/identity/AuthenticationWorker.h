@@ -111,8 +111,8 @@ struct ProjectDirectorySubmission
 using AuthenticationBackendFactory =
     std::function<std::unique_ptr<IIdentityBackend>(QString *error)>;
 
-/// 单工作线程、有界队列的认证执行边界。transport 只提交值对象，不能持有或
-/// 直接调用数据库 Repository。停止时允许正在执行的一项完成，并拒绝排队项。
+/// 一个有界 FIFO。支持独立读连接的后端允许一次不续期的会话查询与当前
+/// 会话检查重叠，其他操作仍然串行。停止时拒绝排队项，等待在途操作退出。
 class BoundedAuthenticationWorker final
 {
 public:

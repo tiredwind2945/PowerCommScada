@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QSemaphore>
 #include <QTest>
 #include <QThread>
 #include <QWaitCondition>
@@ -10,6 +11,7 @@
 #include <future>
 #include <memory>
 #include <atomic>
+#include <stdexcept>
 
 using namespace powercommscada;
 
@@ -142,6 +144,58 @@ identity::AuthenticationRequest request(QString username)
 
 }  // namespace
 
+namespace {
+struct ParallelProbe {
+    bool failFactory = false;
+    QSemaphore primaryStarted, primaryContinue, readerStarted, readerContinue, logoutStarted, logoutContinue;
+    std::atomic<int> mainChecks{0}, readChecks{0};
+    QThread *primary = nullptr;
+    QThread *reader = nullptr;
+    std::atomic<bool> readerDestroyedOnOwner{false};
+};
+
+class ParallelBackend final : public identity::IIdentityBackend {
+public:
+    explicit ParallelBackend(std::shared_ptr<ParallelProbe> p) : probe(std::move(p)) {}
+    identity::AuthenticationResult authenticate(identity::AuthenticationRequest) override { return {}; }
+    identity::CurrentSessionResult currentSession(identity::CurrentSessionRequest) override {
+        if (++probe->mainChecks == 1) {
+            probe->primary = QThread::currentThread();
+            probe->primaryStarted.release();
+            probe->primaryContinue.tryAcquire(1, 5000);
+        }
+        return {identity::CurrentSessionOutcome::InvalidSession, identity::CurrentSessionDiagnostic::SessionNotFound};
+    }
+    identity::SessionReaderFactory sessionReaderFactory() const override {
+        if (probe->failFactory) throw std::runtime_error("reader unavailable");
+        return [p = probe]() -> identity::ReadOnlySessionLookup {
+            struct Owner {
+                std::shared_ptr<ParallelProbe> probe;
+                QThread *thread = QThread::currentThread();
+                ~Owner() { probe->readerDestroyedOnOwner = thread == QThread::currentThread(); }
+            };
+            auto owner = std::shared_ptr<Owner>(new Owner{p});
+            return [p, owner](identity::CurrentSessionRequest req) -> identity::CurrentSessionResult {
+                if (req.recordActivity || req.nowUtc.timeSpec() != Qt::UTC || !req.nowUtc.isValid()
+                    || QThread::currentThread() != owner->thread) return {};
+                p->reader = QThread::currentThread();
+                ++p->readChecks;
+                p->readerStarted.release();
+                p->readerContinue.tryAcquire(1, 5000);
+                return {identity::CurrentSessionOutcome::InvalidSession, identity::CurrentSessionDiagnostic::SessionNotFound};
+            };
+        };
+    }
+    identity::LogoutResult logout(identity::LogoutRequest) override {
+        probe->logoutStarted.release();
+        probe->logoutContinue.tryAcquire(1, 5000);
+        return {};
+    }
+private:
+    std::shared_ptr<ParallelProbe> probe;
+};
+}
+
 class TestAuthenticationWorker : public QObject
 {
     Q_OBJECT
@@ -150,6 +204,9 @@ private slots:
     void ownsBackendOnWorkerThreadAndBoundsQueue();
     void stopCompletesRunningRequestAndRejectsQueuedRequest();
     void executesSessionReadAndLogoutOnSameWorkerThread();
+    void readOnlyChecksOverlapRenewalAndFenceLogout();
+    void stoppingInvalidatesConcurrentSessionCheck();
+    void optionalReaderInitializationFailureKeepsPrimaryFifo();
     void reportsInitializationFailureWithoutAcceptingWork();
     void leaseProofExpiresWithoutRevivingEarlierEvidence();
     void idleLeaseLossInvalidatesProofWithoutAnHttpRequest();
@@ -158,6 +215,80 @@ private slots:
     void ownerThreadObservationsKeepLongOperationWithinLease();
     void lateOwnerObservationCannotReviveBlockedOperation();
 };
+
+void TestAuthenticationWorker::readOnlyChecksOverlapRenewalAndFenceLogout()
+{
+    auto probe = std::make_shared<ParallelProbe>();
+    identity::AuthenticationWorkerPolicy policy;
+    policy.maximumInFlightRequests = 4;
+    identity::BoundedAuthenticationWorker worker(
+        [probe](QString *) { return std::make_unique<ParallelBackend>(probe); }, policy);
+    QVERIFY(worker.start());
+    auto renewal = worker.submit(identity::CurrentSessionRequest{"renew", {}, true});
+    QVERIFY(probe->primaryStarted.tryAcquire(1, 1000));
+    auto read = worker.submit(identity::CurrentSessionRequest{"read", {}, false});
+    QVERIFY(probe->readerStarted.tryAcquire(1, 1000));
+    QVERIFY(probe->primary != probe->reader);
+    auto logout = worker.submit(identity::LogoutRequest{"logout", {}});
+    auto next = worker.submit(identity::CurrentSessionRequest{"after", {}, false});
+    QVERIFY(logout.accepted() && next.accepted());
+    QCOMPARE(worker.submit(identity::CurrentSessionRequest{"overflow", {}, false}).status,
+             identity::AuthenticationSubmitStatus::CapacityExceeded);
+    probe->primaryContinue.release();
+    QTRY_VERIFY(renewal.result.isFinished());
+    QVERIFY(!probe->logoutStarted.tryAcquire(1, 50));
+    probe->readerContinue.release();
+    QVERIFY(probe->logoutStarted.tryAcquire(1, 1000));
+    QCOMPARE(read.result.result().outcome, identity::CurrentSessionOutcome::InvalidSession);
+    QVERIFY(!next.result.isFinished());
+    probe->logoutContinue.release();
+    QTRY_VERIFY(next.result.isFinished());
+    QCOMPARE(probe->readChecks.load(), 1);
+    QVERIFY(worker.stop());
+    QVERIFY(probe->readerDestroyedOnOwner);
+}
+
+void TestAuthenticationWorker::stoppingInvalidatesConcurrentSessionCheck()
+{
+    auto probe = std::make_shared<ParallelProbe>();
+    identity::BoundedAuthenticationWorker worker(
+        [probe](QString *) { return std::make_unique<ParallelBackend>(probe); });
+    QVERIFY(worker.start());
+    auto primary = worker.submit(identity::CurrentSessionRequest{"renew", {}, true});
+    QVERIFY(probe->primaryStarted.tryAcquire(1, 1000));
+    auto read = worker.submit(identity::CurrentSessionRequest{"read", {}, false});
+    QVERIFY(probe->readerStarted.tryAcquire(1, 1000));
+    auto queued = worker.submit(identity::CurrentSessionRequest{"renew2", {}, true});
+    auto stop = std::async(std::launch::async, [&] { return worker.stop(); });
+    QTRY_VERIFY(!worker.isRunning());
+    probe->readerContinue.release();
+    probe->primaryContinue.release();
+    QVERIFY(stop.get());
+    QCOMPARE(read.result.result().outcome, identity::CurrentSessionOutcome::ServiceUnavailable);
+    QCOMPARE(queued.result.result().outcome, identity::CurrentSessionOutcome::ServiceUnavailable);
+    QVERIFY(primary.result.isFinished());
+    QCOMPARE(probe->readChecks.load(), 1);
+    QVERIFY(probe->readerDestroyedOnOwner);
+}
+
+void TestAuthenticationWorker::optionalReaderInitializationFailureKeepsPrimaryFifo()
+{
+    auto probe = std::make_shared<ParallelProbe>();
+    probe->failFactory = true;
+    identity::BoundedAuthenticationWorker worker(
+        [probe](QString *) { return std::make_unique<ParallelBackend>(probe); });
+    QVERIFY(worker.start());
+    auto primary = worker.submit(identity::CurrentSessionRequest{"renew", {}, true});
+    QVERIFY(probe->primaryStarted.tryAcquire(1, 1000));
+    auto read = worker.submit(identity::CurrentSessionRequest{"read", {}, false});
+    QVERIFY(!probe->readerStarted.tryAcquire(1, 50));
+    probe->primaryContinue.release();
+    QTRY_VERIFY(read.result.isFinished());
+    QVERIFY(primary.result.isFinished());
+    QCOMPARE(read.result.result().outcome, identity::CurrentSessionOutcome::InvalidSession);
+    QCOMPARE(probe->mainChecks.load(), 2);
+    QVERIFY(worker.stop());
+}
 
 void TestAuthenticationWorker::ownsBackendOnWorkerThreadAndBoundsQueue()
 {

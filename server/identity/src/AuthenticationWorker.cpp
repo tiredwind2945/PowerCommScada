@@ -1,6 +1,7 @@
 #include "powercommscada/identity/AuthenticationWorker.h"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QElapsedTimer>
 #include <QMutex>
 #include <QMutexLocker>
@@ -165,6 +166,62 @@ public:
         leaseLost();return false;
     }
 
+    static void finishSession(CurrentSessionPending &operation, CurrentSessionResult result,
+                              qint64 queued, bool reader, bool activity)
+    {
+        const auto elapsed = operation.enqueued.nsecsElapsed();
+        result.queueMicros = queued / 1000;
+        result.backendMicros = (elapsed - queued) / 1000;
+        if (elapsed >= 250000000)
+            qWarning() << "SESSION_READ_STALL" << "at_ms" << QDateTime::currentMSecsSinceEpoch()
+                << "parallel" << int(reader) << "activity" << int(activity)
+                << "queue_us" << result.queueMicros << "backend_us" << result.backendMicros;
+        operation.completion->addResult(std::move(result));
+    }
+
+    void runReader(const SessionReaderFactory &makeReader)
+    {
+        ReadOnlySessionLookup read;
+        try { read = makeReader(); } catch (...) {}
+        if (!read) {
+            // No requests have been removed. The primary still serves the FIFO.
+            qWarning() << "SESSION_READER_UNAVAILABLE";
+            return;
+        }
+        QMutexLocker locker(&mutex);
+        while (state == State::Running) {
+            // Never overtake an earlier logout, administration, password
+            // change or even a pending activity renewal. Only the first
+            // read-only request can overlap the active session check.
+            auto *front = pending.empty() ? nullptr : std::get_if<CurrentSessionPending>(&pending.front());
+            if (!primarySession || !front || front->request.recordActivity) {
+                readerAvailable.wait(&mutex);
+                continue;
+            }
+            auto operation = std::move(*front);
+            pending.pop_front();
+            readerBusy = true;
+            locker.unlock();
+            const auto epoch = leaseProof->stamp();
+            const auto queued = operation.enqueued.nsecsElapsed();
+            auto result = unavailable(CurrentSessionDiagnostic::IdentityWorkerUnavailable);
+            if (leaseProof->usable(epoch)) {
+                operation.request.nowUtc = QDateTime::currentDateTimeUtc();
+                try { result = read(std::move(operation.request)); }
+                catch (...) { result = unavailable(CurrentSessionDiagnostic::IdentityWorkerExecutionFailed); }
+            }
+            wipe(operation.request.rawToken);
+            if (!leaseProof->usable(epoch))
+                result = unavailable(CurrentSessionDiagnostic::IdentityWorkerUnavailable);
+            finishSession(operation, std::move(result), queued, true, false);
+            operation.completion->finish();
+            locker.relock();
+            --inFlight;
+            readerBusy = false;
+            workAvailable.wakeOne();
+        }
+    }
+
     void run() override
     {
         QString factoryError;
@@ -205,6 +262,17 @@ public:
             initialized.wakeAll();
         }
 
+        std::unique_ptr<QThread> reader;
+        if (policy.maximumInFlightRequests > 1) {
+            try {
+                if (auto create = backend->sessionReaderFactory()) {
+                    reader.reset(QThread::create([this, create = std::move(create)] { runReader(create); }));
+                    reader->start();
+                }
+            } catch (...) {
+                qWarning() << "SESSION_READER_UNAVAILABLE";
+            }
+        }
         for (;;) {
             const bool leaseOkay=verifyLease(*backend);
             Pending current;
@@ -213,15 +281,23 @@ public:
             {
                 QMutexLocker locker(&mutex);
                 if(state==State::Running&&!leaseOkay)state=State::Failed;
-                if (state == State::Running && pending.empty())
+                // The only concurrent operation is a session check. Any
+                // mutation queued behind it must wait for both readers.
+                const auto mustWait = [&] {
+                    return pending.empty() || (readerBusy
+                        && !std::holds_alternative<CurrentSessionPending>(pending.front()));
+                };
+                if (state == State::Running && mustWait())
                     workAvailable.wait(&mutex,AuthorizationLeaseProof::ProbeIntervalMilliseconds);
-                if(state==State::Running&&pending.empty())continue;
+                if (state == State::Running && mustWait()) continue;
                 if (state != State::Running) {
                     rejected.swap(pending);
                     inFlight -= static_cast<qsizetype>(rejected.size());
                 } else {
                     current = std::move(pending.front());
                     pending.pop_front();
+                    primarySession = std::holds_alternative<CurrentSessionPending>(current);
+                    if (primarySession && !pending.empty()) readerAvailable.wakeOne();
                     hasCurrent = true;
                 }
             }
@@ -285,10 +361,9 @@ public:
                     } else if constexpr (std::is_same_v<Operation,
                                                         CurrentSessionPending>) {
                         const auto queued = operation.enqueued.nsecsElapsed();
+                        const bool activity = operation.request.recordActivity;
                         auto result = backend->currentSession(std::move(operation.request));
-                        result.queueMicros = queued / 1000;
-                        result.backendMicros = (operation.enqueued.nsecsElapsed() - queued) / 1000;
-                        operation.completion->addResult(std::move(result));
+                        finishSession(operation, std::move(result), queued, false, activity);
                     } else if constexpr (std::is_same_v<Operation, LogoutPending>) {
                         operation.completion->addResult(
                             backend->logout(std::move(operation.request)));
@@ -372,11 +447,16 @@ public:
             }, current);
             {
                 QMutexLocker locker(&mutex);
+                primarySession = false;
                 --inFlight;
             }
         }
 
         leaseProof->invalidate();
+        if (reader) {
+            readerAvailable.wakeAll();
+            reader->wait();
+        }
         backend.reset();
         QMutexLocker locker(&mutex);
         if (state == State::Stopping)
@@ -397,6 +477,9 @@ public:
     mutable QMutex mutex;
     QWaitCondition initialized;
     QWaitCondition workAvailable;
+    QWaitCondition readerAvailable;
+    bool primarySession = false;
+    bool readerBusy = false;
     std::deque<Pending> pending;
     qsizetype inFlight = 0;
     State state = State::Stopped;
@@ -504,6 +587,7 @@ CurrentSessionSubmission BoundedAuthenticationWorker::submit(
     enqueued.start();
     m_impl->pending.push_back(Impl::CurrentSessionPending{
         std::move(request), std::move(completion), enqueued});
+    if (m_impl->primarySession) m_impl->readerAvailable.wakeOne();
     m_impl->workAvailable.wakeOne();
     return {AuthenticationSubmitStatus::Accepted, std::move(result)};
 }

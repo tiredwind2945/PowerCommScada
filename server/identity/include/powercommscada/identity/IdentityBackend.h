@@ -8,8 +8,14 @@
 #include "powercommscada/identity/ProjectDirectoryService.h"
 
 #include <cstdint>
+#include <functional>
 
 namespace powercommscada::identity {
+
+// An optional second reader. Its factory, lookups and destruction all run
+// on one dedicated thread. Neither closure may borrow the primary SQL session.
+using ReadOnlySessionLookup = std::function<CurrentSessionResult(CurrentSessionRequest)>;
+using SessionReaderFactory = std::function<ReadOnlySessionLookup()>;
 
 /// 身份工作线程中的统一同步后端。实现负责让所持 Repository 的完整生命周期
 /// 都留在同一线程中。
@@ -26,6 +32,7 @@ public:
     // overwrite it with an older timestamp from the submitting thread.
     virtual bool reportsAuthorizationLeaseObservation() const { return false; }
     virtual bool verifyAuthorizationLease() { return true; }
+    virtual SessionReaderFactory sessionReaderFactory() const { return {}; }
     virtual AuthenticationResult authenticate(AuthenticationRequest request) = 0;
     virtual CurrentSessionResult currentSession(CurrentSessionRequest request) = 0;
     virtual LogoutResult logout(LogoutRequest request) = 0;

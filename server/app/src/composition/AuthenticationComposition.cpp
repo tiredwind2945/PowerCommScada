@@ -175,6 +175,16 @@ public:
     }
 };
 
+// The helper owns three independent read repositories. The lease remains
+// unique: verify() only marshals a probe to the existing lease owner, which
+// outlives the helper. Do not construct another administrator or login backend.
+struct MySqlSessionReader {
+    std::unique_ptr<MySqlIdentityRepository> identities;
+    std::unique_ptr<MySqlAuthorizationRepository> authorizations;
+    std::unique_ptr<MySqlSessionRepository> sessions;
+    identity::SessionService service{*identities, *authorizations, *sessions, registeredWorkspaces()};
+};
+
 class MySqlAuthenticationBackend final
     : public identity::IIdentityBackend
 {
@@ -187,8 +197,10 @@ public:
         std::unique_ptr<MySqlIdentityAdministrationRepository> administration,
         ConfiguredPepperProvider peppers,
         identity::StoredPasswordHash dummyPasswordRecord,
+        identity::SessionReaderFactory readerFactory,
         const AppConfig::IdentitySettings &settings)
         : m_maintenance(std::move(maintenance))
+        , m_readerFactory(std::move(readerFactory))
         , m_identities(std::move(identities))
         , m_authorizations(std::move(authorizations))
         , m_sessions(std::move(sessions))
@@ -226,6 +238,7 @@ public:
     }
     bool reportsAuthorizationLeaseObservation() const override { return true; }
     bool verifyAuthorizationLease() override { return leaseActive(); }
+    identity::SessionReaderFactory sessionReaderFactory() const override { return m_readerFactory; }
 
     identity::AuthenticationResult authenticate(
         identity::AuthenticationRequest request) override
@@ -341,6 +354,7 @@ private:
     bool leaseActive() { return m_maintenance->verify(); }
     std::function<void()> m_leaseLost;
     std::unique_ptr<IdentityLease> m_maintenance;
+    identity::SessionReaderFactory m_readerFactory;
     std::unique_ptr<MySqlIdentityRepository> m_identities;
     std::unique_ptr<MySqlAuthorizationRepository> m_authorizations;
     std::unique_ptr<MySqlSessionRepository> m_sessions;
@@ -523,10 +537,35 @@ std::unique_ptr<identity::IIdentityBackend> connectBackend(
         return nullptr;
     }
 
+    auto readerFactory = [connection, resolveDatabasePassword, lease = maintenance.get(),
+                          minimum = settings.passwordPolicy.minimumCharacters]() -> identity::ReadOnlySessionLookup {
+        auto password = resolveDatabasePassword();
+        if (!password) return {};
+        ScopedStringWipe wipePassword(*password);
+        auto users = MySqlIdentityRepository::connect(connection, *password);
+        if (!users || !users.value()->enableConnectionRecovery(resolveDatabasePassword)) return {};
+        auto grants = MySqlAuthorizationRepository::connect(connection, *password);
+        if (!grants || !grants.value()->enableConnectionRecovery(resolveDatabasePassword)) return {};
+        auto tokens = MySqlSessionRepository::connect(connection, *password);
+        if (!tokens || !tokens.value()->enableConnectionRecovery(resolveDatabasePassword)) return {};
+        // Never move the reader after binding SessionService to its repositories.
+        auto reader = std::shared_ptr<MySqlSessionReader>(new MySqlSessionReader{
+            users.takeValue(), grants.takeValue(), tokens.takeValue()});
+        return [reader, lease, minimum](identity::CurrentSessionRequest request) -> identity::CurrentSessionResult {
+            if (request.recordActivity || !lease->verify()) {
+                wipe(request.rawToken);
+                return {};
+            }
+            auto result = reader->service.currentSession(std::move(request));
+            if (!lease->verify()) return {};
+            if (result.success) result.success->minimumPasswordCharacters = minimum;
+            return result;
+        };
+    };
     return std::make_unique<MySqlAuthenticationBackend>(
         std::move(maintenance), identities.takeValue(), authorizations.takeValue(),
         sessions.takeValue(), administration.takeValue(), std::move(peppers),
-        std::move(*dummy.record), settings);
+        std::move(*dummy.record), std::move(readerFactory), settings);
 }
 
 }  // namespace

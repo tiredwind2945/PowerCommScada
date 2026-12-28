@@ -202,24 +202,37 @@ void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailu
     auto login=[&](QString username,QString password){
         auto submitted=worker->submit(identity::AuthenticationRequest{username,password,"loopback",{}, {}});submitted.result.waitForFinished();return submitted.result.result();
     };
-    auto bootstrap=login("admin","Bootstrap-Identity-Password!2026");QVERIFY(bootstrap.succeeded());QVERIFY(bootstrap.success->user.passwordChangeRequired);QVERIFY(bootstrap.success->authorization.bindings.isEmpty());
-    auto initialChange=worker->submit(identity::PasswordChangeRequest{bootstrap.success->issuedSession.rawToken,"Bootstrap-Identity-Password!2026","Admin-Identity-Password!2026",{}});initialChange.result.waitForFinished();QCOMPARE(initialChange.result.result().outcome,identity::PasswordChangeOutcome::Success);
-    auto administrator=login("admin","Admin-Identity-Password!2026");QVERIFY(administrator.succeeded());token=administrator.success->issuedSession.rawToken;
+    // Keep the shared installation credential unchanged across test cases.
+    auto loginAdmin=[&]{return login("admin","Bootstrap-Identity-Password!2026");};
+    auto administrator=loginAdmin();
+    QVERIFY(administrator.succeeded());
+    QVERIFY(!administrator.success->user.passwordChangeRequired);
+    QVERIFY(!administrator.success->authorization.bindings.isEmpty());
+    token=administrator.success->issuedSession.rawToken;
     auto req=[&](bool write=false){transport::HttpRequest r;r.method=write?"POST":"GET";r.path="/api/v1/iam/administration";r.headers.insert("cookie",QString::fromLatin1(app::session_http::kSessionCookieName)+"="+token);r.headers.insert("origin","http://127.0.0.1:8080");r.headers.insert("content-type","application/json");r.headers.insert("x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(token.toLatin1())));return r;};
     auto read=[&](QString section,QString suffix=QString()){auto r=req();r.query="schemaVersion=1&projectId=default-project&section="+section+suffix;return finish(admin.read(r));};
     auto save=[&](QString operation,QString entity,QJsonObject data,QString expected=QString(),QString password=QString()){auto r=req(true);QJsonObject o{{"schemaVersion",1},{"projectId","default-project"},{"operation",operation},{entity,data}};if(!expected.isEmpty())o["expectedRowVersion"]=expected;if(!password.isEmpty())o["password"]=password;r.body=QJsonDocument(o).toJson();return finish(admin.mutate(r));};
     const QJsonObject newUser{{"userId","operator-1"},{"username","operator1"},{"displayName","运行值班员"},{"enabled",true}};
-    auto created=save("createUser","user",newUser,{},"Temporary-password!1");QVERIFY2(created.status==200,created.body.constData());QVERIFY(json(created)["users"].toArray().first().toObject()["passwordChangeRequired"].toBool());
+    auto created=save("createUser","user",newUser,{},"Temporary-password!1");QVERIFY2(created.status==200,created.body.constData());
+    QCOMPARE(json(created)["users"].toArray().first().toObject().value("passwordChangeRequired"),QJsonValue(false));
     auto users=read("users");QCOMPARE(users.status,200);QVERIFY2(users.body.contains("operator-1"),users.body.constData());QVERIFY(!users.body.contains("derivedKey"));QVERIFY(!users.body.contains("Temporary-password"));
     auto duplicate=save("createUser","user",QJsonObject{{"userId","operator-2"},{"username","OPERATOR1"},{"displayName","重复"},{"enabled",true}},{},"Temporary-password!1");QCOMPARE(duplicate.status,409);
-    // Mandatory initial change yields an authenticated session with zero business authorization.
-    auto first=login("operator1","Temporary-password!1");QVERIFY2(first.succeeded(),"Created account must be able to change its initial password");QVERIFY(first.success->authorization.bindings.isEmpty());QVERIFY(first.success->workspaceAccess.availableWorkspaces.isEmpty());
-    auto passwordChange=worker->submit(identity::PasswordChangeRequest{first.success->issuedSession.rawToken,"Temporary-password!1","New-operator-password!2",{}});passwordChange.result.waitForFinished();QCOMPARE(passwordChange.result.result().outcome,identity::PasswordChangeOutcome::Success);
-    auto expired=worker->submit(identity::CurrentSessionRequest{first.success->issuedSession.rawToken,{},false});expired.result.waitForFinished();QCOMPARE(expired.result.result().outcome,identity::CurrentSessionOutcome::InvalidSession);
+    auto changePassword=[&](const QString &rawToken,const QString &current,const QString &replacement) {
+        auto change=worker->submit(identity::PasswordChangeRequest{rawToken,current,replacement,{}});
+        change.result.waitForFinished();return change.result.result().outcome;
+    };
+    // The initial password is usable immediately. Changing it still requires permission.
+    auto first=login("operator1","Temporary-password!1");QVERIFY(first.succeeded());
+    QVERIFY(!first.success->user.passwordChangeRequired);
+    QVERIFY(first.success->authorization.bindings.isEmpty());QVERIFY(first.success->workspaceAccess.availableWorkspaces.isEmpty());
+    QCOMPARE(changePassword(first.success->issuedSession.rawToken,"Temporary-password!1","New-operator-password!2"),identity::PasswordChangeOutcome::Forbidden);
     QJsonObject role{{"roleId","operator-role"},{"name","运行只读"},{"permissions",QJsonArray{"workspace.ops.enter","point.read","identity.password.change_self"}},{"delegablePermissions",QJsonArray{"point.read"}},{"enabled",true}};
     auto roleCreated=save("createRole","role",role);QVERIFY2(roleCreated.status==200,roleCreated.body.constData());
     QJsonObject binding{{"bindingId","operator-binding"},{"subjectType","human_user"},{"subjectId","operator-1"},{"roleId","operator-role"},{"scopeType","project"},{"scopeId","default-project"},{"validFrom",""},{"validUntil",""},{"enabled",true}};
     auto granted=save("createBinding","binding",binding);QVERIFY2(granted.status==200,granted.body.constData());
+    auto authorized=login("operator1","Temporary-password!1");QVERIFY(authorized.succeeded());
+    QCOMPARE(changePassword(authorized.success->issuedSession.rawToken,"Temporary-password!1","New-operator-password!2"),identity::PasswordChangeOutcome::Success);
+    auto expired=worker->submit(identity::CurrentSessionRequest{authorized.success->issuedSession.rawToken,{},false});expired.result.waitForFinished();QCOMPARE(expired.result.result().outcome,identity::CurrentSessionOutcome::InvalidSession);
     auto ordinary=login("operator1","New-operator-password!2");QVERIFY(ordinary.succeeded());QCOMPARE(ordinary.success->workspaceAccess.availableWorkspaces.size(),1);
     auto ordinaryToken=ordinary.success->issuedSession.rawToken;auto adminToken=token;token=ordinaryToken;QCOMPARE(read("roles").status,403);token=adminToken;
     const auto findObject=[](const QJsonObject &body,const char *section,const char *key,const QString &id) {
@@ -232,11 +245,11 @@ void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailu
         if(!sessionId.isEmpty()) body["sessionId"]=sessionId;
         request.body=QJsonDocument(body).toJson();return finish(admin.mutate(request));
     };
-    auto initialPasswordChange=[&](const QString &username,const QString &temporary,const QString &replacement) {
-        auto restricted=login(username,temporary);
-        if(!restricted.succeeded() || !restricted.success->user.passwordChangeRequired || !restricted.success->authorization.bindings.isEmpty()) return false;
-        auto change=worker->submit(identity::PasswordChangeRequest{restricted.success->issuedSession.rawToken,temporary,replacement,{}});
-        change.result.waitForFinished();return change.result.result().outcome==identity::PasswordChangeOutcome::Success;
+    auto unassignedLogin=[&](const QString &username,const QString &password) {
+        auto authenticated=login(username,password);
+        return authenticated.succeeded() && !authenticated.success->user.passwordChangeRequired
+            && authenticated.success->authorization.bindings.isEmpty()
+            && authenticated.success->workspaceAccess.availableWorkspaces.isEmpty();
     };
     auto sessionValid=[&](const QString &rawToken) {
         auto current=worker->submit(identity::CurrentSessionRequest{rawToken,{},false});current.result.waitForFinished();return current.result.result().outcome==identity::CurrentSessionOutcome::Success;
@@ -252,8 +265,8 @@ void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailu
 
     // Independent reset/revoke privileges cannot be replaced by legacy user.manage.
     QJsonObject maintenanceUser{{"userId","maintenance-1"},{"username","maintenance1"},{"displayName","维护会话测试"},{"enabled",true}};
-    QVERIFY2(save("createUser","user",maintenanceUser,{},"Temporary-Maintenance-Password!2026").status==200,"Maintenance account creation failed");
-    QVERIFY(initialPasswordChange("maintenance1","Temporary-Maintenance-Password!2026","Maintenance-Normal-Password!2026"));
+    QVERIFY2(save("createUser","user",maintenanceUser,{},"Maintenance-Normal-Password!2026").status==200,"Maintenance account creation failed");
+    QVERIFY(unassignedLogin("maintenance1","Maintenance-Normal-Password!2026"));
     QJsonObject maintenanceRole{{"roleId","maintenance-reader"},{"name","会话只读维护员"},{"permissions",QJsonArray{"workspace.engineering.enter","iam.user.read","iam.user.manage","iam.session.read","identity.password.change_self"}},{"delegablePermissions",QJsonArray{}},{"enabled",true}};
     auto maintenanceRoleCreated=save("createRole","role",maintenanceRole);QVERIFY2(maintenanceRoleCreated.status==200,maintenanceRoleCreated.body.constData());
     auto maintenanceBinding=binding;maintenanceBinding["bindingId"]="maintenance-binding";maintenanceBinding["subjectId"]="maintenance-1";maintenanceBinding["roleId"]="maintenance-reader";
@@ -275,16 +288,21 @@ void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailu
     QVERIFY(!sessionValid(maintenanceB.success->issuedSession.rawToken));QVERIFY(sessionValid(maintenanceA.success->issuedSession.rawToken));
     auto maintenanceBefore=findObject(json(read("users")),"users","userId","maintenance-1");QVERIFY(!maintenanceBefore.isEmpty());
     QCOMPARE(targetSave("resetPassword","maintenance-1","1","Temporary-Reset-Password!2026").status,409);
-    auto reset=targetSave("resetPassword","maintenance-1",maintenanceBefore["rowVersion"].toString(),"Temporary-Reset-Password!2026");QVERIFY2(reset.status==200,reset.body.constData());QVERIFY(json(reset)["users"].toArray().first().toObject()["passwordChangeRequired"].toBool());
+    auto reset=targetSave("resetPassword","maintenance-1",maintenanceBefore["rowVersion"].toString(),"Temporary-Reset-Password!2026");QVERIFY2(reset.status==200,reset.body.constData());
+    QCOMPARE(json(reset)["users"].toArray().first().toObject().value("passwordChangeRequired"),QJsonValue(false));
     QVERIFY(!sessionValid(maintenanceA.success->issuedSession.rawToken));QCOMPARE(login("maintenance1","Maintenance-Normal-Password!2026").outcome,identity::AuthenticationOutcome::InvalidCredentials);
-    QVERIFY(initialPasswordChange("maintenance1","Temporary-Reset-Password!2026","Maintenance-Final-Password!2026"));QVERIFY(login("maintenance1","Maintenance-Final-Password!2026").succeeded());
+    auto resetLogin=login("maintenance1","Temporary-Reset-Password!2026");QVERIFY(resetLogin.succeeded());
+    QVERIFY(!resetLogin.success->user.passwordChangeRequired);
+    QVERIFY(!resetLogin.success->authorization.bindings.isEmpty());
+    QCOMPARE(changePassword(resetLogin.success->issuedSession.rawToken,"Temporary-Reset-Password!2026","Maintenance-Final-Password!2026"),identity::PasswordChangeOutcome::Success);
+    QVERIFY(!sessionValid(resetLogin.success->issuedSession.rawToken));QVERIFY(login("maintenance1","Maintenance-Final-Password!2026").succeeded());
     const auto selfBefore=findObject(json(read("users")),"users","userId","builtin-admin");
     QCOMPARE(targetSave("resetPassword","builtin-admin",selfBefore["rowVersion"].toString(),"Temporary-Self-Password!2026").status,403);QVERIFY(sessionValid(adminToken));
 
     // An exact candidate lookup does not enumerate global accounts. Joining grants no role.
     QJsonObject externalUser{{"userId","external-1"},{"username","external1"},{"displayName","外工程账号"},{"enabled",true}};
-    QCOMPARE(save("createUser","user",externalUser,{},"Temporary-External-Password!2026").status,200);
-    QVERIFY(initialPasswordChange("external1","Temporary-External-Password!2026","External-Normal-Password!2026"));
+    QCOMPARE(save("createUser","user",externalUser,{},"External-Normal-Password!2026").status,200);
+    QVERIFY(unassignedLogin("external1","External-Normal-Password!2026"));
     auto membershipProjects=MySqlProjectRepository::connect(config,{});QVERIFY(membershipProjects);
     project::Project sourceProject;sourceProject.projectId="join-source-project";sourceProject.name="成员来源工程";QVERIFY(membershipProjects.value()->create(sourceProject));
     const auto membershipConnection=QUuid::createUuid().toString();{
@@ -297,7 +315,7 @@ void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailu
         QVERIFY(q.exec("INSERT INTO iam_subject_role_scope_bindings(binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,enabled,row_version,created_at,updated_at) VALUES('source-entry-binding','human_user','builtin-admin','source-entry-role','join-source-project','project','join-source-project',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
         QVERIFY(q.exec("UPDATE iam_users SET authz_version=authz_version+1,row_version=row_version+1 WHERE user_id='builtin-admin'"));sql.close();
     }QSqlDatabase::removeDatabase(membershipConnection);
-    administrator=login("admin","Admin-Identity-Password!2026");QVERIFY(administrator.succeeded());token=adminToken=administrator.success->issuedSession.rawToken;
+    administrator=loginAdmin();QVERIFY(administrator.succeeded());token=adminToken=administrator.success->issuedSession.rawToken;
     QCOMPARE(read("users","&search=external1").status,200);QVERIFY(json(read("users","&search=external1"))["users"].toArray().isEmpty());
     auto candidate=read("memberCandidate","&username=EXTERNAL1");QVERIFY2(candidate.status==200,candidate.body.constData());QCOMPARE(json(candidate)["users"].toArray().size(),1);QCOMPARE(valueAt(json(candidate),"users","userId"),QString("external-1"));
     QCOMPARE(read("memberCandidate","&username=external").status,200);QVERIFY(json(read("memberCandidate","&username=external"))["users"].toArray().isEmpty());
@@ -321,9 +339,9 @@ void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailu
 
     // A separate delegation ceiling can authorize another operator without giving the manager execution rights.
     QJsonObject identityUser{{"userId","identity-admin-1"},{"username","identityadmin1"},{"displayName","仅身份委派管理员"},{"enabled",true}};
-    QCOMPARE(save("createUser","user",identityUser,{},"Temporary-Identity-Password!2026").status,200);QVERIFY(initialPasswordChange("identityadmin1","Temporary-Identity-Password!2026","Identity-Normal-Password!2026"));
+    QCOMPARE(save("createUser","user",identityUser,{},"Identity-Normal-Password!2026").status,200);QVERIFY(unassignedLogin("identityadmin1","Identity-Normal-Password!2026"));
     QJsonObject recipientUser{{"userId","recipient-1"},{"username","recipient1"},{"displayName","权限接收者"},{"enabled",true}};
-    QCOMPARE(save("createUser","user",recipientUser,{},"Temporary-Recipient-Password!2026").status,200);QVERIFY(initialPasswordChange("recipient1","Temporary-Recipient-Password!2026","Recipient-Normal-Password!2026"));
+    QCOMPARE(save("createUser","user",recipientUser,{},"Recipient-Normal-Password!2026").status,200);QVERIFY(unassignedLogin("recipient1","Recipient-Normal-Password!2026"));
     QJsonObject delegatorRole{{"roleId","identity-delegator"},{"name","仅身份委派"},{"permissions",QJsonArray{"workspace.engineering.enter","iam.user.read","iam.role.read","iam.role.manage","identity.password.change_self"}},{"delegablePermissions",QJsonArray{"point.read"}},{"enabled",true}};
     QCOMPARE(save("createRole","role",delegatorRole).status,200);
     auto delegatorBinding=binding;delegatorBinding["bindingId"]="identity-delegator-binding";delegatorBinding["subjectId"]="identity-admin-1";delegatorBinding["roleId"]="identity-delegator";QCOMPARE(save("createBinding","binding",delegatorBinding).status,200);
@@ -416,7 +434,7 @@ void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailu
         QVERIFY(q.exec("UPDATE iam_users SET authz_version=authz_version+1,row_version=row_version+1 WHERE user_id IN ('builtin-admin','operator-1')"));
         sql.close();
     }QSqlDatabase::removeDatabase(fixtureConnection);
-    administrator=login("admin","Admin-Identity-Password!2026");QVERIFY(administrator.succeeded());token=adminToken=administrator.success->issuedSession.rawToken;
+    administrator=loginAdmin();QVERIFY(administrator.succeeded());token=adminToken=administrator.success->issuedSession.rawToken;
     loaded=read("users");QCOMPARE(loaded.status,200);for(const auto &v:json(loaded)["users"].toArray())if(v.toObject()["userId"]==QString("operator-1"))operatorObject=v.toObject();
     QCOMPARE(save("updateUser","user",disabled,operatorObject["rowVersion"].toString()).status,403);
     QVERIFY(login("operator1","New-operator-password!2").succeeded());
@@ -431,7 +449,7 @@ void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailu
     }QSqlDatabase::removeDatabase(conn);
     QVERIFY(login("operator1","New-operator-password!2").succeeded());
     QCOMPARE(login("operator1","Must-not-commit-password!3").outcome,identity::AuthenticationOutcome::InvalidCredentials);
-    QVERIFY(worker->stop());worker=app::createMySqlAuthenticationWorker(settings,std::make_shared<Secrets>());QVERIFY(worker->start());administrator=login("admin","Admin-Identity-Password!2026");QVERIFY(administrator.succeeded());token=administrator.success->issuedSession.rawToken;
+    QVERIFY(worker->stop());worker=app::createMySqlAuthenticationWorker(settings,std::make_shared<Secrets>());QVERIFY(worker->start());administrator=loginAdmin();QVERIFY(administrator.succeeded());token=administrator.success->issuedSession.rawToken;
     app::IdentityAdministrationHttpApi restarted(*worker,policy);auto restartRequest=req();restartRequest.query="schemaVersion=1&projectId=default-project&section=systems";auto restored=finish(restarted.read(restartRequest));QCOMPARE(restored.status,200);QVERIFY(restored.body.contains("upstream-1"));QVERIFY(worker->stop());
 }
 QTEST_GUILESS_MAIN(MySqlIdentityAdministrationTest)
