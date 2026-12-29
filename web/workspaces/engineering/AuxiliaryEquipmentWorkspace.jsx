@@ -1,6 +1,6 @@
 import {ControlAssociations} from '../../features/control/ControlAssociations.jsx';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
-import {Check,Cube,Devices,MapPin,Plus,MagnifyingGlass,ArrowRight,ArrowsClockwise,ArrowCounterClockwise,FilePdf,CaretDown} from '@phosphor-icons/react';
+import {Check,Cube,Devices,MapPin,Plus,MagnifyingGlass,ArrowRight,ArrowsClockwise,ArrowCounterClockwise,FilePdf,CaretDown,MapTrifold,ListChecks} from '@phosphor-icons/react';
 import {EquipmentWorkspace} from './EquipmentWorkspace.jsx';
 import {AuxiliarySpatialBinding} from './AuxiliarySpatialBinding.jsx';
 import {SiteModelDialog} from '../../features/auxiliary/spatial/SiteModelDialog.jsx';
@@ -369,15 +369,18 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  useEffect(()=>{if(!knownLocations||!planCount)setBuildReview(false);},[knownLocations,planCount]);
  const buildStep=tab==='config'?3:buildReview?5:4;
  const showBuildMatchAction=buildPath&&buildStep===3&&completePoints&&(matching.candidates.length>0||matching.unmatched.length>0);
- const deferredMatchNotice=deferredMatch?.scope!==scope?'':deferredMatch.remaining===null
-  ?'设备自动匹配待核对。':`还有 ${deferredMatch.remaining} 台设备的业务匹配待核对。`;
+ const matchPending=deferredMatch?.scope===scope?deferredMatch.remaining:0;
  const buildPdfEntry=buildPath&&buildStep===4&&!planCount;
  const showEnableStep=buildStep===5;
  const buildPdfReason=context.locked?'请先处理当前操作':!editable||!directory||!knownLocations?pdfReason||'请先完成设备与位置资料读取':'';
- const positionCounts=`未定位 ${totalCounts?.unplaced??'—'} 台${totalCounts?.provisional?`，位置待复核 ${totalCounts.provisional} 台`:''}。`;
- const drawingHint=knownLocations
-  ?(planCount?`已有 ${planCount} 张位置图。${positionCounts}`:'点击中间 PDF 区域导入平面图，完成后进入下一步。')
-  :location.failure?'请重新读取位置图。':'正在读取位置图…';
+ const drawingSummary=<div className="aux-build-stats" aria-label="全站图纸与设备进度" role="group">
+  {knownLocations&&planCount>0?<React.Fragment>
+   <span><MapTrifold size={17} aria-hidden="true"/>位置图 <b>{planCount}</b> 张</span>
+   <span><MapPin size={17} aria-hidden="true"/>未定位 <b data-pending={!!totalCounts?.unplaced}>{totalCounts?.unplaced??'—'}</b> 台</span>
+   {totalCounts?.provisional>0&&<span>位置待复核 <b data-pending="true">{totalCounts.provisional}</b> 台</span>}
+  </React.Fragment>:<span>{knownLocations?'从 PDF 导入平面图后进入下一步。':location.failure?'请重新读取位置图。':'正在读取位置图…'}</span>}
+  {matchPending!==0&&<span><ListChecks size={17} aria-hidden="true"/>业务匹配待核对{matchPending!==null&&<> <b data-pending="true">{matchPending}</b> 台</>}</span>}
+ </div>;
  const nextBuildDisabled=!editable||context.locked||!directory||(buildStep!==3&&(!knownLocations||!planCount));
  const positionLegend=knownLocations?[['ready','已定位'],['review','待复核'],['pending','未定位']]:[['unknown','位置待核验']];
  const status=context.readOnly?'已发布配置 · 只读':saving?'正在保存…':m.unknown||location.blocked?'结果待核验':dirty?'有未保存修改':'当前草稿';
@@ -389,9 +392,9 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
       onClick={openMatchReview}>核对业务匹配建议（可选）</button>:undefined}
     enableAction={showEnableStep?{disabled:nextBuildDisabled||!context.canPublish,onClick:checkAndEnable}:undefined}
     action={!showEnableStep&&<button type="button" className="ae-primary" disabled={nextBuildDisabled} aria-busy={saving}
-      title="保存当前修改后进入下一步" onClick={()=>void advanceBuild()}>{saving?'正在保存…':'下一步'}<ArrowRight size={17} aria-hidden="true"/></button>}>
+      title="保存当前修改后进入下一步" onClick={()=>void advanceBuild()}>{saving?'正在保存…':buildStep===4&&dirty?'保存并继续':'下一步'}<ArrowRight size={17} aria-hidden="true"/></button>}>
     {buildStep===3?(dirty?'点击“下一步”保存当前修改并进入设备位置。':'进入设备位置导入图纸。')
-      :drawingHint+(buildStep===4&&dirty?'点击“下一步”保存当前修改。':'')+deferredMatchNotice}
+      :drawingSummary}
   </AuxiliaryBuildPath>}
   <div className="ae-tabsbar pc-module-header"><div className="pc-tabs" role="tablist" aria-label="设备工作区">{[['config','设备配置',Devices],['location','设备位置',MapPin]].map(([id,label,Icon],i)=><button className="pc-tab" ref={el=>tabRefs.current[i]=el} key={id} id={`ae-${id}-tab`} type="button" role="tab" aria-selected={tab===id} aria-controls={`ae-${id}-panel`} tabIndex={tab===id?0:-1} disabled={buildPath&&saving} onKeyDown={e=>tabKeys(e,i)} onClick={()=>switchTab(id)}><Icon aria-hidden="true"/>{label}</button>)}</div>
    {tab==='location'?<div className="ae-metrics" aria-label="设备位置统计">
