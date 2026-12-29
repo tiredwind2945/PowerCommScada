@@ -32,7 +32,7 @@ worker 文件使用仓库 `server/integration/cad/pdf_structure_worker.py` 的�
 
 验证使用 `powercommscada_integration_pdf_reader`，显式设置 `POWERCOMMSCADA_TEST_PDF_ENV` 与 `POWERCOMMSCADA_TEST_BWRAP`。另设 `POWERCOMMSCADA_TEST_REAL_PDF` 可测试育仁变地面层图纸的真实轮廓、旋转、OCR 和 TT09 识别。该可选样本断言专用于此测试资料，通用解析不依赖文件名。
 
-每份 PDF 在无网络的独立进程中解析，使用原件临时目录和只读运行时。每个进程限制为 3 GiB 地址空间、180 秒 CPU 和墙钟时间、8 MiB 输出和 64 个文件句柄。服务同时最多解析三份，按原件顺序返回结果。BLAS、OpenMP 和 ONNX 每进程各用一个线程，工程请求总截止时间为 240 秒。OCR 未安装时仍可生成轮廓，界面提示转曲文字未识别。OCR 损坏或解析超时会返回错误。
+每份 PDF 在无网络的独立进程中解析，使用原件临时目录和只读运行时。每个进程限制为 3 GiB 地址空间、180 秒 CPU 和墙钟时间、8 MiB 输出和 64 个文件句柄。服务同时最多解析三份，按原件顺序返回结果。BLAS、OpenMP、ONNX 和 OpenCV 每进程各用一个线程，避免多核主机上的线程栈与内存分配区耗尽地址空间。工程请求总截止时间为 240 秒。OCR 未安装时仍可生成轮廓，界面提示转曲文字未识别。OCR 损坏或解析超时会返回错误。
 
 预览和生成共用按原件 SHA-256 索引的内存缓存。缓存只保存通过校验的解析结果，最多记账 64 MiB、64 份，单份最多保留 7 分钟。命中缓存后仍执行请求授权、草稿版本和计划签名校验。
 

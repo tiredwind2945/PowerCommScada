@@ -82,10 +82,15 @@ def ocr_words(page, bounds):
     """Optional, offline-only OCR. Models must already be installed locally."""
     global _ocr_engine
     try:
+        import cv2
         from rapidocr_onnxruntime import RapidOCR
         import numpy as np
     except ImportError:return [],'unavailable'
-    if _ocr_engine is None:_ocr_engine=RapidOCR(intra_op_num_threads=1,inter_op_num_threads=1)
+    if _ocr_engine is None:
+        # OpenCV has its own pool, independent of ONNX and BLAS. Per-core
+        # stacks and allocator arenas can exhaust the worker's 3 GiB limit.
+        cv2.setNumThreads(1)
+        _ocr_engine=RapidOCR(intra_op_num_threads=1,inter_op_num_threads=1)
     rect=pymupdf.Rect(bounds[0],-bounds[3],bounds[2],-bounds[1])
     scale=min(3,4000/max(rect.width,rect.height))
     pix=page.get_pixmap(matrix=pymupdf.Matrix(scale,scale),clip=rect,alpha=False)
