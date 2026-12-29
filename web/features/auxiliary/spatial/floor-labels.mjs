@@ -36,7 +36,7 @@ const textWidth=text=>Array.from(text).reduce((n,c)=>n+(/[ -~]/.test(c)?7.5:13),
 const clamp=(x,w,max)=>Math.max(w/2+5,Math.min(max-w/2-5,x));
 
 // All distances are CSS pixels. Moving a label never modifies the saved anchor.
-export function layoutFloor({points,scale,width,height},rooms,symbols,selected,focused,showNames,onlyIssues,previous){
+export function layoutFloor({points,scale,width,height},rooms,symbols,expanded,showNames,onlyIssues,previous){
   const groups=new Map(),labels=[],dense=new Set(),visible=[];
   for(const item of symbols){
     if(onlyIssues&&item.priority===3)continue;
@@ -48,11 +48,11 @@ export function layoutFloor({points,scale,width,height},rooms,symbols,selected,f
   for(const room of rooms){
     const point=points.get('room:'+room.key);
     if(!point)continue;
-    const group=groups.get(room.key)||[],active=room.key===focused;
+    const group=groups.get(room.key)||[],active=room.key===expanded;
     const unique=[...new Map(group.map(({item})=>[item.equipmentId,item])).values()].sort((a,b)=>a.priority-b.priority);
     const n=unique.length,first=unique[0],priority=first?.priority??(room.alarms?0:4);
     const wasDense=previous.has(room.key),gap=wasDense?44:36;
-    const collapse=n>1&&!active&&!unique.some(item=>item.equipmentId===selected)&&scale<(wasDense?1.75:1.55)
+    const collapse=n>1&&!active&&scale<(wasDense?1.75:1.55)
       &&(n>=4&&scale<(wasDense?1.3:1.15)||group.some(({point:p},i)=>p&&group.slice(0,i).some(q=>q.point&&close(q.point,p,gap,gap))));
     if(collapse){
       dense.add(room.key);
@@ -77,22 +77,20 @@ export function layoutFloor({points,scale,width,height},rooms,symbols,selected,f
     const pins=[];
     for(const {item,point} of group){
       if(!point)continue;
-      const chosen=item.equipmentId===selected;
-      const detail=chosen||!!key&&key===focused||scale>=1.55;
+      const detail=!!key&&key===expanded||scale>=1.55;
       // Co-located symbols open a chooser. Never merge across a wall.
       const near=pins.find(pin=>key?close(pin.point,point,detail?18:32,detail?16:32):item.x===pin.first.x&&item.y===pin.first.y);
       if(near){
         near.items.push(item);
-        if(chosen||!near.chosen&&item.priority<near.first.priority)Object.assign(near,{first:item,point,chosen});
-      }else pins.push({key:'pin:'+item.key,point,items:[item],first:item,chosen,detail});
+        if(item.priority<near.first.priority)Object.assign(near,{first:item,point});
+      }else pins.push({key:'pin:'+item.key,point,items:[item],first:item,detail});
     }
     for(const pin of pins){
-      const {first,chosen,items,detail}=pin;
+      const {first,items,detail}=pin;
       const count=new Set(items.map(item=>item.equipmentId)).size;
-      const worst=items.reduce((a,b)=>a.priority<=b.priority?a:b);
       const alert=!detail&&count===1&&first.tone==='alarm';
-      visible.push({...pin,count,worst,alert,priority:chosen?-1:worst.priority,
-        w:(alert?143:detail?Math.max(62,Math.min(98,textWidth(first.code)+39)):32)+(worst.priority<3?17:0)+(count>1?21:0),h:32});
+      visible.push({...pin,count,alert,priority:first.priority,
+        w:(alert?143:detail?Math.max(62,Math.min(98,textWidth(first.code)+39)):32)+(first.priority<3?17:0)+(count>1?21:0),h:32});
     }
   }
   const placed=[];

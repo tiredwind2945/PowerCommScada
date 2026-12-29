@@ -40,27 +40,28 @@ function RoomLabel({box,showNames,focused,choose}){
   </button>;
 }
 
-function DevicePin({box,choose,inspect,toggle}){
-  const {point,x,y,first,worst,chosen,count,detail,key}=box;
+function DevicePin({box,chosen,choose,inspect,toggle}){
+  const {point,x,y,first,count,detail,key}=box;
   const dx=x-point.x,dy=y-point.y,length=Math.hypot(dx,dy);
   return <>
     {length>8&&<i aria-hidden="true" className="floor3d-leader" style={{left:point.x,top:point.y,width:length,transform:'rotate('+Math.atan2(dy,dx)+'rad)'}}/>}
-    <button type="button" className="floor3d-pin" data-tone={worst.tone} data-provisional={first.provisional||undefined}
+    <button type="button" className="floor3d-pin" data-tone={first.tone} data-provisional={first.provisional||undefined}
       style={position(box)} aria-pressed={!!chosen} data-equipment-id={first.equipmentId}
-      aria-label={count>1?count+' 台设备，展开选择，'+title(worst):title(first)}
+      aria-label={count>1?count+' 台设备，展开选择，'+title(first):title(first)}
       onMouseEnter={()=>inspect(key)} onMouseLeave={()=>inspect('')} onFocus={()=>inspect(key)} onBlur={()=>inspect('')}
       onClick={event=>count>1?toggle(key,event.currentTarget):choose({type:'device',key:first.equipmentId,room:first.roomKey})}>
-      <SymbolIcon view={first.view}/>{detail&&<strong>{first.code}</strong>}<Issue item={worst}/>
+      <SymbolIcon view={first.view}/>{detail&&<strong>{first.code}</strong>}<Issue item={first}/>
       {box.alert&&<><strong>{first.cause}</strong><b>{first.quality||first.reading}</b></>}
       {count>1&&<b className="floor3d-count">{count}</b>}
     </button>
   </>;
 }
 
-function DeviceDetail({box,frame,open,choose,close}){
+function DeviceDetail({box,selected,frame,open,choose,close}){
   const panel=useRef(null);
   useLayoutEffect(()=>{if(open)panel.current?.querySelector('button')?.focus({preventScroll:true});},[open,box.key]);
-  const {first,items,x,y}=box;
+  const {items,x,y}=box;
+  const first=items.find(item=>item.equipmentId===selected)||box.first;
   const above=y>frame.height/2,w=Math.min(245,frame.width-12);
   const style={width:w,left:Math.max(6,Math.min(frame.width-w-6,x-w/2)),
     [above?'bottom':'top']:(above?frame.height-y:y)+25,maxHeight:Math.max(80,(above?y:frame.height-y)-30)};
@@ -80,12 +81,12 @@ function DeviceDetail({box,frame,open,choose,close}){
 
 // Only the overlay follows camera frames. Live values and the rest of the
 // location directory do not re-render during orbit or zoom.
-export function FloorLabels({ref,rooms,symbols,selected,focused,showNames,onlyIssues,levels,screenId,choose}){
+export function FloorLabels({ref,rooms,symbols,selected,focused,expanded,showNames,onlyIssues,levels,screenId,choose}){
   const [frame,project]=useState(null),[hover,inspect]=useState(''),[picker,setPicker]=useState(null);
   const previous=useRef(new Set());
   useImperativeHandle(ref,()=>project,[]);
-  const layout=useMemo(()=>frame&&!levels?layoutFloor(frame,rooms,symbols,selected,focused,showNames,onlyIssues,previous.current):null,
-    [frame,rooms,symbols,selected,focused,showNames,onlyIssues,levels]);
+  const layout=useMemo(()=>frame&&!levels?layoutFloor(frame,rooms,symbols,expanded,showNames,onlyIssues,previous.current):null,
+    [frame,rooms,symbols,expanded,showNames,onlyIssues,levels]);
   useLayoutEffect(()=>{previous.current=layout?.dense||new Set();},[layout]);
   const open=layout?.placed.find(box=>box.key===picker?.key&&box.count>1);
   useLayoutEffect(()=>{if(picker&&!open)setPicker(null);},[picker,open]);
@@ -95,11 +96,13 @@ export function FloorLabels({ref,rooms,symbols,selected,focused,showNames,onlyIs
     return point&&<button type="button" className="floor3d-level" key={layer.screenId} style={position({...point,x:Math.max(45,point.x)})}
       aria-pressed={screenId===layer.screenId} onClick={()=>choose({type:'floor',key:layer.screenId})}>{layer.label}</button>;
   })}</div>;
-  const detail=open||layout.placed.find(box=>box.key===hover)||layout.placed.find(box=>box.chosen);
+  // Selection only decorates the existing box, including a shared pin.
+  const chosen=selected&&layout.placed.find(box=>box.items?.some(item=>item.equipmentId===selected));
+  const detail=open||layout.placed.find(box=>box.items&&box.key===hover)||chosen;
   return <div className="floor3d-labels">
     {layout.placed.map(box=>box.room?<RoomLabel key={box.key} {...{box,showNames,focused,choose}}/>:
-      <DevicePin key={box.key} {...{box,choose,inspect}} toggle={(key,trigger)=>setPicker({key,trigger})}/>)}
-    {detail&&<DeviceDetail box={detail} {...{frame,choose}} open={!!open} close={restore=>{
+      <DevicePin key={box.key} chosen={box===chosen} {...{box,choose,inspect}} toggle={(key,trigger)=>setPicker({key,trigger})}/>)}
+    {detail&&<DeviceDetail box={detail} {...{selected,frame,choose}} open={!!open} close={restore=>{
       if(restore)picker?.trigger.focus({preventScroll:true});setPicker(null);
     }}/>}
   </div>;

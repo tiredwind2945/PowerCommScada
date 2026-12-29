@@ -49,10 +49,21 @@ async function run(page){
   }
   async function zoom(mode){
     if(mode===spatial){
-      await page.locator('.floor3d-pin[data-equipment-id="main-1f-s2"]').click();
-      await page.locator('.floor3d-pin[aria-pressed=true]').waitFor();
+      const pin=page.locator('.floor3d-pin[data-equipment-id="main-1f-s2"]');
+      for(const pressed of [true,false]){
+        await pin.click();
+        await page.locator('.floor3d-pin[data-equipment-id="main-1f-s2"][aria-pressed='+pressed+']').waitFor();
+        await frames(page,5);
+        assert.deepEqual((await measure(page,mode)).pins,initial.get(mode).pins,'pin selection moved the labels');
+      }
+      await page.locator('.floor3d-tools').getByRole('button',{name:'放大',exact:true}).click();
       await frames(page,3);
-      assert.notDeepEqual((await measure(page,mode)).pins,initial.get(mode).pins);
+      const zoomed=await measure(page,mode);
+      assert.notDeepEqual(zoomed.pins,initial.get(mode).pins);
+      await pin.click();
+      await page.locator('.floor3d-pin[aria-pressed=true]').waitFor();
+      await frames(page,5);
+      assert.deepEqual((await measure(page,mode)).pins,zoomed.pins,'pin selection changed the zoomed view');
     }else{
       const device=mode===flat?'.plan-marker':'.aux-relief-symbol';
       await page.locator(device+'[aria-pressed=false]').first().click();

@@ -25,6 +25,8 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
   const [split,setSplit]=useState(false),[distance,setDistance]=useState(12),[stack,setStack]=useState(null);
   const [notice,setNotice]=useState('');
   const [onlyIssues,setOnlyIssues]=useState(false);
+  const [expanded,setExpanded]=useState('');
+  const pinPick=useRef(null);
   const stackKey=JSON.stringify(stackEntries);
   const layers=useMemo(()=>split&&stack?.key===stackKey?stack.layers:[{geometry,screenId}],
     [split,stack,stackKey,geometry,screenId]);
@@ -65,15 +67,20 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
   const zones=useMemo(()=>geometry.zones.map(zone=>roomMap.get(zone.key)).filter(room=>room&&!room.void),[geometry,roomMap]);
   const devices=useMemo(()=>floorSymbols(markers,models,zones),[markers,models,zones]);
   function reset(){
-    if(!stacked){setOnlyIssues(false);onReset();}
+    if(!stacked){pinPick.current=null;setExpanded('');setOnlyIssues(false);onReset();}
     viewer.current?.reset();
   }
   function choose(hit){
+    pinPick.current=null;
     if(hit?.type==='floor'){
       setSplit(false);setStack(null);
       if(hit.key!==screenId)onSelectFloor(hit.key);
-    }else if(hit?.type==='device')onDevice(hit.key,roomMap.get(hit.room));
-    else if(hit?.type==='room'&&roomMap.has(hit.key))onRoom(roomMap.get(hit.key),hit.id);
+    }else if(hit?.type==='device'){
+      // A pin is already on screen. Its directory and selection updates may
+      // arrive separately, but neither should change the current viewpoint.
+      pinPick.current={before:selectedId,after:selectedId===hit.key?'':hit.key,room:hit.room};
+      onDevice(hit.key,roomMap.get(hit.room));
+    }else if(hit?.type==='room'&&roomMap.has(hit.key))onRoom(roomMap.get(hit.key),hit.id);
     else if(!stacked)onReset();
   }
   callbacks.current={choose,onFailure,onInvalid,onSessionExpired};
@@ -105,7 +112,16 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
     if(ready)viewer.current.update(devices,roomMap,roomKey);
   },[ready,layers,devices,roomMap,roomKey]);
   useEffect(()=>{
-    if(ready&&!stacked)viewer.current.focus(roomKey,selectedId);
+    if(!ready||stacked)return;
+    const pick=pinPick.current;
+    if(pick){
+      const accepted=(selectedId||'')===pick.after;
+      if(accepted&&(!pick.room||pick.room===roomKey))pinPick.current=null;
+      if(accepted||selectedId===pick.before)return;
+      pinPick.current=null;
+    }
+    setExpanded(roomKey);
+    viewer.current.focus(roomKey,selectedId);
   },[ready,roomKey,selectedId,stacked]);
   useEffect(()=>{if(fit)viewer.current?.reset();},[fit]);
   function toggleSplit(){
@@ -124,7 +140,7 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
     </div>
     <div className="floor3d-stage">
       <div ref={host} className="floor3d-canvas"/>
-      <FloorLabels ref={labels} rooms={zones} symbols={devices} selected={selectedId} focused={roomKey}
+      <FloorLabels ref={labels} rooms={zones} symbols={devices} selected={selectedId} focused={roomKey} expanded={expanded}
         levels={stacked?layers:null} {...{screenId,showNames,onlyIssues,choose}}/>
       {onlyIssues&&!split&&ready&&!notice&&!zones.some(room=>room.alarms)&&!devices.some(item=>item.priority<3)&&<span className="floor3d-notice" role="status">图上暂无异常设备</span>}
       {(!ready||split&&!stacked||notice)&&<span className="floor3d-notice" role="status">
