@@ -115,3 +115,32 @@ test('draft reads, saves and operation lookups accept version 3 without widening
     await assert.rejects(createControlClient(context,async()=>response(invalid)).draft(),error=>error.status===502);
   }
 });
+
+test('disabled v2 imports retain their actual device scope without inventing generation or command address',async()=>{
+  const item={...target,enabled:false,executionMode:'protocol',sourceGeneration:'',parameterType:'decimal',minimum:'16',maximum:'32',
+    operation:{name:'遥调 2 · 温度设定',unit:'℃',step:'',choices:[],maximumAgeMillis:0}};
+  const data={...targetSet,schemaVersion:2,targets:[item],nextAfter:''};
+  const request=async url=>{
+    assert.match(url,/^\/api\/v2\/control\/targets\?/);
+    const query=new URL(url,'https://example.test').searchParams;
+    assert.equal(query.get('revisionId'),context.revisionId);
+    assert.equal(query.get('equipmentId'),item.equipmentId);
+    return response(data);
+  };
+  assert.deepEqual((await createControlClient(context,request).targetPage({equipmentId:item.equipmentId})).targets,[item]);
+  assert.ok(validateTarget({...item,enabled:true}).length);
+  assert.ok(validateTarget({...item,pointId:''}).length);
+  assert.ok(validateTarget({...target,sourceGeneration:'',enabled:false}).length);
+  await assert.rejects(createControlClient(context,async()=>response(data)).targetPage({equipmentId:'unrelated'}));
+  await assert.rejects(createControlClient(context,async()=>response({...data,revisionId:'other'})).targetPage());
+});
+
+
+test('imported mode and fan levels use v2 enum codes with the original wire values',()=>{
+  const targetMode={...target,enabled:false,executionMode:'protocol',sourceGeneration:'',action:'mode',parameterType:'enum',
+    minimum:'',maximum:'',operation:{name:'工作模式',unit:'',step:'',maximumAgeMillis:0,
+      choices:[{code:'v0',label:'送风',wireValue:'0'},{code:'v7',label:'除湿',wireValue:'7'}]}};
+  assert.deepEqual(validateTarget(targetMode),[]);
+  assert.equal(validateParameterForTarget({type:'enum',value:'v7'},targetMode),'');
+  assert.notEqual(validateParameterForTarget({type:'enum',value:'v1'},targetMode),'');
+});

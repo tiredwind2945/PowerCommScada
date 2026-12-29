@@ -1,6 +1,6 @@
 import {validCoverageReading} from '../data/coverage.mjs';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
-import {validId,validVersion,validEngineeringUnit,exactKeys,validateTargetSet,validateCommand,validParameter,validActions,validControlEnvelope,sceneCommandId} from './model.mjs';
+import {validId,validVersion,validEngineeringUnit,exactKeys,validateTarget,validateTargetSet,validateCommand,validParameter,validActions,validControlEnvelope,sceneCommandId} from './model.mjs';
 import {validateInvestigation,validateReleaseOperation,validateReleaseRequest,validateReleaseApproval} from './release-model.mjs';
 import {validPoint} from '../data/model.mjs';
 const fail=message=>{throw new ScadaApiError(502,message);};
@@ -17,6 +17,23 @@ export function createControlClient(context,fetcher=globalThis.fetch){
     return body.command;
   }
   return {
+    async targetPage({equipmentId='',afterTargetId='',expectedRowVersion='',published=false}={},signal){
+      const revisionId=context.revisionId;
+      if(!validId(context.projectId)||!published&&!validId(revisionId)||equipmentId&&!validId(equipmentId)
+        ||afterTargetId&&(!validId(afterTargetId)||!validVersion(expectedRowVersion)||expectedRowVersion==='0'))
+        throw new ScadaApiError(400,'控制关联的工程、设备或分页范围无效。');
+      const params={schemaVersion:2,limit:100,...(published?{}:{revisionId}),...(equipmentId?{equipmentId}:{}),
+        ...(afterTargetId?{afterTargetId,expectedRowVersion}:{})};
+      const page=await request(`/api/v2/control/targets?${query(params)}`,{signal});
+      if(page?.schemaVersion!==2||page.projectId!==context.projectId||!validId(page.revisionId)
+        ||revisionId&&page.revisionId!==revisionId||!validVersion(page.rowVersion)||!validVersion(page.revisionRowVersion)
+        ||afterTargetId&&page.rowVersion!==expectedRowVersion||!Array.isArray(page.targets)||page.targets.length>100
+        ||page.targets.some((t,i)=>validateTarget(t).length||t.configRevision!==page.revisionId
+          ||equipmentId&&t.equipmentId!==equipmentId||t.targetId<=(i?page.targets[i-1].targetId:afterTargetId))
+        ||page.nextAfter!==''&&(!validId(page.nextAfter)||page.nextAfter!==page.targets.at(-1)?.targetId))
+        fail('关联操作的设备或版本与当前工程不一致，请刷新后重试。');
+      return page;
+    },
     async draft(signal){return targets(await request(`/api/v1/control/targets?${query({revisionId:context.revisionId})}`,{signal}));},
     async save(targetSet,expectedRowVersion,expectedRevisionRowVersion,operationId,signal){
       if(!validateTargetSet(targetSet,context.projectId,context.revisionId) || !validVersion(expectedRowVersion) || !validVersion(expectedRevisionRowVersion) || !validId(operationId))throw new ScadaApiError(400,'目标草稿、操作 ID 或并发版本无效。');
@@ -27,9 +44,9 @@ export function createControlClient(context,fetcher=globalThis.fetch){
       if(!validId(operationId))throw new ScadaApiError(400,'保存操作 ID 无效。');
       return targets(await request(`/api/v1/control/target-operations?${query({operationId})}`,{signal}));
     },
-    async published(signal,equipmentId=''){
+    async published(signal,equipmentId='',scenesOnly=false){
       if(equipmentId&&!validId(equipmentId))throw new ScadaApiError(400,'设备范围无效。');
-      const body=await request(`/api/v1/control/published-targets?${query(equipmentId?{equipmentId}:{})}`,{signal});
+      const body=await request(`/api/v1/control/published-targets?${query(equipmentId?{equipmentId}:scenesOnly?{scenesOnly:1}:{})}`,{signal});
       if(!exactKeys(body,['schemaVersion','enabled','simulationOnly','targetSet','runtime'],['capabilities']) || !validControlEnvelope(body) || typeof body.enabled!=='boolean' || typeof body.simulationOnly!=='boolean' || body.schemaVersion===1 && body.simulationOnly!==true || body.schemaVersion===3 && body.simulationOnly!==false || !validateTargetSet(body.targetSet,context.projectId,undefined,true) || !Array.isArray(body.runtime) || body.runtime.length!==body.targetSet.targets.length)fail('控制能力或已发布目标返回不匹配。');
       if(equipmentId&&body.targetSet.targets.some(target=>target.equipmentId!==equipmentId))fail('已发布目标超出设备范围。');
       const remaining=new Set(body.targetSet.targets.map(target=>target.targetId));

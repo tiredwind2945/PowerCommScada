@@ -1,3 +1,4 @@
+import {ControlAssociations} from './ControlAssociations.jsx';
 import {ProtocolEditor} from './ProtocolEditor.jsx';
 import {FeedbackEditor} from './FeedbackEditor.jsx';
 import {PermissiveEditor} from './PermissiveEditor.jsx';
@@ -16,6 +17,7 @@ import '../common/central-engineering-list.css';
 
 export function ControlEditor({context,SceneEditorComponent=SceneEditor,sceneOnly=false,navigation}){
   const [scenes,setScenes]=useState([]),[search,setSearch]=useState('');
+  const [paged,setPaged]=useState(false);
   const [sceneToolbar,setSceneToolbar]=useState(null);
   const central=context.business==='central';
   const [page,setPage]=useState(null),[targets,setTargets]=useState(null),[baseline,setBaseline]=useState(''),[selection,setSelection]=useState('');
@@ -28,7 +30,7 @@ export function ControlEditor({context,SceneEditorComponent=SceneEditor,sceneOnl
   useEffect(()=>()=>{serial.current++;controller.current?.abort();callbacks.current.onPendingChange?.(false);},[]);
   useEffect(()=>{
     const scope=JSON.stringify([context.projectId,context.revisionId,context.actorUserId]);
-    if(currentScope.current!==scope){serial.current++;controller.current?.abort();currentScope.current=scope;setPage(null);setTargets(null);setScenes([]);setBaseline('');setSelection('');setBusy(false);setBlocked(false);setUnknown(readPendingTargetSave(context));setMessage('');}
+    if(currentScope.current!==scope){serial.current++;controller.current?.abort();currentScope.current=scope;setPaged(false);setPage(null);setTargets(null);setScenes([]);setBaseline('');setSelection('');setBusy(false);setBlocked(false);setUnknown(readPendingTargetSave(context));setMessage('');}
   },[context.projectId,context.revisionId,context.actorUserId]);
   useEffect(()=>{
     if(!context.visible){serial.current++;controller.current?.abort();setBusy(false);return;}
@@ -38,7 +40,11 @@ export function ControlEditor({context,SceneEditorComponent=SceneEditor,sceneOnl
   function begin(){controller.current?.abort();controller.current=new AbortController();setBusy(true);return ++serial.current;}
   function failure(error){if(error.status===401)callbacks.current.onSessionExpired?.();if(error.status===403){setPage(null);setTargets(null);setScenes([]);setBaseline('');setSelection('');}if(error.status===409)setBlocked(true);setMessage(error.message || '请求未完成，请重新核验。');}
   function install(body){setPage(body);setTargets(body.targets);setScenes(body.scenes||[]);setBaseline(JSON.stringify({targets:body.targets,scenes:body.scenes||[]}));setBlocked(false);setSelection(current=>body.targets.some(item=>item.targetId===current)?current:(central?'':body.targets[0]?.targetId || ''));}
-  async function load(){if(!context.visible || context.preview || busy || unknown)return;const n=begin();try{const body=await client.draft(controller.current.signal);if(n===serial.current){install(body);setMessage('');}}catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}}
+  async function load(){if(!context.visible || context.preview || busy || unknown)return;const n=begin();try{const body=await client.draft(controller.current.signal);if(n===serial.current){setPaged(false);install(body);setMessage('');}}catch(error){
+    if(n!==serial.current)return;
+    if(error.code==='CONTROL_V2_REQUIRED'){setPaged(true);setPage(null);setTargets(null);setScenes([]);setBaseline('');setMessage('');}
+    else {setPaged(false);failure(error);}
+  }finally{if(n===serial.current)setBusy(false);}}
   function patch(values){if(!editable || !selected)return;setTargets(items=>items.map(item=>item.targetId===selection?Object.fromEntries(Object.entries({...item,...values}).filter(([,value])=>value!==undefined)):item));}
   function add(){if(!editable || !page || targets.length>=64)return;const target=createTarget(context.revisionId);setTargets(items=>[...items,target]);setSelection(target.targetId);setMessage('');}
   function cancelEdits(){if(busy||unknown||!baseline)return;const saved=JSON.parse(baseline);setTargets(saved.targets);setScenes(saved.scenes);setBlocked(false);setSelection('');setMessage('未保存改动已取消。');}
@@ -51,6 +57,10 @@ export function ControlEditor({context,SceneEditorComponent=SceneEditor,sceneOnl
     finally{if(n===serial.current)setBusy(false);}
   }
   async function verify(){if(busy || !unknown || context.preview)return;const pending=unknown,n=begin();try{const saved=await client.savedOperation(pending.operationId,controller.current.signal);if(n!==serial.current)return;clearPendingTargetSave(context,pending.operationId);setUnknown(null);install(saved);callbacks.current.onChanged?.(context.revisionId);try{const latest=await client.draft(controller.current.signal);if(n===serial.current){install(latest);setMessage('原保存已确认，已读取当前草稿版本。');}}catch(error){if(n===serial.current){setBlocked(true);setMessage('原保存已确认，当前草稿读取失败；重新读取后继续编辑。');if(error.status===401)callbacks.current.onSessionExpired?.();}}}catch(error){if(n===serial.current){if(error.status===404)setMessage('尚无原保存操作的提交证据，结果仍待核验，请稍后查询。');else failure(error);}}finally{if(n===serial.current)setBusy(false);}}
+  if(paged)return <section className="pc-control-panel pc-module-page" aria-label="控制目标草稿">
+    <header className="pc-module-header">{navigation||<h2>控制策略</h2>}</header>
+    {context.visible&&!context.preview&&<ControlAssociations context={context} lighting={sceneOnly}/>}
+  </section>;
   const input=(key,label,readOnly=false)=><label key={key}><span>{label}</span><input value={selected[key]} maxLength="64" disabled={!editable} readOnly={readOnly} onChange={event=>patch({[key]:event.target.value})}/></label>;
   const draftActions=<>
     {sceneOnly&&<button type="button" className="eg-button" disabled={busy||!!unknown||!dirty} onClick={cancelEdits}>取消未保存改动</button>}

@@ -1,0 +1,10 @@
+.pc-associations-page{min-height:0;overflow:auto;padding:0 16px 16px}
+.pc-associations h3{margin:0;font-size:15px}
+.pc-associations small,.pc-associations p,.pc-association-status{font-size:13px;font-weight:400;color:var(--ae-muted,var(--pc-theme-muted,inherit))}
+.pc-association-table{margin-top:10px;overflow:auto;border:1px solid var(--ae-line,var(--pc-theme-line));border-radius:5px}
+.pc-association-table table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}
+.pc-association-table :is(th,td){padding:9px 12px;overflow-wrap:anywhere}
+.pc-association-table :is(th,td):nth-last-child(-n+2){white-space:nowrap;width:90px}
+.pc-association-table td{border-top:1px solid var(--ae-line,var(--pc-theme-line))}
+.pc-association-table th{font-weight:500;background:var(--ae-field,var(--pc-theme-surface))}
+.pc-association-pages{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}

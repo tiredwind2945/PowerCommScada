@@ -46,3 +46,5 @@ v1 目标集读取和保存不接受 v2 目标集。v1 执行服务对带 `opera
 完整工程/备份导出重建领域目标集，不暴露数据库内部头格式；克隆/导入继续清除节点绑定并停用动作。
 `control.targetOperations` 兼容旧完整结果和显式 `controlConfigurationReceipt` v2 紧凑结果；未知结果种类拒绝。
 紧凑回执仅作历史保存证据，没有命令或执行资格，普通导入和克隆舍弃历史回执。
+
+GET /api/v1/control/published-targets 可附加 scenesOnly=1，只核对场景引用的目标，不能与 equipmentId 同用。场景执行前仍检查完整步骤和权限，保留原单次实时核对上限。设备操作列表使用 v2 分页，不拼接多个实时核对结果。

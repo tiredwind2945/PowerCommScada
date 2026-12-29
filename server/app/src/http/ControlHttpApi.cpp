@@ -247,7 +247,7 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
         if(!valid){wipe(cookieValue.value);return ready(publicError(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败")));}}
     QJsonObject body;QString project,revision,commandId,operationId,equipmentId,afterTargetId;
     quint64 pageVersion=0;int pageLimit=100;
-    bool includeFeedbackReview=false;
+    bool includeFeedbackReview=false,scenesOnly=false;
     bool valid=true;
     if(write){QJsonParseError e;auto doc=QJsonDocument::fromJson(r.body,&e);valid=r.query.isEmpty()&&contentTypeIsJson(r)&&!r.body.isEmpty()&&r.body.size()<=(mode==Mode::PatchTargets?MaximumControlPatchBytes:mode==Mode::Save?MaximumControlTargetSetBytes+4096:MaximumControlCommandBytes)&&e.error==QJsonParseError::NoError&&doc.isObject();body=doc.object();project=body.value("projectId").toString();}
     else if(mode==Mode::TargetPage){
@@ -267,15 +267,17 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
             &&(afterTargetId.isEmpty()||(isControlIdentifier(afterTargetId)&&pageVersion>0));
     }
     else{valid=r.body.isEmpty()&&r.query.size()<=512;QSet<QString>keys;for(auto pair:QUrlQuery(r.query).queryItems(QUrl::FullyDecoded)){if(keys.contains(pair.first)||!isControlIdentifier(pair.second))valid=false;keys.insert(pair.first);
+        if(mode==Mode::Published&&pair.first=="scenesOnly"){scenesOnly=true;valid=valid&&pair.second==u"1";continue;}
         if(mode==Mode::Commands&&pair.first=="includeFeedbackReview"){includeFeedbackReview=true;valid=valid&&pair.second==u"1";continue;}
         if(pair.first=="schemaVersion"){if(pair.second!=(mode==Mode::PatchOperation?"2":"1"))valid=false;}else if(pair.first=="projectId")project=pair.second;else if(mode==Mode::Published&&pair.first=="equipmentId")equipmentId=pair.second;else if(mode==Mode::Targets&&pair.first=="revisionId")revision=pair.second;else if((mode==Mode::Commands||mode==Mode::Investigation)&&pair.first=="commandId")commandId=pair.second;else if((mode==Mode::PatchOperation||mode==Mode::Operation||mode==Mode::ReleaseOperation)&&pair.first=="operationId")operationId=pair.second;else valid=false;}}
     if(includeFeedbackReview&&commandId.isEmpty())valid=false;
+    if(scenesOnly&&!equipmentId.isEmpty())valid=false;
     valid=valid&&isControlIdentifier(project)&&(mode!=Mode::Targets||isControlIdentifier(revision))&&(mode!=Mode::PatchOperation&&mode!=Mode::Operation&&mode!=Mode::ReleaseOperation||isControlIdentifier(operationId))&&(mode!=Mode::Investigation||isControlIdentifier(commandId));
     if(!valid){wipe(cookieValue.value);return ready(publicError(context,400,"CONTROL_INVALID_REQUEST",QStringLiteral("控制请求字段无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker l(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(cookieValue.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
     QString token=QString::fromLatin1(cookieValue.value);wipe(cookieValue.value);
-    m_pool.start([this,promise,context,mode,body,project,revision,commandId,operationId,equipmentId,afterTargetId,pageVersion,pageLimit,includeFeedbackReview,token=std::move(token)]()mutable{
+    m_pool.start([this,promise,context,mode,body,project,revision,commandId,operationId,equipmentId,afterTargetId,pageVersion,pageLimit,includeFeedbackReview,scenesOnly,token=std::move(token)]()mutable{
         struct End{ControlHttpApi*self;QString&t;~End(){wipe(t);QMutexLocker l(&self->m_mutex);--self->m_inFlight;}}guard{this,token};
         auto execute=[&]()->transport::HttpResponse {
             QDeadlineTimer deadline(15000);
@@ -364,7 +366,11 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                     bool advanced=set.schemaVersion==2,typedReady=false,directReady=false;
                     if(set.projectId!=project)return unavailableResponse(context,false);
                     if(!backend->beginAuthorizationSnapshot(actor,project,QDateTime::currentDateTimeUtc()))return denied();
+                    QSet<QString> sceneTargets;
+                    if(scenesOnly) for(const auto &scene:set.scenes)
+                        for(const auto &step:scene.steps)sceneTargets.insert(step.targetId);
                     for(const auto&t:set.targets){
+                        if(scenesOnly&&!sceneTargets.contains(t.targetId))continue;
                         if(deadline.hasExpired())return unavailableResponse(context,false);
                         if((!equipmentId.isEmpty()&&t.equipmentId!=equipmentId)
                             ||!authorize(actor,u"control.read",t,project,QDateTime::currentDateTimeUtc()))continue;

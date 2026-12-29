@@ -313,7 +313,12 @@ public:
 private:
     transport::HttpResponse protect(const transport::HttpRequest&r,transport::HttpResponse response,quint64 ticket){
         if(!r.path.startsWith("/api/")||r.path.contains("/auth/")||r.path=="/api/v1/health"||r.path=="/api/v1/web/host")return response;
-        const auto project=requestProject(r);const auto base=m_runtime->guard(ticket,project,requiresOpen(r.path)&&!project.isEmpty());
+        // Draft v2 targets are also available during first setup, before a published scope exists.
+        // Keep the generation guard and the control API's project/point authorization on every page.
+        const bool draftPage = r.path=="/api/v2/control/targets"
+            && !QUrlQuery(r.query).queryItemValue("revisionId",QUrl::FullyDecoded).isEmpty();
+        const auto project=requestProject(r);
+        const auto base=m_runtime->guard(ticket,project,requiresOpen(r.path)&&!draftPage&&!project.isEmpty());
         auto inner=std::move(response.outboundGuard);
         response.outboundGuard=[base,inner](const auto &enqueue){bool accepted=false;const bool current=base([&]{accepted=inner?inner(enqueue):(enqueue(),true);});return current&&accepted;};return response;
     }

@@ -14,7 +14,7 @@ export function LightingSceneControls({context,equipmentIds,preview=false,busy=f
   const n=++serial.current,abort=new AbortController();setPage(null);
   if(preview||!context.visible){setMessage(preview?'草稿预览不读取或执行运行场景。':'');return()=>abort.abort();}
   setMessage('正在读取已发布照明场景…');
-  void client.published(abort.signal).then(body=>{
+  void client.published(abort.signal,'',true).then(body=>{
    if(n!==serial.current)return;
    if(body.targetSet.revisionId!==context.revisionId)throw new Error('场景目录与当前画面修订不一致，请刷新工程。');
    setPage(body);setMessage(body.enabled?'':'控制能力未开启，可核对已发布场景。');

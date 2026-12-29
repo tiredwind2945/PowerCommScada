@@ -1,6 +1,6 @@
 export const permissiveLabels=Object.freeze({remote:'远方状态',maintenance:'检修状态',fault:'故障状态',permit:'其他许可'});
 export const actionLabels=Object.freeze({open:'分闸',close:'合闸',start:'启动',stop:'停止',setpoint:'写入设定值',mode:'模式',raise:'升',lower:'降'});
-export const parameterLabels=Object.freeze({none:'无参数',boolean:'布尔值',int64:'有符号 64 位整数',decimal:'十进制数',enumeration:'枚举'});
+export const parameterLabels=Object.freeze({none:'无参数',boolean:'布尔值',int64:'有符号 64 位整数',decimal:'十进制数',enum:'枚举'});
 export const stateLabels=Object.freeze({awaiting_approval:'待另一身份审批',ready:'已授权 · 待发送',dispatching:'发送准备中',sent:'已发送',protocol_completed:'协议已完成',feedback_verified:'反馈已核验',rejected:'已拒绝',expired:'已过期',cancelled:'发送前已取消',result_unknown:'结果未知 · 需查证'});
 export const validId=value=>typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?![\s\S])/.test(value);
 export const validVersion=value=>typeof value==='string' && /^(0|[1-9][0-9]{0,19})$(?![\s\S])/.test(value) && BigInt(value)<=18446744073709551615n;
@@ -34,9 +34,9 @@ export const validActions=value=>Array.isArray(value) && value.length<=6 && new 
 export const validCapabilities=value=>exactKeys(value,['protocolScenes','automaticProtocolScenes','investigation','release'],['typedProtocol','managedDirect'])&&Object.values(value).every(item=>typeof item==='boolean');
 export const validControlEnvelope=value=>[1,2,3,4].includes(value?.schemaVersion)
   && (value.schemaVersion===4?validCapabilities(value.capabilities):!Object.hasOwn(value,'capabilities'));
-export const validParameter=value=>exactKeys(value,['type','value']) && Object.hasOwn(parameterLabels,value.type) && typeof value.value==='string' && (value.type==='none'?value.value==='':value.type==='boolean'?['true','false'].includes(value.value):value.type==='int64'?signed(value.value):value.type==='enumeration'?validId(value.value):decimal(value.value));
+export const validParameter=value=>exactKeys(value,['type','value']) && Object.hasOwn(parameterLabels,value.type) && typeof value.value==='string' && (value.type==='none'?value.value==='':value.type==='boolean'?['true','false'].includes(value.value):value.type==='int64'?signed(value.value):value.type==='enum'?validId(value.value):decimal(value.value));
 export const parameterText=parameter=>!validParameter(parameter)?'参数格式无效':parameter.type==='none'?'无参数':parameter.type==='boolean'?parameter.value==='true'?'true / 真':'false / 假':parameter.value;
-export function initialParameter(target){return {type:target.parameterType,value:target.parameterType==='none'?'':target.parameterType==='boolean'?'false':target.minimum || '0'};}
+export function initialParameter(target){return {type:target.parameterType,value:target.parameterType==='none'?'':target.parameterType==='boolean'?'false':target.parameterType==='enum'?'':target.minimum || '0'};}
 export function createTarget(revisionId){return {targetId:`target-${globalThis.crypto.randomUUID()}`,equipmentId:'',nodeId:'',pointId:'',targetBindingId:'',action:'open',parameterType:'none',minimum:'',maximum:'',approvalRequired:true,configRevision:revisionId,sourceGeneration:'1',enabled:false,executionMode:'simulation'};}
 const generation=value=>validVersion(value)&&value!=='0';
 const withinAge=value=>Number.isInteger(value)&&(value===0||value>=100&&value<=3600000);
@@ -70,7 +70,7 @@ function validTypedTarget(t){
     ||!(o.step===''||decimal(o.step)&&compareDecimals(o.step,'0')>0&&['decimal','int64'].includes(t.parameterType))
     ||!Array.isArray(o.choices)||o.choices.length>32||new Set(o.choices.map(c=>c?.code)).size!==o.choices.length||
     o.choices.some(c=>!exactKeys(c,['code','label','wireValue'])||!validId(c.code)||!text(c.label,80)||!c.label||!decimal(c.wireValue))
-    ||(t.action==='mode'?(t.parameterType!=='enumeration'||t.enabled&&!o.choices.length):(t.parameterType==='enumeration'||o.choices.length)))return false;
+    ||(t.action==='mode'?(t.parameterType!=='enum'||t.enabled&&!o.choices.length):(t.parameterType==='enum'||o.choices.length)))return false;
   if(p!==undefined&&(!exactKeys(p,['schemaVersion','kind','channelId','commonAddress','ioa','selectBeforeExecute','typeId','valueSource','value','scale','offset'])
     ||p.schemaVersion!==2||p.kind!=='iec104Typed'||!validAddress(p)||t.executionMode!=='protocol'
     ||!Number.isInteger(p.typeId)||p.typeId<45||p.typeId>50||!decimal(p.scale)||compareDecimals(p.scale,'0')===0||!decimal(p.offset)
@@ -81,7 +81,7 @@ function validTypedTarget(t){
     ||!validId(f.pointId)||!validId(f.bindingId)||f.pointId===t.pointId||f.bindingId===t.targetBindingId||!generation(f.sourceGeneration)
     ||!Number.isInteger(f.timeoutMillis)||f.timeoutMillis<100||f.timeoutMillis>60000||!['fixed','parameter'].includes(f.expectedSource)
     ||!validPredicate(f.predicate,f.expectedSource==='parameter')
-    ||(['mode','setpoint'].includes(t.action)?f.expectedSource!=='parameter'||f.predicate.kind!==(t.parameterType==='enumeration'?'enum':t.parameterType==='boolean'?'boolean':'range'):f.expectedSource!=='fixed')))return false;
+    ||(['mode','setpoint'].includes(t.action)?f.expectedSource!=='parameter'||f.predicate.kind!==(t.parameterType==='enum'?'enum':t.parameterType==='boolean'?'boolean':'range'):f.expectedSource!=='fixed')))return false;
   const permits=t.permissives??[];
   return Array.isArray(permits)&&permits.length<=16&&new Set(permits.map(c=>c?.pointId)).size===permits.length&&permits.every(c=>
     exactKeys(c,['role','nodeId','pointId','bindingId','sourceGeneration','maximumAgeMillis','predicate'])&&validId(c.role)
@@ -109,11 +109,15 @@ export function validateTarget(target){
         ||(Object.hasOwn(p,'automaticOnly')&&(p.automaticOnly!==true||p.role!=='permit'))
         ||!Object.hasOwn(permissiveLabels,p.role)||!validId(p.pointId)||!validId(p.bindingId)||!validVersion(p.sourceGeneration)||p.sourceGeneration==='0'||typeof p.expectedValue!=='boolean'))return ['控制许可条件必须绑定设备，角色和点位不可重复，且只接受明确的布尔允许值。'];
   }
-  if(['targetId','nodeId','pointId','targetBindingId','configRevision'].some(field=>!validId(target[field])) || !generation(target.sourceGeneration) || !(target.equipmentId==='' || validId(target.equipmentId)))return ['目标、设备、点位、绑定、版本或来源代次无效。'];
+  const disabledOperation=typed&&target.enabled===false;
+  const unbound=disabledOperation&&target.pointId===''&&target.targetBindingId==='';
+  if(!validId(target.targetId)||!validId(target.configRevision)||!(validId(target.nodeId)||disabledOperation&&target.nodeId==='')
+    || !unbound&&(!validId(target.pointId)||!validId(target.targetBindingId))
+    || !(generation(target.sourceGeneration)||disabledOperation&&target.sourceGeneration==='') || !(target.equipmentId==='' || validId(target.equipmentId)))return ['目标、设备、点位、绑定、版本或来源代次无效。'];
   if(!Object.hasOwn(actionLabels,target.action) || !Object.hasOwn(parameterLabels,target.parameterType) || !['simulation','protocol'].includes(target.executionMode) || typeof target.enabled!=='boolean' || typeof target.approvalRequired!=='boolean')return ['控制动作、参数类型、模式或策略无效。'];
   if(!typed&&['mode','raise','lower'].includes(target.action)||!['setpoint','mode'].includes(target.action)&&target.parameterType!=='none'||target.action==='setpoint'&&target.parameterType==='none')return ['分合与启停不接受参数；设定值必须声明类型。'];
   if(typeof target.minimum!=='string' || typeof target.maximum!=='string')return ['参数范围必须使用十进制文本。'];
-  if(['none','boolean','enumeration'].includes(target.parameterType))return target.minimum==='' && target.maximum===''?[]:['无参数及布尔动作不填写数值范围。'];
+  if(['none','boolean','enum'].includes(target.parameterType))return target.minimum==='' && target.maximum===''?[]:['无参数及布尔动作不填写数值范围。'];
   const valid=target.parameterType==='int64'?signed:decimal;
   if(!valid(target.minimum) || !valid(target.maximum) || (target.parameterType==='int64'?BigInt(target.minimum)>BigInt(target.maximum):compareDecimals(target.minimum,target.maximum)>0))return ['数值范围不完整、格式无效或最小值大于最大值。'];
   return [];
@@ -128,7 +132,7 @@ export function validateParameterForTarget(parameter,target){
       if(!step||(value-minimum)%step!==0n)return '参数未按已发布目标的步长对齐。';
     }
   }
-  if(parameter.type==='enumeration'&&!target.operation?.choices.some(choice=>choice.code===parameter.value))return '参数不在已发布的枚举选项中。';
+  if(parameter.type==='enum'&&!target.operation?.choices.some(choice=>choice.code===parameter.value))return '参数不在已发布的枚举选项中。';
   return '';
 }
 export function commandActions(command,actorUserId,enabled,preview=false){

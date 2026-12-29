@@ -362,6 +362,10 @@ void TestControlHttpApi::publishedTypedRuntimeIsAuthorizedAndCapabilityBound(){
     QVERIFY(response.body.contains("CONTROL_PUBLISHED_RUNTIME_PAGE_REQUIRED"));
     const auto scoped=wait(h.api.published(h.get("/api/v1/control/published-targets","projectId=project-1&equipmentId=fan")));
     QCOMPARE(scoped.status,200);verify(json(scoped),true);
+    const auto scenes=wait(h.api.published(h.get("/api/v1/control/published-targets","projectId=project-1&scenesOnly=1")));
+    QCOMPARE(scenes.status,200);
+    QVERIFY(json(scenes)["targetSet"].toObject()["targets"].toArray().isEmpty());
+    QCOMPARE(wait(h.api.published(h.get("/api/v1/control/published-targets","projectId=project-1&scenesOnly=1&equipmentId=fan"))).status,400);
     QCOMPARE(h.state->dispatches.load(),0);
 }
 

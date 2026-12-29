@@ -46,10 +46,10 @@ export function createHomeControls({getContext,isOnHome,showStatus,document}){
   }
  }
 
- async function published({scope,client,signal,report}){
+ async function published({scope,client,signal,report},equipmentId){
   const pending=readPendingCommand(scope);
   if(pending){report('上一条命令受理结果待核查。',{busy:false,commandId:pending.commandId});return null;}
-  const page=await client.published(signal);
+  const page=await client.published(signal,equipmentId,!equipmentId);
   if(page.targetSet.revisionId!==scope.revisionId)throw new Error('控制目录与当前画面修订不一致，请刷新工程。');
   return page;
  }
@@ -69,7 +69,7 @@ export function createHomeControls({getContext,isOnHome,showStatus,document}){
  function device(intent){
   return run(intent.stationId,intent.label,async operation=>{
    const {scope,client,signal,current,report}=operation;
-   const page=await published(operation);
+   const page=await published(operation,intent.equipmentId);
    if(!page||!current())return;
    const targets=controlIntentTargets(page.targetSet.targets,intent,scope);
    if(targets.length!==1)throw new Error(targets.length?'有多个匹配的已发布目标，请在设备详情中选择。':'此动作尚无获授权的已发布目标。');
