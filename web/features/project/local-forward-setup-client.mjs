@@ -1,6 +1,6 @@
 import {sha256Hex} from '../../shared/crypto/browser-crypto.mjs';
 import {createConfigurationWorkflow} from './configuration-lifecycle.mjs';
-import {validPointFileCheck} from './point-file-check.mjs';
+import {validPointFileCheck,checkedPreviewPage} from './point-file-check.mjs';
 import {createLocalForwardClient,LocalForwardError} from './local-forward-client.mjs';
 import {localChannelsForEngineering} from './local-forward-projection.mjs';
 import {emptySetup} from './setup-client.mjs';
@@ -38,6 +38,12 @@ export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=
     const setup=emptySetup('local-project','forward');setup.sources=localChannelsForEngineering(result.configuration);setup.sclOriginals=originals(result.configuration);setup.resolutions=Object.assign({},...result.configuration.channels.map(channel=>channel.sourceResolutions||{}));
     return {schemaVersion:'1',projectId:'local-project',projectName:'采集转发',revisionId:'local-config',
       revisionRowVersion:result.generation,setupRowVersion:result.generation,setup,nodeIds:[],generationInputCurrent:false};
+  }
+  async function previewPointFile({channelId,file,preview,signal}){
+    if(!snapshot)throw Error('请先读取当前配置。');
+    const configuration={schemaVersion:1,channels:[{id:channelId,protocol:'iec104'}],points:[],destinations:[],mappings:[]};
+    const result=await local.parsePoints({configuration,channelId,file,preview},signal);
+    return checkedPreviewPage(result.check,{channelId,file,preview});
   }
   async function checkPointFile({channelId,file}) {
     if(!snapshot)throw Error('请先读取当前配置。');
@@ -131,6 +137,6 @@ export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=
   // Compatibility callers still get one action, through the same draft model.
   const workflow=createConfigurationWorkflow({saveDraft,publishDraft:local.publishDraft,isCurrent});
   const saveAndApply=async setup=>(await workflow.run(setup)).publication;
-  return {read,uploadScl,sclCatalog,checkPointFile,saveDraft,publishDraft:local.publishDraft,saveAndApply,status:local.status,retry:local.retry,recoverPending:async()=>{const records=await local.recoverPending();return records.filter(record=>!resumedDraft||record.draftId!==resumedDraft.draftId);},discardDraft:local.discardDraft,
+  return {read,uploadScl,sclCatalog,checkPointFile,previewPointFile,saveDraft,publishDraft:local.publishDraft,saveAndApply,status:local.status,retry:local.retry,recoverPending:async()=>{const records=await local.recoverPending();return records.filter(record=>!resumedDraft||record.draftId!==resumedDraft.draftId);},discardDraft:local.discardDraft,
     async resumeDraft(draft){const current=await local.read();if(current.generation!==draft.baseGeneration||current.generation!==snapshot?.generation)throw Error('原草稿基础配置已变化，请先核对当前配置。');const result=await local.readDraft(draft.draftId);if(result.draft?.sha256!==draft.sha256||result.draft?.baseGeneration!==draft.baseGeneration)throw Error('原草稿已变化。');const setup=emptySetup('local-project','forward');setup.sources=localChannelsForEngineering(result.configuration);setup.sclOriginals=originals(result.configuration);setup.resolutions=Object.assign({},...result.configuration.channels.map(c=>c.pointTable?.resolutions||{}));resumedDraft=draft;resumedCandidate=result.configuration;return setup;}};
 }

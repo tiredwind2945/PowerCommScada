@@ -294,7 +294,7 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
     status:()=>request('status'),
     retry:()=>request('retry',{method:'POST',json:{schemaVersion:1}}),
     mmsModel:fields=>deadlineRequest(signal=>request('iec61850/model',{method:'POST',json:{...fields,schemaVersion:1},signal}),60000),
-    parsePoints:fields=>request('point-table/parse',{method:'POST',json:{...fields,schemaVersion:1}}),
+    parsePoints:(fields,signal)=>request('point-table/parse',{method:'POST',signal,json:{...fields,schemaVersion:1}}),
     backup:()=>request('backup'),
     previewBackup:async archive=>backupPreview(await deadlineRequest(signal=>request('backup/preview',{method:'POST',body:archive,
       contentType:'application/zip',headers:{'X-Forward-Backup-Preview':'summary'},signal}),120000)),

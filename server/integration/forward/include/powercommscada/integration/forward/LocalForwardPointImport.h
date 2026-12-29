@@ -13,6 +13,7 @@ struct LocalForwardPointImportRequest {
     QJsonObject file; // shared engineering file contract; mutually exclusive with legacy fields
     bool reimport = false; // merge against the saved acquisition source baseline
     QJsonObject resolutions;
+    QJsonObject preview;
     QByteArray content;
     QString format; // csv, tsv, txt, xls, xlsx
     QString sheetName;

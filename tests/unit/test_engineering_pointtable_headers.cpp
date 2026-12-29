@@ -1,3 +1,4 @@
+#include "powercommscada/project/PointFilePreview.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/project/EquipmentDirectoryPackageCodec.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
@@ -36,6 +37,44 @@ QJsonObject pointMap(const EngineeringPlan &plan) {
 class PointTableHeaderTest:public QObject {
     Q_OBJECT
 private slots:
+    void previewIncludesAllSheetsAndRows() {
+        const auto book=upload(read(QFINDTESTDATA("../fixtures/pointtables/basic-point-number-continuous.xlsx")));
+        QJsonObject query{{"sheetName",""},{"offset",0},{"search",""}};
+        QString error;
+        auto page=engineeringPointFilePreview(book,"channel-1",query,&error);
+        QVERIFY2(!page.isEmpty(),qPrintable(error));
+        QVERIFY(page["sheets"].toArray().contains(QStringLiteral("遥调（备）")));
+        query["sheetName"]=QStringLiteral("遥信");
+        page=engineeringPointFilePreview(book,"channel-1",query,&error);
+        QCOMPARE(page["headerRow"].toInt(),2);
+        QCOMPARE(page["rows"].toArray().first().toObject()["row"].toInt(),3);
+        query["sheetName"]=QStringLiteral("遥调（备）");
+        page=engineeringPointFilePreview(book,"channel-1",query,&error);
+        QCOMPARE(page["sheetName"],query["sheetName"]);
+        QByteArray csv("no,name,comment\n");
+        for(int i=1;i<=115;++i)csv+=QByteArray::number(i)+",name,Note-"+QByteArray::number(i)+"\n";
+        auto file=upload(csv,"csv");
+        file["dataEndRow"]=10;
+        query["sheetName"]="";
+        page=engineeringPointFilePreview(file,"channel-1",query,&error);
+        QCOMPARE(page["total"].toInt(),115);
+        QCOMPARE(page["rows"].toArray().size(),50);
+        QCOMPARE(page["nextOffset"].toInt(),50);
+        query["offset"]=100;
+        page=engineeringPointFilePreview(file,"channel-1",query,&error);
+        QCOMPARE(page["rows"].toArray().size(),15);
+        QVERIFY(page["nextOffset"].isNull());
+        query["offset"]=0;
+        query["search"]="nOTE-115";
+        page=engineeringPointFilePreview(file,"channel-1",query,&error);
+        QCOMPARE(page["matched"].toInt(),1);
+        QCOMPARE(page["rows"].toArray().first().toObject()["row"].toInt(),116);
+        query["offset"]=-1;
+        QVERIFY(engineeringPointFilePreview(file,"channel-1",query,&error).isEmpty());
+        query["offset"]=0;
+        file["sha256"]="wrong";
+        QVERIFY(engineeringPointFilePreview(file,"channel-1",query,&error).isEmpty());
+    }
     void basicWorkbookAcrossThreeSchemes() {
         const auto raw=read(QFINDTESTDATA("../fixtures/pointtables/basic-point-number-continuous.xlsx"));QVERIFY(!raw.isEmpty());const auto file=upload(raw);QJsonObject first;
         for(const auto scheme:{QString("auxiliary"),QString("central"),QString("forward")}) {
@@ -67,6 +106,8 @@ private slots:
             s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(plan.projection.directory)};
             auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
             auto repeated=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation);QVERIFY(repeated.ready);QCOMPARE(pointMap(repeated),first);
+            QVERIFY(repeated.projection.importedControls.isEmpty());
+            QCOMPARE(equipment::encodeEquipmentDirectory(repeated.projection.directory),s.directory.directoryJson);
         }
         auto checked=planEngineeringSetup(snapshot(file,"forward"),{"node-1"},EngineeringPlanDetail::PointFileCheck);
         const auto report=engineeringPointFileCheck(checked,file,u"channel-1");QVERIFY2(report["valid"].toBool(),qPrintable(QString::fromUtf8(QJsonDocument(report).toJson())));
@@ -106,8 +147,6 @@ private slots:
             QVERIFY(checked.ready);const auto evidence=checked.report["files"].toArray().first().toObject();
             QCOMPARE(evidence["sampleRows"].toArray().first().toObject()["cells"].toArray().first(),QJsonValue("0"));
             QCOMPARE(evidence["sampleRows"].toArray().first().toObject()["plannedIoa"],1);
-            QVERIFY(repeated.projection.importedControls.isEmpty());
-            QCOMPARE(equipment::encodeEquipmentDirectory(repeated.projection.directory),s.directory.directoryJson);
         }
         auto gap=upload(QStringLiteral("序号,点号,sourcePointId,name,typeId\n0,0,p0,First,1\n2,2,p2,Second,1\n").toUtf8(),"csv");
         const auto invalid=planEngineeringSetup(snapshot(gap),{"node-1"});

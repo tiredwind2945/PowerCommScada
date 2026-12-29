@@ -97,3 +97,5 @@ The separate [loopback control runtime ingress](control-runtime-ingress.md) is o
 跳页。当前历史位置已淘汰、超过尾部或日志标识改变时返回 HTTP 409 / `RESYNC_REQUIRED`；
 存储不可读返回 HTTP 503 / `SOE_STORAGE_UNAVAILABLE`，均不推进游标。本机保留窗口不是装置端
 事件完整性证明，也不代表 IEC 104 断线后会自动补发。
+
+点表原件分页预览复用 POST point-table/parse 的 file 形式。可选 preview 遵循 [query](../../../project/engineering/v1/point-file-preview.schema.json#/$defs/query)，与 reimport、resolutions 互斥。此时 check 为同一契约的 page（不含 projectId），configuration 原样返回，不生成或修改配置。

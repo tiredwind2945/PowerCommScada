@@ -48,6 +48,7 @@ target_sources(powercommscada_project PRIVATE
     src/engineering/EngineeringVerification.cpp
     src/engineering/EngineeringInspection.cpp
     src/engineering/EngineeringPointFields.cpp src/engineering/EngineeringAutomaticPointTable.cpp
+    src/engineering/PointFilePreview.cpp
     src/engineering/EngineeringInspectionSemantics.cpp
     src/package/EngineeringSetupPackageCodec.cpp
     src/package/EngineeringGenerationArchive.cpp)

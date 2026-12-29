@@ -25,7 +25,6 @@
 .ps-channel-editor .ps-file-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:center}
 .ps-channel-editor .ps-file-label,.ps-channel-editor .ps-files{grid-column:1/-1}.ps-channel-editor .ps-files:empty{display:none}
 .ps-channel-editor .ps-file-label,.ps-channel-editor label{color:var(--pc-ink);font:600 13px/20px var(--pc-font)}
-.ps-channel-editor .ps-files>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0}.ps-channel-editor .ps-files>div>span{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
 .ps-channel-editor .ps-file-action{position:relative;display:inline-flex;align-items:center;justify-content:center;height:40px;min-height:40px;margin:0;padding:0 12px;border:1px solid var(--pc-control-border);border-radius:6px;background:var(--pc-surface);font-weight:400;white-space:nowrap}.ps-channel-editor .ps-file-action input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
 .ps-channel-editor .ps-central-file-prompt{display:flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border:1px solid var(--pc-border);border-radius:6px;color:var(--pc-muted);background:var(--pc-surface-subtle);font-weight:400}
 .ps-channel-editor .quick-acquisition-fields label{display:grid;gap:6px;margin:0}.ps-channel-editor .ps-channel-protocol-note{margin:0;color:var(--pc-muted);font-weight:400}
@@ -45,3 +44,57 @@
 .ps-scl-points small {display:block;overflow-wrap:anywhere}
 .ps-channel-editor .ps-scl-subscribe {display:flex;align-items:center;gap:8px}
 .ps-channel-editor .ps-scl-editor .ps-central-file-prompt {min-width:0;overflow-wrap:anywhere}
+
+/* Keep the footer in view when advanced settings grow. */
+dialog.eg-dialog.ps-channel-with-files[open] {
+  display:flex;
+  flex-direction:column;
+  box-sizing:border-box;
+  max-height:calc(100dvh - 48px);
+  overflow:hidden;
+}
+.ps-channel-with-files > :is(.eg-dialog-header,.eg-dialog-footer){flex:none;box-sizing:border-box}
+.ps-channel-with-files > .eg-dialog-body {
+  flex:1 1 auto;
+  min-height:0;
+  overflow:auto;
+  overflow-anchor:none;
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable;
+}
+
+.ps-channel-file-name>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ps-channel-file-name>.pf-link{flex:none}
+:is(.ps-channel-table,.ps-files) button.pf-link{background:none;color:var(--pc-accent);border:0;padding:0;height:auto;min-height:0;font:inherit;line-height:1.6}
+:is(.ps-channel-table,.ps-files) button.pf-link:hover{text-decoration:underline}
+:is(.ps-channel-table,.ps-files) button.pf-warning{color:var(--pc-theme-warning,#92631c)}
+:is(.ps-channel-table,.ps-files) button.pf-error{color:var(--pc-theme-danger,#bc3030)}
+.ps-files .pf-status{color:var(--pc-muted);font-size:13px}
+.pc-app-shell dialog.eg-dialog .ps-channel-editor select.ps-channel-protocol:disabled{
+  opacity:1;
+  background:var(--pc-theme-surface-subtle,var(--pc-surface-subtle,#f6f9fc));
+  border-color:var(--pc-theme-line,var(--pc-border));
+  color:var(--pc-theme-muted,var(--pc-muted));
+  -webkit-text-fill-color:currentColor;
+}
+.ps-files>div.pf-attachment {
+  display:flex;align-items:center;gap:12px;flex-wrap:nowrap;
+  padding:11px 12px 11px 14px;border:1px solid var(--pc-border);border-radius:8px;
+  background:var(--pc-theme-surface-subtle,var(--pc-surface-subtle,#f6f9fc));min-width:0;
+}
+.ps-channel-editor .ps-files>div.pf-attachment{gap:12px;flex-wrap:nowrap;margin:0}
+.pf-attachment>svg{color:var(--pc-theme-success,#11866d);flex:none}
+.pf-file-meta{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+.pf-file-meta>strong{color:var(--pc-theme-ink,var(--pc-ink));font-size:14px;font-weight:600;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.pf-attachment .pf-file-meta .pf-status,.ps-channel-table .pf-status{display:inline-flex;align-items:center;gap:4px;justify-content:flex-start;text-align:left;font-size:13px;line-height:20px;width:fit-content}
+.pf-status svg{flex:none}
+.pf-file-actions{display:flex;gap:6px;align-items:center;flex:none}
+.ps-files .pf-attachment .pf-file-actions :is(button,.ps-file-action){
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  border:1px solid transparent;border-radius:5px;background:transparent;
+  color:var(--pc-theme-muted,var(--pc-muted));padding:0 8px;margin:0;height:34px;min-height:34px;
+  white-space:nowrap;font-size:13px;line-height:1;font-weight:500;
+}
+.ps-files .pf-attachment .pf-file-actions .pf-view{color:var(--pc-accent);background:var(--pc-theme-accent-soft,var(--pc-accent-soft,#e6f1ff));border-color:transparent}
+.ps-files .pf-attachment .pf-file-actions :is(button,.ps-file-action):hover{color:var(--pc-accent);border-color:var(--pc-control-border,var(--pc-border));background:var(--pc-theme-accent-soft,var(--pc-accent-soft,#e6f1ff))}
+.ps-files .pf-attachment .pf-file-actions .ps-remove-file:hover{color:var(--pc-theme-danger,#b52e41);border-color:var(--pc-theme-danger,#b52e41);background:var(--pc-theme-danger-soft,#fff1f3)}

@@ -1,3 +1,4 @@
+#include "powercommscada/project/PointFilePreview.h"
 #include "powercommscada/integration/forward/LocalForwardRuntimeModel.h"
 #include "powercommscada/app/LocalForwardWorker.h"
 #include "application/LocalForwardConfigBackup.h"
@@ -398,6 +399,17 @@ public:
         return apply(backup.configuration,generation);
     }
     Reply parsePointTable(const integration::forward_::LocalForwardPointImportRequest &request) {
+        if (!request.preview.isEmpty()) {
+            QString error;
+            Reply result;
+            result.pointFileCheck=project::engineeringPointFilePreview(request.file,request.channelId,request.preview,&error);
+            if (result.pointFileCheck.isEmpty())
+                return {Coordinator::Status::Invalid,{}, {},"POINT_FILE_PREVIEW_INVALID",error,false,{}};
+            result.status=Coordinator::Status::Ok;
+            result.code="OK";
+            result.snapshot.configuration=request.configuration;
+            return result;
+        }
         const auto parsed=integration::forward_::importLocalForwardPoints(request);
         if (!parsed.ok()) {
             Reply result{Coordinator::Status::Invalid,{}, {},parsed.code,parsed.message,false,{}};

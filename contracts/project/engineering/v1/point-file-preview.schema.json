@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/engineering/v1/point-file-preview.schema.json",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/response"
+    }
+  ],
+  "$defs": {
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sheetName",
+        "search",
+        "offset"
+      ],
+      "properties": {
+        "sheetName": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "search": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 11000
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "channelId",
+        "fileId",
+        "sha256",
+        "sheets",
+        "sheetName",
+        "headerRow",
+        "headers",
+        "total",
+        "matched",
+        "offset",
+        "nextOffset",
+        "rows"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "channelId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "fileId": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sheets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sheetName": {
+          "type": "string"
+        },
+        "headerRow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nextOffset": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "row",
+              "cells",
+              "unreadable"
+            ],
+            "properties": {
+              "row": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cells": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "unreadable": {
+                "type": "boolean"
+              }
+            }
+          },
+          "maxItems": 50
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "channelId",
+        "file",
+        "preview"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "channelId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "file": {
+          "allOf": [
+            {
+              "$ref": "engineering-input.schema.json#/$defs/fullFile"
+            },
+            {
+              "properties": {
+                "format": {
+                  "enum": [
+                    "csv",
+                    "tsv",
+                    "txt",
+                    "xls",
+                    "xlsx"
+                  ]
+                },
+                "contentBase64": {
+                  "maxLength": 2796212
+                }
+              }
+            }
+          ]
+        },
+        "preview": {
+          "$ref": "#/$defs/query"
+        }
+      }
+    },
+    "response": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/page"
+        },
+        {
+          "required": [
+            "projectId"
+          ]
+        }
+      ]
+    }
+  }
+}

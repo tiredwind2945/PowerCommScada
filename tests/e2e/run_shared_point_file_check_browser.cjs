@@ -5,7 +5,7 @@ const {build}=require(require.resolve('esbuild',{paths:[path.resolve(__dirname,'
 const {chromium}=require('playwright');
 (async()=>{
  const root=path.resolve(__dirname,'../../web'),out=process.argv[2]||'/tmp/shared-point-file-check-ui';fs.mkdirSync(out,{recursive:true});
- await build({stdin:{resolveDir:root,loader:'jsx',contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {ProjectSetup} from './workspaces/engineering/ProjectSetup.jsx';import './workspaces/engineering/engineering.css';import './app/management-theme.css';import './app/central-theme.css';createRoot(document.getElementById('root')).render(<ProjectSetup context={{business:window.business,visible:true,singlePage:true,project:{projectId:'p',name:'采集工程',status:'pending_activation',rowVersion:'1'},revisionId:'r',actorUserId:'engineer',epoch:1,csrfToken:'csrf'}}/>);`},bundle:true,outfile:path.join(out,'fixture.js'),format:'esm',define:{'import.meta.glob':'testAssets'},banner:{js:'const testAssets=()=>({});'},loader:{'.svg':'dataurl','.png':'dataurl','.html':'text'},logLevel:'silent'});
+ await build({stdin:{resolveDir:root,loader:'jsx',contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {ProjectSetup} from './workspaces/engineering/ProjectSetup.jsx';import './workspaces/engineering/engineering.css';import './app/management-theme.css';import './app/central-theme.css';createRoot(document.getElementById('root')).render(<ProjectSetup context={{business:window.business,visible:true,singlePage:true,project:{projectId:'p',name:'采集工程',status:'pending_activation',rowVersion:'1'},revisionId:'r',actorUserId:'engineer',epoch:1,csrfToken:'csrf'}}/>);`},bundle:true,outfile:path.join(out,'fixture.js'),format:'esm',define:{'import.meta.glob':'testAssets'},banner:{js:'const testAssets=()=>({});'},loader:{'.glb':'empty','.svg':'dataurl','.png':'dataurl','.html':'text'},logLevel:'silent'});
  const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--disable-dev-shm-usage']});
  try{
   for(const business of ['forward','auxiliary','central'])for(const width of [1366,1920]){
@@ -42,7 +42,7 @@ const {chromium}=require('playwright');
    await page.screenshot({path:path.join(out,`${business}-${width}-gap.png`),fullPage:true});await gap.getByRole('button',{name:'知道了'}).click();
    assert.equal(await editor.getByText('gap.csv',{exact:true}).count(),0);await editor.getByText('invalid.csv',{exact:true}).first().waitFor();
    scenario='valid';await choose('fixed.csv');assert.equal(await page.getByRole('dialog',{name:'点表检查未通过'}).count(),0);
-   scenario='warning';await choose('warning.xlsx');await editor.locator('.point-file-warnings summary').click();await editor.locator('.point-file-warnings').getByText('说明工作表未导入').waitFor();
+   scenario='warning';await choose('warning.xlsx');await editor.locator('.pf-warning').click();await page.locator('.pf-issues').getByText('说明工作表未导入').waitFor();await page.keyboard.press('Escape');
    scenario='sheets';await choose('sheets.xlsx');const missing=page.getByRole('dialog',{name:'点表检查未通过'});
    await missing.getByText(/请选择工作表/).waitFor();await missing.getByText('请在对应点表旁选择工作表，并确认表头行。',{exact:true}).waitFor();await missing.getByRole('button',{name:'知道了'}).click();
    const sheet=editor.getByLabel('sheets.xlsx 工作表',{exact:true});await sheet.selectOption('工作表 B');await page.getByText('所选工作表内容检查通过；工程生成和发布仍需检查。',{exact:true}).waitFor();

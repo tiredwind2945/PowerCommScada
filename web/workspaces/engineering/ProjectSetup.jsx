@@ -1,5 +1,5 @@
 import {CancelMaintenanceDialog} from '../../features/points/CancelMaintenanceDialog.jsx';
-import {PointFileReview} from '../../features/project/PointFileReview.jsx';
+import {PointFileDialog,FileCheckStatus} from '../../features/project/PointFileDialog.jsx';
 import {fileReviewSignature} from '../../features/project/point-file-review.mjs';
 import {StationInformationEditor} from '../../features/project/StationInformation.jsx';
 import {AuxiliaryBuildPath} from '../../features/auxiliary/engineering/AuxiliaryBuildPath.jsx';
@@ -12,7 +12,7 @@ import {runtimeFocus} from '../../features/forwarding/runtime-focus.mjs';
 import React, {useEffect,useMemo,useRef,useState} from 'react';
 import {canReviewSavedForwardSetup} from '../../features/project/publication-presentation.mjs';
 import {createPortal} from 'react-dom';
-import {FileText,PencilSimple,GearSix,ArrowClockwise} from '@phosphor-icons/react';
+import {FileText,Table,Eye,ArrowsClockwise,Trash,PencilSimple,GearSix,ArrowClockwise} from '@phosphor-icons/react';
 import {IconButton} from '../../shared/ui/Tooltip.jsx';
 import {createSetupClient,emptySetup,newSource,readSetupFile,setupInputLimits,validateSetupFiles} from './../../features/project/setup-client.mjs';
 import {applyLocalControlPointStage} from '../../features/points/local-control-point-stage.mjs';
@@ -40,7 +40,6 @@ import {BatchPointImport} from './BatchPointImport.jsx';
 import {backupTitle} from './BackupTabs.jsx';
 import {ForwardBackupPanel, hasPendingProjectBackup} from './ForwardBackupPanel.jsx';
 import {PointFileProgress} from './PointFileProgress.jsx';
-import {PointFileWarnings} from '../../features/project/PointFileWarnings.jsx';
 import {completeAddressSamples} from './quick-forward-address-review.mjs';
 import {ipValid} from '../../shared/validation/host.mjs';
 import {IpAddressInput} from '../../shared/ui/IpAddressInput.jsx';
@@ -142,6 +141,7 @@ export function ProjectSetup({context}) {
   const [placementReference,setPlacementReference]=useState(null);
   const [sclBusy,setSclBusy]=useState(false);
   const mmsPortInput=useRef(null);
+  const [pointView,setPointView]=useState(null);
   const [channelEditor,setChannelEditor]=useState(null),[channelError,setChannelError]=useState(''),[channelRemoval,setChannelRemoval]=useState(null);
   const [batchImport,setBatchImport]=useState(false);
   const [backupPending,setBackupPending]=useState(false);
@@ -211,7 +211,7 @@ export function ProjectSetup({context}) {
     try {const result=await client.read(id,read.signal);if(!active())return;
       if(context.buildPath&&!context.backupOnly&&(result.activeRevisionId||!result.setup))
         throw Error('建站草稿已变化，请刷新页面重新读取站点信息。');
-      const sameRevision=revision.current===id;revision.current=id;setLoaded(result);setName(result.projectName);setScheme(result.setup?.scheme||business);setInput(editable(result.setup));setPlan(null);setImportEvidence([]);setImportWarnings(previous=>sameRevision?previous.filter(entry=>result.setup?.sources?.some(source=>source.files.some(file=>file.fileId===entry.fileId&&warningSignature(file)===entry.signature))):[]);setImportNotice(null);setDirty(false);setUncertain(false);setPreview(result.generationInputCurrent??result.generationCurrent);callbacks.current.onSetupRead?.({revisionId:id,generated:result.generationInputCurrent??result.generationCurrent,screenCount:result.screenCount});if(!preserveMessage){setFailure(false);setMessage('');}
+      const sameRevision=revision.current===id;revision.current=id;setLoaded(result);setPointView(null);setName(result.projectName);setScheme(result.setup?.scheme||business);setInput(editable(result.setup));setPlan(null);setImportEvidence([]);setImportWarnings(previous=>sameRevision?previous.filter(entry=>result.setup?.sources?.some(source=>source.files.some(file=>file.fileId===entry.fileId&&warningSignature(file)===entry.signature))):[]);setImportNotice(null);setDirty(false);setUncertain(false);setPreview(result.generationInputCurrent??result.generationCurrent);callbacks.current.onSetupRead?.({revisionId:id,generated:result.generationInputCurrent??result.generationCurrent,screenCount:result.screenCount});if(!preserveMessage){setFailure(false);setMessage('');}
       if(!sharedAcquisition&&!forwardOnly&&(!context.buildPath||context.auxiliarySetup)&&(result.generationInputCurrent??result.generationCurrent))await loadScenes(id,read.signal);
       return result;
     }catch(error){if(active()){setSetupReadFailure(true);errorMessage(error);}}finally{if(active()){setupRead.current=null;busyRef.current=false;setReadingSetup(false);}}
@@ -328,7 +328,7 @@ export function ProjectSetup({context}) {
       if(!isCurrent())return;
       requiresSourceFix ||= result.issues.some(issue=>['POINT_NUMBER_SEQUENCE_GAP','POINT_NUMBER_INVALID','AUTO_ORDINAL_INVALID'].includes(issue.code));
       evidence.push(...result.files.map(entry=>({...entry,sourceSha256:file.sha256,sourceSettingsSignature:fileReviewSignature(file)})));issueCount+=result.issueCount;
-      for(const issue of result.issues)if(issues.length<20)issues.push({...issue,name:file.name});warnings.push({fileId:file.fileId,sha256:file.sha256,signature:warningSignature(file),items:result.warnings||[]});
+      for(const issue of result.issues)if(issues.length<20)issues.push({...issue,name:file.name});warnings.push({fileId:file.fileId,sha256:file.sha256,signature:warningSignature(file),items:result.warnings||[],issues:result.issues,issueCount:result.issueCount});
     }
     if(!isCurrent())return;
     if(requiresSourceFix){
@@ -339,9 +339,9 @@ export function ProjectSetup({context}) {
     setImportEvidence(previous=>[...previous.filter(item=>!uploads.some(file=>file.fileId===item.fileId)),...evidence]);
     setImportWarnings(previous=>[...previous.filter(item=>!uploads.some(file=>file.fileId===item.fileId)),...warnings]);
     const needSheets=issues.filter(issue=>issue.code==='SHEET_REQUIRED').map(issue=>issue.fileId);
-    if(needSheets.length){setImportSheetOpen(previous=>new Set([...previous,...needSheets]));if(sharedAcquisition){const issueSource=data.sources.find(source=>source.files.some(file=>needSheets.includes(file.fileId)));if(issueSource)revealCentralAdvanced(issueSource.channelId);}}
-    if(issueCount)setImportNotice({title:'点表检查未通过',names:uploads.map(file=>file.name),issues,issueCount});
-    else if(showSuccess&&!warnings.some(entry=>entry.items.length))setMessage('所选工作表内容检查通过；工程生成和发布仍需检查。');
+    if(needSheets.length&&!pointView){setImportSheetOpen(previous=>new Set([...previous,...needSheets]));if(sharedAcquisition){const issueSource=data.sources.find(source=>source.files.some(file=>needSheets.includes(file.fileId)));if(issueSource)revealCentralAdvanced(issueSource.channelId);}}
+    if(issueCount&&!pointView)setImportNotice({title:'点表检查未通过',names:uploads.map(file=>file.name),issues,issueCount});
+    else if(showSuccess&&!issueCount&&!warnings.some(entry=>entry.items.length))setMessage('所选工作表内容检查通过；工程生成和发布仍需检查。');
     return true;
   }
   async function recheckSelectedSheet(data,file){
@@ -660,10 +660,23 @@ export function ProjectSetup({context}) {
               <label>装置时区<input value={source.stationTimeZone} maxLength={128} placeholder="例如 Asia/Shanghai" onChange={e=>sourceEdit(index,'stationTimeZone',e.target.value)}/></label>
               {!forwardOnly&&<><label>默认设备编码<input value={source.equipmentCode} maxLength={128} placeholder="点表没有设备列时填写" onChange={e=>sourceEdit(index,'equipmentCode',e.target.value)}/></label><label>默认设备名称<input value={source.equipmentName} maxLength={128} onChange={e=>sourceEdit(index,'equipmentName',e.target.value)}/></label>
               <label>默认设备类别<select value={source.category} onChange={e=>sourceEdit(index,'category',e.target.value)}>{categories.filter(([key])=>!forwardOnly||key==='general'||key===source.category).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><label>站点编码<input maxLength={128} value={source.stationCode} onChange={e=>sourceEdit(index,'stationCode',e.target.value)}/></label><label>站点名称<input maxLength={128} value={source.stationName} onChange={e=>sourceEdit(index,'stationName',e.target.value)}/></label></>}
-            </div>}{source.files.map((f,j)=>{const evidence=plan?.files.find(e=>e.fileId===f.fileId)||importEvidence.find(e=>e.fileId===f.fileId);const fileHasIssue=details&&plan?.issues.some(issue=>issue.fileId===f.fileId);return <details key={f.fileId} className="ps-mapping" open={fileHasIssue||undefined}><summary>{f.name}{forwardOnly?'':' · 字段映射与默认值'}{fileHasIssue?' · 请核对':''}</summary>{(!forwardOnly||!['xls','xlsx'].includes(f.format))&&<div className="ps-grid"><label>表头行<input type="number" min="1" max="1000" value={f.headerRow} onChange={e=>fileEdit(index,j,'headerRow',Number(e.target.value))}/></label>{['xls','xlsx'].includes(f.format)&&<label>工作表名称{evidence?.sheets?.length?<select value={f.sheetName} onChange={e=>fileEdit(index,j,'sheetName',e.target.value)}><option value="">{f.autoRecognize!==false?'自动识别工作表':evidence.sheets.length===1?`自动选择唯一工作表：${evidence.sheets[0].name}`:'请选择工作表'}</option>{f.sheetName&&!evidence.sheets.some(s=>s.name===f.sheetName)&&<option value={f.sheetName}>{f.sheetName}（未找到）</option>}{evidence.sheets.map(s=><option key={s.name} value={s.name}>{s.name}</option>)}</select>:<input value={f.sheetName} placeholder="检查后可选择工作表" onChange={e=>fileEdit(index,j,'sheetName',e.target.value)}/>}</label>}</div>}{!forwardOnly&&evidence?.sheets?.length>1&&<p>{f.autoRecognize===false?'明确选择工作表时只处理所选表。':'自动识别遥信、遥测工作表；选择特定工作表时仅处理所选表。'}</p>}<PointTableSample evidence={evidence}/><div className="ps-map-table"><table><thead><tr><th>字段</th><th>点表列（留空为自动识别）</th><th>缺省值（点表未提供时使用）</th></tr></thead><tbody>{Object.entries(columns).map(([key,label])=><tr key={key}><th scope="row">{label}</th><td><select aria-label={`${label}列`} value={f.mapping[key]??''} onChange={e=>{const mapping={...f.mapping};if(e.target.value==='')delete mapping[key];else mapping[key]=Number(e.target.value);fileEdit(index,j,'mapping',mapping);}}><option value="">自动识别</option><option value="-1">忽略点表列，使用默认值</option>{evidence?.headers?.map(h=><option key={h.index} value={h.index}>{h.index+1}. {h.name}</option>)}</select></td><td><input aria-label={`${label}默认值`} maxLength={256} value={f.defaults[key]||''} onChange={e=>fileEdit(index,j,'defaults',{...f.defaults,[key]:e.target.value})}/></td></tr>)}</tbody></table></div></details>;})}</fieldset></details>}</>;
-  const renderProtocolSelector=(source,index)=>sharedAcquisition&&<label>采集协议<select value={source.protocolId} disabled={disabled||sclBusy||!channelEditor?.creating||!!source.files.length||!!source.mms?.sha256} onChange={e=>{
+            </div>}{source.files.map((f,j)=>{const evidence=plan?.files.find(e=>e.fileId===f.fileId)||importEvidence.find(e=>e.fileId===f.fileId);const fileHasIssue=details&&plan?.issues.some(issue=>issue.fileId===f.fileId);return <details key={f.fileId} className="ps-mapping" open={fileHasIssue||undefined}><summary>{f.name}{forwardOnly?'':' · 字段映射与默认值'}{fileHasIssue?' · 请核对':''}</summary>{(!forwardOnly||!['xls','xlsx'].includes(f.format))&&<div className="ps-grid"><label>表头行<input type="number" min="1" max="1000" value={f.headerRow} onChange={e=>fileEdit(index,j,'headerRow',Number(e.target.value))}/></label>{['xls','xlsx'].includes(f.format)&&<label>工作表名称{evidence?.sheets?.length?<select value={f.sheetName} onChange={e=>fileEdit(index,j,'sheetName',e.target.value)}><option value="">{f.autoRecognize!==false?'自动识别工作表':evidence.sheets.length===1?`自动选择唯一工作表：${evidence.sheets[0].name}`:'请选择工作表'}</option>{f.sheetName&&!evidence.sheets.some(s=>s.name===f.sheetName)&&<option value={f.sheetName}>{f.sheetName}（未找到）</option>}{evidence.sheets.map(s=><option key={s.name} value={s.name}>{s.name}</option>)}</select>:<input value={f.sheetName} placeholder="检查后可选择工作表" onChange={e=>fileEdit(index,j,'sheetName',e.target.value)}/>}</label>}</div>}{!forwardOnly&&evidence?.sheets?.length>1&&<p>{f.autoRecognize===false?'明确选择工作表时只处理所选表。':'自动识别遥信、遥测工作表；选择特定工作表时仅处理所选表。'}</p>}{!sharedAcquisition&&<PointTableSample evidence={evidence}/>}<div className="ps-map-table"><table><thead><tr><th>字段</th><th>点表列（留空为自动识别）</th><th>缺省值（点表未提供时使用）</th></tr></thead><tbody>{Object.entries(columns).map(([key,label])=><tr key={key}><th scope="row">{label}</th><td><select aria-label={`${label}列`} value={f.mapping[key]??''} onChange={e=>{const mapping={...f.mapping};if(e.target.value==='')delete mapping[key];else mapping[key]=Number(e.target.value);fileEdit(index,j,'mapping',mapping);}}><option value="">自动识别</option><option value="-1">忽略点表列，使用默认值</option>{evidence?.headers?.map(h=><option key={h.index} value={h.index}>{h.index+1}. {h.name}</option>)}</select></td><td><input aria-label={`${label}默认值`} maxLength={256} value={f.defaults[key]||''} onChange={e=>fileEdit(index,j,'defaults',{...f.defaults,[key]:e.target.value})}/></td></tr>)}</tbody></table></div></details>;})}</fieldset></details>}</>;
+  const renderProtocolSelector=(source,index)=>sharedAcquisition&&<label>采集协议<select className="ps-channel-protocol" value={source.protocolId} disabled={disabled||sclBusy||!channelEditor?.creating||!!source.files.length||!!source.mms?.sha256} onChange={e=>{
     const next=structuredClone(inputRef.current);const c=next.sources[index];c.protocolId=e.target.value;c.port=c.protocolId==='iec104'?2404:102;c.commonAddress=c.protocolId==='iec104'?1:0;delete c.mms;edit(next);
   }}><option value="iec104">IEC 104</option><option value="iec61850">IEC 61850 MMS</option></select></label>;
+  function viewFile(source,file,initialTab,opener){
+    setPointView({channelId:source.channelId,fileId:file.fileId,sha256:file.sha256,initialTab,opener});
+  }
+  function closePointFile(){
+    const opener=pointView.opener;
+    setPointView(null);
+    requestAnimationFrame(()=>(opener?.closest('.pf-attachment,.pf-list-file')?.querySelector('.pf-view')||opener)?.focus({preventScroll:true}));
+  }
+  const viewSourceIndex=pointView?data.sources.findIndex(s=>s.channelId===pointView.channelId):-1;
+  const viewSource=data.sources[viewSourceIndex];
+  const viewFileIndex=viewSource?.files.findIndex(f=>f.fileId===pointView.fileId&&f.sha256===pointView.sha256)??-1;
+  const viewed=viewSource?.files[viewFileIndex];
+  const reportFor=file=>importWarnings.find(r=>r.fileId===file.fileId&&r.signature===warningSignature(file));
   const renderChannelFields=(source,index)=>sharedAcquisition&&source.protocolId==='iec61850'?<>
     {renderProtocolSelector(source,index)}
     <label>装置 IP 地址<IpAddressInput value={source.remoteAddress} placeholder="例如 192.168.1.10" disabled={disabled} onChange={v=>sourceEdit(index,'remoteAddress',v)}/></label>
@@ -677,7 +690,23 @@ export function ProjectSetup({context}) {
     </MmsAcquisitionEditor>
   </>:<>{renderProtocolSelector(source,index)}{!sharedAcquisition&&<div className="ps-source-title"><InlineName value={source.name} prefix={`装置 ${index+1}`} label={`装置 ${index+1}`} disabled={disabled} onCommit={value=>sourceEdit(index,'name',value)}/><span>{source.files.length} 份点表</span>{!sharedAcquisition&&!!data.sources[index]&&<button type="button" disabled={disabled} onClick={()=>removeSource(index)}>移除来源</button>}{sharedAcquisition&&!!data.sources[index]&&<button type="button" disabled={disabled} onClick={()=>removeSource(index)}>移除采集通道</button>}</div>}
             <div className={sharedAcquisition?"quick-setup-row":"ps-source-files"}>{sharedAcquisition&&<div className="quick-setup-row-title"><span className="quick-setup-icon quick-setup-icon-file"><FileText size={25}/></span><div><h3>点表文件</h3>{!sharedAcquisition&&<p>选择对应装置点表，后续核对地址和类型。</p>}</div></div>}<div className={sharedAcquisition?"quick-setup-row-content ps-file-field":"ps-source-files-content"}>
-            {sharedAcquisition&&<span className="ps-file-label">点表文件</span>}<div className="ps-files">{source.files.map((f,j)=><div key={f.fileId}><span>{f.name}</span><label className="ps-file-action">替换点表<input aria-label={`替换 ${f.name}`} type="file" accept=".csv,.tsv,.xls,.xlsx,.txt" disabled={disabled} onChange={e=>{void replaceFile(e.target.files[0],index,j);e.target.value='';}}/></label><button type="button" disabled={disabled} onClick={()=>removeFile(index,j)}>移除</button><PointFileWarnings warnings={importWarnings.find(entry=>entry.fileId===f.fileId&&entry.sha256===f.sha256)?.items}/><PointFileReview file={f} evidence={importEvidence} disabled={disabled} onCheck={()=>recheckSelectedSheet(inputRef.current,f)} onApply={reviews=>fileEdit(index,j,'sheetReviews',reviews)}/></div>)}</div>
+            {sharedAcquisition&&<span className="ps-file-label">点表文件</span>}<div className="ps-files">{source.files.map((f,j)=><div key={f.fileId} className="pf-attachment">
+              <Table size={30} weight="duotone" aria-hidden="true"/>
+              <div className="pf-file-meta">
+                <strong title={f.name}>{f.name}</strong>
+                {f.contentBase64&&<FileCheckStatus report={reportFor(f)} disabled={disabled} onView={(tab,opener)=>viewFile(source,f,tab,opener)}/>}
+              </div>
+              <div className="pf-file-actions">
+                {f.contentBase64&&<button className="pf-view" type="button" disabled={disabled} onClick={e=>viewFile(source,f,'preview',e.currentTarget)}>
+                  <Eye size={16} aria-hidden="true"/>查看</button>}
+                <label className="ps-file-action"><ArrowsClockwise size={16} aria-hidden="true"/>替换<input aria-label={`替换 ${f.name}`} type="file" accept=".csv,.tsv,.xls,.xlsx,.txt" disabled={disabled} onChange={e=>{void replaceFile(e.target.files[0],index,j);e.target.value='';}}/></label>
+                <button type="button" className="ps-remove-file" disabled={disabled} onClick={()=>{
+              if(sharedAcquisition)setChannelEditor(editor=>editor&&{...editor,removeFileId:f.fileId});
+              else removeFile(index,j);
+            }}>
+                  <Trash size={16} aria-hidden="true"/>移除</button>
+              </div>
+            </div>)}</div>
 
             {sharedAcquisition&&!source.files.length&&<span className="ps-central-file-prompt"><FileText size={17} aria-hidden="true"/>请选择点表文件</span>}
             {(!sharedAcquisition||!source.files.length)&&<label className="ps-file-action">{sharedAcquisition?'选择文件':source.files.length?'＋ 为此装置追加点表':'选择该装置的点表'}<input aria-label={`装置 ${index+1} 的点表`} type="file" multiple={!sharedAcquisition} accept=".csv,.tsv,.xls,.xlsx,.txt" disabled={disabled} onChange={e=>{void addFiles([...e.target.files],index);e.target.value='';}}/></label>}
@@ -702,6 +731,9 @@ export function ProjectSetup({context}) {
     {displayedSources.map((source,index)=><section className="ps-source" key={source.channelId} ref={node=>{if(node)sourceRefs.current.set(source.channelId,node);else sourceRefs.current.delete(source.channelId);}} tabIndex={-1} aria-label={`采集来源 ${index+1}`}>{renderChannelFields(source,index)}</section>)}
   </>;
   const editingChannelIndex=channelEditor?data.sources.findIndex(source=>source.channelId===channelEditor.channelId):-1;
+  const removingFileIndex=channelEditor?.removeFileId
+    ? data.sources[editingChannelIndex]?.files.findIndex(f=>f.fileId===channelEditor.removeFileId)??-1 : -1;
+  const keepChannelFile=()=>setChannelEditor(editor=>editor&&{...editor,removeFileId:null});
   const supportsProjectBackup=business==='forward'||business==='auxiliary';
   useEffect(()=>{
     const revisionId=business==='auxiliary'?(project?.activeRevisionId||''):context.revisionId;
@@ -758,14 +790,23 @@ export function ProjectSetup({context}) {
     restoreProgress={context.publicationProgress&&<PublicationProgress progress={context.publicationProgress} onContinue={context.onPublicationRecovery}/>}
     onImported={finishBackupImport} onApplyRestored={context.onApplyRestored} onPrepareLegacyRestore={prepareLegacyForwardRestore}/>;
   const sourceFields=sharedAcquisition?<>
-    <AcquisitionChannels readOnly={context.localReadOnly} warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} showToolbar={false} onMaintain={pointSources.length?openChannelPoints:undefined} maintainDisabled={dirty} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={exportChannel} exportDisabled={dirty||!loaded?.revisionRowVersion||(!context.localForward&&(!context.revisionId||!(loaded.generationInputCurrent??loaded.generationCurrent)))} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
+    <AcquisitionChannels onView={viewFile} readOnly={context.localReadOnly} warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} showToolbar={false} onMaintain={pointSources.length?openChannelPoints:undefined} maintainDisabled={dirty} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={exportChannel} exportDisabled={dirty||!loaded?.revisionRowVersion||(!context.localForward&&(!context.revisionId||!(loaded.generationInputCurrent??loaded.generationCurrent)))} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
     {batchImport&&<BatchPointImport setup={data} client={client} isCurrent={()=>current.current&&callbacks.current.visible&&!callbacks.current.locked&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project?.projectId&&callbacks.current.revisionId===context.revisionId} onSessionExpired={()=>callbacks.current.onSessionExpired?.()} onClose={()=>setBatchImport(false)} onApply={(sources,rows)=>{
       const next=structuredClone(inputRef.current||emptySetup(context.project.projectId,scheme));next.sources.push(...sources);validateSetupFiles(next);const cleared=clearSequentialResolutions(next);edit(next);
       setImportEvidence(previous=>[...previous,...rows.flatMap(row=>row.result.files.map(entry=>({...entry,sourceSha256:row.upload.sha256,sourceSettingsSignature:fileReviewSignature(row.upload)})))]);
-      setImportWarnings(previous=>[...previous,...rows.map(row=>({fileId:row.upload.fileId,sha256:row.upload.sha256,signature:warningSignature(row.upload),items:row.result.warnings||[]}))]);
+      setImportWarnings(previous=>[...previous,...rows.map(row=>({fileId:row.upload.fileId,sha256:row.upload.sha256,signature:warningSignature(row.upload),items:row.result.warnings||[],issues:row.result.issues,issueCount:row.result.issueCount}))]);
       setBatchImport(false);setMessage(cleared?'已加入采集通道，之前的顺序地址变更确认已清除；请重新检查并核对。':`已加入 ${sources.length} 条采集通道，请保存并生效。`);
     }}/>}
     {editingChannelIndex>=0&&<AcquisitionChannelDialog source={data.sources[editingChannelIndex]} creating={channelEditor.creating} busy={disabled||sclBusy} error={channelError} onCancel={cancelChannel} onApply={applyChannel} continueToEquipment={context.buildPath&&!context.auxiliarySetup}>{renderChannelFields(data.sources[editingChannelIndex],editingChannelIndex)}</AcquisitionChannelDialog>}
+    {removingFileIndex>=0&&<Dialog title="移除点表" onClose={keepChannelFile} busy={disabled} footer={<>
+      <button type="button" className="eg-button" disabled={disabled} onClick={keepChannelFile}>保留点表</button>
+      <button type="button" className="eg-button primary" disabled={disabled} onClick={()=>{
+        removeFile(editingChannelIndex,removingFileIndex);
+        keepChannelFile();
+      }}>确认移除</button>
+    </>}>
+      <p>确定从当前通道移除“{data.sources[editingChannelIndex].files[removingFileIndex].name}”及其核对设置吗？</p>
+    </Dialog>}
     {channelRemoval!==null&&<Dialog title="移除采集通道" onClose={()=>setChannelRemoval(null)} busy={disabled} footer={<><button type="button" className="eg-button" disabled={disabled} onClick={()=>setChannelRemoval(null)}>取消</button><button type="button" className="eg-button primary" disabled={disabled} onClick={()=>{removeSource(channelRemoval);setChannelRemoval(null);}}>确认移除</button></>}><p>移除“{data.sources[channelRemoval]?.name}”及其点表？点击“保存并生效”后应用此修改。</p></Dialog>}
   </>:legacySourceFields;
 
@@ -818,7 +859,7 @@ export function ProjectSetup({context}) {
     if(pageNavigationBlocked||dirty||!pointSources.some(source=>source.channelId===id))return;
     setPointChannel(id);setPointKind('signal');setPointPage(true);setStatePage(false);
   }
-  const pageNavigationBlocked=disabled||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||stateNavigationBlocked;
+  const pageNavigationBlocked=!!pointView||disabled||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||stateNavigationBlocked;
   const canPrepareSettings=needsDraft&&!!context.onStartEditing;
   function editSetupSection(section){
     if(pageNavigationBlocked||dirty)return;
@@ -904,6 +945,11 @@ export function ProjectSetup({context}) {
   </div>;
   const centralHeaderSlot=sharedAcquisition&&!(context.singlePage&&needsDraft)?globalThis.document?.getElementById('central-project-header-slot'):null;
   return <>
+    {viewed&&context.visible&&<PointFileDialog key={viewed.fileId} file={viewed} channelId={viewSource.channelId} client={client}
+      initialTab={pointView.initialTab} disabled={disabled} report={reportFor(viewed)} evidence={importEvidence}
+      onCheck={()=>recheckSelectedSheet(inputRef.current,viewed)} adviceForIssue={adviceForIssue}
+      onApply={context.localReadOnly?null:reviews=>fileEdit(viewSourceIndex,viewFileIndex,'sheetReviews',reviews)}
+      onClose={closePointFile}/>}
     <PointFileProgress progress={importProgress}/>
     {discardLocal&&<CancelMaintenanceDialog busy={cancelBlocked} onClose={()=>setDiscardLocal(false)} onConfirm={discardChanges}
       exitsEdit={discardLocal==='exit'&&!!context.onCancelMaintenance} keepsDraft={!context.localForward}/>}

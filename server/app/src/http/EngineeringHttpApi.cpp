@@ -1,3 +1,4 @@
+#include "powercommscada/project/PointFilePreview.h"
 #include "PointMaintenanceOrderPrivate.h"
 #include "SiteModelTransferPrivate.h"
 #include "powercommscada/project/SclAcquisition.h"
@@ -43,8 +44,8 @@ bool allowedEngineering(const identity::CurrentSessionResult &s,const QString &p
     if(!validSession(s))return false;
     QStringList permissions{"project.read","project.edit"};
     if(change)permissions.append({"project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit"});
-    if(change&&graphicalScreens)permissions.append("screen.edit");
     if(controlImport)permissions.append({"workspace.engineering.enter","control.edit"});
+    if(change&&graphicalScreens)permissions.append("screen.edit");
     if(download)permissions.append("project.export");
     if(forwardRead)permissions.append("forwarding.read");
     if(forwardWrite)permissions.append("forwarding.edit");
@@ -328,8 +329,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             while(!submitted.result.isFinished()&&!deadline.hasExpired())QThread::msleep(2);
             return submitted.result.isFinished()?submitted.result.result():identity::CurrentSessionResult{};};
         const auto fixedBusiness = m_fixedBusiness;
-        const auto allowed=[&](const identity::CurrentSessionResult &session,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false) {
         bool controlImport=false;
+        const auto allowed=[&](const identity::CurrentSessionResult &session,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false) {
             if(site){
                 if(!validSession(session))return false;
                 QStringList permissions{"equipment.read"};
@@ -547,11 +548,19 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             }
             if(mode==Mode::CheckPointFile){
                 if(!fixedBusiness.isEmpty()&&fixedBusiness!="forward"&&fixedBusiness!="central"&&fixedBusiness!="auxiliary")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("当前业务不支持此点表检查"));
-                const auto parsed=QJsonDocument::fromJson(bodyBytes);const auto value=parsed.object();
+                const auto parsed=QJsonDocument::fromJson(bodyBytes);auto value=parsed.object();
+                const auto preview=value.take("preview");
                 if(!parsed.isObject()||!fields(value,{"schemaVersion","projectId","channelId","file"})
                     ||value["schemaVersion"]!="1"||value["projectId"]!=projectId
                     ||!equipment::isEquipmentIdentifier(value["channelId"].toString())||!value["file"].isObject())return invalid();
                 const auto file=value["file"].toObject();QString validation;
+                if(!preview.isUndefined()){
+                    auto page=engineeringPointFilePreview(file,value["channelId"].toString(),preview.toObject(),&validation);
+                    if(!allowed(current(),projectId,true,false))return denied(context);
+                    if(page.isEmpty())return publicError(context,422,"ENGINEERING_POINT_FILE_INVALID",validation);
+                    page["projectId"]=projectId;
+                    return transport::HttpResponse::json(page);
+                }
                 const auto plan=planEngineeringPointFile(file,value["channelId"].toString(),&validation);
                 if(!validation.isEmpty())return publicError(context,422,"ENGINEERING_POINT_FILE_INVALID",validation);
                 auto report=engineeringPointFileCheck(plan,file,value["channelId"].toString());
@@ -971,15 +980,6 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             }
             if(mode==Mode::Plan&&body.value("detail")=="automatic")plan.report["planDetail"]=compactReport?"automatic":"full";
             authorization=current();if(!allowed(authorization,projectId,true,false))return denied(context);
-            if(mode==Mode::StateDefaultsPage){
-                if(!plan.ready)return publicError(context,422,"ENGINEERING_NOT_READY",QStringLiteral("工程检查未通过，请先到采集配置处理检查项，再重新预览"));
-                if(!body["expectedPreviewSha256"].toString().isEmpty()&&body["expectedPreviewSha256"].toString().toLatin1()!=plan.sha256)
-                    return publicError(context,409,"ENGINEERING_PREVIEW_CHANGED",QStringLiteral("预览依据已变化，请重新预览"));
-                const auto channelId=body["channelId"].toString(),category=body["category"].toString(),text=body["text"].toString().trimmed();
-                if(!channelId.isEmpty()&&std::none_of(snapshot.channels.cbegin(),snapshot.channels.cend(),[&](const auto &c){return c.channelId==channelId;}))
-                    return publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("所选通道不属于当前草稿"));
-                QHash<QString,int> occurrences;QHash<QString,QJsonObject> candidates;
-                for(const auto &entry:plan.report["candidates"].toArray()){
             if (!plan.projection.importedControls.isEmpty()) {
                 controlImport=true;
                 if (!allowed(authorization,projectId,true,false)) {
@@ -995,6 +995,15 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     plan.report["planSha256"]=QString::fromLatin1(plan.sha256);
                 }
             }
+            if(mode==Mode::StateDefaultsPage){
+                if(!plan.ready)return publicError(context,422,"ENGINEERING_NOT_READY",QStringLiteral("工程检查未通过，请先到采集配置处理检查项，再重新预览"));
+                if(!body["expectedPreviewSha256"].toString().isEmpty()&&body["expectedPreviewSha256"].toString().toLatin1()!=plan.sha256)
+                    return publicError(context,409,"ENGINEERING_PREVIEW_CHANGED",QStringLiteral("预览依据已变化，请重新预览"));
+                const auto channelId=body["channelId"].toString(),category=body["category"].toString(),text=body["text"].toString().trimmed();
+                if(!channelId.isEmpty()&&std::none_of(snapshot.channels.cbegin(),snapshot.channels.cend(),[&](const auto &c){return c.channelId==channelId;}))
+                    return publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("所选通道不属于当前草稿"));
+                QHash<QString,int> occurrences;QHash<QString,QJsonObject> candidates;
+                for(const auto &entry:plan.report["candidates"].toArray()){
                     const auto c=entry.toObject();const auto id=c["pointId"].toString();++occurrences[id];candidates.insert(id,c);
                 }
                 QMap<QString,QJsonObject> matched;

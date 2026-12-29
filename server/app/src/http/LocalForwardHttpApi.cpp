@@ -212,12 +212,14 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
                     && input["accessPoint"].isString() && input["report"].isString());
         }
         if (action==Action::Import && input.contains("file")) {
-            valid=valid && exactKeys(input,{"schemaVersion","configuration","channelId","file"},{"reimport","resolutions"})
+            valid=valid && exactKeys(input,{"schemaVersion","configuration","channelId","file"},{"reimport","resolutions","preview"})
+                && (!input.contains("preview") || (!input["preview"].toObject().isEmpty()
+                    && !input.contains("reimport") && !input.contains("resolutions")))
                 && input.value("configuration").isObject() && input.value("channelId").isString() && input.value("file").isObject()
                 && !input.value("file").toObject().isEmpty()
                 && (!input.contains("reimport")||input["reimport"].isBool()) && (!input.contains("resolutions")||input["resolutions"].isObject())
                 && (input["reimport"].toBool()||input["resolutions"].toObject().isEmpty());
-            if(valid){pointRequest.configuration=input["configuration"].toObject();pointRequest.channelId=input["channelId"].toString();pointRequest.file=input["file"].toObject();pointRequest.reimport=input["reimport"].toBool();pointRequest.resolutions=input["resolutions"].toObject();}
+            if(valid){pointRequest.configuration=input["configuration"].toObject();pointRequest.channelId=input["channelId"].toString();pointRequest.file=input["file"].toObject();pointRequest.preview=input["preview"].toObject();pointRequest.reimport=input["reimport"].toBool();pointRequest.resolutions=input["resolutions"].toObject();}
         } else if (action==Action::Import) {
             valid=valid && exactKeys(input,{"schemaVersion","configuration","channelId","format","contentBase64","columns"},
                 {"sheetName","headerRow","generateIds","defaultTypeId","autoRecognize","ioaStart","dataEndRow"}) && input.value("configuration").isObject()

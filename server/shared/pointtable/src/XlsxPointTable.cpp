@@ -614,7 +614,7 @@ QString cellValue(const QString &type, const QString &raw, const QString &inline
 
 Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStringList &strings, const Styles &dateStyles,
                 const Import::Callbacks &callbacks, const std::function<bool(const Import::Record &)> &consume,
-                bool deviceChannelTemplate = false)
+                bool deviceChannelTemplate = false, bool preserveExtraColumns = false)
 {
     phase(callbacks, "worksheet");
     Xml xml(archive.part(sheet.path), callbacks.cancelled);
@@ -756,7 +756,7 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
                         for (const auto &cell : record.cells) nonempty = nonempty || !cell.isEmpty();
                         if (nonempty) {
                             ++rowsRead;
-                            if (record.cells.size() > width) {
+                            if (!preserveExtraColumns && record.cells.size() > width) {
                                 bool outside = false;
                                 for (int index = width; index < record.cells.size(); ++index) {
                                     const auto value=record.cells.at(index).trimmed();
@@ -915,7 +915,7 @@ PointTableImport::ReadError XlsxPointTable::readRecords(const QByteArray &bytes,
 }
 
 PointTableImport::ReadError XlsxPointTable::Session::readRecords(const QString &sheetName, int headerRow,
-    const std::function<bool(const PointTableImport::Record &)> &consume, bool deviceChannelTemplate)
+    const std::function<bool(const PointTableImport::Record &)> &consume, bool deviceChannelTemplate, bool preserveExtraColumns)
 {
     try {
         selectionValid(sheetName, headerRow, false);
@@ -924,7 +924,7 @@ PointTableImport::ReadError XlsxPointTable::Session::readRecords(const QString &
         const auto sheet = opened.workbook.select(sheetName);
         opened.loadValues();
         return worksheet(opened.archive, sheet, headerRow, opened.strings, opened.styles,
-            d->callbacks, consume, deviceChannelTemplate);
+            d->callbacks, consume, deviceChannelTemplate, preserveExtraColumns);
     } catch (const Failure &failure) { return failure.error; }
 }
 } // namespace powercomm::pointtable

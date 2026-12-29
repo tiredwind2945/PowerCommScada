@@ -33,7 +33,7 @@ public:
                            bool deviceChannelTemplate = false);
         PointTableImport::ReadError readRecords(const QString &sheetName, int headerRow,
             const std::function<bool(const PointTableImport::Record &)> &consume,
-            bool deviceChannelTemplate = false);
+            bool deviceChannelTemplate = false, bool preserveExtraColumns = false);
     private:
         struct Impl;
         std::unique_ptr<Impl> d;

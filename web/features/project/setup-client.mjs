@@ -1,5 +1,5 @@
 import {createConfigurationJournal} from './configuration-journal.mjs';
-import {validPointFileCheck} from './point-file-check.mjs';
+import {validPointFileCheck,checkedPreviewPage} from './point-file-check.mjs';
 import {randomUuid,sha256Hex} from '../../shared/crypto/browser-crypto.mjs';
 import {recoverPublicationRead} from './publication-read.mjs';
 import {stateDefaultsPageView,stateCategories} from './state-defaults-model.mjs';
@@ -113,6 +113,13 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       return r;
     },
     initialize: fields => write('initialize',fields), save: fields => write('save',fields), generate: fields => write('generate',fields),
+    previewPointFile: async ({channelId,file,preview,signal}) => {
+      if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
+      const page=check(await shortRequest(url('check-point-file'),{method:'POST',signal,
+        headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+        body:JSON.stringify({schemaVersion:'1',projectId,channelId,file,preview})}));
+      return checkedPreviewPage(page,{channelId,file,preview});
+    },
     checkPointFile: async ({channelId,file}) => {
       if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
       const r=check(await shortRequest(url('check-point-file'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,channelId,file})}));
