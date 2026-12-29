@@ -18,6 +18,7 @@ import {EquipmentUnknownSave} from '../../features/equipment/EquipmentUI.jsx';
 import {equipmentBindingState,equipmentRoom,equipmentPositionState,equipmentFilterState,filteredEquipmentSelection,nextPendingEquipment,saveEquipmentAndLocation} from './auxiliary-equipment-workspace.mjs';
 import {acquisitionPointLabel,readEquipmentPointSources} from './auxiliary-equipment-sources.mjs';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
+import {roomPlacement} from '../../features/auxiliary/engineering/room-placement.mjs';
 import {EquipmentPlacementMap} from '../../features/auxiliary/engineering/EquipmentPlacementMap.jsx';
 import {auxiliaryMarkerSize,removeCadEquipment} from '../../features/screens/engineering/cad-engineering.mjs';
 import {PdfLocationDialog} from '../../features/auxiliary/engineering/PdfLocationDialog.jsx';
@@ -39,7 +40,7 @@ export function AuxiliaryEquipmentWorkspace({context}){
 const deviceIcons={air:'air-conditioner',fan:'fan',sensor:'environment',water:'drop',smoke:'fire',manual:'fire',door:'door',infrared:'security',light:'lighting',pump:'drop',level:'drop',levelMm:'drop',sf6:'chart',pd:'chart',oil:'environment',ups:'power'};
 const allDevices=['all','全部','当前搜索和子模块下的全部设备'];
 const configurationFilters=[allDevices,['bound','已绑点','已关联至少一个采集点'],['unbound','未绑点','尚未关联采集点']];
-const locationFilters=[allDevices,['placed','已定位','已确认图上位置'],['provisional','待复核','图纸匹配的位置尚未确认'],['unplaced','未定位','所有位置图上均未放置']];
+const locationFilters=[allDevices,['placed','已定位','已确认房间或图上位置'],['provisional','待复核','图纸匹配的位置尚未确认'],['unplaced','未定位','尚未分配房间或图上位置']];
 const roomFilters=[['all','房间不限'],['assigned','已分配房间'],['unassigned','未分配房间']];
 const bindingLegend=[['ready','必需测点已绑齐'],['pending','未绑或部分绑点']];
 
@@ -52,7 +53,6 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  const initialModule=context.initialTab==='location'&&auxiliarySections.some(s=>s.id===entryModule)?entryModule:'all';
  const [tab,setTab]=useState(context.initialTab==='location'?'location':'config'),[query,setQuery]=useState(''),[module,setModule]=useState(initialModule),[filter,setFilter]=useState(()=>defaultFilter(context.initialTab)),[userFiltered,setUserFiltered]=useState(false);
  const [location,setLocation]=useState({loaded:false,dirty:false,busy:false,blocked:false}),[saving,setSaving]=useState(false),[feedback,setFeedback]=useState(''),[advancedOpen,setAdvancedOpen]=useState(false);
- const [roomChoice,setRoomChoice]=useState(null);
  const [pdfOpen,setPdfOpen]=useState(false),[pdfLocation,setPdfLocation]=useState({key:0,screenId:''});
  const [siteScope,setSiteScope]=useState(null);
  const [matchReview,setMatchReview]=useState(null),[publishIntent,setPublishIntent]=useState(null);
@@ -71,7 +71,17 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  },[context.openReference?.nonce,context.initialTab]);
  const directory=m.directory,selectedDevice=m.selection?.list==='equipment'?m.selected:null;
  const locatedIds=new Set(location.locatedIds||[]),provisionalIds=new Set(location.provisionalIds||[]),knownLocations=location.loaded&&!location.failure;
- const positionEvidence={locatedIds,provisionalIds,locationsKnown:knownLocations};
+ // A confirmed room is useful even when an outline has no unique marker
+ // anchor. Keep it distinct from physical markers and provisional positions.
+ const roomOnlyIds=new Set();
+ const areasById=new Map((directory?.areas||[]).map(area=>[area.areaId,area]));
+ for(const item of directory?.equipment||[]){
+  const area=areasById.get(item.areaId);
+  if(area?.type==='room'&&area.stationId===item.stationId&&!locatedIds.has(item.equipmentId)){
+   roomOnlyIds.add(item.equipmentId);locatedIds.add(item.equipmentId);
+  }
+ }
+ const positionEvidence={locatedIds,provisionalIds,roomOnlyIds,locationsKnown:knownLocations};
  const filters=tab==='config'?configurationFilters:locationFilters;
  const requestedFilter=filters.some(([id])=>id===filter)?filter:defaultFilter(tab);
  const activeFilter=!userFiltered&&requestedFilter==='unbound'&&directory?.equipment.length&&
@@ -101,7 +111,6 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  const roleNames=new Map((device?.cardTemplate?.roles||[]).map(mapping=>[
   mapping.slotId,definition?.roles.find(role=>role.id===mapping.roleId)?.name,
  ]));
- useEffect(()=>{setRoomChoice(null);},[scope,tab,device?.equipmentId,activeFilter,roomFilter]);
  const stateFor=d=>tab==='config'?equipmentBindingState(d):equipmentPositionState(d,positionEvidence);
  const deviceState=device&&stateFor(device);
  const totalCounts=directory?equipmentFilterState(directory,positionEvidence).counts:null;
@@ -163,12 +172,6 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
   autoStarted.current=reference.nonce;
   void beginEditing();
  },[reference,context.visible,context.readOnly,context.canStartEditing,tab,blocked,knownLocations,device?.equipmentId]);
- const noLocationPlans=location.loaded&&!location.busy&&!location.failure&&!location.screenChoices?.length;
- useEffect(()=>{
-  if(!noLocationPlans||!roomEditable||tab!=='location'||!roomChoice||roomChoice.equipmentId!==device?.equipmentId)return;
-  if(equipmentRoom(directory,{...device,areaId:roomChoice.areaId}))m.patch({areaId:roomChoice.areaId});
-  setRoomChoice(null);
- },[noLocationPlans,roomEditable,tab,roomChoice,directory,device]);
  const matchCurrent=context.visible&&!context.locked&&matchReview?.scope===scope&&matchReview.page===m.page
   &&matching.complete&&matching.signature===matchReview.report.signature;
  function openMatchReview(){
@@ -241,27 +244,47 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
   else if(!items.some(item=>item.equipmentId===id&&isPending(item)))m.setSelection(null);
  }
  function roomForPosition(item){
-  if(!item)return '';
-  const candidate=roomChoice?.equipmentId===item.equipmentId?{...item,areaId:roomChoice.areaId}:item;
-  return equipmentRoom(directory,candidate)?.areaId||'';
+  return item?equipmentRoom(directory,item)?.areaId||'':'';
  }
  function changePositionRoom(areaId){
-  if(!roomEditable||!device)return;
-  if(!noLocationPlans&&areaId&&!equipmentRoom(directory,device)){
-   setRoomChoice({equipmentId:device.equipmentId,areaId,previous:device.areaId});
-  }else{
-   setRoomChoice(null);
-   if(areaId!==device.areaId)m.patch({areaId});
+  if(!roomEditable||!device||tab!=='location')return;
+  const id=device.equipmentId,loc=locationRef.current;
+  const area=areasById.get(areaId);
+  if(areaId&&(!area||area.stationId!==device.stationId))return;
+  const assignment={equipmentId:id,areaId,previous:device.areaId};
+  const unplaced=!loc?.deviceScreenId;
+  let placed=false;
+  if(area&&unplaced&&editable&&knownLocations&&loc&&!loc.locked&&loc.directory?.equipment.some(d=>d.equipmentId===id&&d.stationId===device.stationId)){
+   const target=roomPlacement(loc.roomScenes(),directory,device,area);
+   if(target){
+    placed=loc.placeInRoom(id,target,assignment);
+    if(!placed)return;
+   }
   }
+  if(areaId!==device.areaId)m.patch({areaId});
+  if(!area){setFeedback('');return;}
+  const label=equipmentLocation(directory,area).split(' / ').slice(1).join(' / ');
+  if(placed){
+   setFeedback(device.name+' 已按房间定位到 '+label+'。');
+  }else if(unplaced&&area.type==='room'){
+   setFeedback(device.name+' 已定位到 '+label+'。图纸没有唯一对应位置，已保留房间归属。');
+  }else if(!unplaced){
+   setFeedback('已更新所属房间，保留原图上位置。');
+  }
+  if(placed||(unplaced&&area.type==='room')||(!unplaced&&roomFilter==='unassigned'))advancePosition(id);
  }
- function canPositionEquipment(id){
+ function canPositionEquipment(id,dragging=false,assignment=null){
   if(!editable||tab!=='location')return false;
   const item=directory?.equipment.find(item=>item.equipmentId===id);
+  if(assignment)return roomEditable&&device?.equipmentId===id&&assignment.equipmentId===id
+   &&!!item&&areasById.get(assignment.areaId)?.stationId===item.stationId;
   return !!roomForPosition(item);
  }
  function onPositionPlaced(id){
   if(device?.equipmentId!==id||!canPositionEquipment(id))return false;
-  if(roomChoice?.equipmentId===id){m.patch({areaId:roomChoice.areaId});setRoomChoice(null);}
+  return advancePosition(id);
+ }
+ function advancePosition(id){
   if(queued){
    const allowed=new Set(matches.map(item=>item.equipmentId));
    const next=placementQueue.find(key=>key!==id&&allowed.has(key)&&!locatedIds.has(key));
@@ -280,7 +303,7 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
     return next;
    });
   }
-  setRoomChoice(null);setFeedback('');selectFromMap(id);
+  setFeedback('');selectFromMap(id);
  }
  function changePointBinding(slotId,pointId){
   const updated=bindPoint(device,slotId,pointId);
@@ -419,7 +442,7 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
      <span className="ae-device-copy"><strong>{d.name}</strong><small>{tab==='config'
       ?<>{moduleLabel(d)} · {state.summary}</>
       :<><span>{state.kind==='review'?'待复核':state.label}</span>{place&&<span className="ae-place-name">{place}</span>}
-        {!room&&<span className="ae-room-missing">{roomChoice?.equipmentId===d.equipmentId?'房间待确认':'待补房间'}</span>}</>}</small></span>
+        {!room&&<span className="ae-room-missing">待补房间</span>}</>}</small></span>
      <i className={`ae-dot ${state.kind}`} aria-hidden="true"/>
     </button>;
    })}{!matches.length&&<div className="ae-empty"><p>{filterState.emptyMessage}</p><button onClick={()=>changeFilters({query:'',module:'all',roomFilter:'all',filter:'all'})}>清除筛选</button>{!directory.stations.length&&<button disabled={!editable} onClick={()=>{m.create('stations');setAdvancedOpen(true);}}>新建站点</button>}</div>}</div>
@@ -450,7 +473,7 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
     {(device||['stations','areas'].includes(m.selection?.list))&&<details className="ae-advanced" open={advancedOpen} onToggle={e=>setAdvancedOpen(e.currentTarget.open)}><summary>高级配置 <span>站点、区域、设备属性与专用配置</span></summary>{advancedOpen&&<div className="ae-advanced-content">{advanced}</div>}</details>}
    </section>
    <section id="ae-location-panel" role="tabpanel" aria-labelledby="ae-location-tab" hidden={tab!=='location'} className="ae-location">
-    <CadEngineeringPanel key={pdfLocation.key} context={{...context,...(pdfLocation.screenId?{openReference:{screenId:pdfLocation.screenId}}:{}),placement:true,canCoordinateSave:context.editable&&!context.readOnly&&!context.locked,locked:context.locked||context.readOnly||pdfOpen||saving||!m.editable,sharedEquipmentSelection:true,sharedEquipmentId:device?.equipmentId||'',onEquipmentSelected:selectFromMap,canPositionEquipment,onPositionPlaced,roomChoice,onPositionUndone,canUndoPosition:editable&&tab==='location'}} workspaceRef={locationRef} onPendingChange={onLocationPending} onWorkspaceState={setLocation} onSaved={()=>{coordination.current.changed=true;}} renderWorkspace={loc=><LocationEditor loc={loc} device={device} directory={directory} editable={editable} roomEditable={roomEditable} roomId={roomForPosition(device)} onRoomChange={changePositionRoom} queued={queued} readOnly={context.readOnly} deviceState={deviceState}
+    <CadEngineeringPanel key={pdfLocation.key} context={{...context,...(pdfLocation.screenId?{openReference:{screenId:pdfLocation.screenId}}:{}),placement:true,canCoordinateSave:context.editable&&!context.readOnly&&!context.locked,locked:context.locked||context.readOnly||pdfOpen||saving||!m.editable,sharedEquipmentSelection:true,sharedEquipmentId:device?.equipmentId||'',onEquipmentSelected:selectFromMap,canPositionEquipment,onPositionPlaced,onPositionUndone,canUndoPosition:editable&&tab==='location'}} workspaceRef={locationRef} onPendingChange={onLocationPending} onWorkspaceState={setLocation} onSaved={()=>{coordination.current.changed=true;}} renderWorkspace={loc=><LocationEditor loc={loc} device={device} directory={directory} editable={editable} roomEditable={roomEditable&&knownLocations&&!loc.locked} roomId={roomForPosition(device)} onRoomChange={changePositionRoom} readOnly={context.readOnly} deviceState={deviceState}
      visibleIds={new Set(mapDevices.map(d=>d.equipmentId))} canPositionEquipment={canPositionEquipment} onSelect={selectFromMap} onPdf={buildPdfEntry?()=>void openBuildPdf():openPdf} pdfReason={buildPdfEntry?buildPdfReason:pdfReason} buildPdfEntry={buildPdfEntry}/>}/>
    </section>
   </div></div>}
@@ -541,7 +564,7 @@ function MorePositionActions({canPlace,disabled,onCoordinates,onRemove}){
   </div>
  </div>;
 }
-function LocationEditor({loc:l,device,directory,editable,roomEditable,roomId,onRoomChange,queued,readOnly,deviceState,
+function LocationEditor({loc:l,device,directory,editable,roomEditable,roomId,onRoomChange,readOnly,deviceState,
  visibleIds,canPositionEquipment,onSelect,onPdf,pdfReason,buildPdfEntry}){
  const [relocate,setRelocate]=useState(false),[coordinates,setCoordinates]=useState(false);
  const id=device?.equipmentId,scene=l.scene;
@@ -554,22 +577,23 @@ function LocationEditor({loc:l,device,directory,editable,roomEditable,roomId,onR
  const knownDevice=l.directory?.equipment.some(d=>d.equipmentId===id);
  const wrongStation=scene&&device&&!anchor&&scene.cadBackground?.stationId!==device.stationId;
  const canPlace=!!(editable&&!l.locked&&!elsewhere&&roomId&&device&&scene&&knownDevice&&!wrongStation);
- const canDrop=canPlace&&(!anchor||relocate);
+ const canDrop=canPlace&&relocate;
  useEffect(()=>{setRelocate(false);setCoordinates(false);},[id,scene,roomId,readOnly]);
  const hint=elsewhere?(l.dirty?'设备在其他楼层，请先保存本图修改。':'设备在其他楼层。')
   :!device?'从左侧列表或图上选择设备。'
   :readOnly?(room?equipmentLocation(directory,device):'未分配房间')
-  :!roomId?(roomOptions.length?'请先选择所属房间。':'当前站点没有可选房间，请在设备配置的高级配置中添加区域。')
+  :!roomId?(roomOptions.length?(anchor?'选择所属房间，保留原图上位置。':'选择所属房间即可定位，无需在图上选点。'):'当前站点没有可选房间，请在设备配置的高级配置中添加区域。')
+  :!anchor&&!relocate&&room?.type==='room'?'已按房间定位，无需指定坐标。'
   :!scene?'':!knownDevice?'请先保存设备配置，再定位。'
   :wrongStation?'请选择同一站点的位置图。'
-  :canDrop?queued?'点击放置，完成后自动选择下一台未定位设备。':'点击图上目标位置放置设备。'
-  :anchor?'拖动图标可调整位置。':'';
+  :canDrop?'点击图上目标位置，或按 Esc 取消。'
+  :anchor?'拖动图标可调整位置。':'可选择房间自动定位，或在图上选点。';
  const tools=<>
   <label>位置图<select aria-label="配置位置画面" value={scene?.screenId||l.screenId} disabled={l.busy||l.dirty||l.blocked}
    title={l.dirty?'保存或放弃本图修改后可切换位置图':undefined} onChange={e=>l.chooseFloor(e.target.value)}>
    {!scene&&<option value="">选择位置图</option>}{l.screenChoices.map(s=><option key={s.screenId} value={s.screenId}>{s.name}</option>)}
   </select></label>
-  {!readOnly&&scene&&<button type="button" disabled={!l.undoPosition} onClick={l.undoPosition} title="撤销本图上一次未保存的位置修改（最多 20 步）"><ArrowCounterClockwise size={16}/>撤销</button>}
+  {!readOnly&&scene&&<button type="button" disabled={!l.undoPosition} onClick={l.undoPosition} title="撤销上一次未保存的位置修改（最多 20 步）"><ArrowCounterClockwise size={16}/>撤销</button>}
   {!readOnly&&!buildPdfEntry&&scene&&<button className="ae-pdf-button" type="button" disabled={!!pdfReason}
    title={pdfReason||'从 PDF 平面图生成位置底图并匹配已有设备'} onClick={onPdf}><FilePdf size={16}/>从 PDF 生成</button>}
  </>;
@@ -604,7 +628,10 @@ function LocationEditor({loc:l,device,directory,editable,roomEditable,roomId,onR
      <button type="button" disabled={!canPlace} aria-pressed={relocate} onClick={()=>setRelocate(value=>!value)}><MapPin/>{relocate?'取消选点':'重新选点'}</button>
      <MorePositionActions key={id} canPlace={canPlace} disabled={l.locked||!editable} onCoordinates={()=>setCoordinates(true)}
       onRemove={()=>l.change(removeCadEquipment(scene,id),id)}/>
-    </div>:canPlace&&<button type="button" onClick={()=>setCoordinates(true)}>输入坐标</button>}
+    </div>:canPlace&&<>
+     <button type="button" aria-pressed={relocate} onClick={()=>setRelocate(value=>!value)}><MapPin/>{relocate?'取消选点':'图上选点'}</button>
+     {relocate&&<button type="button" onClick={()=>setCoordinates(true)}>输入坐标</button>}
+    </>}
    </div>}
   </section>
   {coordinates&&canPlace&&<CoordinateDialog scene={scene} device={device} anchor={anchor} onClose={()=>setCoordinates(false)} onPlace={p=>l.place(id,p)}/>}

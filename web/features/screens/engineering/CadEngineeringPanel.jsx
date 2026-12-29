@@ -23,6 +23,16 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   const [screenId,setScreenId]=useState(context.openReference?.screenId||''),[screenChoices,setScreenChoices]=useState([]);
   const manualFloor=useRef(null);
   const [positionHistory,setPositionHistory]=useState([]);
+  // The shared editor already loads and bounds the whole location catalog to
+  // 16 MiB. Reuse that snapshot for room choices on different floors. Only
+  // the edited element arrays diverge until the ordinary draft save.
+  const floors=useRef(new Map()),editedFloors=useRef(new Map());
+  const floorScene=id=>editedFloors.current.get(id)||floors.current.get(id)?.scene;
+  function displayFloor(next){
+    setScene(next);
+    setPlacementCatalog(old=>({...old,[next.screenId]:next.elements.filter(e=>e.equipmentId).map(e=>e.equipmentId)}));
+    setProvisionalCatalog(old=>({...old,[next.screenId]:next.elements.filter(e=>e.equipmentId&&e.placementStatus==='provisional').map(e=>e.equipmentId)}));
+  }
   const entryFloor=useRef(workspaceRef&&context.openReference?.screenId);
   const [fileId,setFileId]=useState(drawings[0]?.fileId||''),[scene,setScene]=useState(null),[directory,setDirectory]=useState(null),[points,setPoints]=useState([]);
   const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[blocked,setBlocked]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
@@ -46,6 +56,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   async function load(){
     if((!placement&&!file)||busyRef.current)return;
     setPositionHistory([]);
+    floors.current.clear();editedFloors.current.clear();
     begin();const token=++serial.current;controller.current?.abort();worker.current?.close();const abort=new AbortController();controller.current=abort;
     setPlacementCatalog(null);setScene(null);setDirectory(null);setPoints([]);setMetadata(null);setEditorRoomKey('');setDirty(false);setBlocked(false);setMessage(placement?'正在读取对应画面与设备目录…':'正在读取工程原图和设备目录…');
     try{
@@ -63,16 +74,17 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
         if(!summary&&(workspaceRef||!context.openReference?.equipmentId))summary=list.screens[0];
         if(summary&&!stored)stored=await client.get(summary.screenId,readOnly,abort.signal);
         if(stored&&(stored.revisionId!==context.revisionId||(!readOnly&&stored.revisionRowVersion!==list.revisionRowVersion)))throw Error('位置图读取期间工程版本已变化。');
-        let catalog=null;const provisional={};
+        let catalog=null;const provisional={},entries=new Map();
         if(workspaceRef){
           catalog={};let bytes=0;
-          for(const item of list.screens){const entry=stored?.scene.screenId===item.screenId?stored:await client.get(item.screenId,readOnly,abort.signal);bytes+=new TextEncoder().encode(JSON.stringify(entry.scene)).length;if(bytes>16*1024*1024)throw Error('位置图目录超过16MiB，无法完整核验定位统计。');if(entry.revisionId!==context.revisionId||(!readOnly&&entry.revisionRowVersion!==list.revisionRowVersion))throw Error('位置图目录版本已变化，请重新读取。');catalog[item.screenId]=entry.scene.elements.filter(e=>e.equipmentId).map(e=>e.equipmentId);provisional[item.screenId]=entry.scene.elements.filter(e=>e.equipmentId&&e.placementStatus==='provisional').map(e=>e.equipmentId);}
+          for(const item of list.screens){const entry=stored?.scene.screenId===item.screenId?stored:await client.get(item.screenId,readOnly,abort.signal);bytes+=new TextEncoder().encode(JSON.stringify(entry.scene)).length;if(bytes>16*1024*1024)throw Error('位置图目录超过16MiB，无法完整核验定位统计。');if(entry.revisionId!==context.revisionId||(!readOnly&&entry.revisionRowVersion!==list.revisionRowVersion))throw Error('位置图目录版本已变化，请重新读取。');entries.set(item.screenId,entry);catalog[item.screenId]=entry.scene.elements.filter(e=>e.equipmentId).map(e=>e.equipmentId);provisional[item.screenId]=entry.scene.elements.filter(e=>e.equipmentId&&e.placementStatus==='provisional').map(e=>e.equipmentId);}
         }
         if(!mounted.current||token!==serial.current)return;
         if(entryFloor.current&&entryFloor.current===stored?.scene.screenId){
           manualFloor.current={screenId:entryFloor.current,equipmentId:callbacks.current.context.sharedEquipmentId};
           entryFloor.current=null;
         }
+        floors.current=entries;
         setPlacementCatalog(catalog);setProvisionalCatalog(provisional);
         setScreenChoices(list.screens);setDirectory(devices.directory);setScene(stored?.scene||null);storedScene.current=stored?.scene||null;versions.current={screen:stored?.rowVersion||'0',revision:list.revisionRowVersion};
         const selected=devices.directory.equipment.find(d=>d.equipmentId===context.openReference?.equipmentId),anchor=stored?.scene.elements.find(e=>e.equipmentId===selected?.equipmentId);
@@ -99,20 +111,38 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
     }catch(e){if(token===serial.current)error(e);}finally{if(token===serial.current)finish();}
   }
   useEffect(()=>{void load();},[fileId,screenId,context.projectId,context.revisionId,readOnly]);
-  function change(next,id){
+  function change(next,id,room=null){
     const errors=validateScene(next);if(errors.length)throw Error(errors[0]);
     if(renderWorkspace&&id){
-      // Bound the history to 20 local edits. Do not retain copies of PDF resources.
-      const room=context.roomChoice?.equipmentId===id?context.roomChoice:null;
-      const step={id,elements:scene.elements,dirty,room};
+      // Keep at most 20 local edits, without copying PDF resources.
+      const screenId=next.screenId,previous=floorScene(screenId)||scene;
+      const step={id,screenId,elements:previous.elements,dirty:editedFloors.current.has(screenId),room};
       setPositionHistory(history=>[...history.slice(-19),step]);
-    }
-    setScene(next);setDirty(true);setFailure(false);setMessage('修改尚未保存，发布前请保存底图与定位。');
+      editedFloors.current.set(screenId,next);
+      displayFloor(next);
+    }else setScene(next);
+    setDirty(true);setFailure(false);setMessage('修改尚未保存，发布前请保存底图与定位。');
+  }
+  function placeInRoom(id,target,room){
+    if(locked||busyRef.current||!placement||!renderWorkspace||!context.canPositionEquipment?.(id,false,room))return false;
+    const selected=directory?.equipment.find(d=>d.equipmentId===id);
+    const floor=floorScene(target.screenId);
+    if(!selected||!floor||Array.from(floors.current.keys()).some(key=>floorScene(key).elements.some(e=>e.equipmentId===id)))return false;
+    try{
+      const next=placeAuxiliaryEquipment(floor,selected,target.point);
+      next.elements.at(-1).placementStatus='automatic';
+      change(next,id,room);
+      return true;
+    }catch(e){error(e);return false;}
   }
   function undoPosition(){
     const step=positionHistory.at(-1);
     if(!step||!scene||locked||!context.canUndoPosition)return;
-    setScene({...scene,elements:step.elements});setDirty(step.dirty);setFailure(false);
+    const current=floorScene(step.screenId)||scene;
+    const restored={...current,elements:step.elements};
+    if(step.dirty)editedFloors.current.set(step.screenId,restored);
+    else editedFloors.current.delete(step.screenId);
+    displayFloor(restored);setDirty(editedFloors.current.size>0);setFailure(false);
     setPositionHistory(history=>history.slice(0,-1));
     context.onPositionUndone(step.id,step.room);
   }
@@ -125,23 +155,45 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
       setMessage('底图已转换，请核对预览并定位设备；保存后进入工程草稿。');
     }catch(e){error(e);}finally{finish();}
   }
-  async function save(expectedRevisionRowVersion,coordinated=false){
-    if(!scene||!dirty||busyRef.current||blocked||context.locked&&!(coordinated&&context.canCoordinateSave)||readOnly)return;begin();const candidate=structuredClone(scene),expected={...versions.current};
-    try{
-      if(expectedRevisionRowVersion){
+  async function saveFloor(candidate,expected,original,coordinated){
+      if(coordinated){
         const latest=await client.get(candidate.screenId,false);
-        if(latest.revisionRowVersion!==expectedRevisionRowVersion||latest.rowVersion!==expected.screen||!semanticEqual(latest.scene,storedScene.current))throw Object.assign(Error('设备目录已保存，但位置图版本已变化。请核对后再保存位置。'),{status:409});
-        expected.revision=expectedRevisionRowVersion;
+        if(latest.revisionRowVersion!==expected.revision||latest.rowVersion!==expected.screen||!semanticEqual(latest.scene,original))
+          throw Object.assign(Error('位置图版本已变化，请重新读取后核对。'),{status:409});
       }
       let saved;
       try{saved=await client.save(candidate,expected.screen,expected.revision);}
       catch(e){if(![0,502,503,504].includes(e.status))throw e;
         try{const found=await client.get(candidate.screenId,false);if(found.rowVersion!==(BigInt(expected.screen)+1n).toString()||!semanticEqual(found.scene,candidate))throw Error('画面保存结果仍待核验。');saved=found;}
         catch{setBlocked(true);throw Error('保存结果待核验；请重新读取同一画面，不要重复保存。');}}
-      if(!mounted.current)return;
-      versions.current={screen:saved.rowVersion,revision:saved.revisionRowVersion};setScene(saved.scene);storedScene.current=saved.scene;setDirty(false);setMessage(placement?'设备位置已保存到工程草稿，发布后在运行页显示。':'底图与设备位置已保存到工程草稿，发布后在运行页显示。');
-      setPositionHistory([]);
-      await callbacks.current.onSaved?.(saved);return saved;
+      return saved;
+  }
+  async function save(expectedRevisionRowVersion,coordinated=false){
+    if(!scene||!dirty||busyRef.current||blocked||context.locked&&!(coordinated&&context.canCoordinateSave)||readOnly)return;
+    begin();
+    const changes=coordinated&&editedFloors.current.size?[...editedFloors.current.values()]:[scene];
+    let revision=expectedRevisionRowVersion||versions.current.revision,saved;
+    try{
+      for(const candidate of changes){
+        if(!mounted.current)return;
+        const entry=floors.current.get(candidate.screenId);
+        const expected={revision,screen:entry?.rowVersion||versions.current.screen};
+        saved=await saveFloor(candidate,expected,entry?.scene||storedScene.current,!!expectedRevisionRowVersion);
+        if(!mounted.current)return;
+        // Carry forward only the confirmed revision. On failure do not replay
+        // an acknowledged floor, or proceed with the remaining ones.
+        revision=saved.revisionRowVersion;
+        if(entry)floors.current.set(candidate.screenId,saved);
+        editedFloors.current.delete(candidate.screenId);
+        if(candidate.screenId===scene.screenId){
+          versions.current={screen:saved.rowVersion,revision};setScene(saved.scene);storedScene.current=saved.scene;
+        }
+        setPositionHistory([]);
+        await callbacks.current.onSaved?.(saved);
+      }
+      setDirty(false);
+      setMessage(placement?'设备位置已保存到工程草稿，发布后在运行页显示。':'底图与设备位置已保存到工程草稿，发布后在运行页显示。');
+      return saved;
     }catch(e){if(e.status===409)setBlocked(true);error(e);}finally{finish();}
   }
   const locked=busy||blocked||context.locked||readOnly;
@@ -177,7 +229,8 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   function chooseFloor(id){
     // Keep this floor until the user selects a different device.
     manualFloor.current=id?{screenId:id,equipmentId:context.sharedEquipmentId}:null;
-    setScreenId(id);
+    if(id===screenId&&id!==scene?.screenId)void load();
+    else setScreenId(id);
   }
   useEffect(()=>{
     const id=context.sharedEquipmentId;
@@ -189,6 +242,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
     const target=Object.entries(placementCatalog||{}).find(([,ids])=>ids.includes(id))?.[0];
     if(target&&target!==scene.screenId&&!dirty){
       if(manualFloor.current?.screenId===scene.screenId)setDevice('');
+      else if(target===screenId)void load();
       else setScreenId(target);
       return;
     }
@@ -215,6 +269,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   const deviceScreenId=located.has(context.sharedEquipmentId)?scene.screenId:
     Object.entries(placementCatalog||{}).find(([key,ids])=>key!==scene?.screenId&&ids.includes(context.sharedEquipmentId))?.[0];
   const workspace={scene,directory,markerModels,deviceScreenId,screenChoices,device,deviceId,position,zoom,showLabels,locked,busy,dirty,blocked,message,failure,mapCanvas,editorRooms,editorRoom,screenId,chooseFloor,setEditorRoomKey,setZoom,setShowLabels,setPosition,place,change,located,
+    roomScenes:()=>Array.from(floors.current.keys(),floorScene),placeInRoom,
     undoPosition:positionHistory.length&&context.canUndoPosition&&!locked?undoPosition:null,
     save:version=>save(version,true),load};
   if(workspaceRef)workspaceRef.current=workspace;

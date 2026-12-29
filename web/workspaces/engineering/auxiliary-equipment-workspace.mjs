@@ -15,14 +15,16 @@ export function equipmentRoom(directory,device){
 }
 const positions={
  unknown:{kind:'unknown',label:'位置待核验',detail:'当前版本的位置图尚未核验'},
- unplaced:{kind:'pending',label:'未定位',detail:'尚未在当前版本的位置图上放置'},
+ unplaced:{kind:'pending',label:'未定位',detail:'尚未分配房间或图上位置'},
+ room:{kind:'ready',label:'已定位',detail:'已按所属房间定位，未指定图上坐标'},
  provisional:{kind:'review',label:'位置待复核',detail:'请确认从图纸自动匹配的位置或调整位置'},
  placed:{kind:'ready',label:'已定位',detail:'已在位置图上放置并确认'}
 };
 function positionKey(id,located,provisional){
  return !located.has(id)?'unplaced':provisional.has(id)?'provisional':'placed';
 }
-export function equipmentPositionState(device,{locatedIds,provisionalIds,locationsKnown}){
+export function equipmentPositionState(device,{locatedIds,provisionalIds,roomOnlyIds,locationsKnown}){
+ if(locationsKnown&&roomOnlyIds?.has(device.equipmentId))return positions.room;
  return positions[locationsKnown?positionKey(device.equipmentId,locatedIds,provisionalIds):'unknown'];
 }
 export function equipmentFilterState(directory,{query='',module='all',filter='all',roomFilter='all',locatedIds=[],provisionalIds=[],locationsKnown=false}={}){
