@@ -1,6 +1,10 @@
 import React from 'react';
-import {Cube} from '@phosphor-icons/react';
+import {Cube,Stack} from '@phosphor-icons/react';
+import {Tooltip} from '../../shared/ui/Tooltip.jsx';
 import {auxiliaryAsset} from './native-assets.mjs';
+import {locationPriority} from './module-location-rooms.mjs';
+import {FloorRoomSummary,Issue,SymbolIcon,typeName} from './spatial/FloorLabels.jsx';
+import {describeDevice} from './spatial/floor-labels.mjs';
 import ground from './assets/floors/1F.png';
 import upper from './assets/floors/2F.png';
 import cables from './assets/floors/cables.png';
@@ -32,6 +36,54 @@ function roomLabel(room){
     room.members.some(({device})=>device.status==='offline')&&'数据未知'].filter(Boolean).join(' · ');
 }
 
+// The illustration is calibrated by room, not by device. Use its own label
+// anchors. Never interpret a drawing coordinate as an illustration pixel.
+function roomEquipment(room,width,height,selectedId){
+  if(!room?.equipmentIds.length)return null;
+  const n=room.equipmentIds.length;
+  // describeRoom has already deduplicated each device across drawing elements.
+  const members=room.types.flatMap(type=>type.members);
+  const issues=members.filter(({device})=>locationPriority(device)<3).length;
+  const lead=members.reduce((a,b)=>locationPriority(b.device)<locationPriority(a.device)?b:a);
+  const first=describeDevice(lead.device);
+  const types=room.types.map(type=>({key:type.key,view:type.members[0].view,count:type.members.length}));
+  const cardHeight=issues?86:59;
+  const card=n>1&&width>=170&&height>=cardHeight+10;
+  const selected=room.equipmentIds.includes(selectedId);
+  const provisional=room.members.some(({marker})=>marker?.placementStatus==='provisional');
+  const linked=members.filter(member=>!member.marker).length;
+  const label=[roomLabel(room),types.map(type=>typeName(type.view)+' '+type.count+' 台').join('，'),
+    linked&&'引用 1F 设备 '+linked+' 台',provisional&&'位置待复核'].filter(Boolean).join('，');
+  const detail=n===1||issues?[lead.device.name,first.status,first.reading,first.clock].filter(Boolean).join(' · '):'查看房间设备';
+  return {n,first,types,issues,card,selected,provisional,label,detail,
+    w:card?Math.min(218,width-8):Math.max(32,width-3),h:card?cardHeight:Math.min(30,Math.max(22,height*.36))};
+}
+
+function RoomEquipment({room,info,x,y,onRoom,navigation}){
+  const {n,first,types,issues,card,selected,provisional,label,detail,w,h}=info;
+  const target=n===1||issues?first.device.id:undefined;
+  const singleType=types.length===1;
+  return <div className="floor3d-labels aux-relief-labels">
+    <Tooltip asChild placement="top" dismissOnPointerDown content={<>{label}<br/>{detail}</>}>
+      <button type="button" className={card?'floor3d-card':'aux-relief-symbol'}
+        style={{left:x,top:y,width:card?w:undefined,maxWidth:w,height:h}}
+        aria-label={label+'，'+detail} aria-pressed={selected}
+        data-tone={first.tone} data-provisional={provisional||undefined}
+        onPointerDown={navigation.startPan} onPointerMove={navigation.movePan} onPointerUp={navigation.finishPan}
+        onPointerCancel={navigation.stopPan} onLostPointerCapture={navigation.stopPan}
+        onClick={event=>{if(!navigation.consumePanClick())onRoom(event,room,target);}}>
+        {card?<FloorRoomSummary name={room.name} {...{n,first,types,issues}}/>:<>
+          {singleType?<SymbolIcon view={first.view}/>:<Stack size={16} aria-hidden="true"/>}
+          {singleType&&w>=108&&<span>{typeName(first.view)}</span>}
+          {n>1&&<b>{n}</b>}
+          <Issue item={first}/>
+          {issues>0&&w>=120&&<span>{first.tone==='alarm'?'告警':first.tone==='offline'?'未知':'异常'} {issues}</span>}
+        </>}
+      </button>
+    </Tooltip>
+  </div>;
+}
+
 export function FloorRelief(props){
   if(props.plan.image)return <IllustratedFloor {...props}/>;
   const {plan,rooms,active,zoom,frame,onRoom,navigation}=props;
@@ -48,6 +100,7 @@ export function FloorRelief(props){
       const {key,name,interior,box:[l,t,r,b]}=zone;
       const room=byKey.get(key),chosen=active===key;
       const w=(r-l)*zoom,h=(b-t)*zoom;
+      const info=!zone.void&&roomEquipment(room,w,h,props.selectedId);
       const label=room?roomLabel(room):name;
       const image=interiors['./assets/interiors/'+interior+'.webp'];
       return <div key={key} className="aux-cutaway-room" data-void={zone.void||undefined} data-tone={room?.alarms?'alarm':undefined} data-selected={chosen||undefined}
@@ -57,8 +110,9 @@ export function FloorRelief(props){
           onPointerDown={navigation.startPan} onPointerMove={navigation.movePan} onPointerUp={navigation.finishPan}
           onPointerCancel={navigation.stopPan} onLostPointerCapture={navigation.stopPan}
           onClick={event=>{if(!navigation.consumePanClick())onRoom(event,room);}}>
-          <span className="aux-room-caption"><span>{name}</span><AlarmCount count={room.alarms}/></span>
+          {!info?.card&&<span className="aux-room-caption"><span>{name}</span><AlarmCount count={room.alarms}/></span>}
         </button>:<span className="aux-room-caption">{name}</span>}
+        {info&&<RoomEquipment {...{room,info,onRoom,navigation}} x={w/2} y={info.card?h/2:Math.max(info.h/2,h*.34)}/>}
       </div>;
     })}
   </div>;
@@ -89,7 +143,7 @@ function FloorArtwork({image:{file,width,height,warmFinish}}){
   </svg>;
 }
 
-function IllustratedFloor({plan,rooms,active,zoom,frame,onRoom,navigation}){
+function IllustratedFloor({plan,rooms,active,zoom,frame,onRoom,navigation,selectedId}){
   const id=React.useId();
   const {width,height,regions}=plan.image;
   const byKey=new Map(rooms.map(room=>[room.key,room]));
@@ -102,7 +156,19 @@ function IllustratedFloor({plan,rooms,active,zoom,frame,onRoom,navigation}){
         clipPath:'polygon('+points.map(([a,b])=>a+'% '+b+'%').join(',')+')'};
       if(isVoid)return <div key={key} className="aux-photo-void" aria-hidden="true" style={shape}/>;
       const label=room?roomLabel(room):name;
+      const info=roomEquipment(room,shape.width,shape.height,selectedId);
       const position={left:x*zoom,top:y*zoom};
+      let symbolY;
+      if(info){
+        const min=shape.top+info.h/2+2;
+        if(info.card)symbolY=Math.max(min,Math.min(position.top,shape.top+shape.height-info.h/2-2));
+        else{
+          const font=Math.min(22,Math.max(12,width*zoom*(w<150 ? .0109 : w<260 ? .0116 : .0134)));
+          const gap=info.h/2+font*((caption||name).includes('\n')?1.45:.85)+4;
+          symbolY=Math.max(min,position.top-gap);
+          position.top=Math.max(position.top,symbolY+gap);
+        }
+      }
       return <div className="aux-photo-zone" key={key} data-tone={room?.alarms?'alarm':undefined} data-active={chosen||undefined}
         data-size={w<150?'compact':w<260?'medium':'wide'}>
         {room&&<button type="button" id={id+'-'+index} className="aux-photo-hit" style={shape} title={label} aria-label={label} aria-pressed={chosen}
@@ -113,9 +179,10 @@ function IllustratedFloor({plan,rooms,active,zoom,frame,onRoom,navigation}){
             <polygon points={points.map(pair=>pair.join(',')).join(' ')} vectorEffect="non-scaling-stroke"/>
           </svg>
         </button>}
-        <label htmlFor={room?id+'-'+index:undefined} aria-hidden="true" className="aux-photo-tag" style={position}>{caption||name}
-          <AlarmCount count={room?.alarms}/>
-        </label>
+        {!info?.card&&<label htmlFor={room?id+'-'+index:undefined} aria-hidden="true" className="aux-photo-tag" style={position}>{caption||name}
+          {!info&&<AlarmCount count={room?.alarms}/>}
+        </label>}
+        {info&&<RoomEquipment {...{room,info,onRoom,navigation}} x={position.left} y={symbolY}/>}
       </div>;
     })}
   </div>;

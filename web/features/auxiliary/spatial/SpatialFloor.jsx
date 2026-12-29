@@ -2,38 +2,14 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowsOutSimple,Minus,Plus,Stack,Tag} from '@phosphor-icons/react';
 import {createAuxiliaryLocationClient} from '../../screens/client.mjs';
 import {floorRelief} from '../floor-relief.mjs';
-import {locationAlarm} from '../module-location-rooms.mjs';
-import {locationDevicePresentation} from '../location-presentation.mjs';
+import {FloorLabels} from './FloorLabels.jsx';
+import {floorSymbols} from './floor-labels.mjs';
 import {buildFloorGeometry} from './floor-geometry.mjs';
 import {authorizeFloorStack,floorStackEntries} from './floor-stack.mjs';
 
-function placeLabels(host,points){
-  if(!host)return;
-  const occupied=[];
-  for(const [id,{x,y}] of points){
-    if(id.startsWith('device:'))occupied.push({x:x-7,y:y-7,right:x+7,bottom:y+7});
-  }
-  const w=host.clientWidth,h=host.clientHeight;
-  for(const label of host.children){
-    const point=points.get(label.dataset.anchor);
-    label.hidden=!point;
-    if(!point)continue;
-    const width=label.offsetWidth,height=label.offsetHeight;
-    const x=Math.max(4,Math.min(w-width-4,point.x-width/2));
-    const device=label.hasAttribute('data-device-label');
-    const offsets=device?[-height/2-12,height/2+12]:[0,-height/2-12,height/2+12];
-    const candidates=offsets.map(offset=>Math.max(4,Math.min(h-height-4,point.y-height/2+offset)));
-    const y=candidates.find(y=>!occupied.some(box=>box.x<x+width+3&&box.right+3>x&&box.y<y+height+3&&box.bottom+3>y))
-      ??(device?candidates[0]:undefined);
-    if(y===undefined){label.hidden=true;continue;}
-    label.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)';
-    occupied.push({x,y,right:x+width,bottom:y+height});
-  }
-}
-
-function FloorTools({ready,viewer,showNames,setShowNames,stacked}){
+function FloorTools({ready,viewer,showNames,setShowNames,stacked,reset}){
   const tools=[[Minus,'缩小',()=>viewer.current.zoom(.8)],[Plus,'放大',()=>viewer.current.zoom(1.25)],
-    [ArrowsOutSimple,'恢复楼层全景',()=>viewer.current.reset()]];
+    [ArrowsOutSimple,'恢复楼层全景',reset]];
   return <div className="floor3d-tools">
     {!stacked&&<button className="button" type="button" title="显示房间名称" aria-label="显示房间名称"
       aria-pressed={showNames} onClick={()=>setShowNames(!showNames)}><Tag size={17}/></button>}
@@ -48,7 +24,7 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
   const [ready,setReady]=useState(false),[showNames,setShowNames]=useState(true);
   const [split,setSplit]=useState(false),[distance,setDistance]=useState(12),[stack,setStack]=useState(null);
   const [notice,setNotice]=useState('');
-  const [hover,setHover]=useState('');
+  const [onlyIssues,setOnlyIssues]=useState(false);
   const stackKey=JSON.stringify(stackEntries);
   const layers=useMemo(()=>split&&stack?.key===stackKey?stack.layers:[{geometry,screenId}],
     [split,stack,stackKey,geometry,screenId]);
@@ -86,21 +62,18 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
   },[roomKey,selectedId]);
 
   const roomMap=useMemo(()=>new Map(rooms.map(room=>[room.key,room])),[rooms]);
-  const devices=useMemo(()=>markers.map(marker=>{
-    const device=models.get(marker.equipmentId);
-    return {...marker,tone:locationAlarm(device)?'alarm':device.status,provisional:marker.placementStatus==='provisional'};
-  }),[markers,models]);
-  const selected=devices.find(item=>item.equipmentId===selectedId);
-  const active=devices.find(item=>item.equipmentId===hover)||selected;
-  const device=active&&models.get(active.equipmentId);
-  const ordered=geometry.zones.map(zone=>roomMap.get(zone.key)).filter(room=>room&&!room.void)
-    .sort((a,b)=>Number(b.key===roomKey)-Number(a.key===roomKey)||b.alarms-a.alarms||b.members.length-a.members.length);
+  const zones=useMemo(()=>geometry.zones.map(zone=>roomMap.get(zone.key)).filter(room=>room&&!room.void),[geometry,roomMap]);
+  const devices=useMemo(()=>floorSymbols(markers,models,zones),[markers,models,zones]);
+  function reset(){
+    if(!stacked){setOnlyIssues(false);onReset();}
+    viewer.current?.reset();
+  }
   function choose(hit){
     if(hit?.type==='floor'){
       setSplit(false);setStack(null);
       if(hit.key!==screenId)onSelectFloor(hit.key);
-    }else if(hit?.type==='device')onDevice(hit.key);
-    else if(hit?.type==='room'&&roomMap.has(hit.key))onRoom(roomMap.get(hit.key));
+    }else if(hit?.type==='device')onDevice(hit.key,roomMap.get(hit.room));
+    else if(hit?.type==='room'&&roomMap.has(hit.key))onRoom(roomMap.get(hit.key),hit.id);
     else if(!stacked)onReset();
   }
   callbacks.current={choose,onFailure,onInvalid,onSessionExpired};
@@ -113,26 +86,24 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
     };
     import('./floor-renderer.mjs').then(({mountFloorViewport})=>{
       if(signal.aborted)return;
-      viewer.current=mountFloorViewport(host.current,{signal,onFail:fail,onHover:setHover,
-        onProject:points=>placeLabels(labels.current,points),onSelect:hit=>callbacks.current.choose(hit)});
+      viewer.current=mountFloorViewport(host.current,{signal,onFail:fail,
+        onProject:(points,scale)=>labels.current?.({points,scale,width:host.current.clientWidth,height:host.current.clientHeight}),
+        onSelect:hit=>callbacks.current.choose(hit)});
       setReady(true);
     }).catch(fail);
     return ()=>{abort.abort();viewer.current=null;};
   },[]);
   useEffect(()=>{
     if(!ready)return;
-    try{viewer.current.build(layers,screenId);setHover('');}
+    try{viewer.current.build(layers,screenId);}
     catch{callbacks.current.onFailure('楼层几何无法绘制，已返回原视图。');}
   },[ready,layers,screenId]);
   useEffect(()=>{
     if(ready&&stacked)viewer.current.separate(distance);
   },[ready,stacked,distance]);
   useEffect(()=>{
-    if(ready)viewer.current.update(devices,selectedId,roomMap,roomKey);
-  },[ready,layers,devices,selectedId,roomMap,roomKey]);
-  useEffect(()=>{
-    if(ready)viewer.current.redraw();
-  },[ready,showNames,hover]);
+    if(ready)viewer.current.update(devices,roomMap,roomKey);
+  },[ready,layers,devices,roomMap,roomKey]);
   useEffect(()=>{
     if(ready&&!stacked)viewer.current.focus(roomKey,selectedId);
   },[ready,roomKey,selectedId,stacked]);
@@ -147,26 +118,15 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
       {stacked&&<label>层间距<input aria-label="楼层间距" type="range" min="7" max="22" value={distance}
         onChange={event=>setDistance(Number(event.target.value))}/></label>}
       <span className="muted">{stacked?'结构示意 · 点击楼层进入':hint}</span>
-      <FloorTools {...{ready,viewer,showNames,setShowNames,stacked}}/>
+      {!stacked&&<button type="button" className="button" aria-pressed={onlyIssues}
+        title="仅显示告警、异常和数据未知的设备" onClick={()=>setOnlyIssues(!onlyIssues)}>只看异常</button>}
+      <FloorTools {...{ready,viewer,showNames,setShowNames,stacked,reset}}/>
     </div>
     <div className="floor3d-stage">
       <div ref={host} className="floor3d-canvas"/>
-      <div ref={labels} className="floor3d-labels">
-        {stacked?layers.map(layer=><button type="button" className="floor3d-level" key={layer.screenId}
-          data-anchor={'floor:'+layer.screenId} aria-pressed={screenId===layer.screenId}
-          onClick={()=>choose({type:'floor',key:layer.screenId})}>{layer.label}</button>):<>
-          {device&&<span data-device-label="" data-anchor={'device:'+device.id} data-tone={active.tone}>
-            <strong>{device.name}</strong>
-            <span>{active.provisional?'位置待复核 · ':''}{device.card.sample.unknown?device.statusLabel:locationDevicePresentation(device,{fieldLimit:2}).summary}
-              {locationAlarm(device)?' · 告警':''}</span>
-          </span>}
-          {showNames&&ordered.map(room=><button type="button" className="floor3d-room" key={room.key}
-            data-anchor={'room:'+room.key} aria-pressed={roomKey===room.key} data-alarm={room.alarms>0||undefined}
-            title={room.name+' · '+room.equipmentIds.length+' 台设备'} onClick={()=>onRoom(room)}>
-            {room.name}{room.alarms>0&&<b>{room.alarms}</b>}
-          </button>)}
-        </>}
-      </div>
+      <FloorLabels ref={labels} rooms={zones} symbols={devices} selected={selectedId} focused={roomKey}
+        levels={stacked?layers:null} {...{screenId,showNames,onlyIssues,choose}}/>
+      {onlyIssues&&!split&&ready&&!notice&&!zones.some(room=>room.alarms)&&!devices.some(item=>item.priority<3)&&<span className="floor3d-notice" role="status">图上暂无异常设备</span>}
       {(!ready||split&&!stacked||notice)&&<span className="floor3d-notice" role="status">
         {notice||(!ready?'正在生成三维楼层…':'正在核对楼层图纸…')}
       </span>}

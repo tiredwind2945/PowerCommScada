@@ -1,12 +1,11 @@
 import {
-  Box3,BoxGeometry,Color,CylinderGeometry,DirectionalLight,DoubleSide,Group,HemisphereLight,InstancedMesh,
-  Mesh,MeshBasicMaterial,MeshStandardMaterial,Object3D,OrthographicCamera,PCFSoftShadowMap,Raycaster,
-  Scene,Shape,ShapeGeometry,SphereGeometry,TorusGeometry,Vector2,Vector3,WebGLRenderer,
+  Box3,BoxGeometry,DirectionalLight,DoubleSide,Group,HemisphereLight,InstancedMesh,
+  Mesh,MeshStandardMaterial,Object3D,OrthographicCamera,PCFSoftShadowMap,Raycaster,
+  Scene,Shape,ShapeGeometry,Vector2,Vector3,WebGLRenderer,
 } from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 const elevation=1.55,wallWidth=.135;
-const colors={normal:0x00865d,alarm:0xeb3046,warning:0xec890c,offline:0x737e96};
 const initial=new Vector3(.30,1.42,1).normalize(),exploded=new Vector3(.46,.66,1).normalize();
 
 function release(root){
@@ -102,54 +101,7 @@ function floorModel({geometry,screenId,label},selected,stacked){
   return {group,rooms,hits,x,z,label,screenId,width,depth};
 }
 
-function markerLayer(floor,count){
-  const layer=new Group(),data=[],dummy=new Object3D(),color=new Color();
-  const make=(geometry,material)=>new InstancedMesh(geometry,material,count);
-  const posts=make(new CylinderGeometry(.025,.036,1,6),new MeshBasicMaterial({color:0x40546b}));
-  const rings=make(new TorusGeometry(.95,.21,6,18),new MeshBasicMaterial());
-  const pins=make(new SphereGeometry(.78,14,9),new MeshBasicMaterial());
-  layer.add(posts,rings,pins);
-  let dirty=true,lastZoom=0;
-  function update(items,selected){
-    let changed=false;
-    for(const [i,item] of items.entries()){
-      const chosen=item.equipmentId===selected,prev=data[i];
-      const {x,y,tone,provisional,equipmentId}=item;
-      if(prev&&prev.hit.key===equipmentId&&prev.x===x&&prev.y===y&&prev.chosen===chosen
-        &&prev.provisional===provisional&&prev.tone===tone)continue;
-      const anchor=new Vector3(floor.x(x),chosen?2.19:1.83,floor.z(y));
-      dummy.position.copy(anchor);dummy.position.y/=2;
-      dummy.rotation.set(0,0,0);dummy.scale.set(1,anchor.y,1);dummy.updateMatrix();
-      posts.setMatrixAt(i,dummy.matrix);
-      rings.setColorAt(i,color.setHex(chosen?0x11e6ff:provisional?0xffb324:0xffffff));
-      pins.setColorAt(i,color.setHex(colors[tone]||colors.offline));
-      data[i]={x,y,chosen,tone,provisional,anchor,hit:{type:'device',key:equipmentId}};
-      changed=true;
-    }
-    if(changed){
-      posts.instanceMatrix.needsUpdate=true;posts.boundingSphere=null;
-      pins.instanceColor.needsUpdate=true;rings.instanceColor.needsUpdate=true;
-      dirty=true;
-    }
-    return changed;
-  }
-  // Keep the picking area legible in a whole-floor view. Measurement updates
-  // reuse the instanced meshes, even while rotating or changing selection.
-  function face(camera){
-    if(!dirty&&lastZoom===camera.zoom&&dummy.quaternion.equals(camera.quaternion))return;
-    lastZoom=camera.zoom;dirty=false;
-    const radius=Math.min(.48,Math.max(.12,5.6/camera.zoom));
-    dummy.quaternion.copy(camera.quaternion);
-    for(const [i,{anchor,chosen}] of data.entries()){
-      dummy.position.copy(anchor);dummy.scale.setScalar(chosen?radius*1.4:radius);dummy.updateMatrix();
-      rings.setMatrixAt(i,dummy.matrix);pins.setMatrixAt(i,dummy.matrix);
-    }
-    for(const mesh of [rings,pins]){mesh.instanceMatrix.needsUpdate=true;mesh.boundingSphere=null;}
-  }
-  return {layer,targets:[rings,pins],data,update,face};
-}
-
-export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHover}){
+export function mountFloorViewport(host,{signal,onProject,onSelect,onFail}){
   const canvas=document.createElement('canvas');
   const context=canvas.getContext('webgl2',{antialias:true,alpha:true});
   if(!context)throw Error('WebGL 2 unavailable');
@@ -158,7 +110,7 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHove
   const controls=new OrbitControls(camera,canvas);
   const building=new Group(),light=new DirectionalLight(0xfff7e9,2.08);
   const pointer=new Vector2(),ray=new Raycaster();
-  let floors=[],active,markers,frame=0,hoverFrame=0,press,fitBox,spacing=10;
+  let floors=[],active,markers=[],frame=0,hoverFrame=0,press,fitBox,focused,spacing=10;
   const observer=new ResizeObserver(resize);
   signal.addEventListener('abort',()=>{
     observer.disconnect();cancelAnimationFrame(frame);cancelAnimationFrame(hoverFrame);
@@ -169,6 +121,13 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHove
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();onFail();},{signal});
   canvas.setAttribute('aria-label','三维楼层。拖动旋转，滚轮缩放，右键平移，单击选择。');
   host.appendChild(canvas);
+  // Overlay buttons share the viewport's wheel zoom. Leave the chooser scrollable.
+  host.parentElement.addEventListener('wheel',event=>{
+    if(event.target.closest('.floor3d-labels>button')){
+      event.preventDefault();
+      canvas.dispatchEvent(new WheelEvent('wheel',event));
+    }
+  },{signal,passive:false});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=PCFSoftShadowMap;
@@ -190,7 +149,6 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHove
       frame=0;
       try{
         if(!active)return;
-        markers?.face(camera);
         renderer.render(scene,camera);
         const points=new Map();
         function project(key,anchor){
@@ -202,9 +160,9 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHove
           for(const floor of floors)project('floor:'+floor.screenId,new Vector3(-floor.width/2,floor.group.position.y+.7,floor.depth/2));
         }else{
           for(const [key,{anchor}] of active.rooms)project('room:'+key,anchor);
-          for(const {anchor,hit} of markers?.data||[])project('device:'+hit.key,anchor);
+          for(const marker of markers)project('device:'+marker.key,marker.anchor);
         }
-        onProject(points);
+        onProject(points,camera.zoom*28/Math.max(1,canvas.clientWidth));
       }catch{onFail();}
     });
   }
@@ -230,11 +188,13 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHove
       box.expandByPoint(new Vector3(-floor.width/2,y-.48,-floor.depth/2));
       box.expandByPoint(new Vector3(floor.width/2,y+2.35,floor.depth/2));
     }
-    frameBox(box,true);
+    focused=null;frameBox(box,true);
   }
   function resize(){
     const {clientWidth:w,clientHeight:h}=host;
-    if(!w||!h)return;
+    // A hidden tab has no usable viewport. On reveal, fit the entire floor
+    // to its new dimensions instead of applying the previous room's bounds.
+    if(!w||!h){fitBox=null;focused=null;return;}
     renderer.setSize(w,h,false);
     Object.assign(camera,{left:-w/2,right:w/2,top:h/2,bottom:-h/2});
     if(fitBox)frameBox(fitBox);else reset();
@@ -245,7 +205,7 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHove
     reset();
   }
   function build(layers,current){
-    release(building);markers=null;fitBox=null;
+    release(building);markers=[];fitBox=null;
     floors=layers.map(layer=>{
       const floor=floorModel(layer,layer.screenId===current,layers.length>1);
       building.add(floor.group);
@@ -257,36 +217,41 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHove
     renderer.shadowMap.needsUpdate=true;
     separate(spacing);
   }
-  function update(devices,selected,rooms,roomKey){
+  function update(devices,rooms,roomKey){
     if(!active||floors.length!==1)return;
-    if(markers&&markers.data.length!==devices.length){
-      building.remove(markers.layer);release(markers.layer);markers=null;
-    }
-    if(devices.length&&!markers){
-      markers=markerLayer(active,devices.length);
-      building.add(markers.layer);
-    }
-    markers?.update(devices,selected);
+    // Keep a separate projected anchor per placement, even for a repeated device.
+    markers=devices.map(({key,equipmentId,roomKey,x,y})=>({key,equipmentId,roomKey,anchor:new Vector3(active.x(x),.12,active.z(y))}));
     for(const [key,{mesh,fill}] of active.rooms){
       const room=rooms.get(key);
-      mesh.material.color.setHex(key===roomKey?0x74d8ec:room?.alarms?0xffb9b2:fill);
+      mesh.material.color.setHex(room?.alarms?0xffc4bd:key===roomKey?0x9edfed:fill);
     }
     draw();
   }
   function focus(roomKey,id){
-    const point=id&&markers?.data.find(item=>item.hit.key===id);
-    if(point)frameBox(new Box3().setFromCenterAndSize(point.anchor,new Vector3(8,6,7)));
-    else if(roomKey&&active?.rooms.has(roomKey))frameBox(active.rooms.get(roomKey).box);
+    const room=active?.rooms.get(roomKey);
+    const members=markers.filter(item=>item.roomKey===roomKey);
+    const point=id&&(members.find(item=>item.equipmentId===id)||markers.find(item=>item.equipmentId===id));
+    if(room&&focused===roomKey&&point?.roomKey===roomKey){
+      const projected=point.anchor.clone().project(camera);
+      if(Math.abs(projected.x)<.9&&Math.abs(projected.y)<.86)return;
+    }
+    focused=roomKey;
+    if(room&&(!point||point.roomKey===roomKey)){
+      // Keep neighbouring devices in view when switching between readings.
+      const box=room.box.clone();
+      if(members.length>1){
+        const area=new Box3().setFromPoints(members.map(item=>item.anchor)).expandByVector(new Vector3(1.65,1.5,1.25));
+        if(area.intersectsBox(box))box.intersect(area);
+      }
+      for(const item of members)box.expandByPoint(item.anchor);
+      frameBox(box);
+    }else if(point)frameBox(new Box3().setFromCenterAndSize(point.anchor,new Vector3(8,6,7)));
     else reset();
   }
   function hit(event){
     const rect=canvas.getBoundingClientRect();
     pointer.set((event.clientX-rect.left)*2/rect.width-1,1-(event.clientY-rect.top)*2/rect.height);
     ray.setFromCamera(pointer,camera);
-    if(markers){
-      const marker=ray.intersectObjects(markers.targets,false)[0];
-      if(marker)return markers.data[marker.instanceId].hit;
-    }
     return ray.intersectObjects(floors.flatMap(floor=>floor.hits),false)[0]?.object.userData.hit;
   }
   canvas.addEventListener('pointerdown',event=>{
@@ -298,7 +263,6 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHove
       hoverFrame=0;
       const target=hit(event);
       canvas.toggleAttribute('data-pick',!!target);
-      onHover(target?.type==='device'?target.key:'');
     });
   },{signal});
   canvas.addEventListener('pointerup',event=>{
@@ -306,9 +270,8 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail,onHove
     press=null;
   },{signal});
   canvas.addEventListener('pointercancel',()=>{press=null;},{signal});
-  canvas.addEventListener('pointerleave',()=>onHover(''),{signal});
   observer.observe(host);resize();
-  return {build,update,separate,reset,focus,redraw:draw,zoom(factor){
+  return {build,update,separate,reset,focus,zoom(factor){
     camera.zoom=Math.min(controls.maxZoom,Math.max(controls.minZoom,camera.zoom*factor));
     camera.updateProjectionMatrix();draw();
   }};

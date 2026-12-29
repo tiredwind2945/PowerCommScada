@@ -119,6 +119,9 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   },[choices,selected]);
   function selectLocation(screenId){
     if(!choices.some(choice=>choice.screenId===screenId&&!choice.overBudget))return;
+    // A manual tab change is not a request to locate the previous device
+    // again, even if both drawings reference the same equipment.
+    if(screenId!==selected&&context?.selectedEquipmentId)onClearDevice?.();
     reportLocationSelection(screenId);setSelected(screenId);
   }
   const detailScope=catalog.find(entry=>entry.screenId===selected)?.sf6Source?scopeKey:'';
@@ -284,23 +287,31 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
     if(next===relief&&(mode==='spatial')===spatial)return;
     setSpatialError('');
     navigation.reset();
-    const target=mode==='spatial'&&!reliefPlan?.image?geometry:reliefPlan;
+    if(mode==='spatial'){
+      // The view switch always starts at floor extent. Explicit device
+      // navigation uses the selection path and can still focus a room.
+      showFloor();
+      setDisplay(current=>({...current,spatial:true}));
+      return;
+    }
+    const target=reliefPlan;
     const directory=!next?flatRooms:target===plan?illustratedRooms:reliefDirectory(target.zones,sourceRooms);
     const id=selectedDeviceId||activeRoom?.equipmentIds[0];
     const sameRoom=plan?.image?.rooms&&directory.find(item=>item.key===activeRoom?.key);
     const room=sameRoom||id&&directory.find(item=>item.equipmentIds.includes(id)&&(selectedDeviceId||activeRoom.equipmentIds.every(value=>item.equipmentIds.includes(value))));
     if(next&&!room&&!selectedDeviceId)openRoom(floor.key,'',false,[floor]);
     else openRoom(room?.key||'','',!!selectedDeviceId,directory);
-    setDisplay(current=>({...current,spatial:mode==='spatial',relief:mode==='spatial'?current.relief:next}));
+    setDisplay(current=>({...current,spatial:false,relief:next}));
   }
   function showFloor(){
     onClearDevice?.();
     openRoom(floor.key,'',false,[floor]);
   }
-  function chooseZone(event,room){
-    if(activeRoom===room&&!selectedDeviceId){showFloor();return;}
+  function chooseZone(event,room,id){
+    if(activeRoom===room&&(id?id===selectedDeviceId:!selectedDeviceId)){showFloor();return;}
     groupTrigger.current=event.currentTarget;
-    openRoom(room.key,'',false,[room]);
+    openRoom(room.key,'',!!id,[room]);
+    if(id)selectDevice(id);
   }
   const roomLabels=useMemo(()=>scene?locationRoomLabels(scene):[],[scene]);
   const layout=scene&&!relief?moduleRoomLayout(placedRooms,fitted.frame,zoom,selectedDeviceId,roomLabels):null;
@@ -392,15 +403,23 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
             :plan.image?.file==='cables'?'层高与集水坑分组示意':'层高示意'}
           stationId={context.stationId} screenId={scene.screenId} selectedId={selectedDeviceId} models={visibleModels}
           fit={context.fit} onReset={showFloor} onSelectFloor={overviewGroup?onOverviewFloor:selectLocation}
-          onDevice={id=>{if(id===selectedDeviceId)showFloor();else selectDevice(id);}}
-          onRoom={room=>{if(activeRoom===room&&!selectedDeviceId)showFloor();else openRoom(room.key,'',false,[room]);}}
+          onDevice={(id,room)=>{
+            if(id===selectedDeviceId){onClearDevice?.();openRoom(room?.key||floor.key,'',false,[room||floor]);return;}
+            if(room&&activeRoom!==room)openRoom(room.key,'',true,[room]);
+            selectDevice(id);
+          }}
+          onRoom={(room,id)=>{
+            if(activeRoom===room&&!selectedDeviceId){showFloor();return;}
+            openRoom(room.key,'',!!id,[room]);
+            if(id)selectDevice(id);
+          }}
           onInvalid={()=>{
             setMap(null);setMessage('无法核对当前楼层的读取权限或版本，请刷新。');
             callbacks.current.onPoints?.([]);callbacks.current.onLocationChange?.(null);
           }}
           onFailure={text=>{switchView(!!reliefPlan&&(display.relief??!!overviewGroup));setSpatialError(text);}}/>:relief?
         <div className="aux-location-window aux-cutaway-window" role="group" aria-label={screenName+' 2.5D'} style={{width:frame.width*zoom,height:frame.height*zoom}}>
-          <FloorRelief plan={plan} rooms={rooms} active={roomKey}
+          <FloorRelief plan={plan} rooms={rooms} active={roomKey} selectedId={selectedDeviceId}
             zoom={zoom} frame={frame} onRoom={chooseZone} navigation={navigation}/>
         </div>:scene&&<div className="aux-location-window" data-cad-outline={cadOutlineOnly||undefined} style={{width:frame.width*zoom,height:frame.height*zoom}}><div className="site-plan aux-location-plan" data-published-location={String(!preview)} role="group" aria-label={screenName} style={{width:scene.width*zoom,height:height*zoom,position:'absolute',left:-frame.x*zoom,top:-frame.y*zoom}}>
         {art&&<img src={art.src} alt={art.label+'平面示意图'}/>}

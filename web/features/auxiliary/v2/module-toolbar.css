@@ -16,6 +16,7 @@ html[data-theme] :is(.module-view-tabs,.overview-tabs)>button::before{
 .module-view-tabs>[data-mode=cards]{--view-icon:url('./assets/list.svg')}
 .overview-tabs>[data-overview-layout=cards]{--view-icon:url('./assets/grid.svg')}
 .module-view-tabs>[data-mode=map],.overview-tabs>[data-overview-layout=station]{--view-icon:url('./assets/pin.svg')}
+:is(.module-view-tabs,.overview-tabs)>[data-spatial-open]{--view-icon:url('./assets/cube.svg')}
 html[data-theme] :is(.module-view-tabs,.overview-tabs)>button[aria-pressed=false]:hover{background:var(--surface-soft);color:var(--ink)}
 html[data-theme] :is(.module-view-tabs,.overview-tabs)>button[aria-pressed=true]{
   background:var(--blue-soft);color:var(--blue);box-shadow:none;font-weight:600;
