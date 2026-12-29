@@ -72,15 +72,20 @@ function floor(stationId,building,buildingName,sourceFileId,digest,level,names,c
   scene.cadBackground={schemaVersion:1,sourceFileId,sourceSha256:digest.repeat(64),sourceName:buildingName+'.pdf',
     stationId,areaId:legacy?'':floorId,unitsConfirmed:true,transform,plan};
   names.forEach((room,i)=>{
-    const areaId=screenId+'-room-'+i,equipmentId=screenId+'-s'+(i+1);
+    const areaId=screenId+'-room-'+i;
     area(stationId,areaId,floorId,'room',room,i);
     if(i>=count)return;
-    const code=codePrefix+(i+1);
-    sensor(stationId,areaId,equipmentId,room+'温湿度 '+code,code);
-    const {x,y}=cadToScene(anchors[i],transform);
-    scene.elements.push({...createElement('ellipse',x-11,y-11),id:'marker-'+equipmentId,width:22,height:22,
-      equipmentId,placementStatus:i===2?'provisional':'manual',text:code});
-    if(building==='main'&&i===0)alarmPoints.push(equipmentId+'.temperature');
+    function place(number,offset){
+      const equipmentId=screenId+'-s'+number,code=codePrefix+number;
+      sensor(stationId,areaId,equipmentId,room+'温湿度 '+code,code);
+      const [u,v]=anchors[i],{x,y}=cadToScene([u+offset,v],transform);
+      scene.elements.push({...createElement('ellipse',x-11,y-11),id:'marker-'+equipmentId,width:22,height:22,
+        equipmentId,placementStatus:i===2?'provisional':'manual',text:code});
+      if(building==='main'&&i===0)alarmPoints.push(equipmentId+'.temperature');
+    }
+    place(i+1,0);
+    // Two sensors share a room card, then need label collision avoidance when expanded.
+    if(query.has('adjacent')&&screenId==='main-2f'&&i===1)place(3,11);
   });
   const errors=validateScene(scene);
   if(errors.length)throw Error(errors.join('。'));

@@ -18,12 +18,36 @@ async function measure(page,mode){
     };
     const result={zoomed:host.hasAttribute('data-map-zoomed'),map:rect(map)};
     if(map.tagName==='CANVAS'){
-      // A fixed canvas can still contain a zoomed camera. Check its projected anchors too.
+      // Collision avoidance can obscure small camera changes. Read the rendered transform too.
+      const gl=map.getContext('webgl2'),program=gl.getParameter(gl.CURRENT_PROGRAM);
+      const matrix=name=>Array.from(gl.getUniform(program,gl.getUniformLocation(program,name)));
+      result.view=matrix('viewMatrix');
+      result.projection=matrix('projectionMatrix');
+      result.origin=[box.left,box.top];
       result.stage=rect(host.querySelector('.floor3d-stage'));
       result.pins=Object.fromEntries([...host.querySelectorAll('.floor3d-pin')].map(pin=>[pin.dataset.equipmentId,rect(pin)]));
+      result.labels=[...host.querySelectorAll('.floor3d-room,.floor3d-card,.floor3d-leader')].map(rect);
     }
     return result;
   },selector[mode]);
+}
+
+async function checkSelection(page,before,ids){
+  let selected='';
+  for(const id of ids){
+    const pin=page.locator('.floor3d-pin[data-equipment-id="'+id+'"]');
+    const label=await pin.getAttribute('aria-label');
+    await pin.click();
+    selected=selected===id?'':id;
+    // Remove hover so a tooltip cannot pass for an actual selection.
+    await page.mouse.move(1,1);
+    await frames(page,5);
+    const pressed=await page.locator('.floor3d-pin[aria-pressed=true]').evaluateAll(pins=>pins.map(p=>p.dataset.equipmentId));
+    assert.deepEqual(pressed,selected?[id]:[]);
+    const details=await page.locator('.floor3d-labels [data-device-label] strong').allTextContents();
+    assert.deepEqual(details,selected?[label.split(' · ')[0]]:[]);
+    assert.deepEqual(await measure(page,spatial),before,'selection changed the floor or labels at '+id);
+  }
 }
 
 async function run(page){
@@ -49,21 +73,14 @@ async function run(page){
   }
   async function zoom(mode){
     if(mode===spatial){
-      const pin=page.locator('.floor3d-pin[data-equipment-id="main-1f-s2"]');
-      for(const pressed of [true,false]){
-        await pin.click();
-        await page.locator('.floor3d-pin[data-equipment-id="main-1f-s2"][aria-pressed='+pressed+']').waitFor();
-        await frames(page,5);
-        assert.deepEqual((await measure(page,mode)).pins,initial.get(mode).pins,'pin selection moved the labels');
-      }
+      const a='main-1f-s2',b='main-1f-s3';
+      await checkSelection(page,initial.get(mode),[a,b,a,a]);
       await page.locator('.floor3d-tools').getByRole('button',{name:'放大',exact:true}).click();
       await frames(page,3);
       const zoomed=await measure(page,mode);
       assert.notDeepEqual(zoomed.pins,initial.get(mode).pins);
-      await pin.click();
-      await page.locator('.floor3d-pin[aria-pressed=true]').waitFor();
-      await frames(page,5);
-      assert.deepEqual((await measure(page,mode)).pins,zoomed.pins,'pin selection changed the zoomed view');
+      assert.notDeepEqual(zoomed.projection,initial.get(mode).projection);
+      await checkSelection(page,zoomed,[a,b,a]);
     }else{
       const device=mode===flat?'.plan-marker':'.aux-relief-symbol';
       await page.locator(device+'[aria-pressed=false]').first().click();
@@ -84,10 +101,26 @@ async function run(page){
   }
   await expectFitted(spatial);
   await zoom(spatial);
-  for(const level of [2,1]){
-    await page.getByRole('tab',{name:new RegExp(level+'F · 主控楼')}).click();
-    await page.locator('.floor3d-pin[data-equipment-id="main-'+level+'f-s2"]').waitFor();
-  }
+  await page.getByRole('tab',{name:/2F · 主控楼/}).click();
+  await page.locator('.floor3d-card').filter({hasText:'蓄电池室'}).click();
+  await page.locator('.floor3d-pin[data-equipment-id="main-2f-s3"]').waitFor();
+  await frames(page,5);
+  assert.ok(await page.locator('.floor3d-leader').count(),'adjacent sensors must exercise label displacement');
+  const a='main-2f-s2',b='main-2f-s3';
+  const focused=await measure(page,spatial);
+  await checkSelection(page,focused,[a,b,a,b,b]);
+  const {x,y}=await page.locator(selector[spatial]).boundingBox();
+  await page.mouse.move(x+40,y+60);
+  await page.mouse.down();
+  await page.mouse.move(x+100,y+80,{steps:5});
+  await page.mouse.up();
+  await frames(page,5);
+  const rotated=await measure(page,spatial);
+  assert.notDeepEqual(rotated.view,focused.view,'drag must rotate the camera');
+  await checkSelection(page,rotated,[b,a,a]);
+  console.log('Adjacent device selection, switching and deselection OK');
+  await page.getByRole('tab',{name:/1F · 主控楼/}).click();
+  await page.locator('.floor3d-pin[data-equipment-id="main-1f-s2"]').waitFor();
   await expectFitted(spatial);
 }
 
@@ -103,7 +136,7 @@ async function run(page){
     const page=await browser.newPage({viewport:{width:1600,height:920},deviceScaleFactor:1.25});
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/tests/auxiliary-spatial-floors.html');
+    await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/tests/auxiliary-spatial-floors.html?adjacent');
     await run(page);
     assert.deepEqual(errors,[]);
     console.log('2F → 1F OK');
