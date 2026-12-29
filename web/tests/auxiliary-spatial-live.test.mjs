@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spatialProjection,stationDisplay} from '../features/auxiliary/spatial/live.mjs';
+import {spatialProjection,stationDisplay,stationFloorStatus} from '../features/auxiliary/spatial/live.mjs';
 import {projectAuxiliarySnapshot} from '../features/auxiliary/projection.mjs';
 import {createDirectory,createEquipment,createStation} from '../features/equipment/model.mjs';
 import {spatialBinding} from '../features/equipment/auxiliary-spatial.mjs';
@@ -140,4 +140,34 @@ test('an environmental sensor and smoke detector cannot light each other’s sce
   device.auxiliarySpatial.modelSha256='0'.repeat(64);
   assert.deepEqual(view().tones,{});
   assert.equal(view().stale,1);
+});
+
+test('control building floor counts active records once and keeps unknown and recovered states distinct',()=>{
+  const {input,context,alarm}=fixture();
+  const entries=[{screenId:'f',equipmentIds:['level','level']}];
+  const status=()=>stationFloorStatus(projectAuxiliarySnapshot(input),context,entries).get('f');
+  assert.deepEqual(status(),{tone:'normal',text:'正常'});
+  input.alarms=[alarm];
+  assert.deepEqual(status(),{tone:'danger',text:'1 条告警'});
+  alarm.state.synchronized=false;
+  assert.deepEqual(status(),{tone:'unknown',text:'待同步'});
+  alarm.state.synchronized=true;
+  alarm.state.active=false;
+  assert.deepEqual(status(),{tone:'warning',text:'恢复待确认'});
+  input.alarms=null;
+  assert.deepEqual(status(),{tone:'unknown',text:'待同步'});
+  context.equipmentIds=[];
+  assert.deepEqual(status(),{tone:'unknown',text:'无可见设备'});
+});
+
+test('shared alarm ownership does not migrate when the visible equipment layer changes',()=>{
+  const {input,context}=fixture();
+  const snapshot=projectAuxiliarySnapshot(input);
+  snapshot.devices.push({...snapshot.devices[0],id:'peer'});
+  snapshot.alarms=[{equipmentIds:['level','peer'],state:'active'}];
+  const entries=['level','peer'].map(id=>({screenId:id,equipmentIds:[id]}));
+  context.equipmentIds=['peer'];
+  const states=stationFloorStatus(snapshot,context,entries);
+  assert.equal(states.get('level').text,'无可见设备');
+  assert.equal(states.get('peer').text,'正常');
 });

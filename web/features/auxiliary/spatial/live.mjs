@@ -101,6 +101,39 @@ export function stationDisplay({items,records}){
   return {tones,badges};
 }
 
+// Assign shared alarms at station scope before filtering by the visible layer.
+export function stationFloorStatus(snapshot,context,entries){
+  const {stationId,equipmentIds}=context;
+  const enabled=new Set(snapshot.sites[stationId]?.modules);
+  const station=new Map(snapshot.devices.filter(d=>d.stationId===stationId&&enabled.has(d.module)).map(d=>[d.id,d]));
+  const visible=new Set(equipmentIds),counts=new Map(),uncertain=new Set(),recovered=new Set();
+  for(const alarm of snapshot.alarmReady?snapshot.alarms:[]){
+    const id=alarm.equipmentIds?alarm.equipmentIds.find(key=>station.has(key)):alarm.device;
+    const state=moduleAlarmState(alarm);
+    if(state==='unknown')uncertain.add(id);
+    if(state==='recovered'&&!alarm.ack)recovered.add(id);
+    if(state==='active')counts.set(id,(counts.get(id)||0)+1);
+  }
+  const status=new Map();
+  for(const entry of entries){
+    let count=0,unknown=!snapshot.alarmReady,abnormal=false,pending=false,total=0;
+    for(const id of new Set(entry.equipmentIds)){
+      const device=station.get(id);
+      if(!device||!visible.has(id))continue;
+      total++;
+      count+=counts.get(id)||0;
+      pending||=recovered.has(id);
+      unknown||=uncertain.has(id)||snapshot.uncertainAlarmDeviceIds.has(id)
+        ||device.status==='offline'||device.card.sample.unknown;
+      abnormal||=device.status==='warning'||device.status==='danger';
+    }
+    const tone=count?'danger':abnormal||pending?'warning':!total||unknown?'unknown':'normal';
+    const text=!total?'无可见设备':count?count+' 条告警':abnormal?'设备异常':unknown?'待同步':pending?'恢复待确认':'正常';
+    status.set(entry.screenId,{tone,text});
+  }
+  return status;
+}
+
 export function siteProjection(snapshot,context,model){
   if(!model||!context||!snapshot||snapshot.preview||model.stationId!==context.stationId)return [];
   const enabled=new Set(snapshot.sites[model.stationId]?.modules);

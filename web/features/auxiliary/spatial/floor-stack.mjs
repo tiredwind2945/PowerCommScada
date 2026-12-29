@@ -23,7 +23,7 @@ function identifyFloor(scene,areas,stationId){
     if(area.type==='building'){
       const evidence=[known,locationDrawingFloor(floor?.name||''),locationDrawingFloor(floor?.code||'')].filter(Boolean);
       if(!evidence.length||evidence.some(item=>item.level!==evidence[0].level))return null;
-      return {building:'area:'+area.areaId,...evidence[0]};
+      return {building:'area:'+area.areaId,buildingName:area.name,...evidence[0]};
     }
     if(area.type==='floor'){
       if(floor)return null;
@@ -32,6 +32,26 @@ function identifyFloor(scene,areas,stationId){
     area=areas.get(area.parentAreaId);
   }
   return null;
+}
+
+// The bundled campus has a single control building. Do not fit another
+// building to it merely because a sheet happens to be called "1F".
+export function controlBuildingFloors(entries=[],areas=[],stationId,projectId){
+  if(!stationId||!projectId)return [];
+  const byId=new Map(areas.map(area=>[area.areaId,area]));
+  const levels=new Map(),buildings=new Set();
+  for(const entry of entries){
+    if(entry.overBudget||entry.projectReference||entry.revisionRowVersion!==undefined
+      ||entry.stationId!==stationId||entry.scene?.projectId!==projectId||entry.screenId!==entry.scene.screenId)continue;
+    const info=identifyFloor(entry.scene,byId,stationId);
+    if(!info||info.building!=='calibrated'&&!/^(?:主控通信楼|主控楼|控制楼)$/.test(info.buildingName?.trim()))continue;
+    const {level,label,building}=info;
+    buildings.add(building);
+    levels.set(level,levels.has(level)?null:{screenId:entry.screenId,rowVersion:entry.rowVersion,level,label,building});
+  }
+  const floors=[...levels.values()].filter(Boolean);
+  if(buildings.size!==1||floors.length>maxFloors)return [];
+  return floors.sort((a,b)=>(a.level??Infinity)-(b.level??Infinity));
 }
 
 export function floorStackEntries({scene,entries=[],areas=[],stationId}){

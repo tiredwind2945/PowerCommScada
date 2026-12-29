@@ -8,7 +8,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 const elevation=1.55,wallWidth=.135;
 const initial=new Vector3(.30,1.42,1).normalize(),exploded=new Vector3(.46,.66,1).normalize();
 
-function release(root){
+export function release(root){
   const resources=new Set();
   root.traverse(object=>{
     if(!object.isMesh)return;
@@ -19,7 +19,7 @@ function release(root){
   root.clear();
 }
 
-function floorModel({geometry,screenId,label},selected,stacked){
+export function floorModel({geometry,screenId,label},selected,stacked){
   const {walls,doors,windows,bounds,zones}=geometry;
   const [left,top,right,bottom]=bounds;
   const scale=28/Math.max(right-left,bottom-top);

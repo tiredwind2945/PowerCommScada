@@ -35,7 +35,7 @@ test('主变使用明确的名称、工程区域及关联设备，同时保留�
   device('oil','monitoring',{name:'铁芯夹件电流远传_1#主变铁芯夹件电流表计'}),
   device('radiator','security',at('#2主变散热器室')),
   device('flood','water',at('1号主变区 / 集水泵')),
-  device('linked','monitoring',{specialized:{related:[{name:'２号主变'}]}}),
+  device('linked','monitoring',{specialized:{roles:[],related:[{name:'２号主变'}]}}),
   device('generic-monitoring','monitoring',{name:'SF6 气体密度'}),
   device('name-hint','environment',{locationContext:{source:'name',path:'主变区'}}),
  ],[],[alarm('oil')]);
@@ -47,7 +47,9 @@ test('主变使用明确的名称、工程区域及关联设备，同时保留�
  assert.equal(transformerArea.mappedAbnormal,false);
  assert.equal(transformerArea.abnormalCount,1);
  assert.deepEqual(result.alarmDestination('oil'),{area:'transformers'});
- assert.match(renderStationBirdseye(result,'',{esc,asset:name=>name}),/主变区<\/strong><small>4 台 · 1 异常/u);
+ const html=renderStationBirdseye(result,'',{esc,asset:name=>name});
+ const transformer=html.split('</button>').find(part=>part.includes('<strong>主变区</strong>'));
+ assert.match(transformer,/<span>4 台<\/span><span class="birdseye-area-status">1 台异常<\/span>/u);
 });
 
 test('告警优先采用配置区域和唯一可打开的图纸，最后回到业务汇总',()=>{
@@ -90,4 +92,12 @@ test('鸟瞰楼层按图纸标识归组，保留同层图纸及无楼层标识�
  assert.match(toolbar,/data-overview-scope="third-a"/u);
  assert.match(toolbar,/data-overview-scope="third-b"/u);
  assert.equal(model([],drawings).levelCount,6);
+});
+
+test('三维站区保留没有楼层标识的独立图纸入口',()=>{
+ const result=model([],[drawing('site','站区设备位置')]);
+ assert.equal(renderBirdseyeTools(result,esc),'');
+ const menu=renderBirdseyeTools(result,esc,'station',true);
+ assert.match(menu,/其他图纸/u);
+ assert.match(menu,/data-overview-scope="site"/u);
 });

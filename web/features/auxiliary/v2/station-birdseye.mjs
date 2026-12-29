@@ -329,8 +329,8 @@ function floorKeys(floor){
  return {picker:floor.label,disabled:enabled.length===0};
 }
 
-export function renderBirdseyeTools({floors,unclassified},esc,selectedScope='station'){
- if(!floors.length)return '';
+export function renderBirdseyeTools({floors,unclassified},esc,selectedScope='station',showOtherDrawings=false){
+ if(!floors.length&&!(showOtherDrawings&&unclassified.length))return '';
  const floorsByDrawing=new Map(floors.flatMap(floor=>floor.drawings.map(drawing=>[drawing.id,floor])));
  const drawingTitle=drawing=>locationFloorTitle(drawing.label,floorsByDrawing.get(drawing.id));
  const option=drawing=>`<button type="button" data-overview-scope="${esc(drawing.id)}" aria-pressed="${drawing.id===selectedScope}" ${drawing.disabled?'disabled':''} title="${esc(drawingTitle(drawing))}">${esc(drawing.label)}</button>`;

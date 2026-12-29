@@ -163,7 +163,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const reliefPlan=useMemo(()=>floorRelief(scene,art),[scene,art]);
   const geometry=useMemo(()=>!preview&&scene?.cadBackground?.stationId===context?.stationId
     ?buildFloorGeometry(scene,reliefPlan):null,[scene,reliefPlan,preview,context?.stationId]);
-  const localDisplay=useState({relief:null});
+  const localDisplay=useState({relief:null,spatial:!!overviewGroup&&context?.spatialOverview});
   const [display,setDisplay]=floorDisplay||localDisplay;
   const [spatialError,setSpatialError]=useState('');
   const spatial=!!geometry&&!!display.spatial;
@@ -249,7 +249,8 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const reference=cadOutlineOnly?scene.resources.find(resource=>['image/jpeg','image/png'].includes(resource.mediaType)):null;
   const navigation=useLocationMapNavigation(canvas,fitted,size,{enabled:!!scene&&!spatial&&(!overviewGroup||relief)&&!referenceVisible,scope:JSON.stringify([projectId,revisionId,preview,scene?.screenId,relief])});
   const {frame,zoom}=navigation;
-  const planNote=spatialError||(!scene?message:pending?`${pending} 台设备的位置待复核`
+  const missingModel=overviewGroup&&display.spatial&&scene&&!geometry;
+  const planNote=spatialError||(missingModel?'此图没有可用的三维轮廓，已显示'+(relief?'2.5D':'平面图'):null)||(!scene?message:pending?`${pending} 台设备的位置待复核`
     :projectReference?'工程参考图 · 设备位置尚未匹配':'');
   const planSource=scene&&!projectReference&&(onThisMap||!context?.selectedEquipmentId)
     ?art?'示意布局':preview?'草稿位置图':'已发布位置图'
@@ -257,7 +258,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const referenceButton=reference&&<button type="button" className="link-button aux-location-source" aria-pressed={referenceVisible}
     onClick={()=>setReferenceVisible(value=>!value)}>{referenceVisible?(spatial?'返回三维':relief?'返回 2.5D':'返回轮廓平面'):'原图对照'}</button>;
   const topSource=reference?'':planSource;
-  const showPlanNote=(spatialError||!overviewGroup||!scene||projectReference||pending>0)&&(planNote||topSource);
+  const showPlanNote=(missingModel||spatialError||!overviewGroup||!scene||projectReference||pending>0)&&(planNote||topSource);
   function closeGroup(){
     setActiveGroup('');
     (groupTrigger.current||selectedFloorTab.current)?.focus({preventScroll:true});
@@ -360,6 +361,9 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
         <strong className="aux-floor-title" title={illustration?'固定陈设示意，实际位置请查看平面图':undefined}>
           <img className="icon" alt="" src={auxiliaryAsset('building.svg')}/>控制楼{level&&<span>{level}</span>}
         </strong>:!overviewGroup&&choices.length>0&&<span className="location-floor-label">楼层图</span>}
+      {!floorImage&&overviewGroup&&context.spatialOverview&&<strong className="aux-floor-title" title={overviewGroup.label}>
+        <img className="icon" alt="" src={auxiliaryAsset('building.svg')}/><span>{overviewGroup.label}</span>
+      </strong>}
       {!overviewGroup&&<div className="floor-tabs location-floor-tabs" role="tablist" aria-label={preview?"草稿设备位置图":"已发布设备位置图"}>
         {choices.map(item=>{
           const current=selected===item.screenId,artwork=floorArtwork(item);
@@ -378,7 +382,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
         {overviewGroup&&relief&&!spatial&&navigation.zoomed&&<button type="button" className="link-button" onClick={navigation.reset}>适应画面</button>}
         {showViewSwitch&&<FloorViewBar relief={relief} hasRelief={!!reliefPlan} spatial={spatial} hasSpatial={!!geometry} onMode={switchView}/>}
         {!overviewGroup&&scene&&!spatial&&<button type="button" className="button" onClick={()=>{navigation.reset();setFit(value=>value+1);}}><img className="icon" src={auxiliaryAsset('expand.svg')} alt=""/>适应画面</button>}
-        {!overviewGroup&&(scene||mapFullscreen)&&<button type="button" className="button" aria-pressed={!!mapFullscreen} onClick={toggleMapFullscreen}>
+        {(!overviewGroup||context.spatialOverview)&&(scene||mapFullscreen)&&<button type="button" className="button" aria-pressed={!!mapFullscreen} onClick={toggleMapFullscreen}>
           <FullscreenIcon className="icon" aria-hidden="true"/>{mapFullscreen?'退出全屏':'全屏'}
         </button>}
       </div>

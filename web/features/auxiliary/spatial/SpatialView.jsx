@@ -1,12 +1,14 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {ArrowsOutSimple,Crosshair,Minus,Plus} from '@phosphor-icons/react';
+import {ArrowsOutSimple,Crosshair,Minus,Plus,Stack} from '@phosphor-icons/react';
 import {auxiliarySections} from '../v2/navigation.mjs';
 import {LocationAlarmGroup} from '../LocationAlarms.jsx';
 import {spatialSceneForModule} from '../../equipment/auxiliary-spatial.mjs';
 import {spatialProjection,stationDisplay} from './live.mjs';
 import {spatialEnabled,spatialTabLabel} from './sections.mjs';
 import {scenes} from './scenes.mjs';
+import {controlBuildingFloors} from './floor-stack.mjs';
+import {StationFloors} from './StationFloors.jsx';
 import './spatial.css';
 
 const nameOf=item=>({transformerWest:'主变区（西）',transformerEast:'主变区（东）'})[item.id]||item.label;
@@ -35,16 +37,28 @@ function positionLabels(host,points){
   }
 }
 
-export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFailure,preview=false,selectedId,onPick,onSite}){
+export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFailure,preview=false,selectedId,onPick,onSite,
+  projectId,revisionId,stationCamera,entries,areas,onFloor,onSessionExpired}){
   const {manifest,url}=scenes[kind];
   const container=useRef(null),labels=useRef(null),viewer=useRef(null),callbacks=useRef(null);
   const [ready,setReady]=useState(false),[loose,setLoose]=useState('');
   const overview=kind==='overview';
+  const showBuilding=overview&&!!onFloor;
+  const floors=useMemo(()=>showBuilding?controlBuildingFloors(entries,areas,context.stationId,projectId):[],
+    [showBuilding,entries,areas,context?.stationId,projectId]);
+  const expanded=ready&&loose==='controlBuilding'&&floors.length>0;
   const modules=snapshot?.sites[context?.stationId]?.modules||[];
   useEffect(()=>{if(context?.selectedEquipmentId)setLoose('');},[context?.selectedEquipmentId]);
   const projection=spatialProjection(snapshot,context,kind);
   const {items,records,tones,stale}=projection;
   const station=overview&&stationDisplay(projection);
+  if(floors.length){
+    const id='controlBuilding',environment=station.badges.find(item=>item.instanceId===id);
+    station.tones[id]||='';
+    station.badges=station.badges.filter(item=>item!==environment);
+    station.badges.unshift({instanceId:id,name:'控制楼 · '+floors.length+' 层',tone:environment?.tone,
+      status:environment?[environment.name,environment.status].filter(Boolean).join(' · '):'展开楼层'});
+  }
   const title=overview?'站区':kind==='water'?'泵房':manifest.label;
   const linked=!overview&&items.find(item=>item.device.id===context?.selectedEquipmentId);
   const byInstance=id=>items.find(item=>item.instanceId===id);
@@ -79,13 +93,13 @@ export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFa
       }
       const {mountSpatial}=await import('./viewport.mjs');
       if(signal.aborted)return;
-      const scene=await mountSpatial(container.current,{manifest,url,signal,
+      const scene=await mountSpatial(container.current,{manifest,url,signal,stationCamera:overview?stationCamera:null,
         onProject:points=>positionLabels(labels.current,points),onSelect:id=>callbacks.current.pick(id),fail});
       if(!signal.aborted&&scene){viewer.current=scene;setReady(true);}
     }
     open().catch(()=>fail('三维场景加载失败，已返回常规视图。')).finally(()=>clearTimeout(timeout));
     return ()=>{clearTimeout(timeout);abort.abort();viewer.current=null;};
-  },[manifest,url,kind,overview]);
+  },[manifest,url,kind,overview,stationCamera]);
   const badges=overview?station.badges:items.map(item=>({...item,name:item.device.name}));
   const signature=JSON.stringify(badges.map(({instanceId,tone,name,status})=>[instanceId,tone,name,status]));
   useEffect(()=>{if(ready)viewer.current.setDisplay(selected,display);},[ready,selected,signature]);
@@ -98,10 +112,12 @@ export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFa
     [Crosshair,'聚焦所选对象',()=>viewer.current.fit(selected),!selected],
     [ArrowsOutSimple,'恢复全景',()=>viewer.current.fit('')],
   ];
-  return <section className={'aux-spatial'+(preview?' is-preview':'')} aria-label={manifest.label+'三维示意'}>
+  return <section className={'aux-spatial'+(preview?' is-preview':'')} aria-label={manifest.label+'三维示意'}
+    onKeyDown={event=>{if(expanded&&event.key==='Escape'){event.stopPropagation();pick('');}}}>
     <header>
-      <span className="spatial-kind">{title}示意{!preview&&!overview&&' · '+count}</span>
-      {onSite&&<button type="button" className="button site-link" onClick={onSite}>现场模型</button>}
+      <span className="spatial-kind">{expanded?'控制楼 · 分层示意':title+'示意'}{!preview&&!overview&&' · '+count}</span>
+      {expanded?<button type="button" className="button site-link" onClick={()=>pick('')}><Stack size={16}/>收起楼层</button>:
+        onSite&&<button type="button" className="button site-link" onClick={onSite}>现场模型</button>}
       {stale>0&&<span className="spatial-stale">{stale} 台关联待复核</span>}
       <div className="spatial-tools">
         {tools.map(([Icon,label,action,disabled])=><button key={label} type="button" className="button" title={label}
@@ -111,7 +127,9 @@ export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFa
     <div className="spatial-stage">
       <div className="spatial-canvas" ref={container}/>
       {!ready&&<span role="status">正在加载三维场景…</span>}
-      {ready&&<div className="spatial-labels" ref={labels}>
+      {expanded?<StationFloors key={JSON.stringify(floors)} viewer={viewer.current} positionLabels={positionLabels}
+        {...{floors,entries,areas,projectId,revisionId,context,snapshot,onFloor,onSessionExpired}}/>:
+      ready&&<div className="spatial-labels" ref={labels}>
         {badges.map(({instanceId:id,peer,tone,name,status})=><button key={id} type="button" className="spatial-badge"
           data-tone={tone} data-instance={id} data-peer={peer} aria-pressed={id===selected||!!peer&&peer===selected} title={[name,status].filter(Boolean).join(' · ')} onClick={()=>pick(id)}>
           <strong>{name}</strong>{status&&<span>{status}</span>}

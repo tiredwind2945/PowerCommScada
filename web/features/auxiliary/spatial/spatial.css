@@ -32,3 +32,18 @@
 .aux-spatial.is-preview {height:100%;background:var(--ae-subtle,#0a3264);color:var(--pc-ink,#edf7ff);}
 .aux-spatial.is-preview .spatial-tools .button {display:inline-flex;align-items:center;background:var(--ae-surface,#072b59);color:var(--pc-ink,#edf7ff);border:1px solid var(--ae-line);border-radius:6px;}
 .aux-spatial.is-preview .spatial-tools .button:disabled {opacity:.45;}
+.aux-spatial .station-floor-notice {
+  position:absolute;top:12px;max-width:90%;padding:7px 12px;border-radius:6px;
+  background:var(--surface);color:var(--ink);font-size:13px;box-shadow:0 2px 6px #0002;
+}
+.aux-app.aux-native .aux-spatial .station-floor-badge:not([hidden]) {
+  display:grid;grid-template-columns:32px minmax(46px,auto) 14px;align-items:center;gap:8px;
+  padding:6px 8px;color:var(--ink);background:var(--surface);box-shadow:0 2px 7px #001a3038;
+}
+.aux-spatial .station-floor-badge strong {font-size:15px;text-align:center}
+.aux-spatial .station-floor-badge span {border-left:1px solid var(--line-soft);padding-left:8px;color:var(--muted)}
+.aux-spatial .station-floor-badge[data-tone=danger] span {color:var(--red);font-weight:600}
+.aux-spatial .station-floor-badge[data-tone=warning] span {color:var(--amber);font-weight:600}
+.aux-spatial .station-floor-badge svg {color:var(--blue)}
+.aux-app.aux-native[data-theme] [data-aux-overview-root] .aux-floor-toolbar>.aux-floor-title[title] {flex:0 1 auto;min-width:0}
+.aux-app.aux-native [data-aux-overview-root] .aux-floor-title span {overflow:hidden;text-overflow:ellipsis}

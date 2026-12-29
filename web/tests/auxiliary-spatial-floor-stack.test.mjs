@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {locationEntry} from '../features/auxiliary/location-model.mjs';
-import {authorizeFloorStack,floorStackEntries} from '../features/auxiliary/spatial/floor-stack.mjs';
+import {authorizeFloorStack,controlBuildingFloors,floorStackEntries} from '../features/auxiliary/spatial/floor-stack.mjs';
 
 const area=(areaId,type,parentAreaId,name,code='')=>({stationId:'s',areaId,type,parentAreaId,name,code,sortOrder:0});
 const areas=[area('building','building','','控制楼'),area('basement','floor','building','地下室','B1'),
@@ -120,4 +120,24 @@ test('revocation or replacement of the active sheet removes it even if a sibling
   }
   const get=async id=>{if(id==='b')throw Object.assign(new Error('拒绝'),{status:403});return response(id);};
   await assert.rejects(authorizeFloorStack(stack,{get},'rev','s',undefined,'g'),e=>e.status===403&&!e.invalidCurrent);
+});
+
+test('station cutaway accepts a single control building and carries only versioned floor references',()=>{
+  const extra=[area('annex','building','','附楼'),area('other','floor','annex','2F')];
+  const floors=controlBuildingFloors([...entries,drawing('other','other')],[...areas,...extra],'s','p');
+  assert.deepEqual(floors,stack.map(item=>({...item,building:'area:building'})));
+  assert.deepEqual(controlBuildingFloors([ground],areas,'s','p'),[floors[1]]);
+  assert.deepEqual(controlBuildingFloors(entries,areas,'s','another'),[]);
+  assert.deepEqual(controlBuildingFloors(entries,areas,'another','p'),[]);
+  assert.deepEqual(controlBuildingFloors([drawing('legacy','')],areas,'s','p'),[]);
+});
+
+test('the station never picks a control building or repeated floor by catalog order',()=>{
+  const alt=[area('other','building','','主控楼'),area('upper','floor','other','三层')];
+  assert.deepEqual(controlBuildingFloors([...entries,drawing('other','upper')],[...areas,...alt],'s','p'),[]);
+  const duplicates=[drawing('dup','second'),...entries];
+  assert.deepEqual(controlBuildingFloors(duplicates,areas,'s','p').map(f=>f.label),['B1','1F']);
+  for(const blocked of [{overBudget:true},{projectReference:true},{revisionRowVersion:'8'},{screenId:'wrong'}]){
+    assert.deepEqual(controlBuildingFloors([{...ground,...blocked}],areas,'s','p'),[]);
+  }
 });
