@@ -150,9 +150,11 @@ bool materialize(QJsonObject *input,const QJsonObject &previous,const std::funct
     for(int i=0;i<drawings.size();++i){if(!drawings[i].isObject())return false;auto f=resolve(drawings[i].toObject());if(f.isEmpty())return false;drawings[i]=f;}
     input->insert("sources",sources);input->insert("drawings",drawings);input->insert("generated",previous.value("generated").toObject());return true;
 }
-QByteArray planToken(const QByteArray &key,const EngineeringPlan &plan,const identity::CurrentSessionResult &session,const QString &issuedAt) {
-    const QJsonObject binding{{"projectId",plan.report.value("projectId")},{"revisionId",plan.report.value("revisionId")},
-        {"planSha256",QString::fromLatin1(plan.sha256)},{"issuedAt",issuedAt},{"sessionId",session.success->session.sessionId},
+constexpr qint64 PlanValidityMs = 120000;
+QByteArray planToken(const QByteArray &key,const QJsonObject &scope,const QByteArray &digest,
+                     const identity::CurrentSessionResult &session,const QString &issuedAt) {
+    const QJsonObject binding{{"projectId",scope.value("projectId")},{"revisionId",scope.value("revisionId")},
+        {"planSha256",QString::fromLatin1(digest)},{"issuedAt",issuedAt},{"sessionId",session.success->session.sessionId},
         {"actorId",session.success->user.userId},{"authzVersion",QString::number(session.success->user.authzVersion)}};
     return QMessageAuthenticationCode::hash(QJsonDocument(binding).toJson(QJsonDocument::Compact),key,QCryptographicHash::Sha256).toHex();
 }
@@ -320,7 +322,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
     const auto sourceId=QStringLiteral("http.peer:")+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
     ++inFlightFor(mode);
-    m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,site,write,inspecting,stagingMode,auxiliaryBackup,token=std::move(token),deadline=QDeadlineTimer(240000)]()mutable{
+    m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,site,write,inspecting,stagingMode,auxiliaryBackup,token=std::move(token),receivedAt=QDateTime::currentDateTimeUtc(),deadline=QDeadlineTimer(240000)]()mutable{
         struct End{EngineeringHttpApi *self;QString &token;Mode mode;bool active=true;
             void release(){if(active){QMutexLocker lock(&self->m_mutex);--self->inFlightFor(mode);active=false;}}
             ~End(){wipe(token);release();}}end{this,token,mode};
@@ -937,9 +939,26 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 if(result)for(const auto &value:body.value("setup").toObject().value("drawings").toArray())m_pdfUploads.discard(uploadOwner,value.toObject().value("uploadId").toString());
                 return savedResponse(result,"save");}
             if(!snapshot.setup.rowVersion)return publicError(context,409,"ENGINEERING_SETUP_REQUIRED",QStringLiteral("请先保存配置资料，再生成检查结果"));
+            const auto issuedText=body.value("planCreatedAtUtc").toString();
+            const auto issued=QDateTime::fromString(issuedText,Qt::ISODateWithMs);
+            const bool locationGeneration=mode==Mode::Generate && body.value("stage")=="locations";
+            const auto validSignature=[&](const QDateTime &at,const QJsonObject &scope,const QByteArray &digest){
+                return hash(body.value("planSha256")) && hash(body.value("planToken"))
+                    && issued.isValid() && issued.timeSpec()==Qt::UTC && issued.toString(Qt::ISODateWithMs)==issuedText
+                    && issued<=at && constantTimeEqual(body.value("planToken").toString().toLatin1(),
+                        planToken(m_planKey,scope,digest,authorization,issuedText));
+            };
             EngineeringPlan plan;
             if(data.contains("auxiliaryDraft")||body.value("stage")=="locations"){
                 if(body.value("stage")=="locations"&&(fixedBusiness!="auxiliary"||data["scheme"]!="auxiliary"))return denied(context);
+                // Only a genuine, time-expired preview may be refreshed automatically.
+                // Reject it before doing a full PDF pass. No write has been attempted.
+                if(locationGeneration){
+                    if(!validSignature(receivedAt,body,body.value("planSha256").toString().toLatin1()))
+                        return publicError(context,409,"ENGINEERING_PLAN_EXPIRED",QStringLiteral("图纸预览凭证已失效，请重新预览"));
+                    if(issued.msecsTo(receivedAt)>PlanValidityMs)
+                        return publicError(context,409,"ENGINEERING_LOCATION_PLAN_EXPIRED",QStringLiteral("图纸预览需要重新核对，已保存的原件仍保留"));
+                }
                 QJsonArray documents;
                 const bool locationStage=body.value("stage")=="locations";
                 const bool layoutStage=body.value("stage")=="layout"||locationStage;
@@ -1042,10 +1061,12 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 return final(std::move(response));
             }
             if(mode==Mode::Plan){auto report=plan.report;const auto issuedAt=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-                report.insert("planCreatedAtUtc",issuedAt);report.insert("planToken",QString::fromLatin1(planToken(m_planKey,plan,authorization,issuedAt)));return final(transport::HttpResponse::json(report));}
-            const auto issuedText=body.value("planCreatedAtUtc").toString();const auto issued=QDateTime::fromString(issuedText,Qt::ISODateWithMs);const auto now=QDateTime::currentDateTimeUtc();
-            if(!hash(body.value("planSha256"))||!hash(body.value("planToken"))||!issued.isValid()||issued.timeSpec()!=Qt::UTC||issued.toString(Qt::ISODateWithMs)!=issuedText||issued>now||issued.msecsTo(now)>120000
-                ||body.value("planSha256").toString().toLatin1()!=plan.sha256||!constantTimeEqual(body.value("planToken").toString().toLatin1(),planToken(m_planKey,plan,authorization,issuedText)))
+                report.insert("planCreatedAtUtc",issuedAt);report.insert("planToken",QString::fromLatin1(planToken(m_planKey,plan.report,plan.sha256,authorization,issuedAt)));return final(transport::HttpResponse::json(report));}
+            // Verify against the current authorization and the recomputed proposal.
+            // PDF processing may consume more time than the preview lifetime.
+            const auto validAt=locationGeneration?receivedAt:QDateTime::currentDateTimeUtc();
+            if(!validSignature(validAt,plan.report,plan.sha256)||issued.msecsTo(validAt)>PlanValidityMs
+                ||body.value("planSha256").toString().toLatin1()!=plan.sha256)
                 return publicError(context,409,"ENGINEERING_PLAN_EXPIRED",QStringLiteral("计划已过期或配置、会话发生变化，请重新检查"));
             if(!plan.ready)return publicError(context,422,"ENGINEERING_NOT_READY",QStringLiteral("仍有阻断项，请先处理检查清单"));
             auto result=backend->generate(snapshot,plan,writeContext);return savedResponse(result,"generate");

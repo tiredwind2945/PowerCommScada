@@ -26,6 +26,13 @@ export function validateLocationReport(plan,{projectId,stationId}){
 export function createPdfLocationWorkflow({client,projectId,isCurrent=()=>true,onProgress=()=>{},onSaved=()=>{}}){
  const commands=createEngineeringSetupCommands({client,isCurrent});
  const check=()=>{if(!isCurrent())throw Error('当前工程或会话已切换。');};
+ async function inspect(state,fields){
+  check();
+  const plan=await client.plan({...fields,stage:'locations'});
+  check();
+  validateLocationReport(plan,{projectId,stationId:fields.stationId});
+  return {state,fields,plan};
+ }
  return {
   async preview(state,{files,stationId,pages}={}){
    check();let info=state;
@@ -33,13 +40,31 @@ export function createPdfLocationWorkflow({client,projectId,isCurrent=()=>true,o
    const fields={...engineeringSetupFields(info),stationId,...(pages?{locationPages:pages.map(({fileId,page})=>({fileId,page}))}:{})};
    if(pages&&!pages.length)throw Error('请至少选择一张平面图。');
    onProgress('正在提取建筑轮廓并匹配已有设备，请稍候…');
-   const plan=await client.plan({...fields,stage:'locations'});check();validateLocationReport(plan,{projectId,stationId});
-   return {state:info,fields,plan};
+   return inspect(info,fields);
   },
   async generate(preview){
    check();if(!preview?.plan.ready)throw Error('请先完成有效预览。');
    onProgress('正在生成平面图并保存设备位置…');
-   const saved=await commands.generate(preview.fields,preview.plan,'locations');check();onSaved(saved.state);return saved;
+   const submit=plan=>commands.generate(preview.fields,plan,'locations');
+   let saved;
+   try{saved=await submit(preview.plan);}
+   catch(error){
+    // Only this response guarantees rejection before writing and a valid original
+    // signature for the current session. Never replay an uncertain operation.
+    if(error.status!==409||error.code!=='ENGINEERING_LOCATION_PLAN_EXPIRED'
+       ||error.operationId||client.pendingOperation?.())throw error;
+    check();
+    onProgress('正在重新核对已选图纸和设备位置，无需重新上传…');
+    // Keep implicit "all pages" distinct from an explicit subset in the signed plan.
+    const refreshed=await inspect(preview.state,preview.fields);
+    check();
+    if(!refreshed.plan.ready||refreshed.plan.planSha256!==preview.plan.planSha256){
+     throw Object.assign(Error('图纸或设备匹配结果有变化，请核对新预览后再生成。'),{updatedPreview:refreshed});
+    }
+    onProgress('核对结果一致，正在生成平面图并保存设备位置…');
+    saved=await submit(refreshed.plan);
+   }
+   check();onSaved(saved.state);return saved;
   },
   recover:()=>commands.recover(),
  };

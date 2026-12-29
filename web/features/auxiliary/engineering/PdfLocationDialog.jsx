@@ -36,11 +36,21 @@ export function PdfLocationDialog({context,stationId,onClose,onChanged,onPending
  function fail(error){if(!current())return;setFailure(true);setMessage(error.message||'图纸处理未完成。');setUnknown(!!client.pendingOperation()||!!error.operationId);if(error.status===401)latest.current.context.onSessionExpired?.();if([401,403].includes(error.status)){setState(null);setPreview(null);setPageCatalog([]);}}
  useEffect(()=>{alive.current=true;latest.current.onPendingChange?.(true);setBusy(true);void read().then(()=>{if(current())setMessage('');}).catch(fail).finally(()=>{if(current())setBusy(false);});return()=>{alive.current=false;latest.current.onPendingChange?.(false);};},[client]);
  function choose(files){if(locked)return;try{setSelection(drawingFolderSelection(files));setPreview(null);setPageCatalog([]);setFailure(false);setMessage('');}catch(error){setSelection(null);fail(error);}}
+ function showPreview(result){
+  const pages=result.plan.locationAnalysis.pages;
+  setPreview(result);
+  if(!result.fields.locationPages){
+   setPageCatalog(pages);
+   setSelectedPages(pages.map(locationPageKey));
+   setActivePage(old=>pages.some(p=>locationPageKey(p)===old)?old:locationPageKey(pages[0]||{}));
+  }else{
+   setPageCatalog(old=>old.map(p=>pages.find(n=>locationPageKey(n)===locationPageKey(p))||p));
+  }
+ }
  async function plan(){
-  if(locked||working.current||!state||!station)return;working.current=true;setBusy(true);setFailure(false);setPreview(null);
-  try{const result=await workflow.preview(state,{stationId:station,files:selection?.selected,...(analysis?{pages:pageCatalog.filter(p=>selectedPages.includes(locationPageKey(p)))}:{})});if(!current())return;setPreview(result);
-   if(!analysis){setPageCatalog(result.plan.locationAnalysis.pages);setSelectedPages(result.plan.locationAnalysis.pages.map(locationPageKey));setActivePage(locationPageKey(result.plan.locationAnalysis.pages[0]||{}));}
-   else setPageCatalog(old=>old.map(p=>result.plan.locationAnalysis.pages.find(n=>n.screenId===p.screenId)||p));
+  if(locked||working.current||!state||!station)return;working.current=true;setBusy(true);setFailure(false);
+  try{const result=await workflow.preview(state,{stationId:station,files:selection?.selected,...(analysis?{pages:pageCatalog.filter(p=>selectedPages.includes(locationPageKey(p)))}:{})});if(!current())return;
+   showPreview(result);
    const roomsAssigned=result.plan.locationAnalysis.roomsAssigned;
    setMessage(result.plan.ready?(roomsAssigned?`确认生成后，将为 ${roomsAssigned} 台设备保存所属房间。`:'请核对平面图与设备匹配结果，确认后生成。'):result.plan.issues.map(i=>i.message).join('；'));setFailure(!result.plan.ready);
   }catch(error){fail(error);}finally{working.current=false;if(current())setBusy(false);}
@@ -49,13 +59,21 @@ export function PdfLocationDialog({context,stationId,onClose,onChanged,onPending
  async function generate(){
   if(locked||working.current||selectionChanged||!preview?.plan.ready)return;working.current=true;setBusy(true);setFailure(false);
   try{await workflow.generate(preview);if(!current())return;await latest.current.onChanged?.(analysis);if(current())latest.current.onClose();}
-  catch(error){setPreview(null);setPageCatalog([]);fail(error);}finally{working.current=false;if(current())setBusy(false);}
+  catch(error){
+   if(!current())return;
+   if(error.updatedPreview){
+    const result=error.updatedPreview;
+    showPreview(result);
+    setFailure(!result.plan.ready);
+    setMessage(result.plan.ready?error.message:result.plan.issues.map(i=>i.message).join('；')||error.message);
+   }else fail(error);
+  }finally{working.current=false;if(current())setBusy(false);}
  }
  async function recover(){
   if(working.current)return;working.current=true;setBusy(true);try{const recovered=await workflow.recover();if(!current())return;changed.current=true;await read();if(!current())return;setUnknown(false);setSelection(null);setPreview(null);setPageCatalog([]);setFailure(false);setMessage(recovered?'原操作已核验，请重新预览或返回设备位置查看。':'草稿已重新读取，请重新预览。');}catch(error){fail(error);}finally{working.current=false;if(current())setBusy(false);}
  }
  const canPreview=!!state&&!!station&&(!!selection||state.setup?.drawings?.some(f=>f.format==='pdf'));
- return <Dialog title={<><FilePdf size={23}/>从 PDF 快速生成</>} className={`ae-pdf-dialog ${preview?'is-preview':''}`} wide={!!preview} busy={busy||unknown} onClose={()=>void close()} footer={<><span>生成后可直接检查并启用</span><div><button disabled={busy||unknown} onClick={()=>void close()}>取消</button>{preview&&!selectionChanged?<button className="ae-primary" disabled={locked||!preview.plan.ready} onClick={()=>void generate()}>生成平面图<ArrowRight size={16}/></button>:<button className="ae-primary" disabled={locked||!canPreview||!!analysis&&!selectedPages.length} onClick={()=>void plan()}>{selectionChanged?'重新预览所选平面':'预览识别结果'}<ArrowRight size={16}/></button>}</div></>}>
+ return <Dialog title={<><FilePdf size={23}/>从 PDF 快速生成</>} className={`ae-pdf-dialog ${preview?'is-preview':''}`} wide={!!preview} busy={busy||unknown} onClose={()=>void close()} footer={<><span>生成后可直接检查并启用</span><div><button disabled={busy||unknown} onClick={()=>void close()}>取消</button>{preview&&!selectionChanged&&!failure?<button className="ae-primary" disabled={locked||!preview.plan.ready} onClick={()=>void generate()}>生成平面图<ArrowRight size={16}/></button>:<button className="ae-primary" disabled={locked||!canPreview||!!analysis&&!selectedPages.length} onClick={()=>void plan()}>{preview?'重新预览所选平面':'预览识别结果'}<ArrowRight size={16}/></button>}</div></>}>
   <p className="ae-pdf-intro">生成位置底图，按图纸设备标签或测点名称里的房间自动摆放设备。</p>
   <ol className="ae-pdf-steps">{['选择图纸','预览匹配','生成平面图'].map((text,i)=><li key={text} aria-current={(preview?1:0)===i?'step':undefined}><span>{i+1}</span>{text}</li>)}</ol>
   {!preview?<div className="ae-pdf-select">
