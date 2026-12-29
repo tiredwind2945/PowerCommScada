@@ -209,6 +209,8 @@ export function ProjectSetup({context}) {
     setupRead.current=read;busyRef.current=true;setReadingSetup(true);setSetupReadFailure(false);
     const active=()=>current.current&&token===serial.current;
     try {const result=await client.read(id,read.signal);if(!active())return;
+      if(context.buildPath&&!context.backupOnly&&(result.activeRevisionId||!result.setup))
+        throw Error('建站草稿已变化，请刷新页面重新读取站点信息。');
       const sameRevision=revision.current===id;revision.current=id;setLoaded(result);setName(result.projectName);setScheme(result.setup?.scheme||business);setInput(editable(result.setup));setPlan(null);setImportEvidence([]);setImportWarnings(previous=>sameRevision?previous.filter(entry=>result.setup?.sources?.some(source=>source.files.some(file=>file.fileId===entry.fileId&&warningSignature(file)===entry.signature))):[]);setImportNotice(null);setDirty(false);setUncertain(false);setPreview(result.generationInputCurrent??result.generationCurrent);callbacks.current.onSetupRead?.({revisionId:id,generated:result.generationInputCurrent??result.generationCurrent,screenCount:result.screenCount});if(!preserveMessage){setFailure(false);setMessage('');}
       if(!sharedAcquisition&&!forwardOnly&&(!context.buildPath||context.auxiliarySetup)&&(result.generationInputCurrent??result.generationCurrent))await loadScenes(id,read.signal);
       return result;
@@ -613,11 +615,18 @@ export function ProjectSetup({context}) {
   const data=input||emptySetup(project?.projectId||'',scheme);
   const readyForConfirmation=completeAddressSamples(plan,data);
   const displayedSources=data.sources;
-  const disabled=busy||context.locked||uncertain||cadPending||runtimePending||auxiliaryPending||backupPending||backupOpen||rebuildPending;
+  const buildDraftPending=context.buildPath&&sharedAcquisition&&!backupOnly&&(!context.revisionId||loaded?.revisionId!==context.revisionId);
+  const disabled=buildDraftPending||busy||context.locked||uncertain||cadPending||runtimePending||auxiliaryPending||backupPending||backupOpen||rebuildPending;
   const quickActionBlocked=!!channelEditor||!!channelRemoval||batchImport||disabled||pointEditing||(!context.localForward&&!data.sources.length)||data.sources.some(source=>!sourceHasPoints(source));
   const pdfStructure=!!loaded?.setup?.auxiliaryDraft&&loaded.setup.drawings.some(f=>f.format==='pdf');
   const needsDraft=project?.activeRevisionId&&!context.revisionId;
   const waitingForDraft=sharedAcquisition&&!context.localForward&&!context.revisionId&&!needsDraft;
+  useEffect(()=>{
+    if(!context.visible||!buildDraftPending||!waitingForDraft||context.loading||context.locked
+        ||context.directoryReadFailed||context.buildDraftError||uncertain||dirty)return;
+    callbacks.current.onReadBuildDraft?.();
+  },[context.visible,context.epoch,project?.projectId,buildDraftPending,waitingForDraft,context.loading,
+      context.locked,context.directoryReadFailed,context.buildDraftError,uncertain,dirty]);
   useEffect(()=>{
     const section=resumeSetupSection.current;
     if(!section||!context.visible||context.loading||disabled||!context.revisionId||loaded?.revisionId!==context.revisionId)return;
@@ -919,7 +928,7 @@ export function ProjectSetup({context}) {
       {context.buildPublishing?'启用完成后进入本站监控。':stationEditing?null:buildReady?'已读取当前草稿中的采集配置，可继续核对设备。':'为采集装置导入点表、填写 IP，检查通过后进入设备核对。'}
     </AuxiliaryBuildPath>}
     {(pointPage||statePage)&&!centralHeaderSlot&&projectHeader}
-    {sharedAcquisition&&ready&&!importingBuildPoints&&<AcquisitionHeader page={pointPage?'points':statePage||auxiliaryPage?'advanced':'acquisition'} blocked={pageNavigationBlocked} pointsDisabled={(!context.revisionId&&!needsDraft)||pageNavigationBlocked||dirty}
+    {sharedAcquisition&&ready&&!importingBuildPoints&&!buildDraftPending&&<AcquisitionHeader page={pointPage?'points':statePage||auxiliaryPage?'advanced':'acquisition'} blocked={pageNavigationBlocked} pointsDisabled={(!context.revisionId&&!needsDraft)||pageNavigationBlocked||dirty}
       onAcquisition={()=>{if(pointStageDirty||controlPointDirty){setDiscardLocal('stay');return;}resumeSetupSection.current='';setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       onPoints={()=>{if(!pointPage){setPointChannel(pointSources[0]?.channelId||'');setPointKind('signal');}setPointPage(true);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       pointActions={<><IconButton label="刷新" icon={<ArrowClockwise size={18}/>} help="刷新点表"
@@ -999,7 +1008,11 @@ export function ProjectSetup({context}) {
     </div>}
     {!ready?!context.directoryReadFailed&&<p role="status">{context.loading?'正在读取工程…':context.directoryMessage||'当前没有可配置的工程，请联系管理员分配工程权限。'}</p>:<>
       {context.projects?.length>1&&<label>当前工程<select value={project.projectId} disabled={disabled||dirty||quickForwardPending||receiverPending} onChange={e=>callbacks.current.onProjectChange?.(e.target.value)}>{context.projects.map(p=><option key={p.projectId} value={p.projectId}>{p.name}</option>)}</select></label>}
-      {waitingForDraft?<div className="ps-channel-empty">暂无已发布的工程配置</div>:needsDraft&&sharedAcquisition?<div className="ps-card ps-forward-card">
+      {buildDraftPending?<div className="ps-channel-empty">
+        {context.buildDraftError?<><p role="alert">{context.buildDraftError}</p>
+          <button type="button" className="eg-button" disabled={context.loading||context.locked} onClick={context.onReadBuildDraft}>重新读取建站草稿</button>
+        </>:<span role="status">正在读取建站草稿…</span>}
+      </div>:waitingForDraft?<div className="ps-channel-empty">暂无已发布的工程配置</div>:needsDraft&&sharedAcquisition?<div className="ps-card ps-forward-card">
         <QuickForwardSetup business={business}>
           {publishedDirectory?.error?<div className="ps-channel-empty">
             <p role="alert">{publishedDirectory.error}</p>

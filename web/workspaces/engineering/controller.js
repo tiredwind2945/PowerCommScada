@@ -37,7 +37,7 @@ function emptyEngineering() {
   return { projects: [], projectCursor: null, selectedProjectId: "",
     loaded: false, openReference: null, targetView: "",
     view: "overview", browsingPublished: true, pendingEdits: false, pendingSources: {}, draftPanelRevision: null, sealedRevisionId: "", setupGeneration: null,
-    resumeBuildDraft:'',buildEquipmentTab:'config',
+    resumeBuildDraft:'',buildEquipmentTab:'config',buildDraftError:'',
     loadingProjects: false, projectLoadDone: null, projectLoadError: null, message: "",
     publicationInspection: null, loadingPublication: false,
     dispatchingPublication: false, creatingPublication: false,
@@ -640,6 +640,11 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       business:host.context?.business, localForward:!!host.context?.localForward,
       mcpDraft:host.context?.mcpDraft, clearMcpDraft:host.context?.clearMcpDraft, patrolUdpSimulation:host.context?.patrolUdpSimulation, actorUserId:host.session?.user?.userId,
       buildPath:canUseBuildPath(),
+      buildDraftError:data.buildDraftError,
+      onReadBuildDraft:()=>{
+        if(canUseBuildPath()&&data.view==='setup'&&!data.channelRevisionId&&!data.loadingProjects&&!data.projectLoadError)
+          void discoverEngineeringDrafts(false,{resumeBuild:true});
+      },
       buildPublishing:!!data.flow.openMonitor&&data.flow.phase!=='idle',
       canOpenBuildEquipment:canUseBuildPath()&&canSelectEngineeringView('equipment'),
       openBuildEquipment:revisionId=>{
@@ -1680,9 +1685,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     return true;
   }
 
-  function adoptEngineeringDraft(draft) {
+  function bindEngineeringDraft(draft) {
     const data = engineering;
-    if (data.pendingEdits || simpleFlowLocked(data)) return false;
     data.resumeBuildDraft='';data.buildEquipmentTab='config';
     for (const editor of ["channel", "point", "binding", "screen", "alarm", "equipment", "forwarding", "control"]) {
       data[`${editor}RevisionId`] = draft.revisionId;
@@ -1690,6 +1694,12 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     }
     dom.querySelector("#publication-create-revision").value = draft.revisionId;
     dom.querySelector("#draft-create-id").value = draft.revisionId;
+  }
+
+  function adoptEngineeringDraft(draft) {
+    const data = engineering;
+    if (data.pendingEdits || simpleFlowLocked(data)) return false;
+    bindEngineeringDraft(draft);
     data.savedChangeKinds = [];
     data.flow.phase = "idle"; data.flow.message = ""; data.flow.task = null;
     data.editingMessage = "编辑版本已载入，保存修改后可发布。";
@@ -1697,7 +1707,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     return true;
   }
 
-  async function discoverEngineeringDrafts(append = false) {
+  async function discoverEngineeringDrafts(append = false, {resumeBuild=false} = {}) {
     const data = engineering;
     const project = data.projects.find(item => item.projectId === data.selectedProjectId);
     if (!project || !["active", "pending_activation"].includes(project.status)
@@ -1706,6 +1716,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     const serial = ++data.draftDiscoverySerial;
     const projectId = project.projectId;
     data.discoveringDrafts = true;
+    if(resumeBuild)data.buildDraftError='';
     data.editingMessage = "正在查找已保存的编辑版本…";
     renderEngineering();
     try {
@@ -1714,6 +1725,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       if (page.activeRevisionId !== (project.activeRevisionId ?? null)) {
         data.draftsLoaded = false;
         data.editingMessage = "工程已发布版本发生变化，请刷新工程目录后继续。";
+        if(resumeBuild){data.buildDraftError=data.editingMessage;return;}
         showEngineeringError(data.editingMessage);
         return;
       }
@@ -1729,11 +1741,25 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       data.draftListBaseline = page.activeRevisionId;
       project.rowVersion = page.projectRowVersion;
       data.draftsLoaded = true;
+      // Station setup has already saved the first draft. Resume only that
+      // unique unpublished draft without resetting publication recovery.
+      if(resumeBuild){
+        if(disposed||host.path!=='/engineering'||data.view!=='setup'||data.channelRevisionId
+            ||data.browsingPublished||data.pendingEdits||simpleFlowLocked(data)||data.creatingDraft)return;
+        if(page.activeRevisionId!==null||page.drafts.length!==1||page.nextBeforeRevisionNumber){
+          data.buildDraftError=page.drafts.length?'存在多份建站草稿，请核对工程状态。':'未找到建站草稿，请重新读取站点信息。';
+          return;
+        }
+        bindEngineeringDraft(page.drafts[0]);
+        data.resumeBuildDraft=page.drafts[0].revisionId;
+        return true;
+      }
       data.editingMessage = data.draftCandidates.length ? "请选择要继续的编辑版本。" : "点击开始编辑，系统会准备编辑版本。";
       return true;
     } catch (error) {
       if (data === engineering && serial === data.draftDiscoverySerial) {
-        data.draftsLoaded = false; flowFailure(error, "编辑版本读取失败，请重试。", false);
+        data.draftsLoaded = false;
+        if(flowFailure(error, "编辑版本读取失败，请重试。", false)&&resumeBuild)data.buildDraftError=data.editingMessage;
       }
     } finally {
       if (data === engineering && serial === data.draftDiscoverySerial) {
@@ -1884,7 +1910,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   function resetSimpleScope() {
     const data = engineering;
     data.runtimeAfterPublication=null;
-    data.resumeBuildDraft='';data.buildEquipmentTab='config';data.maintenanceEdit=null;
+    data.resumeBuildDraft='';data.buildEquipmentTab='config';data.buildDraftError='';data.maintenanceEdit=null;
     stopSimplePolling();
     const generation = data.flow.generation + 1;
     data.flow = createPublicationState(generation);
