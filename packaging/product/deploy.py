@@ -228,6 +228,28 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
     return refs, runtime.services_for(plan["components"], plan["scenario"])
 
 
+def issue_local_certificate(key: Path, cert: Path, *, server: bool, generate_key: bool) -> None:
+    # Some hosts enable v3_ca in openssl.cnf. Appending a second, conflicting
+    # basicConstraints with -addext produces a certificate peers cannot use.
+    subject = "scada.example.internal" if server else "machine-1"
+    usage = "serverAuth" if server else "clientAuth"
+    with tempfile.NamedTemporaryFile(mode="w", encoding="ascii") as config:
+        config.write("[req]\ndistinguished_name=dn\nx509_extensions=leaf\n[dn]\n"
+                     "[leaf]\nbasicConstraints=critical,CA:FALSE\n"
+                     f"extendedKeyUsage={usage}\nsubjectKeyIdentifier=hash\n")
+        if server:
+            config.write("subjectAltName=DNS:scada.example.internal,IP:127.0.0.1\n")
+        config.flush()
+        key_args = (["-newkey", "rsa:3072", "-nodes", "-keyout", str(key)]
+                    if generate_key else ["-key", str(key)])
+        subprocess.run(["openssl", "req", "-config", config.name, "-x509", "-new", *key_args,
+                        "-sha256", "-days", "365", "-subj", "/CN=" + subject, "-out", str(cert)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+    if generate_key:
+        key.chmod(0o600)
+    cert.chmod(0o600)
+
+
 def provision_local_node(refs: dict) -> None:
     """Fresh combined installations own a loopback node bound to default-project.
 
@@ -236,17 +258,9 @@ def provision_local_node(refs: dict) -> None:
     """
     scada_path, forward_path = Path(refs["scada"]), Path(refs["forward"])
     scada, forward = runtime.load_json_object(scada_path), runtime.load_json_object(forward_path)
-    for directory, name, usage in ((scada_path.parent, "scada", "serverAuth"),
-                                    (forward_path.parent, "node", "clientAuth")):
+    for directory, name in ((scada_path.parent, "scada"), (forward_path.parent, "node")):
         key, cert = directory / (name + ".key"), directory / (name + ".crt")
-        command = ["openssl", "req", "-x509", "-newkey", "rsa:3072", "-sha256", "-nodes",
-                   "-days", "365", "-subj", "/CN=" + ("scada.example.internal" if name == "scada" else "machine-1"),
-                   "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "extendedKeyUsage=" + usage,
-                   "-keyout", str(key), "-out", str(cert)]
-        if name == "scada":
-            command += ["-addext", "subjectAltName=DNS:scada.example.internal,IP:127.0.0.1"]
-        subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
-        key.chmod(0o600); cert.chmod(0o600)
+        issue_local_certificate(key, cert, server=name == "scada", generate_key=True)
     node_cert = forward_path.parent / "node.crt"
     server_cert = scada_path.parent / "scada.crt"
     # Each component can read its own trust file under separate system accounts.
