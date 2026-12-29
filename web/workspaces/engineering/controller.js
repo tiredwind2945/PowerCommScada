@@ -5,6 +5,7 @@ import {pendingGraphRestore} from '../../features/screens/graph-versions.mjs';
 import {verifyGraphPublication} from '../../features/screens/graph-preflight.mjs';
 import {findScreenBatches} from '../../features/screens/batch-save.mjs';
 import {findPendingEquipmentOperations} from '../../features/equipment/pending.mjs';
+import {createEquipmentScopeClient} from '../../features/equipment/scope-client.mjs';
 import {createPublicationRecovery, createPublicationState, publicationEditingLocked, publicationRecoveryStatus, publicationStatusNames, resolvePublicationReviewFailure} from '../../features/project/publication-recovery.mjs';
 import {confirmPublicationImpact,needsPublicationImpactReview,readPublicationImpact,samePublicationImpact} from '../../features/project/publication-impact.mjs';
 import {publishFromExplicitClick} from '../../features/project/publish-from-click.mjs';
@@ -259,7 +260,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
         ||data.pendingEdits||data.creatingDraft||data.discoveringDrafts||data.loadingProjects
         ||simpleFlowLocked(data)||legacyPublicationBusy(data))return;
     if(!data.projects.some(project=>project.projectId===intent.projectId&&project.activeRevisionId===intent.revisionId))return;
-    runtime.openProject(intent.projectId,{realtime:!(intent.openMonitor&&host.context?.business==='auxiliary'),publicationTarget:intent.target?{...intent.target,projectId:intent.projectId,revisionId:intent.revisionId}:null});
+    runtime.openProject(intent.projectId,{realtime:!intent.openMonitor,overview:intent.openMonitor,
+      publicationTarget:!intent.openMonitor&&intent.target?{...intent.target,projectId:intent.projectId,revisionId:intent.revisionId}:null});
   }
   const engineeringCapabilities = {overview:'configuration', setup:'configuration', acquisition:'acquisition',
     forwarding:'forwarding', equipment:'equipment', control:'control', alarms:'alarms',
@@ -2200,19 +2202,35 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   }
 
   async function completePublicationRuntime(result,target) {
-    const data=engineering,flow=data.flow,epoch=host.epoch;
+    const data=engineering,flow=data.flow,epoch=host.epoch,generation=flow.generation;
     if(flow.completingRuntime)return;flow.completingRuntime=true;
-    const current=()=>!disposed&&data===engineering&&flow===data.flow&&epoch===host.epoch&&host.path==='/engineering'&&flow.enterRuntimeOnComplete;
-    flow.message='发布完成，正在同步本次通道的实时目录…';renderEngineering();
+    const current=()=>!disposed&&data===engineering&&flow===data.flow&&generation===flow.generation&&epoch===host.epoch
+      &&data.selectedProjectId===result.projectId&&host.path==='/engineering'&&flow.enterRuntimeOnComplete;
+    const openMonitor=host.context?.business==='auxiliary'&&host.modules.has('equipment');
+    flow.message=openMonitor?'发布完成，正在同步辅控主页…':'发布完成，正在同步本次通道的实时目录…';renderEngineering();
     try {
       if(data.projectLoadDone)await data.projectLoadDone;
-      await recoverPublicationRead(async()=>{if(!await loadProjects(false,false))throw Object.assign(Error('正在同步发布目录'),data.projectLoadError||{status:503});},{current,onRetry:()=>{flow.message='发布已完成，正在自动同步实时目录…';renderEngineering();},attempts:12});
+      await recoverPublicationRead(async()=>{if(!await loadProjects(false,false))throw Object.assign(Error('正在同步发布目录'),data.projectLoadError||{status:503});},{current,attempts:12});
       if(!current())return;
       if(!data.projects.some(project=>project.projectId===result.projectId&&project.activeRevisionId===result.revisionId)){
         flow.message='当前生效版本已被另一发布更新，请核对本次发布结果。';showEngineeringError(flow.message);renderEngineering();return;
       }
-      data.runtimeAfterPublication={projectId:result.projectId,revisionId:result.revisionId,target,openMonitor:!!flow.openMonitor};enterPublishedRuntime();
-    }catch(error){if(current()){flow.message=error.message||'暂时无法同步实时目录，请在此继续核验。';showEngineeringError(flow.message);renderEngineering();}}
+      if(openMonitor){
+        // A completed task confirms the commit. Wait for the same revision to open for runtime reads.
+        const scope=createEquipmentScopeClient({projectId:result.projectId},fetch);
+        await recoverPublicationRead(async()=>{
+          const installation=await scope.installation();
+          if(installation.runtimeReady!==true)
+            throw Object.assign(Error('发布已完成，辅控运行目录尚未就绪。请稍后进入辅控主页，无需重新发布。'),{retryable:true});
+          if(installation.revisionId!==result.revisionId)throw Error('辅控运行版本与本次发布不一致，请核对当前生效版本。');
+        },{current,attempts:12});
+        if(!current())return;
+      }
+      data.runtimeAfterPublication={projectId:result.projectId,revisionId:result.revisionId,target,openMonitor};enterPublishedRuntime();
+    }catch(error){if(current()){
+      if(error.status===401){expireSession();return;}
+      flow.message=error.message||'暂时无法同步运行目录，请在此继续核验。';showEngineeringError(flow.message);renderEngineering();
+    }}
     finally{flow.completingRuntime=false;}
   }
 

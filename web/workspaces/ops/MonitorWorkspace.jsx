@@ -11,6 +11,7 @@ export function MonitorWorkspace({context}){
   const [profile,setProfile]=useState(null),[refresh,setRefresh]=useState(0),[message,setMessage]=useState(''),[foreground,setForeground]=useState(!globalThis.document?.hidden);
   const callbacks=useRef(context),projectRef=useRef(projectId),profileRef=useRef(profile),messageRef=useRef(message);callbacks.current=context;projectRef.current=projectId;profileRef.current=profile;messageRef.current=message;
   const workspaceVisible=context.visible&&(central||auxiliary),visible=workspaceVisible&&foreground;
+  const embeddedAuxiliary=auxiliary&&context.embeddedShell;
   const projectClient=useMemo(()=>createDataClient({purpose:'equipment'}),[]),client=useMemo(()=>createEquipmentScopeClient({projectId}),[projectId]);
   function clearProfile(){profileRef.current=null;setProfile(null);}
   useEffect(()=>{if(context.projectId!==undefined)setProjectId(context.projectId);},[context.projectId]);
@@ -28,14 +29,49 @@ export function MonitorWorkspace({context}){
   },[profile]);
   useEffect(()=>{const change=()=>setForeground(!globalThis.document.hidden);globalThis.document?.addEventListener('visibilitychange',change);return()=>globalThis.document?.removeEventListener('visibilitychange',change);},[]);
   useEffect(()=>{
-    setProjects(null);if(!visible)return;let stopped=false;const controller=new AbortController();setProjectBusy(true);
-    void projectClient.projects({afterProjectId:after,limit:32},controller.signal).then(result=>{if(stopped)return;setProjects(result);if(!projectRef.current&&!callbacks.current.projectId&&result.projects.length===1&&!result.nextAfterProjectId&&!after){setProjectId(result.projects[0].projectId);setName(result.projects[0].name);callbacks.current.onProjectChanged?.(result.projects[0].projectId);}else if(!projectRef.current&&!callbacks.current.projectId&&context.embeddedShell){setMessage(result.projects.length||result.nextAfterProjectId?'当前无法确定唯一工程，请联系管理员核查工程配置。':'当前没有可用工程，请在配置与维护中建立工程。');}}).catch(error=>{if(!stopped){setMessage(error.status===403?'无权读取当前工程目录，请联系管理员。':error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}}).finally(()=>{if(!stopped)setProjectBusy(false);});
-    return()=>{stopped=true;controller.abort();};
-  },[projectClient,visible,after,refresh]);
+    setProjects(null);if(!visible)return;
+    const controller=new AbortController();
+    let timer,attempt=0;
+    if(embeddedAuxiliary)setMessage('');
+    setProjectBusy(true);
+    async function loadProjects(){
+      try{
+        const result=await projectClient.projects({afterProjectId:after,limit:32},controller.signal);
+        if(controller.signal.aborted)return;
+        const selected=callbacks.current.projectId||projectRef.current;
+        if(embeddedAuxiliary&&selected&&!result.projects.some(project=>project.projectId===selected)){
+          clearProfile();setMessage('当前工程没有可查看的已发布设备。');
+        }else{
+          setProjects(result);
+          if(!selected&&result.projects.length===1&&!result.nextAfterProjectId&&!after){
+            setProjectId(result.projects[0].projectId);setName(result.projects[0].name);
+            callbacks.current.onProjectChanged?.(result.projects[0].projectId);
+          }else if(!selected&&context.embeddedShell){
+            setMessage(result.projects.length||result.nextAfterProjectId?'当前无法确定唯一工程，请联系管理员核查工程配置。':'当前没有可用工程，请在配置与维护中建立工程。');
+          }
+        }
+      }catch(error){
+        if(controller.signal.aborted)return;
+        const syncing=error.status===503&&error.code==='RUNTIME_CATALOG_UNAVAILABLE'
+          ||error.status===409&&error.code==='RUNTIME_CATALOG_CHANGED';
+        if(embeddedAuxiliary)clearProfile();
+        if(embeddedAuxiliary&&syncing&&attempt<8){
+          timer=setTimeout(loadProjects,Math.min(250*2**attempt++,4000));
+          return;
+        }
+        setMessage(error.status===403?'无权读取当前工程目录，请联系管理员。':error.message);
+        if(error.status===401)callbacks.current.onSessionExpired?.();
+      }
+      setProjectBusy(false);
+    }
+    void loadProjects();
+    return()=>{clearTimeout(timer);controller.abort();};
+  },[projectClient,visible,after,refresh,embeddedAuxiliary,context.embeddedShell,context.actorUserId,context.epoch]);
+  const waitingForDirectory=embeddedAuxiliary&&!projects;
   useEffect(()=>{
     if(!workspaceVisible||!projectId||!auxiliary){clearProfile();return;}
     // Keep the mounted auxiliary view while its browser tab is in the background.
-    if(!foreground)return;
+    if(!foreground||waitingForDirectory)return;
     let stopped=false,inflight=false;const controller=new AbortController();
     async function load(){
       if(stopped||inflight)return;
@@ -55,7 +91,7 @@ export function MonitorWorkspace({context}){
       }finally{inflight=false;}
     }
     void load();const timer=setInterval(()=>void load(),15000);return()=>{stopped=true;clearInterval(timer);controller.abort();};
-  },[client,workspaceVisible,foreground,refresh,context.refreshVersion,context.actorUserId,context.epoch,auxiliary]);
+  },[client,workspaceVisible,foreground,refresh,context.refreshVersion,context.actorUserId,context.epoch,auxiliary,waitingForDirectory]);
   function choose(project){setProjectId(project.projectId);setName(project.name);clearProfile();callbacks.current.onProjectChanged?.(project.projectId);}
   const page=workspaceVisible&&profile?.projectId===projectId?profile:null;
   const projectName=projects?.projects.find(project=>project.projectId===projectId)?.name||name;

@@ -126,7 +126,13 @@ export function mountOpsWorkspace({container, views, unifiedNavigation, host, en
     const view = realtime && host.modules.has('monitoring') ? 'realtime' : entry.view;
     Object.assign(state, {projectId, openPoint:null, returnReference:null, configurationReference:null,
       publicationTarget, autoSelectScreen:view === 'screen', view});
-    if (overview) state.overviewRequest++;
+    if (overview) {
+      state.overviewRequest++;
+      if (view === 'screen' && host.context?.business === 'auxiliary') {
+        state.monitor.current = null;
+        state.alarmLocation = null;
+      }
+    }
     if (realtime) {
       state.refreshVersion++;
       state.overviewRequest = 0;

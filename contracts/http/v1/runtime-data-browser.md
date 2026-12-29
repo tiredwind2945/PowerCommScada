@@ -16,6 +16,8 @@
 
 设备运行新增仅用于工程目录的 `purpose=equipment`，按当前安全图的实际已发布设备逐一筛选；同条绑定须同时允许 `equipment.read` 和 `workspace.ops.enter`，无需拥有任何点。通道/点目录拒绝该 purpose，设备配置仍走工程级 v1。设备范围与点主归属读取见设备 v2 契约。
 
+设备工程目录在当前安全图尚未开放或与生效版本不同步时返回 503 `RUNTIME_CATALOG_UNAVAILABLE`，不返回工程数据。客户端可限次重读同一目录。权限拒绝仍返回 403，不能用本地记录填充目录。
+
 工程响应：`{schemaVersion:1,purpose,projects:[{projectId,name,status,activeRevisionId}],nextAfterProjectId}`。只列至少有一个当前授权的目的点位的工程；实时按 `point.read`，历史按 `history.read`，不额外要求编辑权限或工程范围 `project.read`。无可见点的工程不泄漏名称或计数。
 
 通道响应：`{schemaVersion:1,projectId,purpose,activeRevisionId,channels:[{channelKey,nodeId,channelId,name,archived}],nextAfterChannelKey}`。`channelKey` 是 nodeId/channelId 的 JSON 数组经 UTF-8 base64url 无填充编码；名称缺失时使用 channelId，不虚构设备名称。仅含当前目的授权点位所属通道，不返回连接参数、凭据或原始运行模型。

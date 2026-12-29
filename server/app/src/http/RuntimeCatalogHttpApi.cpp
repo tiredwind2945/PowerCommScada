@@ -273,6 +273,10 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                     : unavailableResponse(context, false);
             };
             const auto denied = [&]() { return publicError(context, 403, QStringLiteral("RUNTIME_CATALOG_ACCESS_DENIED"), QStringLiteral("无权读取该运行目录")); };
+            const auto synchronizing = [&]() {
+                return publicError(context, 503, QStringLiteral("RUNTIME_CATALOG_UNAVAILABLE"),
+                                   QStringLiteral("设备运行目录尚未就绪，请稍后重试"), true);
+            };
             auto auth = current();
             if (!validSession(auth)) return authError(auth);
             if (!query.destinationId.isEmpty() && !allowsForwarding(auth,query.projectId)) return denied();
@@ -283,6 +287,9 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
             if (!repository) return unavailableResponse(context, false);
             QJsonObject payload{{QStringLiteral("schemaVersion"), 1}, {QStringLiteral("purpose"), query.purposeName}};
             QVector<identity::ScopeGraphStamp> scopeStamps;
+            const auto scopeFailure = [&]() {
+                return query.equipment && !m_scopeAccess.current(scopeStamps) ? synchronizing() : denied();
+            };
             QList<project::Project> baselines;
             QList<QPair<QString, QString>> returnedPoints;
             QHash<QString,QStringList> calculationClosures;
@@ -365,10 +372,12 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                         after = project.projectId;
                         if (!matches(project.name, project.projectId, query.q) || !candidateProject(auth, project.projectId, action)) continue;
                         if (query.equipment && (project.status != project::ProjectStatus::Active || project.activeRevisionId.isEmpty())) continue;
-                        if (!m_scopeAccess.capture(project.projectId, scopeStamps)) return denied();
+                        // The active revision commits before the trusted runtime graph reopens.
+                        if (!m_scopeAccess.capture(project.projectId, scopeStamps))
+                            return query.equipment ? synchronizing() : denied();
                         if (query.equipment) {
                             const auto stamp = m_scopeAccess.resolver->currentStamp(project.projectId);
-                            if (!stamp || stamp->revisionId != project.activeRevisionId) return denied();
+                            if (!stamp || stamp->revisionId != project.activeRevisionId) return synchronizing();
                             QString visibleEquipment;
                             const auto equipmentIds = m_scopeAccess.equipmentIds(project.projectId);
                             if (equipmentIds.size() > 2000) return publicError(context, 503, QStringLiteral("RUNTIME_CATALOG_BUDGET_EXCEEDED"), QStringLiteral("设备目录超过扫描预算"), true);
@@ -499,7 +508,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
             if (!query.destinationId.isEmpty() && !allowsForwarding(auth,query.projectId)) return denied();
             if (kind != 0 && !candidateProject(auth, query.projectId, action)) return denied();
             for (const auto &point : returnedPoints) if (!allowed(m_scopeAccess, auth, point.first, point.second, action,calculationClosures.value(point.first+QChar(31)+point.second))) return denied();
-            for (const auto &device : returnedEquipment) if (!allowedEquipment(m_scopeAccess, auth, device.first, device.second)) return denied();
+            for (const auto &device : returnedEquipment) if (!allowedEquipment(m_scopeAccess, auth, device.first, device.second)) return scopeFailure();
             for (const auto &baseline : baselines) {
                 const auto checked = repository->verifyBaseline(baseline);
                 if (!checked) return storageError(context, checked.error());
@@ -510,7 +519,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
             if (!query.destinationId.isEmpty() && !allowsForwarding(auth,query.projectId)) return denied();
             if (kind != 0 && !candidateProject(auth, query.projectId, action)) return denied();
             for (const auto &point : returnedPoints) if (!allowed(m_scopeAccess, auth, point.first, point.second, action,calculationClosures.value(point.first+QChar(31)+point.second))) return denied();
-            for (const auto &device : returnedEquipment) if (!allowedEquipment(m_scopeAccess, auth, device.first, device.second)) return denied();
+            for (const auto &device : returnedEquipment) if (!allowedEquipment(m_scopeAccess, auth, device.first, device.second)) return scopeFailure();
             // Permissions displayed in point rows reflect the last authorization snapshot.
             if (kind == 2 && !query.indexOnly) {
                 auto entries = payload.value(QStringLiteral("points")).toArray();
@@ -527,7 +536,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
             if (response.body.size() > MaximumResponseBytes)
                 return publicError(context, 503, QStringLiteral("RUNTIME_CATALOG_BUDGET_EXCEEDED"), QStringLiteral("目录响应超过容量限制"));
             disableCaching(&response);
-            if (!m_scopeAccess.protect(response, auth, scopeStamps)) return denied();
+            if (!m_scopeAccess.protect(response, auth, scopeStamps)) return scopeFailure();
             return response;
         };
         try { promise->addResult(execute()); }
