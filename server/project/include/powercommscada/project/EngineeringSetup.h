@@ -4,6 +4,7 @@
 #include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/control/Control.h"
 #include "powercommscada/equipment/EquipmentDirectory.h"
 #include "powercommscada/screens/ScreenScene.h"
 #include <QJsonArray>
@@ -63,6 +64,7 @@ struct EngineeringProjection {
     equipment::EquipmentDirectory directory;
     QList<screens::ScreenSceneRecord> screens;
     QJsonObject generated;
+    QVector<control::ControlTarget> importedControls;
 };
 struct EngineeringPlan {
     QJsonObject report;

@@ -1,3 +1,4 @@
+#include "powercommscada/equipment/CardTemplateCatalog.h"
 #include "powercommscada/equipment/EquipmentDirectory.h"
 #include "CardTemplateCatalog.h"
 
@@ -28,6 +29,8 @@ const QHash<QString, QJsonObject> &definitions()
     return result;
 }
 }
+
+QJsonObject cardTemplateDefinition(const QString &category) { return definitions().value(category); }
 
 QJsonObject cardTemplateToJson(const CardTemplateInstance &value)
 {

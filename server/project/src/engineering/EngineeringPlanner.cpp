@@ -1,3 +1,4 @@
+#include "AuxiliaryPointMatching.h"
 #include "powercommscada/project/SclAcquisition.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/project/EngineeringAutomaticPointTable.h"
@@ -197,6 +198,12 @@ struct Planner {
     QMap<QString,LogicalPoint> points;
     QJsonObject baselineChannels,baselinePoints,baselineEquipment,baselineScreens,origins,screenKeys;
     QMap<QString,QJsonObject> devices;
+    QHash<QString,QString> pointNotes;
+    QVector<auxiliary_matching::Output> outputs;
+    bool importingOutputs() const {
+        return data["scheme"] == "auxiliary" && old.isEmpty()
+            && snapshot.project.activeRevisionId.isEmpty() && snapshot.project.status == ProjectStatus::PendingActivation;
+    }
     QMap<QPair<QString,QString>, QPair<QString,QJsonObject>> previousOriginBySource;
     QMap<QString,QString> previousStationByCode;
     QMap<QPair<QString,QPair<QString,QString>>,QString> previousDeviceBySource;
@@ -505,7 +512,7 @@ struct Planner {
                 }
             }
             readRow(source,resolvedFile,record.row,cell,numbered,reviewTypeId,reviewTypeValid,
-                record.cells.value(reportedNameColumn).trimmed());
+                record.cells.value(reportedNameColumn).trimmed(),record.cells.value(headers.indexOf("备注")).left(512));
             return true;
         };
         Import::ReadError error;
@@ -557,14 +564,46 @@ struct Planner {
         for(const auto &v:inspected.sheets){const auto originalName=v.toObject().value("name").toString();const auto name=originalName.trimmed();
             if(!explicitSheet.isEmpty()||selected.contains(originalName))continue;
             if(name==QStringLiteral("遥控表")||name==QStringLiteral("遥控")||name==QStringLiteral("遥调表")||name==QStringLiteral("遥调"))
-                warnings.append(QJsonObject{{"code","CONTROL_SHEET_SKIPPED"},{"message",QStringLiteral("%1 未自动生成控制点；控制配置需另行核对。").arg(name)}});
+            {
+                if (importingOutputs()) {
+                    auxiliary_matching::SheetReader reader;
+                    const auto before = outputs.size();
+                    bool valid = true, trailingNotes = false;
+                    const auto consume = [&](const Import::Record &r) {
+                        // Only named columns participate. The Excel reader has already discarded
+                        // trailing cells, which can hold free-form operating notes on an output sheet.
+                        const bool extra = format=="xlsx" && !reader.headers.isEmpty() && r.errors.size()==1
+                            && r.errors.first().toObject()["code"]=="ROW_COLUMN_COUNT"
+                            && r.errors.first().toObject()["column"].toInt(-1)==reader.headers.size();
+                        trailingNotes |= extra;
+                        valid = ++scanRows <= 11000 && (r.errors.isEmpty() || extra)
+                            && reader.append(source["channelId"].toString(),originalName,r.cells,r.row,outputs);
+                        return valid;
+                    };
+                    const auto error = format=="xls"
+                        ? powercomm::pointtable::XlsPointTable::readRecords(raw,originalName,1,consume,{},11000)
+                        : xlsx->readRecords(originalName,1,consume,true);
+                    if (trailingNotes) warnings.append(QJsonObject{{"code","CONTROL_NOTES_REVIEW"},{"message",
+                        QStringLiteral("%1 有表头以外的补充说明，未用作命令参数。请按原表核对主从关系和联动限制。").arg(name)}});
+                    if (!valid || reader.headers.isEmpty() || !error.code.isEmpty()) {
+                        outputs.resize(before);
+                        warnings.append(QJsonObject{{"code","CONTROL_SHEET_REVIEW"},{"message",
+                            QStringLiteral("%1 表头、数据或行数异常，未自动关联，请核对原表。").arg(name)}});
+                    }
+                } else if (detail==EngineeringPlanDetail::PointFileCheck)
+                    warnings.append(QJsonObject{{"code","CONTROL_SHEET_SKIPPED"},{"message",
+                        QStringLiteral("%1 不作为采集点导入，辅控首次建站时单独关联。").arg(name)}});
+                else if (data["scheme"]!="auxiliary")
+                    warnings.append(QJsonObject{{"code","CONTROL_SHEET_SKIPPED"},{"message",
+                        QStringLiteral("%1 未自动生成控制点；控制配置需另行核对。").arg(name)}});
+            }
             else if(name==QStringLiteral("电度表")||name==QStringLiteral("电度")||name==QStringLiteral("累计量表")||name==QStringLiteral("累计量"))
                 warnings.append(QJsonObject{{"code","COUNTER_SHEET_SKIPPED"},{"message",QStringLiteral("%1 未自动生成；电度类型需明确核对。").arg(name)}});
             else warnings.append(QJsonObject{{"code","SHEET_SKIPPED"},{"message",QStringLiteral("工作表 %1 未自动识别，未导入；请核对是否需要单独选择。").arg(name)}});
         }
     }
     void readRow(const QJsonObject &source,const QJsonObject &file,int row,const std::function<QString(const QString &)> &cell,
-        quint64 numbered,quint32 typeId,bool typeIdValid,const QString &reportedName) {
+        quint64 numbered,quint32 typeId,bool typeIdValid,const QString &reportedName,const QString &note) {
         const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
         const int before=issueCount;
         auto bad=[&](QString code,QString message,QString field){issue(code,message,"mapping",channelId,fileId,row,field);};
@@ -587,6 +626,7 @@ struct Planner {
         auto equipmentName=cell("equipmentName").isEmpty()?source.value("equipmentName").toString():cell("equipmentName");
         const auto name=cell("name");if(name.isEmpty()||name.size()>200)bad("POINT_NAME_REQUIRED",QStringLiteral("点名称为空或超过 200 字符"),"name");
         const auto recognition=recognizePointName(name,file["sheetName"].toString(),equipmentName);auto structure=pointNameStructure(recognition,equipmentName);
+        if(data["scheme"]=="auxiliary" && !explicitEquipment) auxiliary_matching::completeGroup(structure,name);
         auto sourceKey=!cell("sourcePointId").isEmpty()?cell("sourcePointId"):!cell("pointId").isEmpty()?cell("pointId"):
             explicitEquipment&&!inferredSourceDevice&&!cell("propertyCode").isEmpty()?equipmentCode+"/"+cell("propertyCode"):QString{};
         const bool automaticIdentity=sourceKey.isEmpty()&&file.value("autoRecognize").toBool();
@@ -739,6 +779,7 @@ struct Planner {
             &&!validateLogicalPoint(p,&validation))bad("POINT_INVALID",validation,"typeId");
         if(before!=issueCount)return;
         channels.insert(channelId,c);points.insert(pointId,p);
+        if(data["scheme"]=="auxiliary" && !note.isEmpty())pointNotes.insert(pointId,note);
         auto stationCode=cell("stationCode").isEmpty()?source.value("stationCode").toString():cell("stationCode");if(stationCode.isEmpty())stationCode="site";
         auto stationName=cell("stationName").isEmpty()?source.value("stationName").toString():cell("stationName");if(stationName.isEmpty())stationName=snapshot.project.name;
         const auto previousStation=previousStationByCode.constFind(stationCode);
@@ -926,10 +967,13 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
     if(!snapshot.directory.directoryJson.isEmpty()&&!equipment::decodeEquipmentDirectory(snapshot.directory.directoryJson,&directory,&validation))p.issue("DIRECTORY_INVALID",validation,"equipment");
     auto directoryJson=equipment::equipmentDirectoryToJson(directory);auto equipmentArray=directoryJson.value("equipment").toArray();
     QMap<QString,QJsonObject> equipmentObjects;for(const auto &v:equipmentArray)equipmentObjects.insert(v.toObject().value("equipmentId").toString(),v.toObject());
+    QSet<QString> newDevices;
     if(p.data.value("scheme")!="forward") {
         for(const auto &station:p.stations){bool found=false;for(const auto &existing:directory.stations)found|=existing.stationId==station.stationId;if(!found)directory.stations.append(station);}
         directoryJson=equipment::equipmentDirectoryToJson(directory);
         for(auto i=p.devices.begin();i!=p.devices.end();++i){const auto merged=p.merge("equipment",i.key(),p.old.value("equipment").toObject().value(i.key()).toObject(),equipmentObjects.value(i.key()),i.value());
+            if (!equipmentObjects.contains(i.key()) && !p.old["equipment"].toObject().contains(i.key()))
+                newDevices.insert(i.key());
             p.baselineEquipment.insert(i.key(),i.value());if(!merged.isEmpty())equipmentObjects.insert(i.key(),merged);}
         equipmentArray={};for(const auto &value:equipmentObjects)equipmentArray.append(value);directoryJson.insert("equipment",equipmentArray);
         if(!equipment::decodeEquipmentDirectory(QJsonDocument(directoryJson).toJson(QJsonDocument::Compact),&directory,&validation))p.issue("DIRECTORY_INVALID",validation,"equipment");
@@ -959,6 +1003,8 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         return plan;
     }
     plan.projection.channels=existingChannels.values();plan.projection.points=existingPoints.values();plan.projection.directory=directory;plan.projection.screens=scenes.values();
+    if (p.data["scheme"]=="auxiliary" && !p.issueCount)
+        auxiliary_matching::associate(plan.projection,newDevices,existingPoints,existingChannels,p.pointNotes,p.outputs,p.warnings);
     plan.projection.generated={{"templateVersion",EngineeringTemplateVersion},{"channels",p.baselineChannels},{"points",p.baselinePoints},
         {"equipment",p.baselineEquipment},{"screens",p.baselineScreens},{"origins",p.origins},{"screenKeys",p.screenKeys},
         {"inputSha256",QString::fromLatin1(engineeringDigest(engineeringEditableSetup(p.data)))},
@@ -973,6 +1019,8 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         {"setupVersion",QString::number(snapshot.setup.rowVersion)},{"nodes",QJsonArray::fromStringList(defaultNodeIds)},
         {"channels",channelEvidence},{"points",pointEvidence},{"directory",QString::fromLatin1(QCryptographicHash::hash(snapshot.directory.directoryJson,QCryptographicHash::Sha256).toHex())},
         {"screens",sceneEvidence},{"templateVersion",EngineeringTemplateVersion}});
+    if(p.data["scheme"]=="auxiliary")
+        plan.sha256=engineeringDigest({{"base",QString::fromLatin1(plan.sha256)},{"equipmentAndControlRules",1}});
     plan.ready=p.issueCount==0;
     if(plan.ready&&detail==EngineeringPlanDetail::Full)for(int rowIndex=0;rowIndex<p.rows.size();++rowIndex) {
         auto row=p.rows[rowIndex].toObject();const auto pointId=row.value("pointId").toString();

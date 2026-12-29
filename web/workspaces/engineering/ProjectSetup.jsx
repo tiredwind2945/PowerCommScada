@@ -460,7 +460,9 @@ export function ProjectSetup({context}) {
   }
   async function completeQuickPlan(fields,result,publish,{loadPreview=!publish,verifyCurrent=false}={}){
     const generated=await generate(fields,result,undefined,{loadPreview,verifyCurrent});if(!current.current)return '';
-    callbacks.current.onCommitted?.({revisionId:fields.revisionId,projectName:callbacks.current.project?.name,revisionRowVersion:generated.revisionRowVersion,generated:true,reviewNotes:[...(generated.setup?.historyAutoCleanupEnabled?[`历史保存 ${generated.setup.historyRetentionDays??1095} 天，发布后自动永久删除超过期限的采集和计算历史。`]:[]),...(result.warnings||[]).map(item=>item.message),...(result.files||[]).filter(file=>file.excludedRows>0).map(file=>`${file.sheetName||'点表'}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对。`)]});
+    callbacks.current.onCommitted?.({revisionId:fields.revisionId,projectName:callbacks.current.project?.name,revisionRowVersion:generated.revisionRowVersion,generated:true,
+      associationNotes:(result.warnings||[]).filter(w=>['AUXILIARY_CONTROL_MATCH','AUXILIARY_CONTROL_REVIEW','CONTROL_NOTES_REVIEW','CONTROL_IMPORT_RESTRICTED','CONTROL_SHEET_REVIEW'].includes(w.code)).sort((a,b)=>Number(b.code==='AUXILIARY_CONTROL_MATCH')-Number(a.code==='AUXILIARY_CONTROL_MATCH')).map(w=>w.message),
+      reviewNotes:[...(generated.setup?.historyAutoCleanupEnabled?[`历史保存 ${generated.setup.historyRetentionDays??1095} 天，发布后自动永久删除超过期限的采集和计算历史。`]:[]),...(result.warnings||[]).map(item=>item.message),...(result.files||[]).filter(file=>file.excludedRows>0).map(file=>`${file.sheetName||'点表'}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对。`)]});
     if(publish)publicationStage('preparing','采集配置已生成，正在准备发布…');else setMessage('采集草稿已保存，发布后生效。');
     return publish?fields.revisionId:'';
   }

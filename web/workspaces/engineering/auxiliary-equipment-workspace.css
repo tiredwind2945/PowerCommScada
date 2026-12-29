@@ -136,3 +136,7 @@
 .ae-map-dialog .eg-dialog-body>button[aria-pressed=true]{color:var(--ae-cyan);border-color:currentColor}
 .ae-map-dialog form{display:grid;gap:16px;overflow-wrap:anywhere}
 .ae-coordinates{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+
+.ae-association-review{padding:9px 16px;border-bottom:1px solid var(--ae-line);font-size:13px;max-height:135px;overflow:auto;flex:none}
+.ae-association-review summary{cursor:pointer;color:var(--ae-accent,inherit)}
+.ae-association-review p{padding-top:6px;line-height:1.6;overflow-wrap:anywhere}

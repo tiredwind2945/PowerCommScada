@@ -692,7 +692,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
           data.draftsLoaded=false;
         }
         if(result.generated||result.restoredFromBackup)data.setupGeneration={projectId,revisionId:result.revisionId,generated:!!result.generated};
-        data.setupReviewNotes={revisionId:result.revisionId,rowVersion:result.revisionRowVersion,notes:result.reviewNotes||[]};
+        data.setupReviewNotes={revisionId:result.revisionId,rowVersion:result.revisionRowVersion,notes:result.reviewNotes||[],associations:result.associationNotes||[]};
         for(const editor of ['channel','point','binding','screen','alarm','equipment','forwarding','control']){data[`${editor}RevisionId`]=result.revisionId;data[`${editor}RefreshVersion`]++;}
         selectedProject.name=result.projectName;
         data.savedChangeKinds=host.context?.business==='forward'
@@ -825,6 +825,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
       &&!data.creatingDraft&&!data.discoveringDrafts&&!data.loadingProjects&&!simpleFlowLocked()&&!legacyPublicationBusy(data)&&!data.flow.publishDenied
       &&!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=='equipment'&&pending);
     ui?.updateEquipment?.({...commonContext, business:host.context?.business, actorUserId: host.session?.user?.userId, revisionId: auxiliaryEquipmentReadOnly?selectedProject.activeRevisionId:data.equipmentRevisionId,
+      associationNotes:data.setupReviewNotes?.revisionId===data.equipmentRevisionId?data.setupReviewNotes:null,
       buildPath:canUseBuildPath()&&sameBuildDraft(data.equipmentRevisionId)&&!!buildGenerated(data.equipmentRevisionId),
       canOpenBuildSetup:canUseBuildPath()&&canSelectEngineeringView('setup'),
       onBuildTabChange:tab=>{

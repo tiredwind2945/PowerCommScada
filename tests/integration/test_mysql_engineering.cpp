@@ -1,3 +1,4 @@
+#include "powercommscada/persistence/mysql/MySqlControlRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlForwardingRepository.h"
 #include "powercommscada/persistence/mysql/MySqlHistoryRetentionRepository.h"
@@ -79,6 +80,57 @@ QByteArray inputs(QString projectId) {
 class MySqlEngineeringTest:public QObject {
     Q_OBJECT
 private slots:
+    void auxiliaryControlAssociationsAreAtomicAndDisabled() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)
+            QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);
+        MySqlMigrationOptions options;options.connection=config;options.actor="association-test";options.backupConfirmed=true;
+        QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);
+        auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);
+        auto repository=connection.takeValue();
+        Project project;project.projectId="association-project";project.name="Association fixture";
+        QVERIFY(projects.value()->create(project));
+        const QString revision="association-draft";
+        QVERIFY(repository->initialize(project.projectId,revision,1,project.name,u"auxiliary",context("association-init")));
+        auto initial=repository->snapshot(project.projectId,revision);QVERIFY(initial);
+        auto input=QJsonDocument::fromJson(inputs(project.projectId)).object();input["drawings"]=QJsonArray{};
+        QFile workbook(qEnvironmentVariable("POWERCOMMSCADA_TEST_AUXILIARY_WORKBOOK",
+            QFINDTESTDATA("../fixtures/pointtables/basic-point-number-continuous.xlsx")));
+        QVERIFY(workbook.open(QFile::ReadOnly));const auto raw=workbook.readAll();
+        auto source=input["sources"].toArray().first().toObject();
+        auto file=source["files"].toArray().first().toObject();
+        file["format"]="xlsx";file["name"]="fixture.xlsx";file["autoRecognize"]=true;file["ioaStart"]=1;
+        file["contentBase64"]=QString::fromLatin1(raw.toBase64());
+        file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+        source["files"]=QJsonArray{file};input["sources"]=QJsonArray{source};
+        QVERIFY(repository->save(initial.value(),initial.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("association-save")));
+        auto seed=repository->snapshot(project.projectId,revision);QVERIFY(seed);
+        const auto plan=planEngineeringSetup(seed.value(),{"node-1"},EngineeringPlanDetail::Generation);
+        QVERIFY(plan.ready);QVERIFY(!plan.projection.importedControls.isEmpty());
+        QCOMPARE(planEngineeringSetup(seed.value(),{"node-1"}).sha256,plan.sha256);
+        auto controls=MySqlControlRepository::connect(config,{});QVERIFY(controls);
+        auto denied=context("association-denied");denied.authorize=[] {return false;};
+        QVERIFY(!repository->generate(seed.value(),plan,denied));
+        auto before=controls.value()->findTargets(project.projectId,revision);QVERIFY(before);
+        QVERIFY(!before.value()||before.value()->targets.isEmpty());
+        const auto saved=repository->generate(seed.value(),plan,context("association-generate"));
+        QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
+        auto result=controls.value()->findTargets(project.projectId,revision);QVERIFY(result);QVERIFY(result.value());
+        QCOMPARE(result.value()->schemaVersion,2);
+        QCOMPARE(result.value()->targets.size(),plan.projection.importedControls.size());
+        for(const auto &t:result.value()->targets) QVERIFY(!t.enabled&&t.approvalRequired&&t.operation&&!t.pointId.isEmpty());
+        const auto &first=result.value()->targets.first();
+        auto page=controls.value()->targetPage(project.projectId,revision,first.equipmentId,{},0,100,[](const auto&){return true;});
+        QVERIFY(page);QVERIFY(!page.value().targets.isEmpty());
+        for(const auto &t:page.value().targets) QCOMPARE(t.equipmentId,first.equipmentId);
+        auto after=repository->snapshot(project.projectId,revision);QVERIFY(after);
+        QCOMPARE(after.value().revision.rowVersion,page.value().revisionRowVersion);
+        QCOMPARE(after.value().directory.directoryJson,equipment::encodeEquipmentDirectory(plan.projection.directory));
+        qInfo()<<"Disabled actions persisted"<<result.value()->targets.size();
+    }
     void projectHistoryPeriodPersistsAndProtectsEarlierCleanupPlans() {
         const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
         if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");

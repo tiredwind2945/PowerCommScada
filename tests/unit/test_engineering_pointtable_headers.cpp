@@ -42,7 +42,22 @@ private slots:
             auto s=snapshot(file,scheme);auto plan=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation);
             QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));QCOMPARE(plan.projection.points.size(),6);
             int single=0,analog=0;for(const auto &p:plan.projection.points){single+=p.type==LogicalPointType::SinglePoint;analog+=p.type==LogicalPointType::Analog;QCOMPARE(p.iec104Inputs.size(),1);}
-            QCOMPARE(single,3);QCOMPARE(analog,3);QVERIFY(has(plan.report,"CONTROL_SHEET_SKIPPED","warnings"));QVERIFY(has(plan.report,"SHEET_SKIPPED","warnings"));
+            QCOMPARE(single,3);QCOMPARE(analog,3);QVERIFY(has(plan.report,"SHEET_SKIPPED","warnings"));
+            QCOMPARE(has(plan.report,"CONTROL_SHEET_SKIPPED","warnings"),scheme!="auxiliary");
+            if(scheme=="auxiliary") {
+                QCOMPARE(plan.projection.importedControls.size(),1);
+                const auto &t=plan.projection.importedControls.first();
+                QVERIFY(!t.enabled && t.approvalRequired && !t.protocolControl && !t.feedback && t.sourceGeneration.isEmpty());
+                QCOMPARE(t.action,control::ControlAction::Start);
+                QVERIFY(control::validateControlTarget(t));
+                int sensors=0,level=0;
+                for(const auto &d:plan.projection.directory.equipment){
+                    if(d.category=="aux.sensor.v2") ++sensors;
+                    if(d.category=="aux.levelMm.v2") ++level;
+                    if(d.equipmentId==t.equipmentId) QCOMPARE(d.pointBindings.first().pointId,t.pointId);
+                }
+                QCOMPARE(sensors,1);QCOMPARE(level,1);
+            } else QVERIFY(plan.projection.importedControls.isEmpty());
             QVERIFY(!has(plan.report,"POINT_NUMBER_SEQUENCE_DIFFERENCE","warnings"));
             const auto files=plan.report["files"].toArray();QCOMPARE(files.size(),2);QCOMPARE(files[0].toObject()["mapping"].toObject()["name"].toInt(),1);
             QCOMPARE(files[1].toObject()["mapping"].toObject()["unit"].toInt(),2);QVERIFY(!files[0].toObject()["mapping"].toObject().contains("ioa"));
@@ -91,6 +106,8 @@ private slots:
             QVERIFY(checked.ready);const auto evidence=checked.report["files"].toArray().first().toObject();
             QCOMPARE(evidence["sampleRows"].toArray().first().toObject()["cells"].toArray().first(),QJsonValue("0"));
             QCOMPARE(evidence["sampleRows"].toArray().first().toObject()["plannedIoa"],1);
+            QVERIFY(repeated.projection.importedControls.isEmpty());
+            QCOMPARE(equipment::encodeEquipmentDirectory(repeated.projection.directory),s.directory.directoryJson);
         }
         auto gap=upload(QStringLiteral("序号,点号,sourcePointId,name,typeId\n0,0,p0,First,1\n2,2,p2,Second,1\n").toUtf8(),"csv");
         const auto invalid=planEngineeringSetup(snapshot(gap),{"node-1"});

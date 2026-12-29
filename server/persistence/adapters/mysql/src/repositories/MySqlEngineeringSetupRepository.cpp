@@ -1054,6 +1054,40 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::generate(const
         for(const auto &scene:plan.projection.screens){
             if(plan.projection.locationsOnly&&std::any_of(snapshot.screens.cbegin(),snapshot.screens.cend(),[&](const auto &old){return old.screenId==scene.screenId&&old.sceneJson==scene.sceneJson;}))continue;
             m_impl->query(QStringLiteral("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES(?,?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,scene_json=VALUES(scene_json)"),{scene.revisionId,scene.screenId,scene.sceneJson});}
+        if (!plan.projection.importedControls.isEmpty()) {
+            control::ControlTargetSet set;
+            set.schemaVersion = 2;
+            set.projectId = snapshot.project.projectId;
+            set.revisionId = snapshot.revision.revisionId;
+            set.rowVersion = 1;
+            set.revisionRowVersion = snapshot.revision.rowVersion + 1;
+            set.targets = plan.projection.importedControls;
+            if (input["scheme"] != "auxiliary" || snapshot.project.status != ProjectStatus::PendingActivation
+                || !snapshot.project.activeRevisionId.isEmpty() || plan.projection.locationsOnly
+                || !control::validateControlTargetSet(set))
+                reject(DbErrorCode::InvalidData,"控制关联范围无效","AUXILIARY_CONTROL_INVALID");
+            QSet<QPair<QString,QString>> owners;
+            for (const auto &device : plan.projection.directory.equipment)
+                for (const auto &binding : device.pointBindings) owners.insert({device.equipmentId,binding.pointId});
+            for (const auto &target : set.targets) {
+                bool linked = false;
+                for (const auto &source : points.value(target.pointId).iec104Inputs)
+                    linked |= source.enabled && source.bindingId == target.targetBindingId
+                        && channels.value(source.channelId).nodeId == target.nodeId
+                        && (!target.protocolControl || target.protocolControl->channelId == source.channelId);
+                if (!linked || !owners.contains({target.equipmentId,target.pointId}) || target.enabled
+                    || !target.approvalRequired || target.executionMode != "protocol" || !target.operation)
+                    reject(DbErrorCode::InvalidData,"设备操作来源无效","AUXILIARY_CONTROL_SOURCE_INVALID");
+            }
+            auto existing = m_impl->query("SELECT row_version FROM project_control_targets WHERE revision_id=? FOR UPDATE",{set.revisionId});
+            if (!existing.next()) {
+                const auto header = controlConfigurationHeader(set);
+                if (header.isEmpty()) reject(DbErrorCode::InvalidData,"控制关联无效","AUXILIARY_CONTROL_HEADER_INVALID");
+                m_impl->query("INSERT INTO project_control_targets(revision_id,row_version,targets_json) VALUES(?,1,?)",{set.revisionId,header});
+                if (!writeControlConfigurationItems(m_impl->db,set))
+                    reject(DbErrorCode::Internal,"控制关联写入失败","AUXILIARY_CONTROL_WRITE_FAILED");
+            }
+        }
         m_impl->writeSetup(snapshot.revision.revisionId,snapshot.setup.rowVersion+1,data);
         if (input["scheme"] == "auxiliary" && snapshot.project.status == ProjectStatus::PendingActivation
             && snapshot.project.activeRevisionId.isEmpty()) {

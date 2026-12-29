@@ -39,7 +39,7 @@ target_sources(powercommscada_project PRIVATE
     src/engineering/EngineeringGenerationRecoveryProof.cpp
     include/powercommscada/project/EngineeringSourceOrder.h
     include/powercommscada/project/IEngineeringSetupRepository.h
-    src/engineering/EngineeringSetup.cpp src/engineering/EngineeringPlanner.cpp src/engineering/EngineeringGenerated.cpp src/engineering/EngineeringSourceOrder.cpp
+    src/engineering/EngineeringSetup.cpp src/engineering/EngineeringPlanner.cpp src/engineering/AuxiliaryPointMatching.cpp src/engineering/EngineeringGenerated.cpp src/engineering/EngineeringSourceOrder.cpp
     src/engineering/EngineeringStructureDigest.cpp
     src/engineering/EngineeringPointBaseline.cpp
     src/engineering/EngineeringStaging.cpp

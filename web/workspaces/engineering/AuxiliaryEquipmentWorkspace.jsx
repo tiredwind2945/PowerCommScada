@@ -1,3 +1,4 @@
+import {ControlAssociations} from '../../features/control/ControlAssociations.jsx';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import {Check,Cube,Devices,MapPin,Plus,MagnifyingGlass,ArrowRight,ArrowsClockwise,ArrowCounterClockwise,FilePdf,CaretDown} from '@phosphor-icons/react';
 import {EquipmentWorkspace} from './EquipmentWorkspace.jsx';
@@ -96,6 +97,10 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  },[activeFilter,filter,userFiltered,tab]);
  const selectionLocked=pdfOpen||!!matchReview||!!publishIntent||saving||m.policyDirty||!!m.policyReference||m.scopeDirty;
  const device=selectedDevice;
+ const definition=cardDefinitionForCategory(device?.category);
+ const roleNames=new Map((device?.cardTemplate?.roles||[]).map(mapping=>[
+  mapping.slotId,definition?.roles.find(role=>role.id===mapping.roleId)?.name,
+ ]));
  useEffect(()=>{setRoomChoice(null);},[scope,tab,device?.equipmentId,activeFilter,roomFilter]);
  const stateFor=d=>tab==='config'?equipmentBindingState(d):equipmentPositionState(d,positionEvidence);
  const deviceState=device&&stateFor(device);
@@ -378,6 +383,11 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
    </div>
   </div>
   <div className="ae-module-content pc-module-body">
+  {buildPath&&buildStep===3&&context.associationNotes?.rowVersion===m.page?.revisionRowVersion
+   &&!!context.associationNotes?.associations?.length&&<details className="ae-association-review">
+    <summary>点表关联结果 · {context.associationNotes.associations[0]}{context.associationNotes.associations.length>1?' 查看待核对项':''}</summary>
+    {context.associationNotes.associations.slice(1).map((text,i)=><p key={i}>{text}</p>)}
+   </details>}
   {buildPath&&buildStep===3&&directory&&!completePoints&&<div className="ae-matching">
    <span role="status">{m.reviewingMatchingPoints?'正在读取业务匹配建议':morePoints?`设备匹配待核对 · 已读取 ${pointReview.readCount} 点`:'点表尚未核对完整'}
     <small>{m.message||'点表未完整读取，请重新核对'}</small></span>
@@ -428,9 +438,11 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
     {tab==='config'&&context.visible&&<AuxiliarySpatialBinding key={device.equipmentId} scope={scope} device={device} directory={directory}
       editable={editable&&!context.locked} onChange={transform=>{setFeedback('');m.modifyEquipment(transform);}}/>}
     </section>
+    {tab==='config'&&context.visible&&!context.preview&&m.page&&<ControlAssociations
+     key={device.equipmentId} context={context} device={device} revisionVersion={m.page.revisionRowVersion}/>}
     <section className="ae-form-section"><div className="ae-section-heading"><h3>测点绑定 <small>{device.pointBindings.length} / {device.slots.length}</small></h3><button className="ae-link" disabled={!editable} onClick={()=>void (device.auxiliaryMonitoring?m.checkMonitoringSources():m.reviewMatchingPoints())}><Check size={16}/>检查绑定</button></div>
      <div className="ae-point-tools"><span>根据设备类型配置所需测点，复用已有采集点。</span>{!context.readOnly&&<button className="ae-link" disabled={blocked} onClick={()=>void m.loadPoints(!!m.pointCursor)}><ArrowsClockwise size={15}/>{m.pointCursor?'读取下一页测点':'读取采集点'}</button>}</div>
-     <div className="ae-table"><table><thead><tr><th>测点角色</th><th>类型 / 单位</th><th>关联采集点</th><th>检查结果</th></tr></thead><tbody>{device.slots.map(slot=>{const binding=device.pointBindings.find(b=>b.slotId===slot.slotId),points=compatiblePoints(slot,displayPoints),boundPoint=displayPoints.find(p=>p.id===binding?.pointId);return <tr key={slot.slotId}><td>{slot.name} {slot.required&&<small>必填</small>}</td><td>{slot.allowedPointTypes.map(t=>pointTypes[t]).join(' / ')}{slot.unit&&` / ${slot.unit}`}</td><td><select aria-label={`绑定${slot.name}`} disabled={!editable||m.pointVersion!==m.page?.revisionRowVersion} value={binding?.pointId||''} onChange={e=>changePointBinding(slot.slotId,e.target.value)}><option value="">请选择采集点</option>{binding&&!points.some(p=>p.id===binding.pointId)&&<option value={binding.pointId}>{pointLabel(boundPoint)}</option>}{points.map(p=><option key={p.id} value={p.id} title={p.name}>{pointLabel(p)}</option>)}</select></td><td>{binding?(points.some(p=>p.id===binding.pointId)?'已核验':'已绑定 · 待核验'):'待绑定'}</td></tr>;})}</tbody></table>{!device.slots.length&&<p className="ae-empty">当前设备尚未定义测点角色，可选择设备类型或在高级配置中添加。</p>}</div>
+     <div className="ae-table"><table><thead><tr><th>测点角色</th><th>类型 / 单位</th><th>关联采集点</th><th>检查结果</th></tr></thead><tbody>{device.slots.map(slot=>{const binding=device.pointBindings.find(b=>b.slotId===slot.slotId),points=compatiblePoints(slot,displayPoints),boundPoint=displayPoints.find(p=>p.id===binding?.pointId);return <tr key={slot.slotId}><td title={slot.name}>{roleNames.get(slot.slotId)||slot.name} {slot.required&&<small>必填</small>}</td><td>{slot.allowedPointTypes.map(t=>pointTypes[t]).join(' / ')}{slot.unit&&` / ${slot.unit}`}</td><td><select aria-label={`绑定${slot.name}`} disabled={!editable||m.pointVersion!==m.page?.revisionRowVersion} value={binding?.pointId||''} onChange={e=>changePointBinding(slot.slotId,e.target.value)}><option value="">请选择采集点</option>{binding&&!points.some(p=>p.id===binding.pointId)&&<option value={binding.pointId}>{pointLabel(boundPoint)}</option>}{points.map(p=><option key={p.id} value={p.id} title={p.name}>{pointLabel(p)}</option>)}</select></td><td>{binding?(points.some(p=>p.id===binding.pointId)?'已核验':'已绑定 · 待核验'):'待绑定'}</td></tr>;})}</tbody></table>{!device.slots.length&&<p className="ae-empty">当前设备尚未定义测点角色，可选择设备类型或在高级配置中添加。</p>}</div>
      {sourceCatalog?.error&&<p className="ae-note" role="status">{sourceCatalog.error} <button className="ae-link" onClick={()=>setSourceAttempt(n=>n+1)}>重新读取采集来源</button></p>}
      {!context.readOnly&&<label className="ae-ready"><input type="checkbox" disabled={!editable} checked={device.configurationStatus==='ready'} onChange={e=>m.patch({configurationStatus:e.target.checked?'ready':'pending'})}/>已核对必填属性与测点绑定</label>}
      {m.message&&<p className="ae-note" role="status">{m.message}</p>}

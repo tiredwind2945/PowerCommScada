@@ -39,11 +39,12 @@ bool validSession(const identity::CurrentSessionResult &s) {
         &&s.success->authorization.authzVersion==s.success->user.authzVersion&&s.success->user.authzVersion>0
         &&identity::SessionTokenService{}.evaluate(s.success->session,s.success->user,s.evaluatedAtUtc)==identity::SessionState::Active;
 }
-bool allowedEngineering(const identity::CurrentSessionResult &s,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false,bool graphicalScreens=true,bool auxiliaryBackup=false) {
+bool allowedEngineering(const identity::CurrentSessionResult &s,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false,bool graphicalScreens=true,bool auxiliaryBackup=false,bool controlImport=false) {
     if(!validSession(s))return false;
     QStringList permissions{"project.read","project.edit"};
     if(change)permissions.append({"project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit"});
     if(change&&graphicalScreens)permissions.append("screen.edit");
+    if(controlImport)permissions.append({"workspace.engineering.enter","control.edit"});
     if(download)permissions.append("project.export");
     if(forwardRead)permissions.append("forwarding.read");
     if(forwardWrite)permissions.append("forwarding.edit");
@@ -328,6 +329,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             return submitted.result.isFinished()?submitted.result.result():identity::CurrentSessionResult{};};
         const auto fixedBusiness = m_fixedBusiness;
         const auto allowed=[&](const identity::CurrentSessionResult &session,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false) {
+        bool controlImport=false;
             if(site){
                 if(!validSession(session))return false;
                 QStringList permissions{"equipment.read"};
@@ -343,7 +345,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 }
                 return false;
             }
-            return allowedEngineering(session,projectId,change,download,published,forwardRead,forwardWrite,fixedBusiness.isEmpty()||fixedBusiness=="central",fixedBusiness=="auxiliary");
+            return allowedEngineering(session,projectId,change,download,published,forwardRead,forwardWrite,fixedBusiness.isEmpty()||fixedBusiness=="central",fixedBusiness=="auxiliary",controlImport);
         };
         auto execute=[&]()->transport::HttpResponse{
             const auto projectId=query.value("projectId");const bool change=write||mode==Mode::Operation||inspecting,download=mode==Mode::File||mode==Mode::ForwardBackup;
@@ -978,6 +980,21 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     return publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("所选通道不属于当前草稿"));
                 QHash<QString,int> occurrences;QHash<QString,QJsonObject> candidates;
                 for(const auto &entry:plan.report["candidates"].toArray()){
+            if (!plan.projection.importedControls.isEmpty()) {
+                controlImport=true;
+                if (!allowed(authorization,projectId,true,false)) {
+                    controlImport=false;
+                    plan.projection.importedControls.clear();
+                    auto warnings=plan.report["warnings"].toArray();
+                    for(int i=warnings.size()-1;i>=0;--i)
+                        if(warnings[i].toObject()["code"].toString().startsWith("AUXILIARY_CONTROL_"))warnings.removeAt(i);
+                    warnings.append(QJsonObject{{"code","CONTROL_IMPORT_RESTRICTED"},
+                        {"message","当前账号无控制编辑权限，仅生成监测配置。"}});
+                    plan.report["warnings"]=warnings;
+                    plan.sha256=engineeringDigest({{"plan",QString::fromLatin1(plan.sha256)},{"controlImport",false}});
+                    plan.report["planSha256"]=QString::fromLatin1(plan.sha256);
+                }
+            }
                     const auto c=entry.toObject();const auto id=c["pointId"].toString();++occurrences[id];candidates.insert(id,c);
                 }
                 QMap<QString,QJsonObject> matched;
