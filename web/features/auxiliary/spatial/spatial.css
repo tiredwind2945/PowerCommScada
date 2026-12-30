@@ -3,6 +3,11 @@
 .aux-spatial :is(header,footer) {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;flex:none;}
 .aux-spatial footer {background:var(--surface);border-top:1px solid var(--line-soft);}
 .aux-spatial .spatial-kind {font-size:13px;font-weight:600;}
+.aux-spatial header select.spatial-kind {field-sizing:content;height:32px;border:0;padding:0 2px;background:transparent;color:var(--ink);}
+.aux-spatial header select.spatial-kind:hover {color:var(--blue);}
+.aux-spatial header select.spatial-kind option {background:var(--surface);color:var(--ink);}
+.aux-spatial header .link-button {height:32px;padding-inline:4px;gap:4px;font-size:13px;white-space:nowrap;}
+.aux-spatial header .link-button:hover {text-decoration:underline;text-underline-offset:3px;}
 .aux-spatial .spatial-tools {margin-inline-start:auto;display:flex;gap:4px;}
 .aux-spatial .spatial-tools .button {width:32px;height:32px;min-height:32px;padding:0;justify-content:center;}
 .aux-spatial footer :is(.button,.filter-select) {height:32px;min-height:32px;font-size:13px;padding-block:4px;}

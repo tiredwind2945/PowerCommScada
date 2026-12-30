@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {ArrowsOutSimple,Crosshair,Minus,Plus,Stack} from '@phosphor-icons/react';
+import {ArrowRight,ArrowsOutSimple,Crosshair,Minus,Plus,Stack} from '@phosphor-icons/react';
 import {auxiliarySections} from '../v2/navigation.mjs';
 import {LocationAlarmGroup} from '../LocationAlarms.jsx';
 import {spatialSceneForModule} from '../../equipment/auxiliary-spatial.mjs';
@@ -65,8 +65,8 @@ export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFa
   const canLink=id=>spatialSceneForModule(kind)?.instances.some(item=>item.id===id);
   const selected=preview?selectedId:overview?loose:context.selectedEquipmentId?linked?.instanceId||'':loose;
   const instance=manifest.instances.find(item=>item.id===selected);
-  const shortcuts=overview?auxiliarySections.filter(section=>!section.deferred&&spatialEnabled(section.id,modules)
-    &&(!instance||instance.shortcuts?.includes(section.id))):[];
+  const shortcuts=overview&&!preview&&instance?auxiliarySections.filter(section=>!section.deferred
+    &&instance.shortcuts?.includes(section.id)&&spatialEnabled(section.id,modules)):[];
   const display=overview?station.tones:tones;
   const count=items.length?'已关联 '+items.length+' 台':'当前范围无已关联设备';
   function pick(id){
@@ -115,9 +115,21 @@ export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFa
   return <section className={'aux-spatial'+(preview?' is-preview':'')} aria-label={manifest.label+'三维示意'}
     onKeyDown={event=>{if(expanded&&event.key==='Escape'){event.stopPropagation();pick('');}}}>
     <header>
-      <span className="spatial-kind">{expanded?'控制楼 · 分层示意':title+'示意'}{!preview&&!overview&&' · '+count}</span>
+      {overview&&!preview?
+        <select className="spatial-kind" aria-label="站区设施" disabled={!ready} value={selected}
+          onChange={event=>pick(event.target.value)}>
+          <option value="">站区示意</option>
+          {manifest.instances.map(item=><option value={item.id} key={item.id}>
+            {expanded&&item.id==='controlBuilding'?'控制楼 · 分层示意':nameOf(item)}
+          </option>)}
+        </select>:
+        <span className="spatial-kind">{title}示意{!preview&&' · '+count}</span>}
       {expanded?<button type="button" className="button site-link" onClick={()=>pick('')}><Stack size={16}/>收起楼层</button>:
         onSite&&<button type="button" className="button site-link" onClick={onSite}>现场模型</button>}
+      {shortcuts.map(section=>
+        <button type="button" className="link-button" data-spatial-open={section.id} key={section.id}>
+          {spatialTabLabel(section.id)}<ArrowRight size={14} aria-hidden="true"/>
+        </button>)}
       {stale>0&&<span className="spatial-stale">{stale} 台关联待复核</span>}
       <div className="spatial-tools">
         {tools.map(([Icon,label,action,disabled])=><button key={label} type="button" className="button" title={label}
@@ -136,20 +148,15 @@ export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFa
         </button>)}
       </div>}
     </div>
-    {!preview&&<footer>
-      <select aria-label={overview?'站区设施':title+'设备示意'} className="filter-select" disabled={!ready} value={selected}
+    {!preview&&!overview&&<footer>
+      <select aria-label={title+'设备示意'} className="filter-select" disabled={!ready} value={selected}
         onChange={event=>pick(event.target.value)}>
-        <option value="">{overview?'选择站区设施':'选择示意设备'}</option>
-        {manifest.instances.map(item=><option value={item.id} key={item.id}>{nameOf(item)}
-          {!overview&&' · '+(byInstance(item.id)?.device.name||(canLink(item.id)?'无可见关联':'仅作示意'))}</option>)}
+        <option value="">选择示意设备</option>
+        {manifest.instances.map(item=><option value={item.id} key={item.id}>{nameOf(item)} · {byInstance(item.id)?.device.name||(canLink(item.id)?'无可见关联':'仅作示意')}</option>)}
       </select>
-      {overview&&shortcuts.map(section=>
-        <button type="button" className="button" data-spatial-open={section.id} key={section.id}
-          title={'进入'+spatialTabLabel(section.id)}>{instance?'进入'+spatialTabLabel(section.id):spatialTabLabel(section.id)}</button>)}
-      {overview&&instance&&!shortcuts.length&&<span className="muted">暂无可用的子系统入口</span>}
-      {!overview&&linked&&<span className="spatial-value" title={linked.device.name}>{linked.status} · 源时标 {linked.device.sourceTime}</span>}
-      {!overview&&!linked&&(instance||context.selectedEquipmentId)&&<span className="muted">{instance&&!canLink(instance.id)?'该对象仅作示意':'当前范围无对应关联'}</span>}
-      {!overview&&<button type="button" className="button" data-spatial-open="overview">返回三维站区</button>}
+      {linked&&<span className="spatial-value" title={linked.device.name}>{linked.status} · 源时标 {linked.device.sourceTime}</span>}
+      {!linked&&(instance||context.selectedEquipmentId)&&<span className="muted">{instance&&!canLink(instance.id)?'该对象仅作示意':'当前范围无对应关联'}</span>}
+      <button type="button" className="button" data-spatial-open="overview">返回三维站区</button>
     </footer>}
     {!overview&&alarmHost&&records.length>0&&createPortal(<LocationAlarmGroup title={title+'关联告警'} records={records}
       models={new Map(items.map(item=>[item.device.id,item.device]))} selectedId={context.selectedEquipmentId}
