@@ -154,7 +154,10 @@ export function buildFloorGeometry(scene,plan){
   const walls=mergeWalls(lines,span,source);
   const zones=roomZones(drawing,plan);
   for(const {box:[l,t,r,b]} of zones){extend(bounds,[l,t]);extend(bounds,[r,b]);}
-  return {bounds,walls,doors,windows,zones};
+  // Only the calibrated control building plans describe the cutouts and
+  // furnishings used in the station assembly. Share them with the floor view.
+  const cutaway=['cables','1F','2F'].includes(plan?.image?.file);
+  return {bounds,walls,doors,windows,zones,cutaway};
 }
 
 // The old importer placed temporary symbols at arbitrary coordinates.

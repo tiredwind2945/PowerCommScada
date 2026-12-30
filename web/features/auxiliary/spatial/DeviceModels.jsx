@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowsOutSimple,CaretLeft,CaretRight,Cube} from '@phosphor-icons/react';
-import {deviceDrawing,deviceModel,selectedPage} from './device-models.mjs';
+import {sceneModel} from './scene-placements.mjs';
+import {deviceDrawing,selectedPage} from './device-models.mjs';
 import {SpatialView} from './SpatialView.jsx';
 
 const capacity=6;
@@ -70,16 +71,18 @@ function ModelGrid({items,selected,catalog,context,onSelectDevice,onClose,onFail
 
 export function DeviceModels(props){
   const {context,snapshot}=props;
-  const [choice,setChoice]=useState(null);
+  const [show,setShow]=useState(false);
   const items=useMemo(()=>{
     const visible=new Set(context.equipmentIds);
     const enabled=new Set(snapshot.sites[context.stationId]?.modules);
-    return snapshot.devices.filter(d=>d.stationId===context.stationId&&enabled.has(d.module)&&visible.has(d.id)&&!d.spatialInstanceId)
-      .map(d=>({id:d.id,name:d.name,statusLabel:d.statusLabel,model:deviceModel(d)})).filter(d=>d.model);
+    return snapshot.devices.filter(d=>d.stationId===context.stationId&&enabled.has(d.module)&&visible.has(d.id))
+      .map(d=>({id:d.id,name:d.name,statusLabel:d.statusLabel,model:sceneModel(d)})).filter(d=>d.model);
   },[snapshot,context]);
   const selected=context.selectedEquipmentId;
-  const show=choice&&choice.focus===context.focus?choice.show:items.some(d=>d.id===selected);
-  if(items.length&&show)return <ModelGrid {...props} items={items} selected={selected}
-    onClose={()=>setChoice({focus:context.focus,show:false})}/>;
-  return <SpatialView {...props} onModels={items.length?()=>setChoice({focus:context.focus,show:true}):null}/>;
+  const canPreview=items.length>0&&(!selected||items.some(d=>d.id===selected));
+  useEffect(()=>{if(!canPreview)setShow(false);},[canPreview]);
+  if(canPreview&&show)return <ModelGrid {...props} items={items} selected={selected}
+    onClose={()=>setShow(false)}/>;
+  return <SpatialView {...props} key={!!items.length} loadDevices={!!items.length}
+    onModels={canPreview?()=>setShow(true):null}/>;
 }

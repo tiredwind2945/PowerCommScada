@@ -1,8 +1,10 @@
 import {Color,Group,InstancedMesh,Matrix4,MeshStandardMaterial} from 'three';
 import {readModel,disposeModel} from './read-model.mjs';
 import url from './devices.glb?url';
+import sceneUrl from './scene-kit.glb?url';
 
 const sha256='cc2a5850946253b0e23e22600404b79ea277537e747e15ce59a40873f1096b49';
+const sceneHash='80246c97cccb9147d0c326bafe0aeeca72bc84f72415dad7d2ca1fa429c1e971';
 
 export async function equipmentKit(signal){
   const library=await readModel(url,{sha256},signal);
@@ -13,6 +15,17 @@ export async function equipmentKit(signal){
   const material=new MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.14});
   signal.addEventListener('abort',()=>{disposeModel(library);material.dispose();},{once:true});
   return {material,geometries};
+}
+
+export async function sceneKit(signal){
+  const kit=await equipmentKit(signal);
+  signal.throwIfAborted();
+  const library=await readModel(sceneUrl,{sha256:sceneHash},signal);
+  signal.addEventListener('abort',()=>disposeModel(library),{once:true});
+  library.traverse(node=>{
+    if(node.isMesh&&node.name.startsWith('kit_'))kit.geometries.set(node.name.slice(4),node.geometry);
+  });
+  return kit;
 }
 
 // Each repeated family costs a single draw call. Instanced indices are local

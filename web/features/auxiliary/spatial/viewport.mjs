@@ -1,5 +1,5 @@
 import {
-  Box3,Color,DirectionalLight,HemisphereLight,PCFSoftShadowMap,PerspectiveCamera,
+  Box3,Color,DirectionalLight,HemisphereLight,Matrix4,PCFSoftShadowMap,PerspectiveCamera,
   Raycaster,Scene,Vector2,Vector3,WebGLRenderer,
 } from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -33,7 +33,7 @@ function indexModel(model,manifest){
 }
 
 const palette={normal:0x049877,danger:0xeb3028,warning:0xff9700,unknown:0x8393a3};
-export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,fail,stationCamera}){
+export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,fail,stationCamera,deviceScene}){
   const canvas=document.createElement('canvas');
   const context=canvas.getContext('webgl2',{antialias:true,alpha:true});
   if(!context){fail('当前环境不支持 WebGL 2，已返回常规视图。');return;}
@@ -44,7 +44,7 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
   const controls=new OrbitControls(camera,canvas);
   const light=new DirectionalLight(0xfff6e6,2.15);
   const radius=manifest.overview?55:5.6;
-  let model,index,frame=0,hoverFrame=0,observer,building,fitted=false;
+  let model,index,frame=0,hoverFrame=0,observer,building,room,fitted=false;
   function dispose(){
     if(stationCamera&&index&&fitted)stationCamera.current=building?.original||pose();
     building?.dispose();building=null;
@@ -70,6 +70,13 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
   model=await readModel(url,manifest,signal);
   if(signal.aborted){disposeModel(model);return;}
   index=indexModel(model,manifest);
+  if(deviceScene){
+    const {roomEquipment}=await import('./room-equipment.mjs');
+    signal.throwIfAborted();
+    room=await roomEquipment(deviceScene,model,manifest,signal);
+    signal.throwIfAborted();
+    scene.add(room.root);
+  }
   model.traverse(node=>{if(node.isMesh){node.castShadow=true;node.receiveShadow=true;}});
   scene.add(model,light,new HemisphereLight(0xf1f8ff,0xb5c7db,1.92));
   light.position.set(-.56,1,.64).multiplyScalar(radius*1.6);
@@ -90,18 +97,25 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
   controls.minDistance=radius*.06;
   controls.maxDistance=radius*20;
 
-  const anchor=new Vector3();
+  const anchor=new Vector3(),clip=new Matrix4(),body=new Box3();
+  const boundsFor=id=>room?.bounds.get(id)||index.bounds.get(id);
   function project(){
     if(building){building.project();return;}
     const points=[];
+    if(room?.active)clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     for(const id of Object.keys(tones)){
-      const box=index.bounds.get(id);
+      const box=boundsFor(id);
       if(!box)continue;
       box.getCenter(anchor);
       anchor.y=box.max.y;
       anchor.project(camera);
-      if(Math.abs(anchor.z)<=1&&Math.abs(anchor.x)<=1&&Math.abs(anchor.y)<=1)
-        points.push({id,x:(anchor.x+1)/2,y:(1-anchor.y)/2});
+      if(Math.abs(anchor.z)>1||Math.abs(anchor.x)>1||Math.abs(anchor.y)>1)continue;
+      const point={id,x:(anchor.x+1)/2,y:(1-anchor.y)/2};
+      if(room?.active){
+        body.copy(box).applyMatrix4(clip);
+        point.rect={left:(1+body.min.x)/2,right:(1+body.max.x)/2,top:(1-body.max.y)/2,bottom:(1-body.min.y)/2};
+      }
+      points.push(point);
     }
     onProject(points);
   }
@@ -114,7 +128,7 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
     });
   }
   controls.addEventListener('change',draw);
-  const forward=new Vector3().fromArray(manifest.direction).normalize();
+  const forward=deviceScene?new Vector3(.28,.73,1).normalize():new Vector3().fromArray(manifest.direction).normalize();
   function fitPose(box,direction,padding){
     const right=new Vector3().crossVectors(camera.up,direction).normalize();
     const up=new Vector3().crossVectors(direction,right);
@@ -136,13 +150,13 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
   }
   function fit(id){
     if(building){building.fit();return;}
-    const box=index.bounds.get(id);
+    const box=boundsFor(id);
     if(!box)return;
-    const direction=id?new Vector3().fromArray(manifest.instances.find(item=>item.id===id).direction).normalize():forward;
-    apply(fitPose(box,direction,id?1.35:1.04));
+    const direction=id&&!room?.active?new Vector3().fromArray(manifest.instances.find(item=>item.id===id).direction).normalize():forward;
+    apply(fitPose(box,direction,id?1.35:deviceScene ? .94 : 1.04));
   }
   function reveal(id){
-    const box=index.bounds.get(id);
+    const box=boundsFor(id);
     if(!box)return;
     camera.updateMatrixWorld();
     const target=box.getCenter(new Vector3());
@@ -158,9 +172,12 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
   }
   let selected='',hover='',tones={};
   function paint(){
+    room?.paint(selected,hover,tones,palette);
     for(const [mesh,{normal,highlight}] of index.materials){
       const id=index.ids.get(mesh);
-      const tone=tones[id],color=palette[tone]||0x117af5;
+      // The station shell is a navigation aid. Its labels carry aggregate
+      // alarms, not the condition of the building, wall or transformer itself.
+      const tone=manifest.overview?'':tones[id],color=palette[tone]||0x117af5;
       mesh.material=!building&&(tone||id===selected||id===hover)?highlight:normal;
       if(mesh.material===normal)continue;
       highlight.color.copy(normal.color);
@@ -170,16 +187,21 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
     }
     draw();
   }
-  function setDisplay(id,nextTones){
-    selected=index.bounds.has(id)?id:'';
+  function setDisplay(id,nextTones,placements){
+    try{
+      if(room?.setGroup(placements)){
+        hover='';canvas.removeAttribute('data-pick');renderer.shadowMap.needsUpdate=true;
+      }
+    }catch{fail('场景设备加载失败，已返回设备列表。');return;}
+    selected=boundsFor(id)?id:'';
     tones=nextTones;
     paint();
   }
-  function showFloors(layers,onProject,onPick){
+  function showFloors(layers,onProject,onPick,kit){
     const box=index.bounds.get('controlBuilding');
     if(!box||building||signal.aborted)throw Error('无法展开控制楼');
     enter('');
-    const view=stationCutaway({layers,box,scene,camera,controls,draw,pose,apply,fitPose,onProject,onPick});
+    const view=stationCutaway({layers,box,scene,camera,controls,draw,pose,apply,fitPose,onProject,onPick,kit});
     building=view;
     // The campus stays visible for orientation. GLB meshes can share finishes,
     // so dim each original colour once and restore it exactly on collapse.
@@ -210,11 +232,15 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
     };
   }
   const pointer=new Vector2(),ray=new Raycaster();
-  function pick(event){
+  function pick(event,select=false){
     const rect=canvas.getBoundingClientRect();
     pointer.set((event.clientX-rect.left)*2/rect.width-1,1-(event.clientY-rect.top)*2/rect.height);
     ray.setFromCamera(pointer,camera);
-    if(building)return building.hit(ray);
+    if(building)return building.hit(ray,select);
+    if(room?.active){
+      const hit=ray.intersectObject(room.root,true)[0];
+      return room.ids.get(hit?.object)||'';
+    }
     const hit=ray.intersectObject(model,true)[0];
     return index.ids.get(hit?.object)||'';
   }
@@ -236,9 +262,8 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
   },{signal});
   canvas.addEventListener('pointerup',e=>{
     if(press?.id===e.pointerId){
-      const id=pick(e);
-      if(building&&id)building.enter(id);
-      else onSelect(id);
+      const id=pick(e,true);
+      if(!building||!id)onSelect(id);
     }
     press=null;
   },{signal});

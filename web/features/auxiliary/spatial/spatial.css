@@ -60,3 +60,21 @@
 .aux-spatial .model-cell button:is(:hover,[aria-pressed=true]) {background:var(--blue-soft);color:var(--blue);}
 .aux-spatial .model-cell strong {font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;}
 .aux-spatial .model-cell span {color:var(--muted);font-size:12px;}
+.aux-spatial .station-search-panel {display:flex;flex-direction:column;position:absolute;inset:0 auto auto 10px;width:min(390px,92%);max-height:95%;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:0 4px 12px #001a3040;font-size:13px}
+.aux-spatial .station-search-panel>div {display:flex;align-items:center;justify-content:space-between;padding:8px 10px;gap:6px}
+.aux-spatial .station-search-panel input[type=search] {flex:1;min-width:0;padding:6px 10px;border:1px solid var(--line);border-radius:4px;background:var(--surface-soft);color:var(--ink)}
+.aux-spatial .station-search-panel>section {overflow:auto;overscroll-behavior:contain}
+.aux-spatial .station-search-panel>section button {display:flex;align-items:center;gap:8px;width:100%;padding:9px 10px;text-align:left;border:0;background:transparent;color:var(--ink);border-top:1px solid var(--line-soft);cursor:pointer}
+.aux-spatial .station-search-panel>section button:hover {background:var(--blue-soft)}
+.aux-spatial .station-search-panel b {margin-left:auto;color:var(--muted);white-space:nowrap}
+.aux-spatial .station-search-panel svg {width:16px;height:16px;flex-shrink:0}
+.aux-spatial .scene-group {display:flex;align-items:center;gap:4px;}
+.aux-spatial .scene-group .filter-select {width:auto;max-width:295px;height:32px;font-size:13px;}
+.aux-spatial .scene-group .button {height:32px;min-height:32px;width:30px;padding:0;justify-content:center;}
+.aux-spatial .scene-group svg {width:15px;height:15px;}
+.aux-spatial .spatial-labels[data-room] .spatial-badge {max-width:162px;border-left-width:3px;padding:4px 8px;}
+.aux-spatial .spatial-labels[data-room] .spatial-badge strong {font-size:12px;}
+.aux-spatial .spatial-labels[data-room] .spatial-badge span {font-variant-numeric:tabular-nums;color:var(--muted);}
+.aux-spatial .spatial-labels[data-room] .spatial-badge[data-tone=danger] span {color:var(--red);}
+.aux-spatial .spatial-labels[data-room] .spatial-badge[data-tone=warning] span {color:var(--amber);}
+.aux-spatial footer .spatial-value {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;flex:1 1 150px;}

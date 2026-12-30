@@ -1,12 +1,12 @@
 import {DirectionalLight,HemisphereLight,Mesh,OrthographicCamera,Scene,WebGLRenderer} from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {equipmentKit} from './equipment-kit.mjs';
+import {sceneKit} from './equipment-kit.mjs';
 
 // A single WebGL context renders independent model samples. Grid cells are
 // UI slots, not a pseudo-floor and not anchors in the published site.
 export async function mountModelGrid(canvas,signal,onFailure){
   signal.throwIfAborted();
-  const {geometries,material}=await equipmentKit(signal);
+  const {geometries,material}=await sceneKit(signal);
   signal.throwIfAborted();
   const renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});
   const scene=new Scene(),camera=new OrthographicCamera(-1,1,1,-1,.01,24);

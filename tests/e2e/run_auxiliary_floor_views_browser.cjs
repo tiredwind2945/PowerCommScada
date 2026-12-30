@@ -73,8 +73,11 @@ async function runDeviceModels(page,url){
     const selected=scene.locator(pump+'[aria-pressed=true]');
     await selected.waitFor();
     if(query==='?unbound'){
-      await scene.getByRole('button',{name:'恢复模型视角',disabled:false}).waitFor();
-      assert.match(await selected.innerText(),/未定位/);
+      await scene.getByRole('button',{name:'恢复全景',disabled:false}).waitFor();
+      assert.match(await scene.locator('footer').innerText(),/未定位/);
+      assert.equal(await selected.getAttribute('data-model'),'pump');
+      assert.equal(await scene.locator(level).getAttribute('data-model'),'level');
+      assert.equal(await scene.locator('select[aria-label="定位场景设备"] optgroup option').count(),2);
     }
     await frames(page,6);
     // The site draws its marker overlay last, whose shader has no view matrix.

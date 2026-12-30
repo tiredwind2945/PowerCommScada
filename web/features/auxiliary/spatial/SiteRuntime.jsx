@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Cube} from '@phosphor-icons/react';
+import {stationDevices,stationLayout} from './station-layout.mjs';
 import {DeviceModels} from './DeviceModels.jsx';
 import {SpatialView} from './SpatialView.jsx';
 import {readSite,siteCoordinates} from './site-model.mjs';
@@ -45,7 +46,7 @@ function PublishedSite({projectId,revisionId,context,snapshot,onReturn,onSiteDev
   const select=id=>{setChosen(id);setProbe(null);};
   return <section className="aux-spatial aux-site-runtime" aria-label="现场模型">
     <header>
-      <button type="button" className="button" onClick={onReturn}><Cube size={16}/>返回站区示意</button>
+      <button type="button" className="button" onClick={onReturn}><Cube size={16}/>返回三维站区</button>
       <span className="spatial-kind">{model?model.name+' · 已发布':'现场模型'}</span>
       {zones.length>0&&<select className="filter-select site-zone" aria-label="选择现场分区" value={zone}
         onChange={event=>{setZone(event.target.value);setProbe(null);}}>
@@ -80,8 +81,21 @@ function PublishedSite({projectId,revisionId,context,snapshot,onReturn,onSiteDev
 // namespace, a renderer, a download URL, or a set of device associations.
 export function SpatialHost(props){
   const [site,setSite]=useState(!!props.context.siteTarget);
+  const [available,setAvailable]=useState(false);
+  const {kind,projectId,revisionId,context:{stationId},entries,areas}=props;
+  useEffect(()=>{
+    if(kind!=='overview'||site)return;
+    const abort=new AbortController();
+    readSite({projectId,revisionId,stationId,signal:abort.signal,published:true})
+      .then(result=>{if(!abort.signal.aborted)setAvailable(!!result.model);})
+      .catch(error=>{if(!abort.signal.aborted){setAvailable(false);if(error.status===401)props.onSessionExpired?.();}});
+    return ()=>abort.abort();
+  },[kind,projectId,revisionId,stationId,site]);
   if(props.kind!=='overview')return <DeviceModels {...props}/>;
   if(site)return <PublishedSite key={JSON.stringify([props.projectId,props.revisionId,props.context?.stationId,props.context?.reload])}
     {...props} onReturn={()=>setSite(false)}/>;
-  return <SpatialView {...props} onSite={()=>setSite(true)}/>;
+  const onSite=available?()=>setSite(true):null;
+  // Floor plans describe the control building, not the surrounding switchyard.
+  const devices=stationLayout(entries,areas,stationId,projectId)?stationDevices(props.snapshot,props.context):null;
+  return <SpatialView {...props} onSite={onSite} buildingDevices={devices}/>;
 }

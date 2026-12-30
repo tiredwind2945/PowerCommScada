@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {createAuxiliaryLocationClient} from '../screens/client.mjs';
 import {loadFloorCatalog} from './sf6-reference.mjs';
 import {overviewLocations} from './overview-locations.mjs';
+import {stationLayout} from './spatial/station-layout.mjs';
 import {floorArtwork} from './floor-artwork.mjs';
 import {AuxiliaryLocation} from './AuxiliaryLocation.jsx';
 
@@ -18,14 +19,16 @@ export function AuxiliaryOverviewLocation({host,renderSpatial,floorDisplay,direc
     return()=>{stopped=true;controller.abort();};
   },[scope]);
   const contextKey=JSON.stringify([context?.stationId,context?.equipmentIds]);
-  useEffect(()=>{const current=loaded?.scope===scope?loaded:null;callbacks.current.onCatalog?.({projectId,revisionId,status:current?(current.failed?'error':'ready'):'loading',entries:current?current.entries.map(({scene,backgroundKey,sf6Source,...entry})=>entry):[]});},[loaded,scope,projectId,revisionId]);
+  useEffect(()=>{const current=loaded?.scope===scope?loaded:null;const integrated=current&&!preview?Array.from(new Set(current.entries.map(e=>e.stationId).filter(Boolean)))
+    .filter(id=>stationLayout(current.entries,areas,id,projectId)):[];
+    callbacks.current.onCatalog?.({projectId,revisionId,integrated,status:current?(current.failed?'error':'ready'):'loading',entries:current?current.entries.map(({scene,backgroundKey,sf6Source,...entry})=>entry):[]});},[loaded,scope,projectId,revisionId,areas,preview]);
   const groups=useMemo(()=>overviewLocations(loaded?.scope===scope?loaded.entries:[],devices,context,floorArtwork),[loaded,scope,devices,contextKey]);
   useEffect(()=>{callbacks.current.onChoices?.(groups.map(group=>({id:group.id,label:group.label,disabled:group.overBudget,
     projectReference:group.projectReference,equipmentIds:[...new Set(group.entries.flatMap(entry=>entry.equipmentIds))]})));},[groups]);
   const overviewEntries=useMemo(()=>groups.filter(group=>!group.overBudget).flatMap(group=>group.entries),[groups]);
-  function selectFloor(screenId){
+  function selectFloor(screenId,equipmentId){
     const match=groups.find(group=>!group.overBudget&&group.entries.some(entry=>entry.screenId===screenId));
-    if(match)onChooseFloor?.(match.id);
+    if(match&&(!equipmentId||match.scene.elements.some(e=>e.equipmentId===equipmentId)))onChooseFloor?.(match.id,equipmentId);
   }
   const selected=groups.find(group=>group.id===context?.overviewScope);
   if(!host)return renderSpatial?.(overviewEntries,selectFloor)??null;

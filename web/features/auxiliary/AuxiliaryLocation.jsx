@@ -418,7 +418,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
           {...{geometry,projectId,revisionId,areas,stackEntries,rooms,onSessionExpired}}
           markers={floorMarkers} roomKey={indirectRoom?.key||roomKey}
           hint={indirectRoom?(linkedRoom?.equipmentIds.includes(selectedDeviceId)?'引用 1F 设备，本图无定位':'本图无可靠设备坐标')
-            :plan.image?.file==='cables'?'层高与集水坑分组示意':'层高示意'}
+            :plan.image?.file==='cables'?'层高、陈设与集水坑分组示意':geometry.cutaway?'层高与陈设示意':'层高示意'}
           stationId={context.stationId} screenId={scene.screenId} selectedId={selectedDeviceId} models={visibleModels}
           fit={context.fit} onReset={showFloor} onSelectFloor={overviewGroup?onOverviewFloor:selectLocation}
           onDevice={(id,room)=>{

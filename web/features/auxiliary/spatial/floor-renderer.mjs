@@ -4,6 +4,7 @@ import {
   Scene,Shape,ShapeGeometry,Vector2,Vector3,WebGLRenderer,
 } from 'three';
 import {equipmentKit,floorEquipment} from './equipment-kit.mjs';
+import {furnishFloor} from './station-structure.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 const elevation=1.55,wallWidth=.135;
@@ -21,7 +22,7 @@ export function release(root){
 }
 
 export function floorModel({geometry,screenId,label},selected,stacked){
-  const {walls,doors,windows,bounds,zones}=geometry;
+  const {walls,doors,windows,bounds,zones,cutaway}=geometry;
   const [left,top,right,bottom]=bounds;
   const scale=28/Math.max(right-left,bottom-top);
   const x=value=>(value-(left+right)/2)*scale,z=value=>(value-(top+bottom)/2)*scale;
@@ -41,15 +42,37 @@ export function floorModel({geometry,screenId,label},selected,stacked){
     piece(color,x((a[0]+b[0])/2),y,z((a[1]+b[1])/2),length+Math.min(thickness*.42,.05),h,thickness,-Math.atan2(dz,dx));
   }
   // A common diagram frame avoids implying surveyed slab contours or height.
-  const base=new Mesh(box,new MeshStandardMaterial({color:selected?0xc0d2df:0x91a7b9}));
-  base.scale.set(width,.23,depth);
-  base.position.y=-.12;
-  base.receiveShadow=true;
-  base.userData.hit={type:'floor',key:screenId};
-  group.add(base);
-  if(stacked)hits.push(base);
-  piece(selected?0x00a7cd:0x526f8a,0,-.28,0,width+.045,.09,depth+.045);
-  piece(0x324d67,0,-.39,0,width-.08,.15,depth-.08);
+  function slab(l,t,r,b){
+    const w=r-l,d=b-t,u=(l+r)/2,v=(t+b)/2;
+    const base=new Mesh(box,new MeshStandardMaterial({color:selected?0xc0d2df:0x91a7b9}));
+    base.scale.set(w,.23,d);
+    base.position.set(u,-.12,v);
+    base.receiveShadow=true;
+    base.userData.hit={type:'floor',key:screenId};
+    group.add(base);
+    if(stacked)hits.push(base);
+    piece(selected||cutaway?0x00a7cd:0x526f8a,u,-.28,v,w+.045,.09,d+.045);
+    piece(0x324d67,u,-.39,v,w-.08,.15,d-.08);
+  }
+  // On 2F leave the double-height bays open, including the narrow radiator
+  // rooms along the back wall. Support their upper walls on perimeter beams.
+  const voids=cutaway?zones.filter(zone=>zone.void):[];
+  const front=voids.find(zone=>zone.name.includes('主变室'));
+  const east=voids.find(zone=>zone.name.includes('110kV'));
+  if(front&&east){
+    const gap=z(east.box[1]);
+    let start=-width/2;
+    for(const {box} of voids.filter(zone=>zone.name.includes('电抗器')).sort((a,b)=>a.box[0]-b.box[0])){
+      slab(start,-depth/2,x(box[0]),gap);
+      start=x(box[2]);
+    }
+    slab(start,-depth/2,width/2,gap);
+    slab(-width/2,gap,x(east.box[0]),z(front.box[1]));
+    for(const segment of [...walls,...windows]){
+      line(segment,0x69849c,-.26,.53,.22);
+      line(segment,0x3282a4,-.08,.08,.24);
+    }
+  }else slab(-width/2,-depth/2,width/2,depth/2);
 
   for(const zone of zones){
     if(zone.void||zone.points.length<3)continue;
@@ -92,14 +115,16 @@ export function floorModel({geometry,screenId,label},selected,stacked){
   for(const [color,instances] of boxes){
     const mesh=new InstancedMesh(box,new MeshStandardMaterial({color,roughness:.83}),instances.length);
     mesh.receiveShadow=true;
-    mesh.castShadow=!stacked;
+    mesh.castShadow=!stacked||cutaway;
     for(const [i,[px,py,pz,w,h,d,angle]] of instances.entries()){
       dummy.position.set(px,py,pz);dummy.rotation.y=angle;dummy.scale.set(w,h,d);dummy.updateMatrix();
       mesh.setMatrixAt(i,dummy.matrix);
     }
     group.add(mesh);
   }
-  return {group,rooms,hits,x,z,label,screenId,width,depth};
+  const floor={group,rooms,hits,x,z,label,screenId,width,depth};
+  if(cutaway)furnishFloor(floor,geometry);
+  return floor;
 }
 
 export function mountFloorViewport(host,{signal,onProject,onSelect,onFail}){

@@ -1,3 +1,4 @@
+import {sceneModel} from './spatial/scene-placements.mjs';
 import {spatialCurrent} from '../equipment/auxiliary-spatial.mjs';
 import React,{useEffect,useMemo,useState} from 'react';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
@@ -53,7 +54,7 @@ function AlarmFloor({entry,device,projectId,revisionId,onSessionExpired,onDetail
   </>;
 }
 
-export function AuxiliaryAlarmLocation({reference,records,directory,revisionId,catalog,alarmMessage,onSessionExpired,onClose,onOpenDevice,onOpenSpatial}){
+export function AuxiliaryAlarmLocation({models,reference,records,directory,revisionId,catalog,alarmMessage,onSessionExpired,onClose,onOpenDevice,onOpenSpatial}){
   const [chosenDevice,chooseDevice]=useState(''),[chosenScreen,chooseScreen]=useState('');
   const matches=reference.projectId===directory.projectId && reference.revisionId===revisionId;
   const record=matches&&records?.find(item=>{
@@ -74,7 +75,7 @@ export function AuxiliaryAlarmLocation({reference,records,directory,revisionId,c
   const drawing=chosenScreen?entries.find(entry=>entry.screenId===chosenScreen):entries.length===1?entries[0]:null;
   const openDetails=()=>{if(device&&record)onOpenDevice(device,drawing?.screenId);};
   return <Dialog title="告警地点" wide className="aux-alarm-location" onClose={onClose} footer={<>
-    {device&&onOpenSpatial&&spatialCurrent(device)&&<button type="button" className="eg-button"
+    {device&&onOpenSpatial&&(spatialCurrent(device)||models?.some(d=>d.id===device.equipmentId&&sceneModel(d)))&&<button type="button" className="eg-button"
       onClick={()=>onOpenSpatial(device)}>三维定位</button>}
     {device&&<button type="button" className="eg-button eg-button-primary" onClick={openDetails}>查看设备详情</button>}
     <button type="button" className="eg-button" onClick={onClose}>关闭</button></>}>

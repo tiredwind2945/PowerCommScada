@@ -171,3 +171,33 @@ test('shared alarm ownership does not migrate when the visible equipment layer c
   assert.equal(states.get('level').text,'无可见设备');
   assert.equal(states.get('peer').text,'正常');
 });
+
+test('自动场景使用同站可见设备的发布 ID 读取量测和告警，保留手工关联和待复核状态',()=>{
+  const {device,input,context,alarm,point}=fixture();
+  const automatic=()=>spatialProjection(projectAuxiliarySnapshot(input),context,context.module,{automatic:true});
+  input.alarms=[alarm];
+  assert.equal(automatic().items[0].instanceId,'level_transmitter');
+  device.auxiliarySpatial.sceneVersion='0.9.0';
+  assert.equal(automatic().stale,1);
+  assert.deepEqual(automatic().items,[]);
+  delete device.auxiliarySpatial;
+  const copy={...device,equipmentId:'other',code:'other',pointBindings:[]};
+  input.directory.equipment.push(copy,{...copy,stationId:'south',equipmentId:'foreign',code:'foreign'});
+  context.equipmentIds.push('other','foreign');
+  const result=automatic();
+  assert.deepEqual(result.items.map(i=>i.instanceId).sort(),['device:level','device:other']);
+  const linked=result.items.find(i=>i.device.id==='level');
+  assert.equal(linked.model,'level');
+  assert.match(linked.status,/358mm.*告警发生中/);
+  assert.equal(result.records.length,1);
+  assert.doesNotMatch(result.items.find(i=>i.device.id==='other').status,/358mm|告警发生中/);
+  point.canReadRealtime=false;
+  assert.doesNotMatch(automatic().items.find(i=>i.device.id==='level').status,/358mm/);
+  context.equipmentIds=['other'];
+  assert.deepEqual(automatic().records,[]);
+  input.preview=true;
+  assert.deepEqual(automatic().items,[]);
+  input.preview=false;
+  input.directory.auxiliaryPresentation={enabledModules:[]};
+  assert.deepEqual(automatic().items,[]);
+});

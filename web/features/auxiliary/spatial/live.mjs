@@ -1,6 +1,7 @@
 import {moduleAlarms,moduleAlarmState} from '../alarm-summary.mjs';
 import {locationDevicePresentation} from '../location-presentation.mjs';
 import {sectionForDevice} from '../v2/navigation.mjs';
+import {sceneModel} from './scene-placements.mjs';
 
 const rank={normal:1,unknown:2,warning:3,danger:4};
 function highest(items){
@@ -32,7 +33,7 @@ function describe(device,records,snapshot){
 
 // Keep identity scoped to a scene. Assign a shared alarm to its existing
 // station owner before applying this view's filters or the model association.
-export function spatialProjection(snapshot,context,kind=context?.module){
+export function spatialProjection(snapshot,context,kind=context?.module,{automatic=false}={}){
   const items=[],records=[],tones={};
   const result={items,records,tones,stale:0,aggregate:''};
   if(!snapshot||snapshot.preview||!context||kind!==context.module)return result;
@@ -41,28 +42,31 @@ export function spatialProjection(snapshot,context,kind=context?.module){
   const visible=new Set(context.equipmentIds);
   const scenes=new Map();
   for(const device of station){
-    if(!visible.has(device.id)||!device.spatialInstanceId&&!device.spatialStale)continue;
+    if(!visible.has(device.id))continue;
     const section=sectionForDevice(device);
     if(kind!=='overview'&&kind!==section)continue;
     if(device.spatialStale){result.stale++;continue;}
+    const model=automatic&&sceneModel(device);
+    if(!device.spatialInstanceId&&!model)continue;
     if(!scenes.has(section))scenes.set(section,new Map());
-    const linked=scenes.get(section),id=device.spatialInstanceId;
+    const linked=scenes.get(section),id=device.spatialInstanceId||'device:'+device.id;
     if(linked.has(id)){
       result.stale+=linked.get(id)?2:1;
       linked.set(id,null);
-    }else linked.set(id,device);
+    }else linked.set(id,{device,model,instanceId:id});
   }
   for(const [section,linked] of scenes){
     const devices=[...linked.values()].filter(Boolean);
-    const byId=new Map(devices.map(device=>[device.id,[]]));
+    const byId=new Map(devices.map(({device})=>[device.id,[]]));
     if(snapshot.alarmReady&&byId.size){
       for(const alarm of moduleAlarms(snapshot.alarms,station,section)){
         const target=byId.get(alarm.device);
         if(target){target.push(alarm);records.push(alarm);}
       }
     }
-    for(const device of devices){
+    for(const {device,model,instanceId} of devices){
       const item=describe(device,byId.get(device.id),snapshot);
+      if(model){item.model=model;item.instanceId=instanceId;}
       items.push(item);
       if(kind!=='overview')tones[item.instanceId]=item.tone;
     }
@@ -90,9 +94,14 @@ export function stationDisplay({items,records}){
     if(peer)tones[peer]=tone;
     const ids=new Set(members.map(item=>item.device.id));
     const related=records.filter(alarm=>ids.has(alarm.device));
-    const active=related.filter(alarm=>moduleAlarmState(alarm)==='active').length;
+    const ongoing=related.filter(alarm=>moduleAlarmState(alarm)==='active');
+    const active=ongoing.length;
+    const simulated=new Set(members.filter(item=>item.device.name.startsWith('【模拟】')).map(item=>item.device.id));
+    const simulatedActive=ongoing.filter(alarm=>simulated.has(alarm.device)).length;
     const recovered=related.filter(alarm=>moduleAlarmState(alarm)==='recovered'&&!alarm.ack).length;
-    const status=[active?'发生中 '+active+' 条':'',recovered?'恢复待确认 '+recovered+' 条':'',
+    const summary=simulatedActive===active?'模拟告警 '+active+' 条':
+      '发生中 '+active+' 条'+(simulatedActive?'（含模拟 '+simulatedActive+' 条）':'');
+    const status=[active?summary:'',recovered?'恢复待确认 '+recovered+' 条':'',
       tone==='unknown'?'状态待核实':!active&&tone!=='normal'?'设备异常':''].filter(Boolean).join(' · ');
     const present=new Set(members.map(item=>sectionForDevice(item.device)));
     const name=peer&&present.size===1?(present.has('fire')?'消防':'在线监测'):label;

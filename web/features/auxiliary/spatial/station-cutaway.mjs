@@ -1,13 +1,18 @@
 import {Box3,BoxGeometry,Group,Mesh,MeshStandardMaterial,Spherical,Vector3} from 'three';
 import {floorModel,release} from './floor-renderer.mjs';
+import {floorEquipment} from './equipment-kit.mjs';
 
 // The diagram occupies the footprint of the bundled building. Each drawing
 // retains its own aspect ratio. Height and spacing are deliberately schematic.
-export function stationCutaway({layers,box,scene,camera,controls,draw,pose,apply,fitPose,onProject,onPick}){
+export function stationCutaway({layers,box,scene,camera,controls,draw,pose,apply,fitPose,onProject,onPick,kit}){
   const original=pose(),root=new Group(),center=box.getCenter(new Vector3()),size=box.getSize(new Vector3());
-  const floors=[],byMesh=new Map();
+  const floors=[],byMesh=new Map(),equipment=[];
   const gap=7.5;
   root.position.set(center.x,box.min.y+.85,center.z);
+  function releaseFloors(){
+    for(const group of equipment)group.clear();
+    release(root);
+  }
   try{
     for(const layer of layers){
       const floor=floorModel(layer,false,true);
@@ -15,6 +20,14 @@ export function stationCutaway({layers,box,scene,camera,controls,draw,pose,apply
       floor.group.position.y=floors.length*gap;
       root.add(floor.group);
       for(const mesh of floor.group.children)byMesh.set(mesh,floor.screenId);
+      if(kit&&layer.markers?.length){
+        const devices=floorEquipment(floor.group,draw);
+        equipment.push(devices);
+        devices.load(kit);
+        devices.update(layer.markers.map(marker=>({...marker,
+          anchor:new Vector3(floor.x(marker.x),0,floor.z(marker.y))})));
+        floor.group.traverse(mesh=>{if(mesh.userData.hits)byMesh.set(mesh,floor.screenId);});
+      }
       const rim=new Mesh(new BoxGeometry(floor.width+.32,.2,floor.depth+.32),new MeshStandardMaterial({color:0,emissive:0x00d6ff}));
       rim.position.y=-.18;
       rim.visible=false;
@@ -22,7 +35,7 @@ export function stationCutaway({layers,box,scene,camera,controls,draw,pose,apply
       floor.rim=rim;
       floors.push(floor);
     }
-  }catch(error){release(root);throw error;}
+  }catch(error){releaseFloors();throw error;}
   const bounds=new Box3().setFromObject(root);
   const front=new Vector3(.27,.47,1).normalize();
   const overview=()=>fitPose(bounds,front,1.14);
@@ -67,12 +80,13 @@ export function stationCutaway({layers,box,scene,camera,controls,draw,pose,apply
     hover=id;
     for(const floor of floors)floor.rim.visible=floor.screenId===id;
     for(const [mesh,key] of byMesh){
+      if(mesh.userData.hits)continue;
       mesh.material.emissive.setHex(id===key?0x007ba4:0);
       mesh.material.emissiveIntensity=.75;
     }
     draw();
   }
-  function enter(id){
+  function enter(id,equipmentId){
     const index=floors.findIndex(item=>item.screenId===id);
     if(index<0||entering)return;
     entering=true;
@@ -81,22 +95,24 @@ export function stationCutaway({layers,box,scene,camera,controls,draw,pose,apply
     const positions=floors.map(({group})=>group.position.y);
     animate(fitPose(target,new Vector3(.3,1.42,1).normalize(),1.06),280,k=>{
       floors.forEach(({group},i)=>{group.position.y=positions[i]+Math.sign(i-index)*k*24;});
-    },()=>onPick(id));
+    },()=>onPick(id,equipmentId));
   }
   scene.add(root);
   animate(overview(),480,spread);
   return {
     original,project,enter,highlight,
     fit(){if(!entering){cancelAnimationFrame(animation);controls.enabled=true;spread(1);apply(overview());}},
-    hit(ray){
+    hit(ray,select){
       const hit=ray.intersectObject(root,true).find(item=>byMesh.has(item.object));
-      return byMesh.get(hit?.object)||'';
+      const id=byMesh.get(hit?.object);
+      if(select&&id)enter(id,hit.object.userData.hits?.[hit.instanceId]?.key);
+      return id||'';
     },
     dispose(){
       cancelAnimationFrame(animation);
       controls.enabled=true;
       scene.remove(root);
-      release(root);
+      releaseFloors();
     },
   };
 }

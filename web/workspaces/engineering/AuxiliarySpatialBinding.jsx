@@ -1,5 +1,8 @@
 import React,{useId,useRef,useState} from 'react';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
+import {moduleFor} from '../../features/auxiliary/model.mjs';
+import {projectDeviceCard} from '../../features/auxiliary/device-cards/projection.mjs';
+import {sceneModel} from '../../features/auxiliary/spatial/scene-placements.mjs';
 import {SpatialView} from '../../features/auxiliary/spatial/SpatialView.jsx';
 import {spatialBinding,spatialCurrent,spatialLabel,spatialOptions,spatialScene} from '../../features/equipment/auxiliary-spatial.mjs';
 
@@ -7,10 +10,11 @@ export function AuxiliarySpatialBinding({device,directory,scope,editable,onChang
   const [dialog,setDialog]=useState(null);
   const trigger=useRef(null);
   const scene=spatialScene(device),options=spatialOptions(device),binding=device.auxiliarySpatial;
-  if(!binding&&!options.length)return null;
+  const automatic=!binding&&sceneModel({name:device.name,module:moduleFor(device),card:projectDeviceCard(device,[])});
+  if(!binding&&!options.length&&!automatic)return null;
   const current=spatialCurrent(device);
   const label=binding&&(spatialLabel(binding.instanceId,binding.sceneId)||binding.instanceId);
-  const status=!binding?'未关联':current?'已关联':
+  const status=automatic?'自动关联 · 示意摆放':!binding?'未关联':current?'已关联':
     !options.length?'设备类型不再支持三维关联，请解除关联':
     binding.sceneId!==scene.id||!options.some(item=>item.id===binding.instanceId)?'设备类型不匹配，请更换或解除关联':
     binding.stationId!==device.stationId?'所属站点已变更，需重新确认':'模型已更新，原关联失效，需重新确认';
@@ -40,7 +44,7 @@ export function AuxiliarySpatialBinding({device,directory,scope,editable,onChang
     <strong>{scene?.label}三维模型</strong>
     <span role="status" className={binding&&!current?'ae-amber':''}>{binding&&`${label} · v${binding.sceneVersion} · `}{status}</span>
     {scene&&<button type="button" ref={trigger} onClick={event=>open('preview',event)}>
-      {!editable?'查看模型':!binding?'关联模型':current?'查看或更换':'核对关联'}
+      {!editable?'查看模型':!binding?'指定固定模型':current?'查看或更换':'核对关联'}
     </button>}
     {binding&&editable&&<button type="button" onClick={event=>open('remove',event)}>解除关联</button>}
     {active&&(dialog.action==='remove'?<Dialog title="解除三维关联" className="ae-spatial-dialog" onClose={close}
