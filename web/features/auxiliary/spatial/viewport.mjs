@@ -1,38 +1,10 @@
 import {
-  Box3,Color,DirectionalLight,HemisphereLight,LoadingManager,PCFSoftShadowMap,PerspectiveCamera,
+  Box3,Color,DirectionalLight,HemisphereLight,PCFSoftShadowMap,PerspectiveCamera,
   Raycaster,Scene,Vector2,Vector3,WebGLRenderer,
 } from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {sha256} from '@noble/hashes/sha256';
-import {bytesToHex} from '@noble/hashes/utils';
 import {stationCutaway} from './station-cutaway.mjs';
-
-function disposeModel(model){
-  const materials=new Set(),geometries=new Set();
-  model.traverse(node=>{
-    if(!node.isMesh)return;
-    geometries.add(node.geometry);
-    for(const material of [node.material].flat())materials.add(material);
-  });
-  for(const item of [...materials,...geometries])item.dispose();
-}
-
-// The two bundled GLBs are self-contained. A manifest is never a source of
-// download URLs, live equipment IDs, readings or control actions.
-async function readModel(url,manifest,signal){
-  const response=await fetch(url,{signal,mode:'same-origin',redirect:'error'});
-  if(!response.ok)throw Error('Model unavailable');
-  const bytes=await response.arrayBuffer();
-  signal.throwIfAborted();
-  if(bytesToHex(sha256(new Uint8Array(bytes)))!==manifest.sha256)throw Error('Model version mismatch');
-  const manager=new LoadingManager();
-  manager.setURLModifier(()=>{throw Error('External resource refused');});
-  const loader=new GLTFLoader(manager);
-  const {scene}=await loader.parseAsync(bytes,'');
-  if(signal.aborted){disposeModel(scene);signal.throwIfAborted();}
-  return scene;
-}
+import {disposeModel,readModel} from './read-model.mjs';
 
 function indexModel(model,manifest){
   const ids=new Map(),bounds=new Map(),materials=new Map();
@@ -169,6 +141,15 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
     const direction=id?new Vector3().fromArray(manifest.instances.find(item=>item.id===id).direction).normalize():forward;
     apply(fitPose(box,direction,id?1.35:1.04));
   }
+  function reveal(id){
+    const box=index.bounds.get(id);
+    if(!box)return;
+    camera.updateMatrixWorld();
+    const target=box.getCenter(new Vector3());
+    const point=target.clone().project(camera);
+    if(Math.abs(point.x)<=1&&Math.abs(point.y)<=1&&Math.abs(point.z)<=1)return;
+    apply({target,position:camera.position.clone().sub(controls.target).add(target)});
+  }
   function zoom(ratio){
     if(!controls.enabled)return;
     const distance=Math.max(controls.minDistance,Math.min(controls.maxDistance,controls.getDistance()*ratio));
@@ -277,5 +258,5 @@ export async function mountSpatial(host,{manifest,url,signal,onSelect,onProject,
   }
   observer=new ResizeObserver(resize);
   observer.observe(host);resize();
-  return {setDisplay,fit,zoom,showFloors,highlightFloor:enter,openFloor:id=>building?.enter(id)};
+  return {setDisplay,fit,reveal,zoom,showFloors,highlightFloor:enter,openFloor:id=>building?.enter(id)};
 }

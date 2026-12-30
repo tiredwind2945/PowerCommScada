@@ -79,6 +79,8 @@ export function AuxiliaryView(props){
     return()=>{disposed=true;homeControls.destroy();delete element.dataset.monitorStyleError;page.current?.destroy();page.current=null;surface.current=null;shadow.replaceChildren();};
   },[props.directory.projectId,props.revisionId,props.preview,props.controlContext?.canEditPlacement]);
   useEffect(()=>{page.current?.update(snapshot);},[snapshot]);
+  options.current.onSessionExpired=props.onSessionExpired;
+  options.current.showFloor3D=()=>floorDisplay[1](previous=>({...previous,spatial:true}));
   options.current.onLocateAlarm=record=>{const reference=alarmLocationReference(record);if(reference)setAlarmTarget(reference);};
   const onSiteDevices=useRef((station,ids)=>page.current?.setSiteDevices(station,ids));
   const onLocationPoints=useRef(ids=>page.current?.setLocationPoints(ids));
@@ -94,7 +96,7 @@ export function AuxiliaryView(props){
       <SpatialHost key={JSON.stringify([props.directory.projectId,props.revisionId,targets.context.stationId,targets.spatial.dataset.auxSpatialRoot,targets.context.reload])}
         projectId={props.directory.projectId} revisionId={props.revisionId} onSessionExpired={props.onSessionExpired}
         stationCamera={stationCamera} entries={entries} areas={props.directory.areas} onFloor={onFloor}
-        onSiteDevices={onSiteDevices.current} onOpenDevice={id=>page.current?.openSiteDevice(id)}
+        catalog={catalog} onSiteDevices={onSiteDevices.current} onOpenDevice={id=>page.current?.openSiteDevice(id)}
         kind={targets.spatial.dataset.auxSpatialRoot} snapshot={snapshot} context={targets.context}
         alarmHost={targets.alarmHost} onSelectDevice={id=>page.current?.selectLocationDevice(id)}
         onFailure={message=>page.current?.leaveSpatial(message)}/>,targets.spatial);

@@ -40,17 +40,18 @@ function RoomLabel({box,showNames,focused,choose}){
   </button>;
 }
 
-function DevicePin({box,chosen,choose,inspect,toggle}){
+function DevicePin({box,chosenId,choose,inspect,toggle}){
   const {point,x,y,first,count,detail,key}=box;
+  const active=chosenId&&count>1?box.items.find(item=>item.equipmentId===chosenId):first;
   const dx=x-point.x,dy=y-point.y,length=Math.hypot(dx,dy);
   return <>
     {length>8&&<i aria-hidden="true" className="floor3d-leader" style={{left:point.x,top:point.y,width:length,transform:'rotate('+Math.atan2(dy,dx)+'rad)'}}/>}
     <button type="button" className="floor3d-pin" data-tone={first.tone} data-provisional={first.provisional||undefined}
-      style={position(box)} aria-pressed={!!chosen} data-equipment-id={first.equipmentId}
-      aria-label={count>1?count+' 台设备，展开选择，'+title(first):title(first)}
+      style={position(box)} aria-pressed={!!chosenId} data-equipment-id={active.equipmentId}
+      aria-label={count>1?count+' 台设备，展开选择，'+title(active):title(first)}
       onMouseEnter={()=>inspect(key)} onMouseLeave={()=>inspect('')} onFocus={()=>inspect(key)} onBlur={()=>inspect('')}
       onClick={event=>count>1?toggle(key,event.currentTarget):choose({type:'device',key:first.equipmentId,room:first.roomKey})}>
-      <SymbolIcon view={first.view}/>{detail&&<strong>{first.code}</strong>}<Issue item={first}/>
+      <SymbolIcon view={active.view}/>{detail&&<strong>{active.code}</strong>}<Issue item={first}/>
       {box.alert&&<><strong>{first.cause}</strong><b>{first.quality||first.reading}</b></>}
       {count>1&&<b className="floor3d-count">{count}</b>}
     </button>
@@ -62,7 +63,8 @@ function DeviceDetail({box,selected,frame,open,choose,close}){
   useLayoutEffect(()=>{if(open)panel.current?.querySelector('button')?.focus({preventScroll:true});},[open,box.key]);
   const {items,x,y}=box;
   const first=items.find(item=>item.equipmentId===selected)||box.first;
-  const above=y>frame.height/2,w=Math.min(245,frame.width-12);
+  // Leave the physical device below its tag visible while reading its value.
+  const above=!open&&box.first.model?y>135:y>frame.height/2,w=Math.min(245,frame.width-12);
   const style={width:w,left:Math.max(6,Math.min(frame.width-w-6,x-w/2)),
     [above?'bottom':'top']:(above?frame.height-y:y)+25,maxHeight:Math.max(80,(above?y:frame.height-y)-30)};
   if(open)return <div className="floor3d-picker" ref={panel} role="group" aria-label="选择重叠设备" style={style}
@@ -97,11 +99,18 @@ export function FloorLabels({ref,rooms,symbols,selected,focused,expanded,showNam
       aria-pressed={screenId===layer.screenId} onClick={()=>choose({type:'floor',key:layer.screenId})}>{layer.label}</button>;
   })}</div>;
   // Selection only decorates the existing box, including a shared pin.
-  const chosen=selected&&layout.placed.find(box=>box.items?.some(item=>item.equipmentId===selected));
+  // A selected device inside a collapsed room needs its own hit target.
+  // Keep the rest of the layout fixed, including neighbouring pin positions.
+  const first=selected&&symbols.find(item=>item.equipmentId===selected&&layout.dense.has(item.roomKey)&&(!onlyIssues||item.priority<3));
+  const point=first&&frame.points.get('device:'+first.key);
+  const extra=point&&{first,key:'selected:'+first.key,items:[first],count:1,point,
+    x:Math.max(24,Math.min(frame.width-24,point.x)),y:Math.max(22,Math.min(frame.height-22,point.y-21))};
+  const chosen=extra||selected&&layout.placed.find(box=>box.items?.some(item=>item.equipmentId===selected));
   const detail=open||layout.placed.find(box=>box.items&&box.key===hover)||chosen;
   return <div className="floor3d-labels">
     {layout.placed.map(box=>box.room?<RoomLabel key={box.key} {...{box,showNames,focused,choose}}/>:
-      <DevicePin key={box.key} chosen={box===chosen} {...{box,choose,inspect}} toggle={(key,trigger)=>setPicker({key,trigger})}/>)}
+      <DevicePin key={box.key} chosenId={box===chosen?selected:''} {...{box,choose,inspect}} toggle={(key,trigger)=>setPicker({key,trigger})}/>)}
+    {extra&&<DevicePin box={extra} chosenId={selected} {...{choose,inspect}}/>}
     {detail&&<DeviceDetail box={detail} {...{selected,frame,choose}} open={!!open} close={restore=>{
       if(restore)picker?.trigger.focus({preventScroll:true});setPicker(null);
     }}/>}

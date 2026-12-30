@@ -1,3 +1,4 @@
+import {deviceModel} from './device-models.mjs';
 import {locationDevicePresentation} from '../location-presentation.mjs';
 import {locationPriority} from '../module-location-rooms.mjs';
 import {compactSignalLabel} from '../summary-presentation.mjs';
@@ -27,7 +28,7 @@ export function floorSymbols(markers,models,rooms){
   return markers.map(marker=>{
     const id=marker.equipmentId;
     if(!byId.has(id))byId.set(id,describeDevice(models.get(id)));
-    return {...marker,...byId.get(id),roomKey:assignments.get(marker.key),provisional:marker.placementStatus==='provisional'};
+    return {...marker,...byId.get(id),model:deviceModel(models.get(id)),roomKey:assignments.get(marker.key),provisional:marker.placementStatus==='provisional'};
   });
 }
 
@@ -99,7 +100,9 @@ export function layoutFloor({points,scale,width,height},rooms,symbols,expanded,s
     const offsets=[[0,0],[0,dy],[0,-dy],[dx,0],[-dx,0],[dx,dy],[-dx,dy],[dx,-dy],[-dx,-dy]];
     let best,cost=Infinity;
     for(const [u,v] of offsets){
-      const x=clamp(point.x+u,w,width),y=clamp(point.y+v,h,height);
+      // Keep the physical model visible below its tag even at floor extent.
+      const lift=label.items&&label.first.model?21:0;
+      const x=clamp(point.x+u,w,width),y=clamp(point.y+v-lift,h,height);
       let overlap=0;
       for(const other of placed){
         const a=(w+other.w)/2+4-Math.abs(x-other.x),b=(h+other.h)/2+4-Math.abs(y-other.y);

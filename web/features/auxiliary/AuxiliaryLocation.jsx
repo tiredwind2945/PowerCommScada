@@ -41,7 +41,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const [activeGroup,setActiveGroup]=useState(''),[roomKey,setRoomKey]=useState('');
   const groupTrigger=useRef(null);
   const [roomFilter,setRoomFilter]=useState(emptyRoomFilter);
-  const priorSelection=useRef(overviewGroup?undefined:context?.focus),groupPanel=useRef(null),selectedFloorTab=useRef(null);
+  const priorSelection=useRef(null),groupPanel=useRef(null),selectedFloorTab=useRef(null);
   const callbacks=useRef({});callbacks.current={onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability};
   const scopeKey=JSON.stringify([context?.stationId,context?.equipmentIds||[]]);
   const choices=useMemo(()=>scopedLocations(catalog,context),[catalog,scopeKey]);
@@ -101,7 +101,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
     setSelected(previous=>{
       // Selecting an unplaced device must not jump to the most populated floor.
       if(changed&&context?.selectedEquipmentId&&!catalog.some(entry=>entry.equipmentIds.includes(context.selectedEquipmentId))){
-        return chooseLocation(catalog,context,previous);
+        return previous;
       }
       const onCurrent=previous&&context?.selectedEquipmentId&&choices.some(choice=>choice.screenId===previous&&
         (choice.equipmentIds.includes(context.selectedEquipmentId)||previous===scene?.screenId&&loadedMap?.linked?.has(context.selectedEquipmentId)));
@@ -226,13 +226,15 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   },[scene?.screenId,revisionId]);
   useEffect(()=>{if(activeGroup)groupPanel.current?.focus();},[activeGroup]);
   useEffect(()=>{
-    if(!scene||priorSelection.current===context?.focus)return;
+    if(!scene||!context?.selectedEquipmentId)return;
+    const request=JSON.stringify([scene.screenId,focus,spatial,relief]);
+    if(priorSelection.current===request)return;
     const room=activeRoom?.equipmentIds.includes(context?.selectedEquipmentId)?activeRoom:rooms.find(room=>room.equipmentIds.includes(context?.selectedEquipmentId));
     if(room){
-      priorSelection.current=context?.focus;
-      if(room.key!==roomKey||!roomMembers.has(context.selectedEquipmentId))openRoom(room.key,'',true);
+      priorSelection.current=request;
+      if(room.key!==roomKey||!directoryIds.includes(context.selectedEquipmentId))openRoom(room.key,'',true);
     }
-  },[scene,focus,directoryKey,overviewGroup]);
+  },[scene,focus,directoryKey,overviewGroup,spatial,relief]);
   const projectReference=scene&&locationEntry(scene,'')?.projectReference===true;
   const summary=scene&&!projectReference?moduleLocationSummary(scene,linkedRoom?activeRoom||floor:overviewGroup?activeRoom:undefined,markers,devices,areas,visibleModels):null;
   const height=scene?sceneCanvasHeight(scene,true):560;
@@ -249,8 +251,10 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const reference=cadOutlineOnly?scene.resources.find(resource=>['image/jpeg','image/png'].includes(resource.mediaType)):null;
   const navigation=useLocationMapNavigation(canvas,fitted,size,{enabled:!!scene&&!spatial&&(!overviewGroup||relief)&&!referenceVisible,scope:JSON.stringify([projectId,revisionId,preview,scene?.screenId,relief])});
   const {frame,zoom}=navigation;
-  const missingModel=overviewGroup&&display.spatial&&scene&&!geometry;
-  const planNote=spatialError||(missingModel?'此图没有可用的三维轮廓，已显示'+(relief?'2.5D':'平面图'):null)||(!scene?message:pending?`${pending} 台设备的位置待复核`
+  const missingLocation=!overviewGroup&&catalogState==='loaded'&&context?.selectedEquipmentId
+    &&!choices.some(item=>item.equipmentIds.includes(context.selectedEquipmentId));
+  const missingModel=display.spatial&&scene&&!geometry;
+  const planNote=spatialError||(missingLocation?'所选设备尚未定位':null)||(missingModel?'此图没有可用的三维轮廓，已显示'+(relief?'2.5D':'平面图'):null)||(!scene?message:pending?`${pending} 台设备的位置待复核`
     :projectReference?'工程参考图 · 设备位置尚未匹配':'');
   const planSource=scene&&!projectReference&&(onThisMap||!context?.selectedEquipmentId)
     ?art?'示意布局':preview?'草稿位置图':'已发布位置图'
@@ -279,6 +283,18 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
   const selectedDeviceId=activeRoom&&roomFilter.entryFocus===context?.focus?'':context?.selectedEquipmentId;
   const indirectRoom=spatial&&selectedDeviceId&&!floorMarkers.some(marker=>marker.equipmentId===selectedDeviceId)
     ?illustratedRooms.find(room=>room.equipmentIds.includes(selectedDeviceId)):null;
+  useEffect(()=>{
+    if(spatial||!scene||!selectedDeviceId)return;
+    if(!relief){
+      navigation.reveal(markers.find(item=>item.equipmentId===selectedDeviceId));
+      return;
+    }
+    // The artwork uses image coordinates. Only reveal its calibrated room.
+    const room=illustratedRooms.find(room=>room.equipmentIds.includes(selectedDeviceId));
+    const zone=plan.zones.findIndex(zone=>zone.key===room?.key);
+    const box=plan.zones[zone]?.box;
+    if(box)navigation.reveal(plan.image?.regions?.[zone]||{x:(box[0]+box[2])/2,y:(box[1]+box[3])/2});
+  },[focus,scene,spatial,relief,selectedDeviceId]);
   const pickAlarmDevice=id=>{
     if(id===selectedDeviceId)onClearDevice?.();
     else selectDevice(id);
@@ -289,9 +305,7 @@ export function AuxiliaryLocation({floorDisplay,projectId,revisionId,devices,are
     setSpatialError('');
     navigation.reset();
     if(mode==='spatial'){
-      // The view switch always starts at floor extent. Explicit device
-      // navigation uses the selection path and can still focus a room.
-      showFloor();
+      if(!selectedDeviceId)showFloor();
       setDisplay(current=>({...current,spatial:true}));
       return;
     }

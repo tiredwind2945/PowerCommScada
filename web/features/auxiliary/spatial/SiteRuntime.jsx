@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Cube} from '@phosphor-icons/react';
+import {DeviceModels} from './DeviceModels.jsx';
 import {SpatialView} from './SpatialView.jsx';
 import {readSite,siteCoordinates} from './site-model.mjs';
 import {SiteCanvas} from './SiteCanvas.jsx';
@@ -8,7 +9,7 @@ import {siteProjection} from './live.mjs';
 function PublishedSite({projectId,revisionId,context,snapshot,onReturn,onSiteDevices,onOpenDevice,onSessionExpired}){
   const {stationId}=context;
   const [loaded,setLoaded]=useState(null),[error,setError]=useState(''),[request,setRequest]=useState(0);
-  const [chosen,setChosen]=useState(''),[probe,setProbe]=useState(null);
+  const [chosen,setChosen]=useState(context.siteTarget||''),[probe,setProbe]=useState(null);
   const [zone,setZone]=useState('');
   const expired=useRef(onSessionExpired);expired.current=onSessionExpired;
   function invalidate(reason){
@@ -20,7 +21,7 @@ function PublishedSite({projectId,revisionId,context,snapshot,onReturn,onSiteDev
   }
   useEffect(()=>{
     const abort=new AbortController(),{signal}=abort;
-    setLoaded(null);setError('');setProbe(null);setChosen('');setZone('');
+    setLoaded(null);setError('');setProbe(null);setChosen(context.siteTarget||'');setZone('');
     readSite({projectId,revisionId,stationId,signal,published:true}).then(result=>{
       if(!signal.aborted)setLoaded(result);
     }).catch(reason=>{
@@ -55,7 +56,7 @@ function PublishedSite({projectId,revisionId,context,snapshot,onReturn,onSiteDev
       <button type="button" className="button" disabled={!loaded&&!error} onClick={()=>setRequest(n=>n+1)}>重新读取</button>
     </header>
     <div className="spatial-stage">
-      {asset?<SiteCanvas key={zone} asset={asset} markers={markers} selectedId={selected?.id} onInvalid={invalidate}
+      {asset?<SiteCanvas key={zone} asset={asset} markers={markers} selectedId={selected?.id} revealSelection onInvalid={invalidate}
         onSelect={select} onPick={point=>{setChosen('');setProbe(point);}}/>:
         <p className="site-state" role="status">{error||(loaded?'本站尚未发布现场模型。可在工程配置的设备配置页导入并标定。':'正在核对已发布模型…')}</p>}
     </div>
@@ -67,7 +68,10 @@ function PublishedSite({projectId,revisionId,context,snapshot,onReturn,onSiteDev
       <div className="site-info">{selected?.status||(!position&&'点选模型表面查看现场坐标')}
         {position&&<span>东 {position[0].toFixed(3)}　北 {position[1].toFixed(3)}　高 {position[2].toFixed(3)} m</span>}
       </div>
-      {selected&&<button type="button" className="button" onClick={()=>onOpenDevice(selected.id)}>设备详情</button>}
+      {selected&&<>
+        <button type="button" className="link-button" data-show-in-list={selected.id}>设备列表</button>
+        <button type="button" className="button" onClick={()=>onOpenDevice(selected.id)}>设备详情</button>
+      </>}
     </footer>}
   </section>;
 }
@@ -75,8 +79,8 @@ function PublishedSite({projectId,revisionId,context,snapshot,onReturn,onSiteDev
 // The built-in and engineering-supplied models never share an instance
 // namespace, a renderer, a download URL, or a set of device associations.
 export function SpatialHost(props){
-  const [site,setSite]=useState(false);
-  if(props.kind!=='overview')return <SpatialView {...props}/>;
+  const [site,setSite]=useState(!!props.context.siteTarget);
+  if(props.kind!=='overview')return <DeviceModels {...props}/>;
   if(site)return <PublishedSite key={JSON.stringify([props.projectId,props.revisionId,props.context?.stationId,props.context?.reload])}
     {...props} onReturn={()=>setSite(false)}/>;
   return <SpatialView {...props} onSite={()=>setSite(true)}/>;

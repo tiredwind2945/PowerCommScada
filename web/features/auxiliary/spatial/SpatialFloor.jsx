@@ -26,7 +26,7 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
   const [notice,setNotice]=useState('');
   const [onlyIssues,setOnlyIssues]=useState(false);
   const [expanded,setExpanded]=useState('');
-  const pinPick=useRef(null);
+  const pinPick=useRef(null),previousDevice=useRef('');
   const stackKey=JSON.stringify(stackEntries);
   const layers=useMemo(()=>split&&stack?.key===stackKey?stack.layers:[{geometry,screenId}],
     [split,stack,stackKey,geometry,screenId]);
@@ -109,10 +109,12 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
     if(ready&&stacked)viewer.current.separate(distance);
   },[ready,stacked,distance]);
   useEffect(()=>{
-    if(ready)viewer.current.update(devices,roomMap,roomKey);
-  },[ready,layers,devices,roomMap,roomKey]);
+    if(ready)viewer.current.update(devices,roomMap,roomKey,selectedId,onlyIssues);
+  },[ready,layers,devices,roomMap,roomKey,selectedId,onlyIssues]);
   useEffect(()=>{
     if(!ready||stacked)return;
+    const cleared=previousDevice.current&&!selectedId;
+    previousDevice.current=selectedId;
     const pick=pinPick.current;
     if(pick){
       const accepted=(selectedId||'')===pick.after;
@@ -120,7 +122,9 @@ export function SpatialFloor({geometry,screenId,projectId,revisionId,stationId,s
       if(accepted||selectedId===pick.before)return;
       pinPick.current=null;
     }
-    setExpanded(roomKey);
+    if(cleared)return;
+    if(selectedId)setOnlyIssues(false);
+    else setExpanded(roomKey);
     viewer.current.focus(roomKey,selectedId);
   },[ready,roomKey,selectedId,stacked]);
   useEffect(()=>{if(fit)viewer.current?.reset();},[fit]);

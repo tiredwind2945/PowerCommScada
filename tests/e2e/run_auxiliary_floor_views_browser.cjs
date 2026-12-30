@@ -1,4 +1,4 @@
-// Exercise the production location surface with the isolated PDF fixture.
+// Exercise the production location surface with isolated PDF and GLB fixtures.
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {chromium}=require('playwright');
@@ -34,7 +34,7 @@ async function measure(page,mode){
 }
 
 async function checkSelection(page,before,ids){
-  let selected='';
+  let selected=await page.locator('.floor3d-pin[aria-pressed=true]').evaluateAll(rows=>rows[0]?.dataset.equipmentId||'');
   for(const id of ids){
     const pin=page.locator('.floor3d-pin[data-equipment-id="'+id+'"]');
     const label=await pin.getAttribute('aria-label');
@@ -51,6 +51,49 @@ async function checkSelection(page,before,ids){
   }
 }
 
+const cameraMatrices=canvas=>canvas.evaluate(canvas=>{
+  const gl=canvas.getContext('webgl2'),program=gl.getParameter(gl.CURRENT_PROGRAM);
+  const read=name=>Array.from(gl.getUniform(program,gl.getUniformLocation(program,name)),n=>Math.abs(n)<1e-12?0:n);
+  // The sample grid draws the same final mesh before and after selection.
+  // Its shader can optimise away the independent view matrix.
+  return [read(gl.getUniformLocation(program,'viewMatrix')?'viewMatrix':'modelViewMatrix'),read('projectionMatrix')];
+});
+
+async function runDeviceModels(page,url){
+  for(const [query,pump,level] of [
+    ['','[data-instance=drain_pump]','[data-instance=level_transmitter]'],
+    ['?unbound&site','[data-marker=pump]','[data-marker=level]'],
+    ['?unbound','[data-equipment-id=pump]','[data-equipment-id=level]'],
+  ]){
+    await page.goto(url+query);
+    await page.locator('[data-view=water]:visible').first().click();
+    await page.locator('.module-view-tabs [data-mode=cards]').click();
+    await page.locator('.aux-device-list tr[data-dom-key=pump] td').first().click();
+    const scene=page.locator('.aux-spatial');
+    const selected=scene.locator(pump+'[aria-pressed=true]');
+    await selected.waitFor();
+    if(query==='?unbound'){
+      await scene.getByRole('button',{name:'恢复模型视角',disabled:false}).waitFor();
+      assert.match(await selected.innerText(),/未定位/);
+    }
+    await frames(page,6);
+    // The site draws its marker overlay last, whose shader has no view matrix.
+    // Each badge grows upwards when selected. Its bottom centre tracks the anchor.
+    const camera=()=>query.includes('&site')?scene.locator('[data-marker]').evaluateAll(nodes=>nodes.map(node=>{
+      const offset=new DOMMatrix(node.style.transform);
+      return [node.dataset.marker,Math.round(offset.m41+node.offsetWidth/2),offset.m42+node.offsetHeight];
+    }).sort()):cameraMatrices(scene.locator('canvas'));
+    const before=await camera();
+    await scene.locator(level).click();
+    await scene.locator(level+'[aria-pressed=true]').waitFor();
+    await frames(page,6);
+    assert.deepEqual(await camera(),before,'visible model selection changed camera '+query);
+    await page.locator('[data-show-in-list=level]').click();
+    await page.locator('.aux-device-list tr[aria-current=true][data-dom-key=level]').waitFor();
+    console.log('List ↔ model OK',pump);
+  }
+}
+
 async function runStation(page){
   const stationTab=page.locator('.aux-home-view-switch [data-spatial-open=overview]');
   const station=page.locator('[data-aux-spatial-root=overview]');
@@ -60,12 +103,7 @@ async function runStation(page){
   const back=page.getByRole('button',{name:'返回三维站区',exact:true});
   const configure=data=>page.evaluate(data=>window.fixture.update(data),data);
   const canvas=station.locator('canvas');
-  const camera=()=>canvas.evaluate(canvas=>{
-    const gl=canvas.getContext('webgl2'),program=gl.getParameter(gl.CURRENT_PROGRAM);
-    // OrbitControls recomputes the view basis when restoring a saved pose.
-    const read=name=>Array.from(gl.getUniform(program,gl.getUniformLocation(program,name)),n=>Math.abs(n)<1e-12?0:n);
-    return [read('viewMatrix'),read('projectionMatrix')];
-  });
+  const camera=()=>cameraMatrices(canvas);
   const control=label=>station.getByRole('button',{name:label,exact:true});
   const level=id=>levels.locator('strong').filter({hasText:id});
   const floorTools=page.locator('.floor3d-tools');
@@ -221,7 +259,12 @@ async function run(page){
   let from=flat;
   for(const to of [relief,spatial,relief,flat,spatial,flat]){
     await zoom(from);
+    const selected=()=>page.locator('.aux-position-sidebar [data-select-device][aria-pressed=true]')
+      .evaluateAll(rows=>rows.map(row=>row.dataset.selectDevice));
+    const before=await selected();
+    assert.equal(before.length,1,'expected a selected device in '+from);
     await expectFitted(to);
+    assert.deepEqual(await selected(),before,'lost selection on '+from+' → '+to);
     console.log(from+' → '+to+' OK');
     from=to;
   }
@@ -248,6 +291,19 @@ async function run(page){
   await page.getByRole('tab',{name:/1F · 主控楼/}).click();
   await page.locator('.floor3d-pin[data-equipment-id="main-1f-s2"]').waitFor();
   await expectFitted(spatial);
+  const first='main-1f-s2';
+  const row=id=>page.locator('.aux-device-list tr[data-dom-key="'+id+'"]');
+  const highlighted=id=>page.locator('.aux-device-list tr[aria-current=true][data-dom-key="'+id+'"]');
+  await page.locator('.floor3d-pin[data-equipment-id="'+first+'"]').click();
+  await page.locator('[data-show-in-list="'+first+'"]').click();
+  await highlighted(first).waitFor();
+  await row(a).locator('td').first().click();
+  await page.locator('.floor3d-pin[aria-pressed=true][data-equipment-id="'+a+'"]').waitFor();
+  await page.locator('.aux-position-sidebar [data-select-device="'+a+'"][aria-pressed=true]').waitFor();
+  assert.equal(await page.getByRole('tab',{name:/2F · 主控楼/}).getAttribute('aria-selected'),'true');
+  await page.locator('.module-view-tabs [data-mode=cards]').click();
+  await highlighted(a).waitFor();
+  console.log('3D selection → list → another floor → list OK');
 }
 
 (async()=>{
@@ -263,6 +319,7 @@ async function run(page){
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     const url='http://127.0.0.1:'+server.httpServer.address().port+'/tests/auxiliary-spatial-floors.html';
+    await runDeviceModels(page,url.replace('-floors.html','.html'));
     await page.goto(url);
     await runStation(page);
     await page.emulateMedia({reducedMotion:'no-preference'});

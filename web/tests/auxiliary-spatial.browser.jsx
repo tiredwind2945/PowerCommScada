@@ -10,7 +10,7 @@ import {bytesToHex} from '@noble/hashes/utils';
 import catalog from '../../contracts/equipment/v1/auxiliary-spatial.json' with {type:'json'};
 
 const projectId='spatial-fixture',stationId='station',revisionId='r',nodeId='node';
-const all=new URLSearchParams(location.search).has('all');
+const query=new URLSearchParams(location.search),all=query.has('all');
 if(all)document.title='辅控六场景 · 隔离测试';
 const points=[];
 function equipment(id,name,instanceId){
@@ -29,7 +29,7 @@ function equipment(id,name,instanceId){
         sourceStatus:'active',canReadRealtime:true,sources:[{nodeId,channelId:'channel',bindingId:pointId,enabled:true}]});
       return {bindingId:id+'.slot.'+role.id,slotId:role.id,pointId};
     })};
-  return {...device,auxiliarySpatial:spatialBinding(device,instanceId)};
+  return query.has('unbound')?device:{...device,auxiliarySpatial:spatialBinding(device,instanceId)};
 }
 const directory={schemaVersion:1,projectId,
   stations:[{stationId,name:'隔离测试站',code:'S',description:''}],
@@ -49,7 +49,7 @@ if(errors.length)throw Error(errors.join('。'));
 
 // Only the real bundled 3D assets and other local static resources go to Vite.
 const nativeFetch=window.fetch.bind(window);
-const query=new URLSearchParams(location.search),files=new Map(),downloads=[];
+const files=new Map(),downloads=[];
 let site;
 // Take complete assemblies from the bundled pump room so that all views have
 // exactly the same coordinate system. Compact the binary views as well as the

@@ -3,6 +3,7 @@ import {
   Mesh,MeshStandardMaterial,Object3D,OrthographicCamera,PCFSoftShadowMap,Raycaster,
   Scene,Shape,ShapeGeometry,Vector2,Vector3,WebGLRenderer,
 } from 'three';
+import {equipmentKit,floorEquipment} from './equipment-kit.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 const elevation=1.55,wallWidth=.135;
@@ -110,11 +111,13 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail}){
   const controls=new OrbitControls(camera,canvas);
   const building=new Group(),light=new DirectionalLight(0xfff7e9,2.08);
   const pointer=new Vector2(),ray=new Raycaster();
-  let floors=[],active,markers=[],frame=0,hoverFrame=0,press,fitBox,focused,spacing=10;
+  let floors=[],active,markers=[],frame=0,hoverFrame=0,press,fitBox,spacing=10;
   const observer=new ResizeObserver(resize);
+  const equipment=floorEquipment(scene,draw);
+  let requested=false;
   signal.addEventListener('abort',()=>{
     observer.disconnect();cancelAnimationFrame(frame);cancelAnimationFrame(hoverFrame);
-    controls.dispose();release(building);light.shadow.dispose();renderer.dispose();
+    controls.dispose();equipment.clear();release(building);light.shadow.dispose();renderer.dispose();
     if(!context.isContextLost())renderer.forceContextLoss();
     canvas.remove();
   },{once:true});
@@ -188,13 +191,13 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail}){
       box.expandByPoint(new Vector3(-floor.width/2,y-.48,-floor.depth/2));
       box.expandByPoint(new Vector3(floor.width/2,y+2.35,floor.depth/2));
     }
-    focused=null;frameBox(box,true);
+    frameBox(box,true);
   }
   function resize(){
     const {clientWidth:w,clientHeight:h}=host;
     // A hidden tab has no usable viewport. On reveal, fit the entire floor
     // to its new dimensions instead of applying the previous room's bounds.
-    if(!w||!h){fitBox=null;focused=null;return;}
+    if(!w||!h){fitBox=null;return;}
     renderer.setSize(w,h,false);
     Object.assign(camera,{left:-w/2,right:w/2,top:h/2,bottom:-h/2});
     if(fitBox)frameBox(fitBox);else reset();
@@ -205,7 +208,7 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail}){
     reset();
   }
   function build(layers,current){
-    release(building);markers=[];fitBox=null;
+    release(building);markers=[];equipment.update([]);fitBox=null;
     floors=layers.map(layer=>{
       const floor=floorModel(layer,layer.screenId===current,layers.length>1);
       building.add(floor.group);
@@ -217,10 +220,17 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail}){
     renderer.shadowMap.needsUpdate=true;
     separate(spacing);
   }
-  function update(devices,rooms,roomKey){
+  function update(devices,rooms,roomKey,selectedId,onlyIssues){
     if(!active||floors.length!==1)return;
     // Keep a separate projected anchor per placement, even for a repeated device.
-    markers=devices.map(({key,equipmentId,roomKey,x,y})=>({key,equipmentId,roomKey,anchor:new Vector3(active.x(x),.12,active.z(y))}));
+    markers=devices.map(({key,equipmentId,roomKey,x,y,model,priority})=>({key,equipmentId,roomKey,model,priority,
+      anchor:new Vector3(active.x(x),model ? .76 : .12,active.z(y))}));
+    if(!requested&&markers.some(m=>m.model)){
+      requested=true;
+      // Missing artwork does not invalidate published coordinates or labels.
+      equipmentKit(signal).then(kit=>{if(!signal.aborted)equipment.load(kit);}).catch(()=>{});
+    }
+    equipment.update(onlyIssues?markers.filter(m=>m.priority<3):markers,selectedId);
     for(const [key,{mesh,fill}] of active.rooms){
       const room=rooms.get(key);
       mesh.material.color.setHex(room?.alarms?0xffc4bd:key===roomKey?0x9edfed:fill);
@@ -231,12 +241,17 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail}){
     const room=active?.rooms.get(roomKey);
     const members=markers.filter(item=>item.roomKey===roomKey);
     const point=id&&(members.find(item=>item.equipmentId===id)||markers.find(item=>item.equipmentId===id));
-    if(room&&focused===roomKey&&point?.roomKey===roomKey){
+    if(point){
       const projected=point.anchor.clone().project(camera);
-      if(Math.abs(projected.x)<.9&&Math.abs(projected.y)<.86)return;
+      if(Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1&&Math.abs(projected.z)<=1)return;
+      // Reveal off-screen equipment by translating the current orbit, without
+      // replacing the operator's tilt or zoom with a new room fit.
+      camera.position.add(point.anchor).sub(controls.target);
+      controls.target.copy(point.anchor);
+      controls.update();draw();return;
     }
-    focused=roomKey;
-    if(room&&(!point||point.roomKey===roomKey)){
+
+    if(room){
       // Keep neighbouring devices in view when switching between readings.
       const box=room.box.clone();
       if(members.length>1){
@@ -245,14 +260,13 @@ export function mountFloorViewport(host,{signal,onProject,onSelect,onFail}){
       }
       for(const item of members)box.expandByPoint(item.anchor);
       frameBox(box);
-    }else if(point)frameBox(new Box3().setFromCenterAndSize(point.anchor,new Vector3(8,6,7)));
-    else reset();
+    }else reset();
   }
   function hit(event){
     const rect=canvas.getBoundingClientRect();
     pointer.set((event.clientX-rect.left)*2/rect.width-1,1-(event.clientY-rect.top)*2/rect.height);
     ray.setFromCamera(pointer,camera);
-    return ray.intersectObjects(floors.flatMap(floor=>floor.hits),false)[0]?.object.userData.hit;
+    return equipment.hit(ray)??ray.intersectObjects(floors.flatMap(floor=>floor.hits),false)[0]?.object.userData.hit;
   }
   canvas.addEventListener('pointerdown',event=>{
     press=event.button===0&&event.isPrimary?{id:event.pointerId,x:event.clientX,y:event.clientY}:null;

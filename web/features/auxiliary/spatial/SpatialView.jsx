@@ -37,7 +37,7 @@ function positionLabels(host,points){
   }
 }
 
-export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFailure,preview=false,selectedId,onPick,onSite,
+export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFailure,preview=false,selectedId,onPick,onSite,onModels,
   projectId,revisionId,stationCamera,entries,areas,onFloor,onSessionExpired}){
   const {manifest,url}=scenes[kind];
   const container=useRef(null),labels=useRef(null),viewer=useRef(null),callbacks=useRef(null);
@@ -104,7 +104,7 @@ export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFa
   const signature=JSON.stringify(badges.map(({instanceId,tone,name,status})=>[instanceId,tone,name,status]));
   useEffect(()=>{if(ready)viewer.current.setDisplay(selected,display);},[ready,selected,signature]);
   useEffect(()=>{
-    if(ready&&linked&&!overview)viewer.current.fit(linked.instanceId);
+    if(ready&&linked&&!overview)viewer.current.reveal(linked.instanceId);
   },[ready,context?.focus,linked?.instanceId,overview]);
   const tools=[
     [Minus,'缩小',()=>viewer.current.zoom(1.25)],
@@ -126,6 +126,7 @@ export function SpatialView({kind,snapshot,context,alarmHost,onSelectDevice,onFa
         <span className="spatial-kind">{title}示意{!preview&&' · '+count}</span>}
       {expanded?<button type="button" className="button site-link" onClick={()=>pick('')}><Stack size={16}/>收起楼层</button>:
         onSite&&<button type="button" className="button site-link" onClick={onSite}>现场模型</button>}
+      {onModels&&<button type="button" className="button site-link" onClick={onModels}>设备模型</button>}
       {shortcuts.map(section=>
         <button type="button" className="link-button" data-spatial-open={section.id} key={section.id}>
           {spatialTabLabel(section.id)}<ArrowRight size={14} aria-hidden="true"/>

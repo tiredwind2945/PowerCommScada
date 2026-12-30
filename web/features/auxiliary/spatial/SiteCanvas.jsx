@@ -24,7 +24,7 @@ function labelsAt(host,points){
 }
 const levels={auto:'自动',far:'远景',detail:'精细'};
 const initial={mode:'auto',displayed:'',loading:true};
-export function SiteCanvas({bytes,asset,markers,selectedId,onSelect,onPick,onInvalid}){
+export function SiteCanvas({bytes,asset,markers,selectedId,revealSelection=false,onSelect,onPick,onInvalid}){
   const host=useRef(),labels=useRef(),viewer=useRef(),callbacks=useRef(),loader=useRef();
   const [status,setStatus]=useState(initial),[names,setNames]=useState(true),[attempt,setAttempt]=useState(0);
   const {displayed,failure,loading,target,mode}=status;
@@ -68,6 +68,9 @@ export function SiteCanvas({bytes,asset,markers,selectedId,onSelect,onPick,onInv
     if(ready)viewer.current?.update(markers,selectedId);
   },[ready,markers,selectedId,names]);
   const active=markers.some(m=>m.id===selectedId);
+  useEffect(()=>{
+    if(ready&&active&&revealSelection)viewer.current?.focus(selectedId,true);
+  },[ready,active,selectedId,revealSelection]);
   const tools=[[Minus,'缩小',()=>viewer.current.zoom(.8)],[Plus,'放大',()=>viewer.current.zoom(1.25)],
     [Crosshair,'聚焦所选位置',()=>viewer.current.focus(selectedId),!active],[ArrowsOutSimple,'恢复全景',()=>viewer.current.reset()]];
   const priority=m=>m.id===selectedId?5:({reference:4,danger:3,warning:2,unknown:1})[m.tone]||0;

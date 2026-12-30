@@ -199,13 +199,19 @@ export async function mountSiteViewport(host,{bytes,signal,loadSignal=signal,onP
       camera.position.sub(controls.target).setLength(distance).add(controls.target);
       controls.update();draw();
     }
-    function focus(id){
+    function focus(id,onlyOutside=false){
       const item=items.find(marker=>marker.id===id);
       if(!item)return;
+      if(onlyOutside){
+        camera.updateMatrixWorld();
+        const p=item.position.clone().project(camera);
+        if(Math.abs(p.x)<=1&&Math.abs(p.y)<=1&&Math.abs(p.z)<=1)return;
+      }
       atHome=false;
       const direction=camera.position.clone().sub(controls.target).normalize();
+      const distance=controls.getDistance();
       controls.target.copy(item.position);
-      camera.position.copy(item.position).addScaledVector(direction,home*.28);
+      camera.position.copy(item.position).addScaledVector(direction,onlyOutside?distance:home*.28);
       controls.update();draw();
     }
     function update(markers,selectedId){

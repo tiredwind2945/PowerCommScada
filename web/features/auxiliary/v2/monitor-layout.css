@@ -232,3 +232,8 @@
  .aux-app.aux-native[data-theme]:not([data-presentation=true]) .bottom-overview {flex:none;min-width:100px;min-height:48px;}
  .aux-app.aux-native[data-theme] .drawer-body {padding:12px 16px;}
 }
+
+.aux-app.aux-native[data-theme] .aux-device-list tr[data-locatable] {cursor:pointer;}
+.aux-app.aux-native[data-theme] .aux-device-list tr[data-locatable]:hover>td {background:var(--surface-soft);}
+.aux-app.aux-native[data-theme] .aux-device-list tr[aria-current=true]>td {background:var(--blue-soft);color:var(--ink);}
+.aux-app.aux-native[data-theme] .aux-device-list tr[aria-current=true]>td:first-child {box-shadow:inset 3px 0 var(--blue);color:var(--blue);font-weight:600;}

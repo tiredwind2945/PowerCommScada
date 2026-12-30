@@ -52,3 +52,11 @@
 .aux-spatial .station-floor-badge svg {color:var(--blue)}
 .aux-app.aux-native[data-theme] [data-aux-overview-root] .aux-floor-toolbar>.aux-floor-title[title] {flex:0 1 auto;min-width:0}
 .aux-app.aux-native [data-aux-overview-root] .aux-floor-title span {overflow:hidden;text-overflow:ellipsis}
+.aux-spatial .model-page {align-self:center;font-size:13px;padding:0 6px;font-variant-numeric:tabular-nums;}
+.aux-spatial .model-grid {position:absolute;inset:0;display:grid;grid-auto-rows:1fr;pointer-events:none;}
+.aux-spatial .model-cell {display:flex;align-items:end;justify-content:center;min-width:0;border:1px solid var(--line-soft);}
+.aux-spatial .model-cell[data-selected=true] {box-shadow:inset 0 0 0 2px var(--blue);}
+.aux-spatial .model-cell button {background:var(--surface);color:var(--ink);pointer-events:auto;width:100%;height:56px;display:grid;align-content:center;gap:2px;justify-items:center;padding:0 8px;min-width:0;}
+.aux-spatial .model-cell button:is(:hover,[aria-pressed=true]) {background:var(--blue-soft);color:var(--blue);}
+.aux-spatial .model-cell strong {font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;}
+.aux-spatial .model-cell span {color:var(--muted);font-size:12px;}
